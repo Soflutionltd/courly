@@ -21,6 +21,15 @@ describe('mail document', () => {
 		expect(hasRemoteImages('<img src="cid:logo">')).toBe(false);
 	});
 
+	it('takes remote image addresses out while images are blocked', () => {
+		const html = '<img alt="x" src="https://a.example/p.png"><img src="data:image/png;base64,AA"><img srcset="https://a.example/2x.png 2x">';
+		const blocked = mailDocument({ contentType: 'html', content: html }, false);
+		expect(blocked).toContain('data-blocked-src="https://a.example/p.png"');
+		expect(blocked).toContain('src="data:image/png;base64,AA"');
+		expect(blocked).toContain('data-blocked-srcset="https://a.example/2x.png 2x"');
+		expect(mailDocument({ contentType: 'html', content: html }, true)).toContain(' src="https://a.example/p.png"');
+	});
+
 	it('escapes quotes', () => {
 		expect(escapeHtml(`"a" & 'b'`)).toBe('&quot;a&quot; &amp; &#39;b&#39;');
 	});

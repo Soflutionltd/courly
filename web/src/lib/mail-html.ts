@@ -7,6 +7,17 @@
 
 const REMOTE_IMAGE = /<img\b[^>]*\bsrc\s*=\s*["']?\s*https?:/i;
 const REMOTE_CSS_URL = /url\(\s*["']?\s*https?:/i;
+const REMOTE_IMAGE_SRC = /(<img\b[^>]*?\s)src(\s*=\s*["']?\s*https?:)/gi;
+const REMOTE_IMAGE_SRCSET = /(<(?:img|source)\b[^>]*?\s)srcset(\s*=)/gi;
+
+/**
+ * Takes remote image addresses out of the markup while images are blocked,
+ * so the browser never asks for them. The frame's policy still blocks
+ * anything left, such as a CSS background.
+ */
+export function withoutRemoteImages(html: string): string {
+	return html.replace(REMOTE_IMAGE_SRC, '$1data-blocked-src$2').replace(REMOTE_IMAGE_SRCSET, '$1data-blocked-srcset$2');
+}
 
 export function hasRemoteImages(html: string): boolean {
 	return REMOTE_IMAGE.test(html) || REMOTE_CSS_URL.test(html);
@@ -29,8 +40,10 @@ export function mailDocument(
 	const policy = `default-src 'none'; img-src ${images}; style-src 'unsafe-inline'; font-src data:`;
 	const content =
 		body.contentType === 'html'
-			? body.content
-			: `<pre style="white-space:pre-wrap;font:inherit;margin:0">${escapeHtml(body.content)}</pre>`;
+			? allowRemoteImages
+				? body.content
+				: withoutRemoteImages(body.content)
+			:`<pre style="white-space:pre-wrap;font:inherit;margin:0">${escapeHtml(body.content)}</pre>`;
 	return (
 		'<!doctype html><html><head><meta charset="utf-8">' +
 		`<meta http-equiv="Content-Security-Policy" content="${policy}">` +
