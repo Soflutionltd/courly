@@ -14,7 +14,7 @@ until allowed, and marking it read.
 The origin must be registered as a "Single-page application" redirect URI on
 the Courly Entra registration (`178b55ed-5064-4094-a26e-c081f946e49c`).
 
-Node 24 or later.
+Node 22.12+, 24 or 26+ (what vitest supports; Node 25 is refused).
 
 ```bash
 pnpm install
