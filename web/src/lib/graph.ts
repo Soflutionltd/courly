@@ -111,25 +111,62 @@ export async function listTopFolders(token: TokenSource): Promise<GraphFolder[]>
 export const FOLDER_ROLES = ['inbox', 'drafts', 'sentitems', 'archive', 'junkemail', 'deleteditems'] as const;
 export type FolderRole = (typeof FOLDER_ROLES)[number];
 
-/** The id of each well-known folder the mailbox has, in one batch request. */
+// Exchange runs at most 4 requests at once per mailbox and app, and runs the
+// requests of a batch in parallel: batches stay under that.
+const BATCH_SIZE = 3;
+
+type BatchResponse = {
+	id: string;
+	status: number;
+	headers?: Record<string, string>;
+	body?: { id?: string; error?: { code?: string; message?: string } };
+};
+
+async function wellKnownBatch(token: TokenSource, roles: FolderRole[]): Promise<BatchResponse[]> {
+	for (let attempt = 0; ; attempt++) {
+		const answer = await graphJson<{ responses: BatchResponse[] }>(token, '/$batch', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				requests: roles.map((role) => ({ id: role, method: 'GET', url: `/me/mailFolders/${role}?$select=id` }))
+			})
+		});
+		const throttled = answer.responses.filter((response) => response.status === 429 || response.status >= 500);
+		if (throttled.length === 0) return answer.responses;
+		if (attempt >= MAX_THROTTLE_RETRIES) {
+			const first = throttled[0];
+			throw new GraphError(
+				first?.status ?? 503,
+				first?.body?.error?.code ?? 'unknown',
+				first?.body?.error?.message ?? 'Microsoft Graph kept refusing the folder lookup'
+			);
+		}
+		const header = Number(throttled[0]?.headers?.['Retry-After']);
+		await sleep(Number.isFinite(header) && header > 0 ? header * 1000 : 2 ** attempt * 1000);
+	}
+}
+
+/**
+ * The id of each well-known folder the mailbox has. Only a 404 means the
+ * mailbox has no such folder; any other failure is an error, never a
+ * folder silently losing its role.
+ */
 export async function wellKnownFolderIds(token: TokenSource): Promise<Map<string, FolderRole>> {
-	const requests = FOLDER_ROLES.map((role) => ({
-		id: role,
-		method: 'GET',
-		url: `/me/mailFolders/${role}?$select=id`
-	}));
-	const answer = await graphJson<{
-		responses: { id: string; status: number; body?: { id?: string } }[];
-	}>(token, '/$batch', {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ requests })
-	});
 	const roles = new Map<string, FolderRole>();
-	for (const response of answer.responses) {
-		const role = FOLDER_ROLES.find((candidate) => candidate === response.id);
-		// A mailbox without an archive folder answers 404 for it: no role then.
-		if (role && response.status === 200 && response.body?.id) roles.set(response.body.id, role);
+	for (let start = 0; start < FOLDER_ROLES.length; start += BATCH_SIZE) {
+		const responses = await wellKnownBatch(token, FOLDER_ROLES.slice(start, start + BATCH_SIZE));
+		for (const response of responses) {
+			const role = FOLDER_ROLES.find((candidate) => candidate === response.id);
+			if (!role || response.status === 404) continue;
+			if (response.status !== 200 || !response.body?.id) {
+				throw new GraphError(
+					response.status,
+					response.body?.error?.code ?? 'unknown',
+					response.body?.error?.message ?? `Microsoft Graph could not find the ${role} folder`
+				);
+			}
+			roles.set(response.body.id, role);
+		}
 	}
 	return roles;
 }

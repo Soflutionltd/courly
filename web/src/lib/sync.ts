@@ -25,7 +25,9 @@ export function sortFolders(folders: StoredFolder[]): StoredFolder[] {
 }
 
 export async function syncFolders(db: MailDatabase, token: TokenSource, accountId: string): Promise<void> {
-	const [folders, roles] = await Promise.all([listTopFolders(token), wellKnownFolderIds(token)]);
+	// One after the other: Exchange runs few requests at once per mailbox.
+	const folders = await listTopFolders(token);
+	const roles = await wellKnownFolderIds(token);
 	const stored: StoredFolder[] = folders.map((folder) => ({
 		id: folder.id,
 		accountId,

@@ -99,7 +99,8 @@
 		if (unique.length === 0) return;
 		syncing = true;
 		try {
-			await Promise.all(unique.map((folderId) => syncFolderMessages(db, token, accountId, folderId)));
+			// One folder after the other: Exchange runs few requests at once per mailbox.
+			for (const folderId of unique) await syncFolderMessages(db, token, accountId, folderId);
 		} finally {
 			syncing = false;
 		}
