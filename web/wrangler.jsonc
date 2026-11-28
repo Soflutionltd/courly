@@ -1,0 +1,10 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "courly-web",
+	"compatibility_date": "2026-11-28",
+	// Static files only: no Worker script runs, so requests are not billed.
+	"assets": {
+		"directory": "build",
+		"not_found_handling": "single-page-application"
+	}
+}
