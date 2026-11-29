@@ -1,7 +1,7 @@
 //! Dispatch-loop tunables and the test-only configuration parsed from
 //! the Service command line.
 //!
-//! The four boolean / numeric knobs in `DispatchConfig` are the only
+//! The boolean / numeric knobs in `DispatchConfig` are the only
 //! test-shaped behaviour the Service exposes. They are parsed once at
 //! Service launch, packaged into a `DispatchConfig`, and read from a
 //! field on `BootSharedState` thereafter - no globals, no atomics, no
@@ -63,6 +63,10 @@ pub struct DispatchConfig {
     /// boot sequence so the harness can observe boot-phase
     /// notifications. None or Some(0) means no delay.
     pub boot_delay_ms: Option<u64>,
+    /// `--test-mcp-memory-token`: keep the MCP bearer token in memory
+    /// instead of the system keychain, so a test never prompts for keychain
+    /// access nor leaves an item behind.
+    pub mcp_token_in_memory: bool,
 }
 
 impl DispatchConfig {
@@ -77,6 +81,7 @@ impl DispatchConfig {
             fake_protocol_version: parse_flag(&args, "--test-fake-version"),
             fake_schema_version: parse_flag(&args, "--test-fake-schema"),
             boot_delay_ms: parse_flag(&args, "--test-boot-delay-ms"),
+            mcp_token_in_memory: args.iter().any(|a| a == "--test-mcp-memory-token"),
         }
     }
 }

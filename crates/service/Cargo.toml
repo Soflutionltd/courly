@@ -80,6 +80,15 @@ pdf-extract = "0.12"
 quick-xml.workspace = true
 encoding_rs = "0.8"
 zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+# Local MCP server for AI agents (`src/mcp/`): stateless Streamable HTTP on
+# 127.0.0.1 served by hyper, bearer token compared in constant time.
+rmcp = { version = "3.12.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "service"] }
+http-body-util = "0.1"
+tower-service = "0.3"
+subtle = "2.6"
+getrandom = { version = "0.4", features = ["std"] }
 
 [target.'cfg(unix)']
 dev-dependencies = {}
@@ -92,6 +101,8 @@ block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-contacts = "0.3.2"
 objc2-foundation = "0.3.2"
+# Login keychain: holds the local MCP server's bearer token.
+security-framework = "3.7"
 
 [target.'cfg(windows)']
 dev-dependencies = {}
@@ -108,3 +119,7 @@ windows-sys = { version = "0.61.2", features = [
 [dev-dependencies]
 base64.workspace = true
 tempfile = "3"
+# `tests/mcp_agent.rs`: a real MCP client over HTTP against the Service
+# booted on the demo data set.
+dev-seed = { path = "../dev-seed" }
+rmcp = { version = "3.12.0", default-features = false, features = ["client", "transport-streamable-http-client-reqwest"] }

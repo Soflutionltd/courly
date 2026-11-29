@@ -30,6 +30,7 @@ use crate::label::{
     LabelDeleteParams, LabelGroupDeleteParams, LabelGroupReorderParams, LabelGroupSaveParams,
     LabelSaveParams,
 };
+use crate::mcp::{McpRegenerateTokenParams, McpSetEnabledParams, McpStatusParams};
 use crate::oauth::OauthExchangeCodeParams;
 use crate::pinned_search::{
     PinnedSearchCreateOrUpdateParams, PinnedSearchDeleteAllParams, PinnedSearchDeleteParams,
@@ -1609,6 +1610,23 @@ pub enum RequestParams {
     AttachmentClearCache {
         params: AttachmentClearCacheParams,
     },
+    /// Read the local MCP server's state for Settings: on or off, port,
+    /// address, bearer token, last agent call. 15 s timeout: the first
+    /// read of the token can wait on the system keychain.
+    McpStatus {
+        params: McpStatusParams,
+    },
+    /// Switch the local MCP server on or off and store the choice. Off
+    /// stops the listener and frees the port before the ack. 15 s timeout,
+    /// same reason.
+    McpSetEnabled {
+        params: McpSetEnabledParams,
+    },
+    /// Replace the bearer token, which disconnects every agent holding the
+    /// previous one. 15 s timeout, same reason.
+    McpRegenerateToken {
+        params: McpRegenerateTokenParams,
+    },
     /// Phase 7-4: read the ExtractRuntime's running status counters
     /// (queue depth + indexed/skipped/failed totals) for the
     /// status-bar polling.
@@ -1832,6 +1850,9 @@ impl RequestParams {
             Self::MessageSource { .. } => "message.source",
             Self::AttachmentCacheSize { .. } => "attachment.cache_size",
             Self::AttachmentClearCache { .. } => "attachment.clear_cache",
+            Self::McpStatus { .. } => "mcp.status",
+            Self::McpSetEnabled { .. } => "mcp.set_enabled",
+            Self::McpRegenerateToken { .. } => "mcp.regenerate_token",
             Self::ExtractStatus { .. } => "extract.status",
             Self::IndexRebuild { .. } => "index.rebuild",
             Self::TestPanic => "test.panic",
@@ -1998,6 +2019,12 @@ impl RequestParams {
             Self::AttachmentClearCache { .. } => {
                 RequestTimeoutKind::Finite(Duration::from_secs(300))
             }
+            // Bounded local work; the headroom covers a keychain prompt.
+            Self::McpStatus { .. }
+            | Self::McpSetEnabled { .. }
+            | Self::McpRegenerateToken { .. } => {
+                RequestTimeoutKind::Finite(Duration::from_secs(15))
+            }
             // Phase 7-4: in-memory counter read; cheap.
             Self::ExtractStatus { .. } => RequestTimeoutKind::Finite(Duration::from_secs(5)),
             // Phase 7-4: handler spawns a tracked task and returns
@@ -2081,6 +2108,7 @@ impl RequestParams {
             // dispatcher's retry and leave the UI without a signal
             // that the work succeeded.
             | Self::AttachmentClearCache { .. }
+            | Self::McpStatus { .. }
             | Self::ExtractStatus { .. }
             | Self::AccountVerify { .. }
             | Self::SyncServerSearch { .. } => Idempotency::Idempotent,
@@ -2116,6 +2144,9 @@ impl RequestParams {
             | Self::FolderDelete { .. }
             | Self::FolderMarkAllRead { .. }
             | Self::FolderEmpty { .. }
+            // A replay would mint a second token and cut off the agents
+            // that already hold the first.
+            | Self::McpRegenerateToken { .. }
             | Self::PinnedSearchCreateOrUpdate { .. } => Idempotency::Mutating,
 
             Self::ActionMarkChatRead { .. }
@@ -2126,6 +2157,7 @@ impl RequestParams {
             | Self::CalendarSetVisibility { .. }
             | Self::ThreadUiStateSet { .. }
             | Self::SettingsSet { .. }
+            | Self::McpSetEnabled { .. }
             | Self::SignatureUpdate { .. }
             | Self::SignatureDelete { .. }
             | Self::SignatureReorder { .. }
@@ -2294,6 +2326,9 @@ impl RequestParams {
             Self::MessageSource { params } => serde_json::json!({ "params": params }),
             Self::AttachmentCacheSize { params } => serde_json::json!({ "params": params }),
             Self::AttachmentClearCache { params } => serde_json::json!({ "params": params }),
+            Self::McpStatus { params } => serde_json::json!({ "params": params }),
+            Self::McpSetEnabled { params } => serde_json::json!({ "params": params }),
+            Self::McpRegenerateToken { params } => serde_json::json!({ "params": params }),
             Self::ExtractStatus { params } => serde_json::json!({ "params": params }),
             Self::IndexRebuild { params } => serde_json::json!({ "params": params }),
             Self::TestPanic => Value::Null,
@@ -2938,6 +2973,35 @@ impl RequestParams {
                 let p: P =
                     serde_json::from_value(params.unwrap_or(Value::Null)).unwrap_or_default();
                 Ok(Self::AttachmentClearCache { params: p.params })
+            }
+            "mcp.status" => {
+                #[derive(Deserialize, Default)]
+                struct P {
+                    #[serde(default)]
+                    params: McpStatusParams,
+                }
+                let p: P =
+                    serde_json::from_value(params.unwrap_or(Value::Null)).unwrap_or_default();
+                Ok(Self::McpStatus { params: p.params })
+            }
+            "mcp.set_enabled" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: McpSetEnabledParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("mcp.set_enabled params: {e}"))?;
+                Ok(Self::McpSetEnabled { params: p.params })
+            }
+            "mcp.regenerate_token" => {
+                #[derive(Deserialize, Default)]
+                struct P {
+                    #[serde(default)]
+                    params: McpRegenerateTokenParams,
+                }
+                let p: P =
+                    serde_json::from_value(params.unwrap_or(Value::Null)).unwrap_or_default();
+                Ok(Self::McpRegenerateToken { params: p.params })
             }
             "extract.status" => {
                 #[derive(Deserialize)]

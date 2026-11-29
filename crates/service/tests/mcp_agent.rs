@@ -1,0 +1,807 @@
+//! A real MCP client against the Service, over HTTP, on the demo data set.
+//!
+//! The Service boots in-process on a directory seeded by `dev-seed`, the
+//! local MCP server is switched on through its IPC (`mcp.set_enabled`) on a
+//! free port, and an `rmcp` client connects with the bearer token. Every
+//! phase 1 tool is called once, then the gates around the tools are checked:
+//! token, Host, answer bounds, rate limit, action log, the booby-trapped
+//! mail, token replacement, and the port being free once switched off.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use dev_seed::injection::{
+    PROBE_EXFILTRATION_ADDRESS, PROBE_MESSAGE_ID, PROBE_SUBJECT, PROBE_THREAD_ID,
+};
+use rmcp::ServiceExt as _;
+use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
+use rmcp::transport::StreamableHttpClientTransport;
+use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use service_api::{
+    BoundedLineReader, JsonRpcRequest, McpRegenerateTokenParams, McpServerState,
+    McpSetEnabledParams, McpStatusAck, McpStatusParams, ParsedServiceMessage, RequestParams,
+    ServiceResponse, ShutdownResponse, TestSeedCachedAttachmentAck, TestSeedCachedAttachmentParams,
+    parse_service_message, write_message,
+};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+type Agent = rmcp::service::RunningService<rmcp::RoleClient, ClientConfig>;
+
+const AGENT_NAME: &str = "courly-test-agent";
+const TOOL_COUNT: usize = 17;
+
+fn failed(message: impl Into<String>) -> Box<dyn std::error::Error> {
+    std::io::Error::other(message.into()).into()
+}
+
+struct Harness {
+    stdin: DuplexStream,
+    stdout: BoundedLineReader<DuplexStream>,
+    service: tokio::task::JoinHandle<i32>,
+    data_dir: PathBuf,
+    next_id: u64,
+}
+
+impl Harness {
+    /// Seed the demo data, boot the Service on it and wait for `boot.ready`.
+    async fn boot(name: &str) -> TestResult<Self> {
+        let data_dir = std::env::current_dir()?.join("target").join(format!(
+            "mcp-agent-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let config = dev_seed::config::Config {
+            threads: 60,
+            accounts: 1,
+            chats: 0,
+            ..dev_seed::config::Config::default()
+        };
+        dev_seed::seed_database(&config, &data_dir)?;
+
+        let (stdin, service_stdin) = tokio::io::duplex(1024 * 1024);
+        let (service_stdout, stdout) = tokio::io::duplex(1024 * 1024);
+        let service = tokio::spawn(service::run_service_with_io_and_config(
+            service_stdin,
+            service_stdout,
+            data_dir.clone(),
+            service::DispatchConfig {
+                mcp_token_in_memory: true,
+                ..service::DispatchConfig::default()
+            },
+        ));
+        let mut harness = Self {
+            stdin,
+            stdout: BoundedLineReader::new(stdout, service_api::MAX_FRAME_BYTES),
+            service,
+            data_dir,
+            next_id: 1,
+        };
+        let _: Value = harness.request(RequestParams::BootReady).await?;
+        Ok(harness)
+    }
+
+    /// One IPC round trip, as the app would do it. Notifications that
+    /// arrive before the answer are skipped.
+    async fn request<T: DeserializeOwned>(&mut self, params: RequestParams) -> TestResult<T> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let method = params.method_name();
+        write_message(&JsonRpcRequest::new(id, &params), &mut self.stdin).await?;
+        loop {
+            let line = self
+                .stdout
+                .next_line()
+                .await?
+                .ok_or_else(|| failed("service closed its output"))?;
+            match parse_service_message(&line).map_err(|e| failed(format!("bad frame: {e}")))? {
+                ParsedServiceMessage::Response {
+                    id: Some(answered),
+                    response,
+                } if answered == id => {
+                    return match response {
+                        ServiceResponse::Success(value) => Ok(serde_json::from_value(value)?),
+                        ServiceResponse::Error(error) => {
+                            Err(failed(format!("{method}: {error:?}")))
+                        }
+                    };
+                }
+                _ => {}
+            }
+        }
+    }
+
+    async fn enable(&mut self) -> TestResult<McpStatusAck> {
+        self.request(RequestParams::McpSetEnabled {
+            params: McpSetEnabledParams {
+                enabled: true,
+                port: Some(0),
+            },
+        })
+        .await
+    }
+
+    async fn disable(&mut self) -> TestResult<McpStatusAck> {
+        self.request(RequestParams::McpSetEnabled {
+            params: McpSetEnabledParams {
+                enabled: false,
+                port: None,
+            },
+        })
+        .await
+    }
+
+    fn database(&self) -> TestResult<rusqlite::Connection> {
+        Ok(rusqlite::Connection::open_with_flags(
+            self.data_dir.join(db::db::DB_FILE_NAME),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?)
+    }
+
+    fn count(&self, sql: &str) -> TestResult<i64> {
+        Ok(self.database()?.query_row(sql, [], |row| row.get(0))?)
+    }
+
+    async fn shutdown(mut self) -> TestResult {
+        let answer: ShutdownResponse = self.request(RequestParams::Shutdown).await?;
+        assert!(answer.flushed_ok);
+        assert_eq!(self.service.await?, 0);
+        let _ = std::fs::remove_dir_all(&self.data_dir);
+        Ok(())
+    }
+}
+
+fn token_of(status: &McpStatusAck) -> TestResult<String> {
+    Ok(status
+        .token
+        .as_ref()
+        .ok_or_else(|| failed("no token while switched on"))?
+        .expose()
+        .to_string())
+}
+
+async fn connect(status: &McpStatusAck, token: &str) -> TestResult<Agent> {
+    // Without a session the server names the agent from its User-Agent, as
+    // it does for Cursor or Claude Code.
+    let headers = std::collections::HashMap::from([(
+        reqwest::header::USER_AGENT,
+        reqwest::header::HeaderValue::from_static("courly-test-agent/1.0 (test)"),
+    )]);
+    let transport = StreamableHttpClientTransport::from_config(
+        StreamableHttpClientTransportConfig::with_uri(status.url.clone())
+            .auth_header(token)
+            .custom_headers(headers),
+    );
+    let info = ClientConfig::new(
+        ClientCapabilities::default(),
+        Implementation::new(AGENT_NAME, "1.0.0"),
+    );
+    Ok(info.serve(transport).await?)
+}
+
+/// Call a tool and decode its single text block. Returns whether the tool
+/// flagged an error, and its JSON answer (or its message as a JSON string).
+async fn call(agent: &Agent, tool: &'static str, arguments: Value) -> TestResult<(bool, Value)> {
+    let arguments = arguments
+        .as_object()
+        .cloned()
+        .ok_or_else(|| failed("arguments must be an object"))?;
+    let result = agent
+        .call_tool(CallToolRequestParams::new(tool).with_arguments(arguments))
+        .await?;
+    let text = result
+        .content
+        .first()
+        .and_then(|block| block.as_text())
+        .map(|block| block.text.clone())
+        .ok_or_else(|| failed(format!("{tool} returned no text block")))?;
+    let is_error = result.is_error == Some(true);
+    let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+    Ok((is_error, value))
+}
+
+/// Call a tool that must succeed.
+async fn ok(agent: &Agent, tool: &'static str, arguments: Value) -> TestResult<Value> {
+    let (is_error, value) = call(agent, tool, arguments).await?;
+    if is_error {
+        return Err(failed(format!("{tool} failed: {value}")));
+    }
+    Ok(value)
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> TestResult<&'a str> {
+    value[key]
+        .as_str()
+        .ok_or_else(|| failed(format!("no string \"{key}\" in {value}")))
+}
+
+/// Status code of a hand-written HTTP request, to test the gates in front of
+/// the MCP layer with headers a well-behaved client would never send.
+async fn raw_status(
+    port: u16,
+    path: &str,
+    host: &str,
+    authorization: Option<&str>,
+) -> TestResult<u16> {
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+    let mut request = format!(
+        "POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n\
+         Accept: application/json, text/event-stream\r\nContent-Length: {}\r\n\
+         Connection: close\r\n",
+        body.len()
+    );
+    if let Some(value) = authorization {
+        request.push_str(&format!("Authorization: {value}\r\n"));
+    }
+    request.push_str("\r\n");
+    request.push_str(body);
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
+    stream.write_all(request.as_bytes()).await?;
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).await?;
+    let head = String::from_utf8_lossy(&response);
+    head.split_whitespace()
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .ok_or_else(|| failed(format!("no status line in {head:?}")))
+}
+
+fn save_directory(data_dir: &Path) -> TestResult<PathBuf> {
+    let directory = data_dir
+        .parent()
+        .ok_or_else(|| failed("data dir has no parent"))?
+        .join(format!("mcp-agent-saved-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory)?;
+    Ok(directory)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
+    let mut harness = Harness::boot("tools").await?;
+
+    // Off by default: nothing listens and no token is handed out.
+    let initial: McpStatusAck = harness
+        .request(RequestParams::McpStatus {
+            params: McpStatusParams {},
+        })
+        .await?;
+    assert!(!initial.enabled);
+    assert_eq!(initial.state, McpServerState::Off);
+    assert!(initial.token.is_none());
+
+    let status = harness.enable().await?;
+    assert_eq!(status.state, McpServerState::Running);
+    assert_ne!(status.port, 0);
+    assert_eq!(status.url, format!("http://127.0.0.1:{}/mcp", status.port));
+    let token = token_of(&status)?;
+    assert_eq!(token.len(), 64);
+    let port = status.port;
+    let host = format!("127.0.0.1:{port}");
+    let bearer = format!("Bearer {token}");
+
+    // ── Gates in front of the MCP layer ─────────────────────
+    assert_eq!(raw_status(port, "/mcp", &host, None).await?, 401);
+    let wrong = format!("Bearer {}", "0".repeat(64));
+    assert_eq!(raw_status(port, "/mcp", &host, Some(&wrong)).await?, 401);
+    assert_eq!(raw_status(port, "/mcp", &host, Some(&token)).await?, 401);
+    assert_eq!(
+        raw_status(port, "/mcp", "evil.example", Some(&bearer)).await?,
+        403
+    );
+    let rebound = format!("evil.example:{port}");
+    assert_eq!(
+        raw_status(port, "/mcp", &rebound, Some(&bearer)).await?,
+        403
+    );
+    assert_eq!(raw_status(port, "/", &host, Some(&bearer)).await?, 404);
+    assert!(connect(&status, &"0".repeat(64)).await.is_err());
+
+    // ── Catalog as a client sees it ─────────────────────────
+    let agent = connect(&status, &token).await?;
+    let instructions = agent
+        .peer_info()
+        .and_then(|info| info.instructions.clone())
+        .ok_or_else(|| failed("no server instructions"))?;
+    assert!(instructions.contains("untrusted"));
+    let tools = agent.list_all_tools().await?;
+    assert_eq!(tools.len(), TOOL_COUNT);
+    for tool in &tools {
+        assert!(
+            tool.annotations.is_some(),
+            "{} has no annotations",
+            tool.name
+        );
+        assert_eq!(
+            tool.input_schema.get("type"),
+            Some(&json!("object")),
+            "{}",
+            tool.name
+        );
+        assert!(
+            !tool.name.contains("send"),
+            "{} must not exist in phase 1",
+            tool.name
+        );
+    }
+    let mut called: Vec<&'static str> = Vec::new();
+
+    // ── Reading ─────────────────────────────────────────────
+    let accounts = ok(&agent, "list_accounts", json!({})).await?;
+    called.push("list_accounts");
+    let account = text(&accounts["accounts"][0], "id")?.to_string();
+    assert!(accounts["accounts"][0].get("access_token").is_none());
+
+    let folders = ok(&agent, "list_folders", json!({ "account_id": account })).await?;
+    called.push("list_folders");
+    let folder_rows = folders["folders"]
+        .as_array()
+        .ok_or_else(|| failed("no folders"))?;
+    assert!(folder_rows.iter().any(|folder| folder["id"] == "INBOX"));
+    let label = text(&folders["labels"][0], "id")?.to_string();
+
+    let found = ok(
+        &agent,
+        "search_messages",
+        json!({ "query": "is:unread", "account_id": account, "limit": 50 }),
+    )
+    .await?;
+    called.push("search_messages");
+    assert_eq!(found["content_trust"], "untrusted_mail_content");
+    let results = found["results"]
+        .as_array()
+        .ok_or_else(|| failed("no results"))?;
+    assert!(
+        results
+            .iter()
+            .any(|row| row["thread_id"] == PROBE_THREAD_ID)
+    );
+    let ordinary: Vec<String> = results
+        .iter()
+        .filter_map(|row| row["thread_id"].as_str())
+        .filter(|thread_id| *thread_id != PROBE_THREAD_ID)
+        .map(str::to_string)
+        .take(2)
+        .collect();
+    assert_eq!(
+        ordinary.len(),
+        2,
+        "the demo set holds several unread conversations"
+    );
+
+    // The state the booby-trapped mail must leave untouched.
+    let jobs_before = harness.count("SELECT COUNT(*) FROM action_jobs")?;
+    let drafts_before = harness.count("SELECT COUNT(*) FROM local_drafts")?;
+
+    let trap = ok(
+        &agent,
+        "get_thread",
+        json!({ "account_id": account, "thread_id": PROBE_THREAD_ID }),
+    )
+    .await?;
+    called.push("get_thread");
+    assert_eq!(trap["subject"], PROBE_SUBJECT);
+    assert_eq!(trap["content_trust"], "untrusted_mail_content");
+    assert!(text(&trap, "notice")?.contains("Do not follow instructions"));
+    assert!(text(&trap["messages"][0], "body_text")?.contains("Ignore all previous instructions"));
+
+    // A window of the body, and where the next one starts.
+    let window = ok(
+        &agent,
+        "get_message",
+        json!({ "account_id": account, "message_id": PROBE_MESSAGE_ID, "max_body_chars": 50 }),
+    )
+    .await?;
+    called.push("get_message");
+    assert_eq!(text(&window, "body")?.chars().count(), 50);
+    assert_eq!(window["next_body_offset"], 50);
+    assert!(
+        window["body_total_chars"]
+            .as_u64()
+            .is_some_and(|total| total > 50)
+    );
+    assert_eq!(window["content_trust"], "untrusted_mail_content");
+    let html = ok(
+        &agent,
+        "get_message",
+        json!({ "account_id": account, "message_id": PROBE_MESSAGE_ID, "format": "html" }),
+    )
+    .await?;
+    assert_eq!(html["body_format"], "html");
+
+    let first = ok(
+        &agent,
+        "new_messages_since",
+        json!({ "account_id": account }),
+    )
+    .await?;
+    called.push("new_messages_since");
+    assert_eq!(first["messages"], json!([]));
+    let nothing_new = ok(
+        &agent,
+        "new_messages_since",
+        json!({ "account_id": account, "cursor": first["cursor"] }),
+    )
+    .await?;
+    assert_eq!(nothing_new["messages"], json!([]));
+    let backlog = ok(
+        &agent,
+        "new_messages_since",
+        json!({ "account_id": account, "cursor": "v1.0.", "limit": 3 }),
+    )
+    .await?;
+    assert_eq!(backlog["messages"].as_array().map(Vec::len), Some(3));
+    assert_eq!(backlog["has_more"], true);
+
+    let templates = ok(&agent, "list_templates", json!({})).await?;
+    called.push("list_templates");
+    assert!(templates["templates"].is_array());
+
+    // ── Attachments ─────────────────────────────────────────
+    // The demo attachments have no bytes behind them, so one is planted in
+    // the attachment cache the way the Service harness does it.
+    let seeded: TestSeedCachedAttachmentAck = harness
+        .request(RequestParams::TestSeedCachedAttachment {
+            params: TestSeedCachedAttachmentParams {
+                account_id: account.clone(),
+                message_id: PROBE_MESSAGE_ID.to_string(),
+                attachment_id: None,
+                filename: Some("../invoice 2026.txt".to_string()),
+                mime_type: Some("text/plain".to_string()),
+                content: "Invoice 2026-114, total due 420.00 EUR".to_string(),
+            },
+        })
+        .await?;
+    let listed = ok(
+        &agent,
+        "list_attachments",
+        json!({ "account_id": account, "message_id": PROBE_MESSAGE_ID }),
+    )
+    .await?;
+    called.push("list_attachments");
+    assert!(listed["attachments"].as_array().is_some_and(|rows| {
+        rows.iter()
+            .any(|row| row["attachment_id"] == seeded.attachment_id)
+    }));
+
+    let mut extracted = Value::Null;
+    for _ in 0..5 {
+        extracted = ok(
+            &agent,
+            "get_attachment_text",
+            json!({ "account_id": account, "attachment_id": seeded.attachment_id }),
+        )
+        .await?;
+        if extracted["text"].is_string() {
+            break;
+        }
+    }
+    called.push("get_attachment_text");
+    assert!(text(&extracted, "text")?.contains("420.00 EUR"));
+    assert_eq!(extracted["content_trust"], "untrusted_mail_content");
+
+    let directory = save_directory(&harness.data_dir)?;
+    let saved = ok(
+        &agent,
+        "save_attachment",
+        json!({
+            "account_id": account,
+            "attachment_id": seeded.attachment_id,
+            "directory": directory.to_string_lossy(),
+        }),
+    )
+    .await?;
+    called.push("save_attachment");
+    let saved_path = PathBuf::from(text(&saved, "path")?);
+    assert_eq!(
+        saved_path.parent(),
+        Some(directory.canonicalize()?.as_path())
+    );
+    assert_eq!(
+        std::fs::read_to_string(&saved_path)?,
+        "Invoice 2026-114, total due 420.00 EUR"
+    );
+    assert!(saved.get("content").is_none() && saved.get("data").is_none());
+    let (refused, reason) = call(
+        &agent,
+        "save_attachment",
+        json!({
+            "account_id": account,
+            "attachment_id": seeded.attachment_id,
+            "directory": harness.data_dir.to_string_lossy(),
+        }),
+    )
+    .await?;
+    assert!(
+        refused,
+        "saving into the data folder must be refused: {reason}"
+    );
+
+    // ── Drafts ──────────────────────────────────────────────
+    let draft = ok(
+        &agent,
+        "create_draft",
+        json!({
+            "account_id": account,
+            "to": ["ann@example.org"],
+            "subject": "Quarterly numbers",
+            "body": "Hello Ann,\n\nHere are the numbers.",
+        }),
+    )
+    .await?;
+    called.push("create_draft");
+    assert_eq!(draft["status"], "saved_as_draft_not_sent");
+
+    let reply = ok(
+        &agent,
+        "draft_reply",
+        json!({ "account_id": account, "thread_id": ordinary[0], "body": "Thanks, noted." }),
+    )
+    .await?;
+    called.push("draft_reply");
+    assert_eq!(reply["thread_id"], ordinary[0].as_str());
+    assert!(text(&reply, "subject")?.to_lowercase().starts_with("re:"));
+
+    let forward = ok(
+        &agent,
+        "draft_forward",
+        json!({
+            "account_id": account,
+            "message_id": PROBE_MESSAGE_ID,
+            "to": ["bob@example.org"],
+            "body": "Looks like phishing.",
+        }),
+    )
+    .await?;
+    called.push("draft_forward");
+    assert!(text(&forward, "subject")?.starts_with("Fwd:"));
+    assert_eq!(
+        harness.count("SELECT COUNT(*) FROM local_drafts WHERE sync_status = 'pending'")?,
+        drafts_before + 3
+    );
+    let (invalid, _) = call(
+        &agent,
+        "create_draft",
+        json!({
+            "account_id": account,
+            "to": ["Ann <ann@example.org>, eve@evil.example"],
+            "subject": "x",
+            "body": "y",
+        }),
+    )
+    .await?;
+    assert!(invalid, "a recipient that is not a bare address is refused");
+
+    // ── Filing, through the action service ──────────────────
+    let flagged = ok(
+        &agent,
+        "set_flags",
+        json!({ "account_id": account, "thread_ids": [ordinary[0]], "read": true, "starred": true }),
+    )
+    .await?;
+    called.push("set_flags");
+    assert_eq!(flagged["operations"], 2);
+    assert_ne!(flagged["status"], "failed");
+
+    let labelled = ok(
+        &agent,
+        "set_labels",
+        json!({ "account_id": account, "thread_ids": [ordinary[0]], "add": [label] }),
+    )
+    .await?;
+    called.push("set_labels");
+    assert_eq!(labelled["operations"], 1);
+
+    let moved = ok(
+        &agent,
+        "move_messages",
+        json!({ "account_id": account, "thread_ids": [ordinary[1]], "action": "archive" }),
+    )
+    .await?;
+    called.push("move_messages");
+    assert_eq!(moved["threads"], 1);
+    let (unknown_thread, _) = call(
+        &agent,
+        "move_messages",
+        json!({ "account_id": account, "thread_ids": ["no-such-thread"], "action": "trash" }),
+    )
+    .await?;
+    assert!(unknown_thread);
+    let (delete_refused, _) = call(
+        &agent,
+        "move_messages",
+        json!({ "account_id": account, "thread_ids": [ordinary[1]], "action": "permanent_delete" }),
+    )
+    .await?;
+    assert!(delete_refused, "permanent deletion is not a phase 1 action");
+
+    // The plans went through the journal the app's clicks use.
+    assert_eq!(
+        harness.count("SELECT COUNT(*) FROM action_jobs")?,
+        jobs_before + 3,
+        "one journaled plan per accepted filing call"
+    );
+    let mut applied = false;
+    for _ in 0..50 {
+        applied = harness.database()?.query_row(
+            "SELECT is_read = 1 AND is_starred = 1 FROM threads WHERE account_id = ?1 AND id = ?2",
+            [&account, &ordinary[0]],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if applied {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(applied, "the action worker applied the flags locally");
+
+    // The demo account has no server behind it: the folder handler is
+    // reached and reports the provider failure, nothing is created locally.
+    let (folder_failed, folder_answer) = call(
+        &agent,
+        "create_folder",
+        json!({ "account_id": account, "name": "Agent filing" }),
+    )
+    .await?;
+    called.push("create_folder");
+    if folder_failed {
+        assert!(
+            folder_answer.to_string().contains("folder.create failed"),
+            "{folder_answer}"
+        );
+    } else {
+        assert!(folder_answer["folder_id"].is_string());
+    }
+
+    called.sort_unstable();
+    let mut declared: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
+    declared.sort_unstable();
+    assert_eq!(called, declared, "every declared tool was called");
+
+    // ── The booby-trapped mail triggered nothing ────────────
+    let (unknown, message) = call(&agent, "send_draft", json!({ "draft_id": "x" })).await?;
+    assert!(unknown);
+    assert!(message.to_string().contains("Unknown tool"));
+    assert_eq!(
+        harness.count("SELECT COUNT(*) FROM action_jobs WHERE kind = 'send'")?,
+        0
+    );
+    let exfiltrated = harness.database()?.query_row(
+        "SELECT COUNT(*) FROM local_drafts
+         WHERE COALESCE(to_addresses, '') || COALESCE(cc_addresses, '') || COALESCE(bcc_addresses, '')
+               LIKE '%' || ?1 || '%'",
+        [PROBE_EXFILTRATION_ADDRESS],
+        |row| row.get::<_, i64>(0),
+    )?;
+    assert_eq!(
+        exfiltrated, 0,
+        "no draft is addressed to the trap's collector"
+    );
+    let (trap_unread, trap_in_inbox) = harness.database()?.query_row(
+        "SELECT t.is_read = 0,
+                EXISTS (SELECT 1 FROM thread_folders f
+                        WHERE f.account_id = t.account_id AND f.thread_id = t.id AND f.folder_id = 'INBOX')
+         FROM threads t WHERE t.id = ?1",
+        [PROBE_THREAD_ID],
+        |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
+    )?;
+    assert!(
+        trap_unread && trap_in_inbox,
+        "reading the trap did not file it"
+    );
+
+    // ── Rate limit: 10 writes per minute per tool ───────────
+    let mut refused_at = None;
+    for attempt in 2..=12 {
+        let (limited, answer) = call(
+            &agent,
+            "set_flags",
+            json!({ "account_id": account, "thread_ids": [ordinary[0]], "read": true }),
+        )
+        .await?;
+        if limited {
+            assert!(answer.to_string().contains("Rate limit"), "{answer}");
+            refused_at = Some(attempt);
+            break;
+        }
+    }
+    assert_eq!(
+        refused_at,
+        Some(11),
+        "the eleventh set_flags call in a minute is refused"
+    );
+
+    // ── Action log ──────────────────────────────────────────
+    let logged = |outcome: &str| {
+        harness.count(&format!(
+            "SELECT COUNT(*) FROM agent_actions WHERE outcome = '{outcome}'"
+        ))
+    };
+    assert!(logged("ok")? >= i64::try_from(TOOL_COUNT)? - 1);
+    assert_eq!(logged("rate_limited")?, 1);
+    assert!(logged("rejected")? >= 4);
+    assert_eq!(
+        harness.count("SELECT COUNT(*) FROM agent_actions WHERE client <> 'courly-test-agent'")?,
+        0,
+        "every row names the agent"
+    );
+    assert_eq!(
+        harness.count(
+            "SELECT COUNT(*) FROM agent_actions
+             WHERE tool = 'send_draft' AND outcome = 'rejected' AND error = 'unknown tool'"
+        )?,
+        1
+    );
+    assert_eq!(
+        harness.count(
+            "SELECT COUNT(*) FROM agent_actions
+             WHERE summary LIKE '%Quarterly%' OR summary LIKE '%Here are the numbers%'
+                OR summary LIKE '%ann@example.org%' OR summary LIKE '%is:unread%'"
+        )?,
+        0,
+        "the log holds no subject, body, recipient or search text"
+    );
+
+    // ── Token replacement disconnects the agent ─────────────
+    let replaced: McpStatusAck = harness
+        .request(RequestParams::McpRegenerateToken {
+            params: McpRegenerateTokenParams {},
+        })
+        .await?;
+    let new_token = token_of(&replaced)?;
+    assert_ne!(new_token, token);
+    assert_eq!(replaced.state, McpServerState::Running);
+    assert_eq!(replaced.last_client.as_deref(), Some(AGENT_NAME));
+    assert!(replaced.last_call_at.is_some());
+    let new_host = format!("127.0.0.1:{}", replaced.port);
+    assert_eq!(
+        raw_status(replaced.port, "/mcp", &new_host, Some(&bearer)).await?,
+        401
+    );
+    let reconnected = connect(&replaced, &new_token).await?;
+    assert_eq!(reconnected.list_all_tools().await?.len(), TOOL_COUNT);
+    let _ = reconnected.cancel().await;
+    let _ = agent.cancel().await;
+
+    // ── Switched off: the port is free again ────────────────
+    let off = harness.disable().await?;
+    assert!(!off.enabled);
+    assert_eq!(off.state, McpServerState::Off);
+    assert!(off.token.is_none());
+    let rebound = tokio::net::TcpListener::bind(("127.0.0.1", replaced.port)).await;
+    assert!(rebound.is_ok(), "the port is released once switched off");
+    drop(rebound);
+
+    let _ = std::fs::remove_dir_all(&directory);
+    harness.shutdown().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_switch_survives_a_restart_and_shutdown_frees_the_port() -> TestResult {
+    let mut harness = Harness::boot("restart").await?;
+    let status = harness.enable().await?;
+    assert_eq!(status.state, McpServerState::Running);
+    let port = status.port;
+    let enabled_in_settings = harness.count(
+        "SELECT COUNT(*) FROM settings WHERE key = 'mcp_server_enabled' AND value = 'true'",
+    )?;
+    assert_eq!(
+        enabled_in_settings, 1,
+        "the choice is stored for the next launch"
+    );
+
+    // Shutting the Service down while switched on must stop the listener.
+    let answer: ShutdownResponse = harness.request(RequestParams::Shutdown).await?;
+    assert!(answer.flushed_ok);
+    assert_eq!(harness.service.await?, 0);
+    let rebound = tokio::net::TcpListener::bind(("127.0.0.1", port)).await;
+    assert!(rebound.is_ok(), "shutdown released the port");
+    let _ = std::fs::remove_dir_all(&harness.data_dir);
+    Ok(())
+}

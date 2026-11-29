@@ -16,6 +16,7 @@ mod eviction;
 mod extract;
 mod gc;
 mod markers;
+mod mcp;
 mod prefetch;
 pub(crate) mod progress;
 pub(crate) mod rebuild;
@@ -41,7 +42,7 @@ mod subsystems;
 use service_api::BootExitCode;
 use std::path::PathBuf;
 
-pub use dispatch::run_service_with_io;
+pub use dispatch::{DispatchConfig, run_service_with_io, run_service_with_io_and_config};
 pub use text_extract::is_extracting;
 
 pub fn run_service_blocking() -> ! {
