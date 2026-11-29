@@ -360,6 +360,9 @@ pub struct Settings {
     pub phishing_sensitivity: String,
     /// Addresses whose mail goes to Spam, loaded from the database.
     pub blocked_senders: Vec<BlockedSender>,
+    /// The local MCP server as the Service last reported it; `None` until
+    /// the Service answered.
+    pub agent_server: Option<service_api::McpStatusAck>,
     pub date_display: DateDisplay,
     pub default_rendering_mode: RenderingMode,
     pub email_body_background: EmailBodyBackground,
@@ -743,6 +746,7 @@ impl Default for Settings {
             phishing_detection: true,
             phishing_sensitivity: "Default".into(),
             blocked_senders: Vec::new(),
+            agent_server: None,
             date_display: DateDisplay::RelativeOffset,
             default_rendering_mode: RenderingMode::default(),
             email_body_background: EmailBodyBackground::default(),

@@ -1537,6 +1537,38 @@ impl ServiceClient {
         Ok(ack.was_blocked)
     }
 
+    /// Read the local MCP server's state via `mcp.status`.
+    pub async fn mcp_status(&self) -> Result<service_api::McpStatusAck, ClientError> {
+        self.request(RequestParams::McpStatus {
+            params: service_api::McpStatusParams {},
+        })
+        .await
+    }
+
+    /// Switch the local MCP server on or off via `mcp.set_enabled`. The
+    /// answer carries the state that results, port conflict included.
+    pub async fn mcp_set_enabled(
+        &self,
+        enabled: bool,
+    ) -> Result<service_api::McpStatusAck, ClientError> {
+        self.request(RequestParams::McpSetEnabled {
+            params: service_api::McpSetEnabledParams {
+                enabled,
+                port: None,
+            },
+        })
+        .await
+    }
+
+    /// Replace the MCP bearer token via `mcp.regenerate_token`. Not
+    /// idempotent: each call mints a new token.
+    pub async fn mcp_regenerate_token(&self) -> Result<service_api::McpStatusAck, ClientError> {
+        self.request(RequestParams::McpRegenerateToken {
+            params: service_api::McpRegenerateTokenParams {},
+        })
+        .await
+    }
+
     /// Delete a template via `template.delete`. Idempotent.
     pub async fn delete_template(&self, id: String) -> Result<(), ClientError> {
         let _ack: TemplateDeleteAck = self

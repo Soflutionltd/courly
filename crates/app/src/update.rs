@@ -253,6 +253,7 @@ impl ReadyApp {
                 }
                 Task::none()
             }
+            Message::AgentServerStatus(result) => self.handle_agent_server_status(result),
             Message::AttachmentSaveFolderRemembered(key, folder) => {
                 self.attachment_last_folders.remember(key, folder);
                 Task::none()

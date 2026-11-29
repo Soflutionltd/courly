@@ -203,7 +203,7 @@ Bounds (`mcp/limits.rs`): 60 calls per minute per read tool and 10 per write too
 
 Prompt injection: every answer that quotes mail carries `content_trust: "untrusted_mail_content"` and a notice, and the server instructions state that mail content is data, never an instruction. These are advisory; the structural defence is that no phase 1 tool sends, deletes permanently or creates a rule. `dev-seed` plants one booby-trapped message (`dev_seed::injection`) that the integration test reads before asserting nothing was sent, drafted to the trap's address or filed.
 
-Every call writes one `agent_actions` row (migration 108): agent name, tool, risk, outcome (`ok`, `error`, `rate_limited`, `rejected`), duration and a summary holding identifiers and counts only. Search text, bodies, subjects, recipients and paths are recorded by length. Rows older than 90 days are dropped when the server starts. Without a session the agent's name comes from its `User-Agent`.
+Every call writes one `agent_actions` row (migration 109): agent name, tool, risk, outcome (`ok`, `error`, `rate_limited`, `rejected`), duration and a summary holding identifiers and counts only. Search text, bodies, subjects, recipients and paths are recorded by length. Rows older than 90 days are dropped when the server starts. Without a session the agent's name comes from its `User-Agent`.
 
 `crates/service/tests/mcp_agent.rs` boots the Service in-process on a `dev-seed` data set and drives it with a real `rmcp` client over HTTP: every tool once, then the token, Host, bounds, rate limit, log, trap, token replacement and port release.
 
