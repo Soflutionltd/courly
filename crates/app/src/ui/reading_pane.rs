@@ -1547,6 +1547,14 @@ pub(crate) fn open_url_in_browser(url: &str) {
         log::warn!("Blocked URL with disallowed scheme: {url}");
         return;
     }
+    // The site opens the same page without the parameters that tell the
+    // sender who clicked.
+    let cleaned = if url.starts_with("mailto:") {
+        url.to_owned()
+    } else {
+        rtsk::url_cleaning::strip_tracking_params(url)
+    };
+    let url = cleaned.as_str();
 
     #[cfg(target_os = "linux")]
     {

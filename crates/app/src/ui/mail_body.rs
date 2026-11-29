@@ -2,7 +2,7 @@
 //! and shown as image tiles with clickable link areas and selectable text.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
@@ -596,9 +596,12 @@ pub async fn render(
     inputs: RenderInputs,
     inline_images: HashMap<String, Bytes>,
 ) -> Option<Arc<RenderedBody>> {
-    let remote = inputs
-        .allow_remote
-        .then(|| remote_fetcher(tokio::runtime::Handle::current()));
+    let remote = inputs.allow_remote.then(|| {
+        remote_fetcher(
+            tokio::runtime::Handle::current(),
+            Arc::new(tracking_pixels(&html)),
+        )
+    });
     let result = tokio::task::spawn_blocking(move || {
         let mail = mail_html::render(RenderRequest {
             html,
@@ -617,11 +620,27 @@ pub async fn render(
         .ok()
 }
 
-fn remote_fetcher(runtime: tokio::runtime::Handle) -> RemoteFetcher {
+/// The images of `html` that show nothing and only tell the sender the
+/// message was opened: invisible ones and those of known tracking hosts.
+fn tracking_pixels(html: &str) -> HashSet<Url> {
+    rtsk::tracking_pixels::detect_tracking_pixels_in_html(html)
+        .into_iter()
+        .filter_map(|pixel| Url::parse(&pixel.url.replace("&amp;", "&")).ok())
+        .collect()
+}
+
+/// Whether fetching `url` would only report that the message was opened.
+fn is_tracker(url: &Url, pixels: &HashSet<Url>) -> bool {
+    pixels.contains(url) || rtsk::tracking_pixels::is_known_tracker(url.as_str())
+}
+
+/// Fetches the remote content of a message, except what tracks its reader:
+/// allowing images shows the pictures, it does not report the opening.
+fn remote_fetcher(runtime: tokio::runtime::Handle, pixels: Arc<HashSet<Url>>) -> RemoteFetcher {
     Arc::new(move |url: &Url| {
         let client = HTTP.as_ref()?;
         let url = url.clone();
-        if !is_public_url(&url) {
+        if !is_public_url(&url) || is_tracker(&url, &pixels) {
             return None;
         }
         runtime.block_on(async move {
@@ -1103,6 +1122,27 @@ fn remote_banner<'a, M: Clone + 'a>(on_show_remote: M) -> Element<'a, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allowing_images_still_leaves_tracking_pixels_unfetched() {
+        let html = r#"<img src="https://cdn.example.com/logo.png" width="200" height="40">
+            <img src="https://mail.example.com/o?id=1&amp;u=2" width="1" height="1">
+            <img src="https://track.example.com/open.gif">"#;
+        let pixels = tracking_pixels(html);
+        let url = |text: &str| Url::parse(text).expect("url");
+        assert!(is_tracker(
+            &url("https://mail.example.com/o?id=1&u=2"),
+            &pixels
+        ));
+        assert!(is_tracker(
+            &url("https://track.example.com/open.gif"),
+            &pixels
+        ));
+        assert!(!is_tracker(
+            &url("https://cdn.example.com/logo.png"),
+            &pixels
+        ));
+    }
 
     #[test]
     fn remote_content_never_targets_local_or_private_hosts() {
