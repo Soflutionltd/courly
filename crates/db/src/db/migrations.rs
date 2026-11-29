@@ -146,6 +146,28 @@ static MIGRATIONS: &[Migration] = &[
                 PRIMARY KEY (account_id, server_id)
               );",
     },
+    Migration {
+        version: 109,
+        description: "Agent action log",
+        // One row per tool call an AI agent made through the local MCP
+        // server. `summary` holds identifiers and counts only, never mail
+        // content. `account_id` carries no foreign key so the trail of a
+        // deleted account stays readable.
+        sql: "CREATE TABLE agent_actions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at INTEGER NOT NULL,
+                client TEXT NOT NULL,
+                tool TEXT NOT NULL,
+                risk TEXT NOT NULL CHECK (risk IN ('read', 'write', 'sensitive')),
+                account_id TEXT,
+                summary TEXT NOT NULL,
+                outcome TEXT NOT NULL
+                  CHECK (outcome IN ('ok', 'error', 'rate_limited', 'rejected')),
+                error TEXT,
+                duration_ms INTEGER NOT NULL DEFAULT 0
+              );
+              CREATE INDEX idx_agent_actions_created ON agent_actions(created_at DESC);",
+    },
 ];
 
 /// Run all pending migrations. Called once at startup.
