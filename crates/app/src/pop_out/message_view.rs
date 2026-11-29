@@ -73,6 +73,10 @@ pub enum MessageViewMessage {
     BodyLink(crate::ui::mail_body::LinkAction),
     /// Copy the one-time code of the message.
     CopyCode,
+    /// Open the held-back link after all.
+    OpenSuspectLink,
+    /// Leave the held-back link unopened.
+    DismissSuspectLink,
     /// The text selection in the HTML body.
     BodySelect(crate::ui::mail_selection::SelectAction),
     /// User clicked Open on an attachment card. The string is the
@@ -118,6 +122,13 @@ pub struct MessageViewState {
     pub verification_code: Option<String>,
     /// The code was just copied, for the button's feedback.
     pub code_copied: bool,
+    /// Why not to take the sender at its word, when something says so.
+    pub sender_warning: Option<rtsk::phishing::SenderWarning>,
+    /// Whether a link whose text names another site is held back.
+    pub checks_links: bool,
+    /// A deceptive link the reader clicked, held back until confirmed:
+    /// its address and what makes it deceptive.
+    pub suspect_link: Option<(String, rtsk::phishing::DeceptiveLink)>,
     /// Snippet fallback used before async body load completes.
     pub snippet: Option<String>,
     /// Raw email source (headers + MIME), loaded lazily on Source mode.
@@ -164,8 +175,13 @@ impl MessageViewState {
         generation: rtsk::generation::GenerationToken<rtsk::generation::PopOut>,
         source_selection: Option<types::SidebarSelection>,
         default_rendering_mode: RenderingMode,
+        sender_warning: Option<rtsk::phishing::SenderWarning>,
+        checks_links: bool,
     ) -> Self {
         Self {
+            sender_warning,
+            checks_links,
+            suspect_link: None,
             message_id: msg.id.clone(),
             message_id_header: msg.message_id_header.clone(),
             thread_id: msg.thread_id.clone(),
@@ -211,8 +227,12 @@ impl MessageViewState {
         generation: rtsk::generation::GenerationToken<rtsk::generation::PopOut>,
         source_selection: Option<types::SidebarSelection>,
         default_rendering_mode: RenderingMode,
+        checks_links: bool,
     ) -> Self {
         Self {
+            sender_warning: None,
+            checks_links,
+            suspect_link: None,
             message_id: msg.message_id.clone(),
             message_id_header: None,
             thread_id: msg.thread_id.clone(),
@@ -253,8 +273,12 @@ impl MessageViewState {
         entry: &MessageViewSessionEntry,
         generation: rtsk::generation::GenerationToken<rtsk::generation::PopOut>,
         default_rendering_mode: RenderingMode,
+        checks_links: bool,
     ) -> Self {
         Self {
+            sender_warning: None,
+            checks_links,
+            suspect_link: None,
             message_id: entry.message_id.clone(),
             message_id_header: None,
             thread_id: entry.thread_id.clone(),
@@ -321,6 +345,18 @@ pub fn view_message_window<'a>(
     // Error banner (shown above body for failed loads / deleted messages)
     if let Some(ref error) = state.error_banner {
         content = content.push(error_banner_view(error));
+    }
+
+    if let Some(warning) = state.sender_warning.as_ref() {
+        content = content.push(crate::ui::widgets::sender_warning_banner(warning));
+    }
+    if let Some((_, link)) = state.suspect_link.as_ref() {
+        let message = |message| Message::PopOut(window_id, PopOutMessage::MessageView(message));
+        content = content.push(crate::ui::widgets::suspect_link_banner(
+            link,
+            message(MessageViewMessage::OpenSuspectLink),
+            message(MessageViewMessage::DismissSuspectLink),
+        ));
     }
 
     if let Some(code) = state.verification_code.as_deref() {

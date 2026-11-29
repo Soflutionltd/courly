@@ -15,7 +15,7 @@ const DNS_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Mailbox providers anyone can open an address at: their logo says
 /// nothing about who is writing.
-const MAILBOX_PROVIDERS: &[&str] = &[
+pub(crate) const MAILBOX_PROVIDERS: &[&str] = &[
     "126.com",
     "163.com",
     "aol.com",
