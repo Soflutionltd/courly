@@ -249,6 +249,10 @@ pub(crate) struct BootSharedState {
     /// bursts.
     compress_attachments: std::sync::atomic::AtomicBool,
     allow_lossy_compression: std::sync::atomic::AtomicBool,
+    /// Local MCP server for AI agents. Built switched off; the post-ready
+    /// startup task and the `mcp.*` handlers start and stop its listener,
+    /// and `Subsystems::drain_runtimes` stops it first on shutdown.
+    mcp: crate::mcp::McpRuntime,
 }
 
 /// Phase 7-9: tracking state for an in-flight `index.rebuild` task.
@@ -262,6 +266,7 @@ pub(crate) struct RebuildTaskState {
 
 impl BootSharedState {
     pub(crate) fn new(app_data_dir: PathBuf, config: DispatchConfig) -> Arc<Self> {
+        let mcp = crate::mcp::McpRuntime::new(&app_data_dir, config.mcp_token_in_memory);
         Arc::new(Self {
             notify: Notify::new(),
             result: Mutex::new(None),
@@ -291,7 +296,13 @@ impl BootSharedState {
             // runs before then.
             compress_attachments: std::sync::atomic::AtomicBool::new(true),
             allow_lossy_compression: std::sync::atomic::AtomicBool::new(false),
+            mcp,
         })
+    }
+
+    /// The local MCP server's runtime.
+    pub(crate) fn mcp(&self) -> &crate::mcp::McpRuntime {
+        &self.mcp
     }
 
     /// Attachments roadmap Phase 8a: bumped on each window-shrink

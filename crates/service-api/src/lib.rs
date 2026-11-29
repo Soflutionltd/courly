@@ -14,6 +14,7 @@ mod folder;
 mod framing;
 mod internal;
 mod label;
+mod mcp;
 mod notification;
 mod oauth;
 mod pinned_search;
@@ -94,6 +95,9 @@ pub use label::{
     LabelGroupReorderAck, LabelGroupReorderParams, LabelGroupSaveAck, LabelGroupSaveParams,
     LabelSaveAck,
     LabelSaveParams,
+};
+pub use mcp::{
+    McpRegenerateTokenParams, McpServerState, McpSetEnabledParams, McpStatusAck, McpStatusParams,
 };
 pub use notification::{CoalesceKey, Notification, NotificationClass, WithGeneration};
 pub use oauth::{OauthExchangeCodeAck, OauthExchangeCodeParams};

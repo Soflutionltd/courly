@@ -56,6 +56,16 @@ fn rotated_path(data_dir: &Path) -> PathBuf {
     data_dir.join(format!("{WAL_FILENAME}.replayed.{stamp}"))
 }
 
+/// Upsert one row of `local_drafts`. The Service's single writer of that
+/// table: the WAL drain below replays the app's drafts through it, and the
+/// MCP draft tools save an agent's draft through it.
+pub(crate) fn persist(
+    conn: &impl WriteTarget,
+    params: &SaveLocalDraftParams,
+) -> Result<(), String> {
+    db_save_local_draft_sync(conn, params)
+}
+
 /// Drain the WAL, replaying entries into `local_drafts`.
 ///
 /// Returns the count of entries persisted (excluding skipped
@@ -93,7 +103,7 @@ pub(crate) fn drain(conn: &impl WriteTarget, data_dir: &Path) -> Result<usize, S
                 continue;
             }
         };
-        if let Err(e) = db_save_local_draft_sync(conn, &entry.params) {
+        if let Err(e) = persist(conn, &entry.params) {
             log::warn!(
                 "drafts.wal: replay of draft {} failed: {e}; continuing",
                 entry.params.id,

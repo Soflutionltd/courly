@@ -55,6 +55,10 @@ pub(crate) struct Subsystems {
     /// Post-ready: dispatches a `PreserveExisting` rebuild when boot
     /// detected a `.version` mismatch. No-op in the steady state.
     pub schema_rebuild: Option<JoinHandle<()>>,
+    /// Post-ready: starts the local MCP server when it was left switched
+    /// on. The listener itself lives in `BootSharedState::mcp` and is
+    /// stopped by `drain_runtimes`.
+    pub mcp_startup: Option<JoinHandle<()>>,
     /// Post-ready: imports the Mac's address book, then rereads it on a
     /// timer until shutdown. `None` off macOS.
     pub device_contacts: Option<JoinHandle<()>>,
@@ -90,6 +94,9 @@ impl Subsystems {
         boot_state.shutdown_token().cancel();
 
         boot_state.mark_shutting_down();
+        // Agents first: once the listener is gone no tool call can journal
+        // a plan or queue an attachment fetch behind the drains below.
+        crate::mcp::shutdown(boot_state).await;
         drain_calendar(boot_state).await;
         drain_sync(boot_state).await;
         drain_prefetch(boot_state).await;
@@ -160,6 +167,9 @@ impl Subsystems {
         }
         if let Some(handle) = self.schema_rebuild.take() {
             abort_and_await(handle, "schema_rebuild").await;
+        }
+        if let Some(handle) = self.mcp_startup.take() {
+            abort_and_await(handle, "mcp_startup").await;
         }
         if let Some(handle) = self.device_contacts.take() {
             abort_and_await(handle, "device_contacts").await;

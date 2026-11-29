@@ -17,6 +17,7 @@ mod gal;
 mod health;
 mod internal;
 mod label;
+mod mcp;
 mod oauth;
 mod pending_ops_kick;
 mod pinned_search;
@@ -211,6 +212,13 @@ pub(crate) async fn dispatch(
         }
         RequestParams::AttachmentClearCache { params: _ } => {
             attachment::handle_clear_cache(&boot_state).await
+        }
+        RequestParams::McpStatus { params: _ } => mcp::handle_status(&boot_state).await,
+        RequestParams::McpSetEnabled { params } => {
+            mcp::handle_set_enabled(&boot_state, params).await
+        }
+        RequestParams::McpRegenerateToken { params: _ } => {
+            mcp::handle_regenerate_token(&boot_state).await
         }
         RequestParams::ExtractStatus { params } => {
             extract::handle_status(&boot_state, params).await
