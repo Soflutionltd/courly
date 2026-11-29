@@ -185,6 +185,32 @@ impl Component for Settings {
                     }),
                 );
             }
+            SettingsMessage::LeaveList(message_id) => {
+                use crate::unsubscribe::UnsubscribeStatus;
+
+                let Some(subscription) = self
+                    .subscriptions
+                    .iter_mut()
+                    .find(|subscription| subscription.message_id == message_id)
+                else {
+                    return (Task::none(), None);
+                };
+                if matches!(
+                    subscription.status,
+                    UnsubscribeStatus::Working | UnsubscribeStatus::Done
+                ) {
+                    return (Task::none(), None);
+                }
+                subscription.status = UnsubscribeStatus::Working;
+                return (
+                    Task::none(),
+                    Some(SettingsEvent::LeaveList {
+                        message_id,
+                        account_id: subscription.account_id.clone(),
+                        method: subscription.method.clone(),
+                    }),
+                );
+            }
             SettingsMessage::ListDragMove(list_id, point) => {
                 return (self.handle_drag_move(&list_id, point), None);
             }

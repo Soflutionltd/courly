@@ -331,6 +331,22 @@ pub struct BlockedSender {
     pub address: String,
 }
 
+/// One mailing list as Settings lists it: who sends it, how much it sent
+/// lately, and where leaving it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Subscription {
+    pub account_id: String,
+    pub account_email: String,
+    pub address: String,
+    pub name: Option<String>,
+    /// Messages received from it over the period the list covers.
+    pub count: i64,
+    /// The sender's latest message: leaving the list acts on it.
+    pub message_id: String,
+    pub(crate) method: crate::unsubscribe::UnsubscribeMethod,
+    pub status: crate::unsubscribe::UnsubscribeStatus,
+}
+
 pub struct Settings {
     pub active_tab: Tab,
     pub open_select: Option<SelectField>,
@@ -360,6 +376,8 @@ pub struct Settings {
     pub phishing_sensitivity: String,
     /// Addresses whose mail goes to Spam, loaded from the database.
     pub blocked_senders: Vec<BlockedSender>,
+    /// Mailing lists of the last months, busiest first.
+    pub subscriptions: Vec<Subscription>,
     pub date_display: DateDisplay,
     pub default_rendering_mode: RenderingMode,
     pub email_body_background: EmailBodyBackground,
@@ -743,6 +761,7 @@ impl Default for Settings {
             phishing_detection: true,
             phishing_sensitivity: "Default".into(),
             blocked_senders: Vec::new(),
+            subscriptions: Vec::new(),
             date_display: DateDisplay::RelativeOffset,
             default_rendering_mode: RenderingMode::default(),
             email_body_background: EmailBodyBackground::default(),

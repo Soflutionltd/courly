@@ -565,6 +565,22 @@ pub struct DbBlockedSenderEntry {
     pub sender_address: String,
 }
 
+/// One mailing-list sender of an account: how much it sent lately, and the
+/// headers of its latest message, which say how to leave the list.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DbListSender {
+    pub account_id: String,
+    pub account_email: String,
+    pub from_address: String,
+    pub from_name: Option<String>,
+    pub message_count: i64,
+    pub latest_message_id: String,
+    pub latest_subject: Option<String>,
+    pub list_unsubscribe: Option<String>,
+    pub list_unsubscribe_post: Option<String>,
+    pub auth_results: Option<String>,
+}
+
 // ── Signature ───────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

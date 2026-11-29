@@ -57,6 +57,9 @@ pub enum SettingsMessage {
         account_id: String,
         address: String,
     },
+    // Subscriptions
+    /// The user asked to leave the list whose latest message has this id.
+    LeaveList(String),
     // AI
     AiProviderChanged(String),
     AiModelChanged(String),
@@ -306,6 +309,13 @@ pub enum SettingsEvent {
     UnblockSender {
         account_id: String,
         address: String,
+    },
+    /// Request the App to leave a mailing list the way its latest message
+    /// offers.
+    LeaveList {
+        message_id: String,
+        account_id: String,
+        method: crate::unsubscribe::UnsubscribeMethod,
     },
     /// Request the App to reorder signatures by ID list.
     ReorderSignatures(Vec<String>),

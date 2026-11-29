@@ -565,7 +565,7 @@ impl ReadyApp {
             .go_mut(false, iced::time::Instant::now());
         self.settings.active_tab = tab;
         self.settings.begin_editing();
-        self.refresh_managed_accounts()
+        Task::batch([self.refresh_managed_accounts(), self.load_subscriptions()])
     }
 
     pub(crate) fn handle_managed_accounts_refreshed(&mut self, accounts: &[db::Account]) {
@@ -935,6 +935,11 @@ impl ReadyApp {
                 account_id,
                 address,
             } => self.unblock_sender(account_id, address),
+            SettingsEvent::LeaveList {
+                message_id,
+                account_id,
+                method,
+            } => self.unsubscribe(message_id, &account_id, method),
             SettingsEvent::ReorderSignatures(ordered_ids) => {
                 handlers::signatures::handle_reorder_signatures(
                     self.service_client.clone(),
