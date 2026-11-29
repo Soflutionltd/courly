@@ -185,6 +185,20 @@ impl Component for Settings {
                     }),
                 );
             }
+            SettingsMessage::ToggleAgentServer(enabled) => {
+                // Show the new position at once; the Service's answer then
+                // replaces the whole status (port in use, failure).
+                if let Some(status) = self.agent_server.as_mut() {
+                    status.enabled = enabled;
+                }
+                return (
+                    Task::none(),
+                    Some(SettingsEvent::SetAgentServerEnabled(enabled)),
+                );
+            }
+            SettingsMessage::RegenerateAgentToken => {
+                return (Task::none(), Some(SettingsEvent::RegenerateAgentToken));
+            }
             SettingsMessage::ListDragMove(list_id, point) => {
                 return (self.handle_drag_move(&list_id, point), None);
             }

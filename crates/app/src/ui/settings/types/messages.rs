@@ -57,6 +57,11 @@ pub enum SettingsMessage {
         account_id: String,
         address: String,
     },
+    // AI agents (local MCP server)
+    /// The user flipped "Allow AI agents".
+    ToggleAgentServer(bool),
+    /// The user asked for a new bearer token.
+    RegenerateAgentToken,
     // AI
     AiProviderChanged(String),
     AiModelChanged(String),
@@ -307,6 +312,10 @@ pub enum SettingsEvent {
         account_id: String,
         address: String,
     },
+    /// Request the App to switch the local MCP server on or off.
+    SetAgentServerEnabled(bool),
+    /// Request the App to replace the MCP bearer token.
+    RegenerateAgentToken,
     /// Request the App to reorder signatures by ID list.
     ReorderSignatures(Vec<String>),
     /// Request the App to save a contact.

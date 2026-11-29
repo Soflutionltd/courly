@@ -555,7 +555,9 @@ impl ReadyApp {
     /// Open settings to a specific tab. Handles the full protocol:
     /// dismiss conflicting overlays, show_settings, sheet reset, animation
     /// reset, tab, begin_editing. The returned task refreshes the account
-    /// list, whose sync times are otherwise only read at launch.
+    /// list, whose sync times are otherwise only read at launch, and the
+    /// agent server's state, which changes without the app (a port taken by
+    /// another program, a Service respawn).
     pub(crate) fn open_settings(&mut self, tab: crate::ui::settings::Tab) -> Task<Message> {
         self.dismiss_overlays();
         self.show_settings = true;
@@ -565,7 +567,10 @@ impl ReadyApp {
             .go_mut(false, iced::time::Instant::now());
         self.settings.active_tab = tab;
         self.settings.begin_editing();
-        self.refresh_managed_accounts()
+        Task::batch([
+            self.refresh_managed_accounts(),
+            self.load_agent_server_status(),
+        ])
     }
 
     pub(crate) fn handle_managed_accounts_refreshed(&mut self, accounts: &[db::Account]) {
@@ -934,6 +939,8 @@ impl ReadyApp {
                 account_id,
                 address,
             } => self.unblock_sender(account_id, address),
+            SettingsEvent::SetAgentServerEnabled(enabled) => self.set_agent_server_enabled(enabled),
+            SettingsEvent::RegenerateAgentToken => self.regenerate_agent_token(),
             SettingsEvent::ReorderSignatures(ordered_ids) => {
                 handlers::signatures::handle_reorder_signatures(
                     self.service_client.clone(),
@@ -1841,6 +1848,7 @@ impl ReadyApp {
             auto_reply_task,
             domains_task,
             self.load_blocked_senders(),
+            self.load_agent_server_status(),
         ])
     }
 
