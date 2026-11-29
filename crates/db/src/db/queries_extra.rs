@@ -8,6 +8,7 @@ pub mod account_sync_writes;
 mod accounts_crud;
 mod accounts_messages;
 pub mod action_helpers;
+pub mod agent;
 mod ai_state;
 mod allowlists;
 pub mod auto_responses;
