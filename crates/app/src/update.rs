@@ -710,7 +710,10 @@ impl ReadyApp {
                 Task::none()
             }
             Message::DesktopNotificationClicked(identifier) => {
-                self.open_notified_thread(&identifier)
+                match crate::desktop_notifications::copied_code(&identifier) {
+                    Some(code) => iced::clipboard::write(code.to_owned()).discard(),
+                    None => self.open_notified_thread(&identifier),
+                }
             }
             Message::ComposeAction(ref action) => self.handle_compose_action(action),
             Message::TaskAction(_action) => Task::none(),
