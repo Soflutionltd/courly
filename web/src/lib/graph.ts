@@ -92,7 +92,17 @@ export type GraphMessageDetail = {
 	ccRecipients?: GraphRecipient[];
 	receivedDateTime?: string;
 	body?: { contentType: 'html' | 'text'; content: string };
+	/** Absent on a message the mailbox wrote itself (drafts, sent items). */
+	internetMessageHeaders?: { name: string; value: string }[];
 };
+
+/** The receiving server's verdicts on who sent the message, when recorded. */
+export function authenticationResults(detail: GraphMessageDetail): string | undefined {
+	const values = (detail.internetMessageHeaders ?? [])
+		.filter((header) => header.name.toLowerCase() === 'authentication-results')
+		.map((header) => header.value);
+	return values.length > 0 ? values.join('; ') : undefined;
+}
 
 type Page<T> = { value: T[]; '@odata.nextLink'?: string; '@odata.deltaLink'?: string };
 
@@ -199,7 +209,7 @@ export async function messageDeltaPage(
 export async function messageDetail(token: TokenSource, id: string): Promise<GraphMessageDetail> {
 	return graphJson(
 		token,
-		`/me/messages/${encodeURIComponent(id)}?$select=subject,from,toRecipients,ccRecipients,receivedDateTime,body`,
+		`/me/messages/${encodeURIComponent(id)}?$select=subject,from,toRecipients,ccRecipients,receivedDateTime,body,internetMessageHeaders`,
 		{ headers: { Prefer: 'outlook.body-content-type="html"' } }
 	);
 }

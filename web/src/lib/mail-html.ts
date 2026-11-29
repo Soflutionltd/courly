@@ -5,6 +5,8 @@
  * the desktop app does.
  */
 
+import { safeLinks, withoutTrackingPixels } from './mail-safety';
+
 const REMOTE_IMAGE = /<img\b[^>]*\bsrc\s*=\s*["']?\s*https?:/i;
 const REMOTE_CSS_URL = /url\(\s*["']?\s*https?:/i;
 const REMOTE_IMAGE_SRC = /(<img\b[^>]*?\s)src(\s*=\s*["']?\s*https?:)/gi;
@@ -32,17 +34,28 @@ export function escapeHtml(text: string): string {
 		.replaceAll("'", '&#39;');
 }
 
+/**
+ * The markup of an HTML mail made safe to show: tracking pixels are gone
+ * even when images are allowed, links have lost their tracking parameters,
+ * and a link whose text names another site says where it really goes
+ * (`linkLabel` writes those words).
+ */
+function safeHtml(html: string, allowRemoteImages: boolean, linkLabel: (target: string) => string): string {
+	const untracked = withoutTrackingPixels(html).html;
+	const linked = safeLinks(untracked, linkLabel).html;
+	return allowRemoteImages ? linked : withoutRemoteImages(linked);
+}
+
 export function mailDocument(
 	body: { contentType: 'html' | 'text'; content: string },
-	allowRemoteImages: boolean
+	allowRemoteImages: boolean,
+	linkLabel: (target: string) => string = (target) => target
 ): string {
 	const images = allowRemoteImages ? 'data: https: http:' : 'data:';
 	const policy = `default-src 'none'; img-src ${images}; style-src 'unsafe-inline'; font-src data:`;
 	const content =
 		body.contentType === 'html'
-			? allowRemoteImages
-				? body.content
-				: withoutRemoteImages(body.content)
+			? safeHtml(body.content, allowRemoteImages, linkLabel)
 			:`<pre style="white-space:pre-wrap;font:inherit;margin:0">${escapeHtml(body.content)}</pre>`;
 	return (
 		'<!doctype html><html><head><meta charset="utf-8">' +

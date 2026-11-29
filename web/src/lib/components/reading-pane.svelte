@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { ArrowLeft, ImageOff } from '@lucide/svelte';
+	import { ArrowLeft, ImageOff, TriangleAlert } from '@lucide/svelte';
 	import { fullDate } from '#lib/format.ts';
 	import {
+		authenticationResults,
 		messageDetail,
 		type GraphMessageDetail,
 		type GraphRecipient,
@@ -9,16 +10,20 @@
 	} from '#lib/graph.ts';
 	import { t } from '#lib/i18n.ts';
 	import { hasRemoteImages, mailDocument } from '#lib/mail-html.ts';
+	import { ownDomains, senderWarning, withoutTrackingPixels, type SenderWarning } from '#lib/mail-safety.ts';
 	import type { StoredMessage } from '#lib/store.ts';
 
 	let {
 		message,
 		token,
+		ownAddresses,
 		onback,
 		onerror
 	}: {
 		message: StoredMessage | undefined;
 		token: TokenSource;
+		/** The reader's own addresses: a sender on a near copy of their domain is reported. */
+		ownAddresses: string[];
 		onback: () => void;
 		onerror: (error: unknown) => void;
 	} = $props();
@@ -46,8 +51,33 @@
 	});
 
 	const body = $derived(detail?.body ?? { contentType: 'text' as const, content: '' });
-	const blocked = $derived(!allowImages && body.contentType === 'html' && hasRemoteImages(body.content));
-	const srcdoc = $derived(mailDocument(body, allowImages));
+	// A tracking pixel is never shown, so it does not count as a blocked image.
+	const blocked = $derived(
+		!allowImages && body.contentType === 'html' && hasRemoteImages(withoutTrackingPixels(body.content).html)
+	);
+	const srcdoc = $derived(mailDocument(body, allowImages, t.linkOpens));
+
+	const isOwn = $derived(
+		ownAddresses.some((address) => address.toLowerCase() === message?.fromAddress.toLowerCase())
+	);
+	const warning = $derived(
+		detail && message && !isOwn
+			? senderWarning(
+					{
+						name: message.fromName,
+						address: message.fromAddress,
+						authResults: authenticationResults(detail)
+					},
+					ownDomains(ownAddresses)
+				)
+			: undefined
+	);
+
+	function warningText(found: SenderWarning): string {
+		if (found.kind === 'lookalike') return t.warningLookalike(found.domain, found.resembles);
+		if (found.kind === 'nameShowsOtherAddress') return t.warningNameAddress(found.shown, found.actual);
+		return t.warningUnverified(found.domain);
+	}
 
 	function people(recipients: GraphRecipient[] | undefined): string {
 		return (recipients ?? [])
@@ -87,6 +117,12 @@
 				{/if}
 			{/if}
 		</header>
+		{#if warning}
+			<div class="flex shrink-0 items-center gap-2 bg-warning-surface px-6 py-2 text-label text-warning" role="alert">
+				<TriangleAlert class="size-4 shrink-0" aria-hidden="true" />
+				<span class="flex-1">{warningText(warning)}</span>
+			</div>
+		{/if}
 		{#if blocked}
 			<div class="flex shrink-0 items-center gap-2 bg-surface-1 px-6 py-2 text-label text-ink-2">
 				<ImageOff class="size-4" aria-hidden="true" />

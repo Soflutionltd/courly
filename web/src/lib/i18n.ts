@@ -11,6 +11,13 @@ const fr = {
 	loadingMessage: 'Chargement du message…',
 	remoteImagesBlocked: 'Les images distantes de ce message sont bloquées.',
 	showImages: 'Afficher les images',
+	linkOpens: (target: string) => `Attention : ouvre ${target}`,
+	warningLookalike: (domain: string, resembles: string) =>
+		`Attention : ce message vient de ${domain}, qui ressemble à votre domaine ${resembles} sans être le même.`,
+	warningNameAddress: (shown: string, actual: string) =>
+		`Attention : le nom de l'expéditeur affiche ${shown}, mais le message vient de ${actual}.`,
+	warningUnverified: (domain: string) =>
+		`Le serveur de messagerie n'a pas pu vérifier que ce message vient bien de ${domain}.`,
 	to: 'À',
 	cc: 'Cc',
 	back: 'Retour',
@@ -40,6 +47,13 @@ const en: Messages = {
 	loadingMessage: 'Loading message…',
 	remoteImagesBlocked: 'Remote images in this message are blocked.',
 	showImages: 'Show images',
+	linkOpens: (target: string) => `Careful: opens ${target}`,
+	warningLookalike: (domain: string, resembles: string) =>
+		`Careful: this message comes from ${domain}, which looks like your domain ${resembles} but is not the same.`,
+	warningNameAddress: (shown: string, actual: string) =>
+		`Careful: the sender's name shows ${shown}, but the message comes from ${actual}.`,
+	warningUnverified: (domain: string) =>
+		`The mail server could not verify that this message really comes from ${domain}.`,
 	to: 'To',
 	cc: 'Cc',
 	back: 'Back',

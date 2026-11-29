@@ -21,6 +21,8 @@
 	--color-ink-2: var(--ink-2);
 	--color-ink-3: var(--ink-3);
 	--color-danger: var(--danger);
+	--color-warning: var(--warning);
+	--color-warning-surface: var(--warning-surface);
 	--color-selected: var(--selected);
 }
 
@@ -34,6 +36,8 @@
 	--ink-2: #616161;
 	--ink-3: #8a8a8a;
 	--danger: #c50f1f;
+	--warning: #7a4a00;
+	--warning-surface: #fff4ce;
 	--selected: rgb(15 108 189 / 0.14);
 	color-scheme: light;
 }
@@ -49,6 +53,8 @@
 		--ink-2: #c7c7c7;
 		--ink-3: #9e9e9e;
 		--danger: #dc626d;
+		--warning: #f2c661;
+		--warning-surface: #433519;
 		--selected: rgb(71 158 245 / 0.22);
 		color-scheme: dark;
 	}

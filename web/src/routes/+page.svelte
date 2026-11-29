@@ -223,6 +223,7 @@
 			<ReadingPane
 				message={selectedMessage}
 				{token}
+				ownAddresses={[account.username]}
 				onback={() => (selectedMessageId = undefined)}
 				onerror={showError}
 			/>
