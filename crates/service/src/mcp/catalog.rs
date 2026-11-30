@@ -176,7 +176,10 @@ fn build() -> Vec<ToolSpec> {
                 json!({
                     "cursor": string("Cursor returned by the previous call."),
                     "account_id": string("Limit to one account."),
-                    "folder_id": string("Folder to watch, INBOX by default."),
+                    "folder_id": string(
+                        "Folder to watch, needs account_id. Without it the inbox of every \
+                         account is watched.",
+                    ),
                     "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
                 }),
                 &[],

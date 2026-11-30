@@ -88,16 +88,30 @@ fn csv(addresses: &[String]) -> Option<String> {
 }
 
 /// Prefix a subject once: "Re: x" stays "Re: x".
+/// Subject of a reply or forward. The original subject comes from received
+/// mail, so it is flattened to one line (a CR or LF kept here would become an
+/// extra header when the draft is sent) and capped like an agent-given one.
 pub(crate) fn prefixed_subject(prefix: &str, subject: Option<&str>) -> String {
-    let subject = subject.unwrap_or_default().trim();
+    let flattened: String = subject
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let subject = flattened.split_whitespace().collect::<Vec<_>>().join(" ");
     let already = subject
         .get(..prefix.len())
         .is_some_and(|start| start.eq_ignore_ascii_case(prefix));
-    if already {
-        subject.to_string()
+    let prefixed = if already {
+        subject
     } else {
-        format!("{prefix} {subject}").trim_end().to_string()
-    }
+        format!("{prefix} {subject}")
+    };
+    prefixed
+        .chars()
+        .take(MAX_SUBJECT_CHARS)
+        .collect::<String>()
+        .trim_end()
+        .to_string()
 }
 
 struct Draft {
@@ -476,6 +490,22 @@ mod tests {
         assert_eq!(prefixed_subject("Re:", Some("Budget")), "Re: Budget");
         assert_eq!(prefixed_subject("Re:", Some("RE: Budget")), "RE: Budget");
         assert_eq!(prefixed_subject("Fwd:", None), "Fwd:");
+    }
+
+    #[test]
+    fn a_received_subject_cannot_smuggle_a_header_line() {
+        assert_eq!(
+            prefixed_subject("Re:", Some("Budget\r\nBcc: thief@example.org")),
+            "Re: Budget Bcc: thief@example.org"
+        );
+        assert_eq!(
+            prefixed_subject("Fwd:", Some("Re:\nBudget\u{0}\t2026")),
+            "Fwd: Re: Budget 2026"
+        );
+        let long = "x".repeat(MAX_SUBJECT_CHARS * 2);
+        let capped = prefixed_subject("Re:", Some(&long));
+        assert_eq!(capped.chars().count(), MAX_SUBJECT_CHARS);
+        assert!(!capped.chars().any(char::is_control));
     }
 
     #[test]

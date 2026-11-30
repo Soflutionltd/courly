@@ -402,6 +402,13 @@ pub(super) async fn new_messages_since(
         folder_id,
         limit,
     } = parse_args(args)?;
+    // Same rule as `search_messages`: a named folder belongs to one account.
+    // Only the default, the universal inbox, may span every account.
+    if folder_id.is_some() && account_id.is_none() {
+        return Err(ToolError::rejected(
+            "folder_id needs account_id: folder ids are per account.",
+        ));
+    }
     if let Some(account_id) = account_id.as_deref() {
         require_account(boot_state, account_id).await?;
     }
