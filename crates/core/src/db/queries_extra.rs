@@ -19,8 +19,9 @@ pub use db_read::db::queries_extra::sender_history::{SenderHistory, sender_histo
 pub use db_read::db::queries_extra::thread_detail;
 pub use db_read::db::queries_extra::thread_detail::*;
 pub use db_read::db::queries_extra::{
-    AccountAuthInfo, ContactOriginFilter, LocalDraftSummary, MatchedGroup, SaveLocalDraftParams,
-    SendIdentity, UpdateAccountParams, account_exists_by_email_sync, check_gmail_duplicate_sync,
+    AccountAuthInfo, ContactOriginFilter, LocalDraftSummary, MatchedGroup, ReplyNeededRow,
+    SaveLocalDraftParams, SendIdentity, UpdateAccountParams, account_exists_by_email_sync,
+    check_gmail_duplicate_sync, commitment_replies,
     db_expand_contact_group_with_names, db_find_contact_group_id_by_name,
     db_find_contact_id_by_email, db_find_group_matching_emails, db_get_all_accounts,
     db_get_all_blocked_senders, db_get_all_signatures, db_get_all_templates, db_get_list_senders,
@@ -30,9 +31,9 @@ pub use db_read::db::queries_extra::{
     get_starred_threads, get_threads_for_label_group, get_threads_for_namespace,
     get_threads_for_shared_mailbox, get_threads_for_shared_mailbox_label_group,
     get_threads_for_shared_mailbox_snoozed, get_threads_for_shared_mailbox_starred,
-    get_threads_scoped, get_used_account_colors_sync, load_contacts_for_settings_sync,
-    load_group_member_emails_sync, load_groups_for_settings_sync, query_thread_list_decorations,
-    search_people_for_typeahead_sync,
+    get_threads_scoped, get_used_account_colors_sync, list_commitments,
+    load_contacts_for_settings_sync, load_group_member_emails_sync, load_groups_for_settings_sync,
+    query_thread_list_decorations, search_people_for_typeahead_sync, threads_awaiting_reply,
 };
 
 // navigation.rs remains in core until the smart-folder count/query glue moves
