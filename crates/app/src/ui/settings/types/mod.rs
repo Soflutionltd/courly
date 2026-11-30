@@ -369,6 +369,7 @@ pub struct Settings {
     pub selected_theme: Option<usize>,
     pub sync_status_bar: bool,
     pub auto_update: bool,
+    pub keep_running: bool,
     /// Outcome of the last "Check for updates" press, shown in its row.
     pub update_check_note: Option<String>,
     pub block_remote_images: bool,
@@ -525,6 +526,7 @@ impl Settings {
         }
         self.sync_status_bar = ui.show_sync_status;
         self.auto_update = ui.auto_update;
+        self.keep_running = ui.keep_running;
         self.block_remote_images = settings.block_remote_images;
         crate::ui::mail_body::set_remote_content_allowed(!self.block_remote_images);
         self.phishing_detection = settings.phishing_detection_enabled;
@@ -656,6 +658,7 @@ impl Settings {
             reading_pane_position: self.reading_pane_position.clone(),
             sync_status_bar: self.sync_status_bar,
             auto_update: self.auto_update,
+            keep_running: self.keep_running,
             block_remote_images: self.block_remote_images,
             phishing_detection: self.phishing_detection,
             phishing_sensitivity: self.phishing_sensitivity.clone(),
@@ -687,6 +690,7 @@ impl Settings {
         self.reading_pane_position = prefs.reading_pane_position.clone();
         self.sync_status_bar = prefs.sync_status_bar;
         self.auto_update = prefs.auto_update;
+        self.keep_running = prefs.keep_running;
         self.block_remote_images = prefs.block_remote_images;
         crate::ui::mail_body::set_remote_content_allowed(!prefs.block_remote_images);
         self.phishing_detection = prefs.phishing_detection;
@@ -725,6 +729,7 @@ impl Default for Settings {
             reading_pane_position: "Right".into(),
             sync_status_bar: true,
             auto_update: false,
+            keep_running: true,
             block_remote_images: false,
             phishing_detection: true,
             phishing_sensitivity: "Default".into(),
@@ -759,6 +764,7 @@ impl Default for Settings {
             selected_theme: None,
             sync_status_bar: true,
             auto_update: false,
+            keep_running: true,
             update_check_note: None,
             block_remote_images: false,
             phishing_detection: true,
@@ -942,6 +948,7 @@ mod tests {
             inbox_view_mode: None,
             show_sync_status: true,
             auto_update: false,
+            keep_running: true,
             task_sidebar_visible: false,
             sidebar_nav_config: None,
             email_zoom: None,

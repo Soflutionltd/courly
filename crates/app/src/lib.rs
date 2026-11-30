@@ -49,6 +49,7 @@ mod hidden_addresses;
 mod i18n;
 mod icon;
 mod install_location;
+mod keep_running;
 mod main_view;
 #[cfg(target_os = "macos")]
 mod menu_bar;

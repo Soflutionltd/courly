@@ -21,6 +21,7 @@ pub enum SettingsMessage {
     ThemeSelected(usize),
     ToggleSyncStatusBar(bool),
     ToggleAutoUpdate(bool),
+    ToggleKeepRunning(bool),
     ToggleBlockRemoteImages(bool),
     TogglePhishingDetection(bool),
     PhishingSensitivityChanged(String),

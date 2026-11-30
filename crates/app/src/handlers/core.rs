@@ -623,6 +623,7 @@ impl ReadyApp {
         let values = vec![
             SettingValue::ShowSyncStatus(prefs.sync_status_bar),
             SettingValue::AutoUpdate(prefs.auto_update),
+            SettingValue::KeepRunning(prefs.keep_running),
             SettingValue::BlockRemoteImages(prefs.block_remote_images),
             SettingValue::PhishingDetectionEnabled(prefs.phishing_detection),
             SettingValue::PhishingSensitivity(prefs.phishing_sensitivity.clone()),
@@ -1438,6 +1439,30 @@ impl ReadyApp {
 
     pub(crate) fn handle_window_close(&mut self, id: iced::window::Id) -> Task<Message> {
         if id == self.main_window_id {
+            // Mail keeps arriving with the window closed: the app is hidden
+            // instead, and quitting stays the Quit menu item. A message
+            // being written is saved first, since quitting from there ends
+            // the process without another close request.
+            if self.settings.keep_running && self.main_close == crate::app::MainClose::NotAsked {
+                match crate::keep_running::hide_app() {
+                    Ok(()) => {
+                        self.persist_window_state();
+                        let dirty_composes: Vec<_> = self
+                            .pop_out_windows
+                            .iter()
+                            .filter_map(|(&window_id, window)| {
+                                matches!(window, PopOutWindow::Compose(compose) if compose.draft_dirty)
+                                    .then_some(window_id)
+                            })
+                            .collect();
+                        for window_id in dirty_composes {
+                            self.save_compose_draft_sync(window_id);
+                        }
+                        return Task::none();
+                    }
+                    Err(error) => log::info!("Closing the main window quits: {error}"),
+                }
+            }
             // Where the lists are scrolled is only known to the view: it is
             // read first, so the next launch comes back to the same place.
             // The delay covers a view that never answers.

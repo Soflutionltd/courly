@@ -116,6 +116,12 @@ pub(super) fn about_tab(state: &Settings) -> Element<'_, SettingsMessage> {
                 state.auto_update,
                 SettingsMessage::ToggleAutoUpdate,
             ),
+            toggle_row(
+                tr(t!("settings.general.keep_running")),
+                t!("settings.general.keep_running_description"),
+                state.keep_running,
+                SettingsMessage::ToggleKeepRunning,
+            ),
         ],
     ));
 
