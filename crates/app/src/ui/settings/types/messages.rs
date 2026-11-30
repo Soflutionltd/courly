@@ -31,6 +31,7 @@ pub enum SettingsMessage {
     ToggleThreadDateGroups(bool),
     ToggleSenderLogos(bool),
     ToggleDomainExpiryAlerts(bool),
+    ToggleAutoTranslate(bool),
     ToggleComposeAlwaysShowCc(bool),
     ToggleComposeRequestReadReceipt(bool),
     /// Show or hide a part of the folder column.

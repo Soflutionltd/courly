@@ -221,6 +221,12 @@ pub(super) fn reading_tab(state: &Settings) -> iced::Element<'_, SettingsMessage
                 state.phishing_detection,
                 SettingsMessage::TogglePhishingDetection,
             ),
+            toggle_row(
+                tr(t!("settings.general.auto_translate")),
+                t!("settings.general.auto_translate_description"),
+                state.auto_translate,
+                SettingsMessage::ToggleAutoTranslate,
+            ),
         ],
     ));
     col = col.push(blocked_senders_section(state));

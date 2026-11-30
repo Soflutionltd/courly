@@ -1105,6 +1105,45 @@ pub fn verification_code_banner<'a, M: Clone + 'a>(
     .into()
 }
 
+/// The bar above a message written in another language: what it says and,
+/// when there is something to do, the button that does it.
+pub fn translation_banner<'a, M: Clone + 'a>(
+    message: String,
+    action: Option<(String, M)>,
+) -> Element<'a, M> {
+    let action = action.map(|(label, on_press)| {
+        button(text(label).size(TEXT_SM))
+            .on_press(on_press)
+            .padding(PAD_ICON_BTN)
+            .style(theme::ButtonClass::Secondary.style())
+    });
+    container(
+        row![
+            container(
+                icon::globe()
+                    .size(ICON_SM)
+                    .style(theme::TextClass::Muted.style()),
+            )
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+            container(
+                text(message)
+                    .size(TEXT_SM)
+                    .style(theme::TextClass::Muted.style()),
+            )
+            .width(Length::Fill)
+            .align_y(Alignment::Center),
+            action,
+        ]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center),
+    )
+    .padding(PAD_REMOTE_BANNER)
+    .width(Length::Fill)
+    .style(theme::ContainerClass::Badge.style())
+    .into()
+}
+
 /// The bar above a message whose sender should not be taken at its word:
 /// what was found, in plain words.
 pub fn sender_warning_banner<'a, M: Clone + 'a>(

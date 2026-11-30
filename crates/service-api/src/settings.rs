@@ -106,6 +106,9 @@ pub enum SettingValue {
     /// Warn when the domain name of an account is about to expire. Off,
     /// no registry is asked.
     DomainExpiryAlerts(bool),
+    /// Translate a mail written in another language as soon as it opens,
+    /// instead of offering to.
+    AutoTranslate(bool),
 }
 
 impl SettingValue {
@@ -147,6 +150,7 @@ impl SettingValue {
             Self::SidebarHidden(_) => "sidebar_hidden",
             Self::SenderLogos(_) => "sender_logos",
             Self::DomainExpiryAlerts(_) => "domain_expiry_alerts",
+            Self::AutoTranslate(_) => "auto_translate",
         }
     }
 
@@ -168,7 +172,8 @@ impl SettingValue {
             | Self::NotificationsEnabled(v)
             | Self::SmartNotifications(v)
             | Self::SenderLogos(v)
-            | Self::DomainExpiryAlerts(v) => {
+            | Self::DomainExpiryAlerts(v)
+            | Self::AutoTranslate(v) => {
                 if *v {
                     "true".to_string()
                 } else {
@@ -272,6 +277,7 @@ mod tests {
             SettingValue::NotifyCategories("Primary".to_string()),
             SettingValue::NotificationVipSenders(String::new()),
             SettingValue::SenderLogos(true),
+            SettingValue::AutoTranslate(true),
         ];
         let mut keys: Vec<_> = values.iter().map(SettingValue::key).collect();
         keys.sort_unstable();

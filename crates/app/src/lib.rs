@@ -65,6 +65,7 @@ mod sidebar_sections;
 mod signature_html;
 mod subject;
 mod subscription;
+mod translate;
 mod ui;
 mod unsubscribe;
 mod update;

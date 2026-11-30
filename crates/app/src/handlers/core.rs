@@ -651,6 +651,7 @@ impl ReadyApp {
             SettingValue::ThreadDateGroups(prefs.thread_date_groups),
             SettingValue::SenderLogos(prefs.sender_logos),
             SettingValue::DomainExpiryAlerts(prefs.domain_expiry_alerts),
+            SettingValue::AutoTranslate(prefs.auto_translate),
             SettingValue::ComposeAlwaysShowCc(prefs.compose_always_show_cc),
             SettingValue::ComposeRequestReadReceipt(prefs.compose_request_read_receipt),
             SettingValue::MailCheckInterval(prefs.mail_check_interval.clone()),
@@ -896,6 +897,7 @@ impl ReadyApp {
     pub(crate) fn handle_settings(&mut self, msg: SettingsMessage) -> Task<Message> {
         let (task, event) = self.settings.update(msg);
         self.reading_pane.phishing_detection = self.settings.phishing_detection;
+        self.reading_pane.auto_translate = self.settings.auto_translate;
         let mut tasks = vec![task.map(Message::Settings)];
         if let Some(evt) = event {
             tasks.push(self.handle_settings_event(evt));
@@ -1835,6 +1837,7 @@ impl ReadyApp {
         self.settings.apply_bootstrap(&ui_snap, &settings_snap);
         self.reading_pane.date_display = self.settings.date_display;
         self.reading_pane.phishing_detection = self.settings.phishing_detection;
+        self.reading_pane.auto_translate = self.settings.auto_translate;
         self.sidebar.layouts =
             crate::ui::sidebar::order::SidebarLayouts::parse(ui_snap.sidebar_layout.as_deref());
         self.toolbar.layout =
