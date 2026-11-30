@@ -153,18 +153,21 @@ pub struct BlockedInboxThread {
 /// hand sticks.
 ///
 /// Runs on every action-worker wakeup, so it must stay cheap on very large
-/// mailboxes: the `CROSS JOIN` pins the plan to walk the (small) blocked list
-/// first, then only the messages dated after each block through
-/// `idx_messages_date`, instead of scanning the inbox or the whole table.
+/// mailboxes: the two `CROSS JOIN`s pin the whole join order, the (small)
+/// blocked list first, then only the messages dated after each block through
+/// `idx_messages_date`, then their folder rows. Nothing is left to the
+/// planner, because the app links the system SQLite on macOS and Linux: with
+/// a plain `JOIN` on `message_folders`, some versions start by scanning that
+/// table and reach `messages` by primary key, once per folder row.
 pub fn blocked_inbox_threads(conn: &WriteConn<'_>) -> Result<Vec<BlockedInboxThread>, String> {
     let mut stmt = conn
         .prepare(
             "SELECT m.account_id, m.thread_id, m.id
              FROM blocked_senders b
-             CROSS JOIN messages m
+             CROSS JOIN messages m INDEXED BY idx_messages_date
                ON m.account_id = b.account_id
               AND m.date >= b.created_at * 1000
-             JOIN message_folders mf
+             CROSS JOIN message_folders mf
                ON mf.account_id = m.account_id AND mf.message_id = m.id
               AND mf.folder_id = 'INBOX'
              WHERE lower(trim(m.from_address)) = b.sender_address
@@ -395,9 +398,9 @@ mod tests {
             .prepare(
                 "EXPLAIN QUERY PLAN
                  SELECT m.id FROM blocked_senders b
-                 CROSS JOIN messages m
+                 CROSS JOIN messages m INDEXED BY idx_messages_date
                    ON m.account_id = b.account_id AND m.date >= b.created_at * 1000
-                 JOIN message_folders mf
+                 CROSS JOIN message_folders mf
                    ON mf.account_id = m.account_id AND mf.message_id = m.id
                   AND mf.folder_id = 'INBOX'
                  WHERE lower(trim(m.from_address)) = b.sender_address",
@@ -411,6 +414,10 @@ mod tests {
         assert!(
             joined.contains("idx_messages_date"),
             "expected the date index, got: {joined}"
+        );
+        assert!(
+            !joined.contains("SCAN mf") && !joined.contains("SCAN m "),
+            "no table may be scanned whole, got: {joined}"
         );
     }
 
