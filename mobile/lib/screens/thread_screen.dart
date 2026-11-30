@@ -306,7 +306,6 @@ class _MessageCardState extends State<_MessageCard> {
   String? _translated;
   bool _showTranslated = false;
   bool _translating = false;
-  bool _translationFailed = false;
 
   MessageView get message => widget.message;
   bool get open => widget.open;
@@ -338,10 +337,7 @@ class _MessageCardState extends State<_MessageCard> {
       setState(() => _showTranslated = true);
       return;
     }
-    setState(() {
-      _translating = true;
-      _translationFailed = false;
-    });
+    setState(() => _translating = true);
     try {
       final translated = await _translator.translate(message.html, source);
       if (!mounted) return;
@@ -352,45 +348,62 @@ class _MessageCardState extends State<_MessageCard> {
       });
     } on TranslationFailure {
       if (!mounted) return;
-      setState(() {
-        _translating = false;
-        _translationFailed = true;
-      });
+      setState(() => _translating = false);
+      _say('La traduction n\'a pas abouti. Touchez le bouton pour réessayer.');
     }
   }
 
-  /// The bar above a message written in another language, when there is
-  /// something to say about it.
-  Widget? _translationNotice() {
+  void _say(String text) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// The translate button in the header of a message written in another
+  /// language. It sits with the sender, so nothing is added above the
+  /// message, where the notices that must not be missed go.
+  Widget? _translateButton(ThemeData theme) {
     final language = _language;
     switch (language) {
       case null || NoTranslation():
         return null;
       case LanguageToDownload(:final name):
-        return _TranslationNotice(
-          text:
-              'Ce message est en $name. Pour le traduire, téléchargez '
-              'cette langue dans Réglages, Apps, Traduire.',
+        return IconButton(
+          key: const Key('translate'),
+          icon: const Icon(LucideIcons.languages, size: 20),
+          tooltip: 'Traduire ce message',
+          onPressed: () => _say(
+            'Ce message est en $name. Pour le traduire, téléchargez cette '
+            'langue dans Réglages, Apps, Traduire.',
+          ),
         );
       case TranslatableLanguage(:final code, :final name):
         if (_translating) {
-          return const _TranslationNotice(text: 'Traduction en cours…');
-        }
-        if (_showTranslated) {
-          return _TranslationNotice(
-            text: 'Traduit sur cet iPhone. Langue d\'origine : $name.',
-            actionKey: const Key('show-original'),
-            action: 'Original',
-            onAction: () => setState(() => _showTranslated = false),
+          return const SizedBox.square(
+            dimension: 48,
+            child: Center(
+              child: SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
           );
         }
-        return _TranslationNotice(
-          text: _translationFailed
-              ? 'La traduction n\'a pas abouti.'
-              : 'Ce message est en $name.',
-          actionKey: const Key('translate'),
-          action: _translationFailed ? 'Réessayer' : 'Traduire',
-          onAction: () => _translate(code),
+        if (_showTranslated) {
+          return IconButton(
+            key: const Key('show-original'),
+            icon: const Icon(LucideIcons.languages, size: 20),
+            color: theme.colorScheme.primary,
+            tooltip: 'Afficher l\'original ($name)',
+            onPressed: () => setState(() => _showTranslated = false),
+          );
+        }
+        return IconButton(
+          key: const Key('translate'),
+          icon: const Icon(LucideIcons.languages, size: 20),
+          color: theme.colorScheme.onSurfaceVariant,
+          tooltip: 'Traduire ce message, écrit en $name',
+          onPressed: () => _translate(code),
         );
     }
   }
@@ -399,11 +412,12 @@ class _MessageCardState extends State<_MessageCard> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final translated = _showTranslated ? _translated : null;
-    final notice = open ? _translationNotice() : null;
+    final translate = open ? _translateButton(theme) : null;
     final header = InkWell(
       onTap: onToggle,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+        // The translate button brings its own touch margin on the right.
+        padding: EdgeInsets.fromLTRB(14, 12, translate == null ? 14 : 2, 8),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -444,23 +458,32 @@ class _MessageCardState extends State<_MessageCard> {
                 ],
               ),
             ),
+            ?translate,
           ],
         ),
       ),
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Divider(height: 1),
-        header,
-        ?notice,
-        if (open)
-          // A new key gives the other document its own web view.
-          _MailBody(
-            key: ValueKey(translated != null),
-            html: translated ?? message.html,
-          ),
-      ],
+    // One card per message, as the desktop draws a conversation.
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: theme.colorScheme.outline, width: 0.6),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          header,
+          if (open)
+            // A new key gives the other document its own web view.
+            _MailBody(
+              key: ValueKey(translated != null),
+              html: translated ?? message.html,
+            ),
+        ],
+      ),
     );
   }
 
@@ -469,47 +492,6 @@ class _MessageCardState extends State<_MessageCard> {
     String two(int value) => value.toString().padLeft(2, '0');
     return '${two(date.day)}/${two(date.month)}/${date.year} '
         '${two(date.hour)}:${two(date.minute)}';
-  }
-}
-
-/// The bar above a message written in another language: what it says and,
-/// when there is something to do, the button that does it.
-class _TranslationNotice extends StatelessWidget {
-  const _TranslationNotice({
-    required this.text,
-    this.action,
-    this.actionKey,
-    this.onAction,
-  });
-
-  final String text;
-  final String? action;
-  final Key? actionKey;
-  final VoidCallback? onAction;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final action = this.action;
-    return Container(
-      key: const Key('translation-notice'),
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      padding: EdgeInsets.fromLTRB(12, 4, action == null ? 12 : 4, 4),
-      constraints: const BoxConstraints(minHeight: 48),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        children: [
-          const Icon(LucideIcons.languages, size: 20),
-          const SizedBox(width: 8),
-          Expanded(child: Text(text)),
-          if (action != null)
-            TextButton(key: actionKey, onPressed: onAction, child: Text(action)),
-        ],
-      ),
-    );
   }
 }
 
