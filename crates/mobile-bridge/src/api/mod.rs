@@ -6,3 +6,4 @@ pub mod engine;
 pub mod mailbox;
 pub mod microsoft;
 pub mod thread;
+pub mod translate;

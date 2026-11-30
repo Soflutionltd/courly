@@ -11,6 +11,7 @@ import 'api/engine.dart';
 import 'api/mailbox.dart';
 import 'api/microsoft.dart';
 import 'api/thread.dart';
+import 'api/translate.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -76,7 +77,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1444886808;
+  int get rustContentHash => 906082102;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -156,6 +157,10 @@ abstract class RustLibApi extends BaseApi {
     required bool loadRemoteImages,
   });
 
+  Future<List<String>> crateApiTranslateTranslatableSegments({
+    required String html,
+  });
+
   Future<void> crateApiActionsTrashThread({
     required String accountId,
     required String threadId,
@@ -163,6 +168,11 @@ abstract class RustLibApi extends BaseApi {
 
   Future<List<FolderUnread>> crateApiMailboxUnreadCounts({
     required String dataDir,
+  });
+
+  Future<String?> crateApiTranslateWithTranslatedText({
+    required String html,
+    required List<String> translated,
   });
 }
 
@@ -673,6 +683,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<List<String>> crateApiTranslateTranslatableSegments({
+    required String html,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(html, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiTranslateTranslatableSegmentsConstMeta,
+        argValues: [html],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTranslateTranslatableSegmentsConstMeta =>
+      const TaskConstMeta(
+        debugName: "translatable_segments",
+        argNames: ["html"],
+      );
+
+  @override
   Future<void> crateApiActionsTrashThread({
     required String accountId,
     required String threadId,
@@ -686,7 +729,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 17,
             port: port_,
           );
         },
@@ -718,7 +761,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 18,
             port: port_,
           );
         },
@@ -735,6 +778,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiMailboxUnreadCountsConstMeta =>
       const TaskConstMeta(debugName: "unread_counts", argNames: ["dataDir"]);
+
+  @override
+  Future<String?> crateApiTranslateWithTranslatedText({
+    required String html,
+    required List<String> translated,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(html, serializer);
+          sse_encode_list_String(translated, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 19,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiTranslateWithTranslatedTextConstMeta,
+        argValues: [html, translated],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTranslateWithTranslatedTextConstMeta =>
+      const TaskConstMeta(
+        debugName: "with_translated_text",
+        argNames: ["html", "translated"],
+      );
 
   @protected
   String dco_decode_String(dynamic raw) {

@@ -2,6 +2,7 @@ import 'package:courly_mobile/screens/compose_screen.dart';
 import 'package:courly_mobile/src/rust/api/actions.dart';
 import 'package:courly_mobile/src/rust/api/compose.dart';
 import 'package:courly_mobile/src/rust/api/thread.dart';
+import 'package:courly_mobile/translator.dart';
 import 'package:courly_mobile/widgets/glass.dart';
 import 'package:courly_mobile/widgets/sender_avatar.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -277,7 +278,7 @@ class _RemoteImagesNotice extends StatelessWidget {
   }
 }
 
-class _MessageCard extends StatelessWidget {
+class _MessageCard extends StatefulWidget {
   const _MessageCard({
     super.key,
     required this.message,
@@ -290,8 +291,115 @@ class _MessageCard extends StatelessWidget {
   final VoidCallback? onToggle;
 
   @override
+  State<_MessageCard> createState() => _MessageCardState();
+}
+
+class _MessageCardState extends State<_MessageCard> {
+  static const _translator = Translator();
+
+  /// The language the message is written in, once asked for. Null until
+  /// then, and for the reader's own messages, which are never asked about.
+  MailLanguage? _language;
+  bool _languageAsked = false;
+
+  /// The translated document, kept so going back and forth costs nothing.
+  String? _translated;
+  bool _showTranslated = false;
+  bool _translating = false;
+  bool _translationFailed = false;
+
+  MessageView get message => widget.message;
+  bool get open => widget.open;
+  VoidCallback? get onToggle => widget.onToggle;
+
+  @override
+  void initState() {
+    super.initState();
+    _askLanguage();
+  }
+
+  @override
+  void didUpdateWidget(_MessageCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _askLanguage();
+  }
+
+  /// Ask which language the message is in the first time it is unfolded.
+  Future<void> _askLanguage() async {
+    if (!open || _languageAsked || message.isOwnMessage) return;
+    _languageAsked = true;
+    final language = await _translator.detect(message.html);
+    if (!mounted) return;
+    setState(() => _language = language);
+  }
+
+  Future<void> _translate(String source) async {
+    if (_translated != null) {
+      setState(() => _showTranslated = true);
+      return;
+    }
+    setState(() {
+      _translating = true;
+      _translationFailed = false;
+    });
+    try {
+      final translated = await _translator.translate(message.html, source);
+      if (!mounted) return;
+      setState(() {
+        _translated = translated;
+        _showTranslated = true;
+        _translating = false;
+      });
+    } on TranslationFailure {
+      if (!mounted) return;
+      setState(() {
+        _translating = false;
+        _translationFailed = true;
+      });
+    }
+  }
+
+  /// The bar above a message written in another language, when there is
+  /// something to say about it.
+  Widget? _translationNotice() {
+    final language = _language;
+    switch (language) {
+      case null || NoTranslation():
+        return null;
+      case LanguageToDownload(:final name):
+        return _TranslationNotice(
+          text:
+              'Ce message est en $name. Pour le traduire, téléchargez '
+              'cette langue dans Réglages, Apps, Traduire.',
+        );
+      case TranslatableLanguage(:final code, :final name):
+        if (_translating) {
+          return const _TranslationNotice(text: 'Traduction en cours…');
+        }
+        if (_showTranslated) {
+          return _TranslationNotice(
+            text: 'Traduit sur cet iPhone. Langue d\'origine : $name.',
+            actionKey: const Key('show-original'),
+            action: 'Original',
+            onAction: () => setState(() => _showTranslated = false),
+          );
+        }
+        return _TranslationNotice(
+          text: _translationFailed
+              ? 'La traduction n\'a pas abouti.'
+              : 'Ce message est en $name.',
+          actionKey: const Key('translate'),
+          action: _translationFailed ? 'Réessayer' : 'Traduire',
+          onAction: () => _translate(code),
+        );
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final translated = _showTranslated ? _translated : null;
+    final notice = open ? _translationNotice() : null;
     final header = InkWell(
       onTap: onToggle,
       child: Padding(
@@ -345,7 +453,13 @@ class _MessageCard extends StatelessWidget {
       children: [
         const Divider(height: 1),
         header,
-        if (open) _MailBody(html: message.html),
+        ?notice,
+        if (open)
+          // A new key gives the other document its own web view.
+          _MailBody(
+            key: ValueKey(translated != null),
+            html: translated ?? message.html,
+          ),
       ],
     );
   }
@@ -358,11 +472,52 @@ class _MessageCard extends StatelessWidget {
   }
 }
 
+/// The bar above a message written in another language: what it says and,
+/// when there is something to do, the button that does it.
+class _TranslationNotice extends StatelessWidget {
+  const _TranslationNotice({
+    required this.text,
+    this.action,
+    this.actionKey,
+    this.onAction,
+  });
+
+  final String text;
+  final String? action;
+  final Key? actionKey;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final action = this.action;
+    return Container(
+      key: const Key('translation-notice'),
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: EdgeInsets.fromLTRB(12, 4, action == null ? 12 : 4, 4),
+      constraints: const BoxConstraints(minHeight: 48),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          const Icon(LucideIcons.languages, size: 20),
+          const SizedBox(width: 8),
+          Expanded(child: Text(text)),
+          if (action != null)
+            TextButton(key: actionKey, onPressed: onAction, child: Text(action)),
+        ],
+      ),
+    );
+  }
+}
+
 /// One message body in the system web view, as tall as its content so the
 /// conversation scrolls as one page. Scripts in the mail never run; links
 /// open outside the app.
 class _MailBody extends StatefulWidget {
-  const _MailBody({required this.html});
+  const _MailBody({super.key, required this.html});
 
   final String html;
 

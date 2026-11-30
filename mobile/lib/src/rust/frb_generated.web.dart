@@ -14,6 +14,7 @@ import 'api/engine.dart';
 import 'api/mailbox.dart';
 import 'api/microsoft.dart';
 import 'api/thread.dart';
+import 'api/translate.dart';
 
 import 'dart:async';
 import 'dart:convert';
