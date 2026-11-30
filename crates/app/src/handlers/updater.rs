@@ -2,8 +2,29 @@ use iced::Task;
 use rust_i18n::t;
 
 use crate::app::ReadyApp;
+use crate::desktop_notifications::DesktopNotification;
 use crate::message::Message;
 use crate::updater::{self, InstallEvent, Phase, UpdaterMessage};
+
+/// The identifier of the banner that says an update is downloaded. One per
+/// version, so a second download of the same version replaces the banner
+/// instead of stacking another. It names no conversation: a click only
+/// brings Courly forward, where the title bar offers the restart.
+fn ready_banner_identifier(version: &str) -> String {
+    format!("courly-update-ready {version}")
+}
+
+/// The system banner for an update downloaded in the background.
+fn ready_banner(version: &str) -> DesktopNotification {
+    DesktopNotification {
+        identifier: ready_banner_identifier(version),
+        group: "courly-update".to_owned(),
+        title: t!("updater.ready_title", version = version).into_owned(),
+        subtitle: String::new(),
+        body: t!("updater.ready_body").into_owned(),
+        code: None,
+    }
+}
 
 impl ReadyApp {
     pub(crate) fn handle_updater(&mut self, msg: UpdaterMessage) -> Task<Message> {
@@ -233,6 +254,15 @@ impl ReadyApp {
                     "update {} downloaded, waiting to be installed",
                     info.version
                 );
+                // A background download ends without a word: the title bar
+                // pill is all that shows it. Say it once, in the app and,
+                // when Courly is not in front, as a system banner.
+                self.status_bar.show_confirmation(
+                    t!("updater.ready_status", version = info.version).into_owned(),
+                );
+                if self.settings.committed_preferences.notifications_enabled {
+                    crate::desktop_notifications::post(&[ready_banner(&info.version)]);
+                }
                 self.updater.phase = Phase::Ready { info, archive };
                 Task::none()
             }
@@ -277,5 +307,27 @@ impl ReadyApp {
             });
         }
         Task::none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ready_banner, ready_banner_identifier};
+
+    #[test]
+    fn the_ready_banner_names_its_version_and_no_conversation() {
+        let banner = ready_banner("0.2.17");
+        assert_eq!(banner.identifier, ready_banner_identifier("0.2.17"));
+        assert_ne!(banner.identifier, ready_banner_identifier("0.2.18"));
+        assert!(banner.title.contains("0.2.17"), "{}", banner.title);
+        assert!(!banner.body.is_empty());
+        assert_eq!(banner.code, None);
+        // A click on it must not be read as a click on a mail banner, nor
+        // as the copy button of a verification code.
+        assert_eq!(crate::new_mail::thread_of(&banner.identifier), None);
+        assert_eq!(
+            crate::desktop_notifications::copied_code(&banner.identifier),
+            None
+        );
     }
 }
