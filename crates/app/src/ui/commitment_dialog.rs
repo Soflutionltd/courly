@@ -101,7 +101,14 @@ pub fn due_day(due: Due, today: Date, typed: &str) -> Option<Date> {
     }
 }
 
-/// A day typed as `DD/MM/YYYY`, the separators being `/`, `.` or `-`.
+/// The earliest year a typed due date may name. Anything before is a typing
+/// mistake, not a day something is due.
+const EARLIEST_TYPED_YEAR: i16 = 2000;
+
+/// A day typed as `DD/MM/YYYY`, the separators being `/`, `.` or `-`. A
+/// year typed with two digits is of this century: `24/12/26` is in 2026,
+/// not in the year 26, which is a real date and would be stored as due two
+/// thousand years ago.
 fn typed_day(typed: &str) -> Option<Date> {
     let mut parts = typed
         .trim()
@@ -113,6 +120,14 @@ fn typed_day(typed: &str) -> Option<Date> {
         parts.next()?.ok()?,
     );
     if parts.next().is_some() {
+        return None;
+    }
+    let year = if (0..100).contains(&year) {
+        EARLIEST_TYPED_YEAR + year
+    } else {
+        year
+    };
+    if year < EARLIEST_TYPED_YEAR {
         return None;
     }
     Date::new(year, i8::try_from(month).ok()?, i8::try_from(day).ok()?).ok()
@@ -400,6 +415,19 @@ mod tests {
             "24/12/2026/1",
             "demain",
         ] {
+            assert_eq!(due_day(Due::Typed, today, bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_two_digit_year_is_of_this_century_and_an_old_year_is_refused() {
+        let today = date(2026, 12, 2);
+        assert_eq!(
+            due_day(Due::Typed, today, "24/12/26"),
+            Some(date(2026, 12, 24))
+        );
+        assert_eq!(due_day(Due::Typed, today, "1-1-00"), Some(date(2000, 1, 1)));
+        for bad in ["24/12/126", "24/12/1999", "24/12/-5"] {
             assert_eq!(due_day(Due::Typed, today, bad), None, "{bad:?}");
         }
     }

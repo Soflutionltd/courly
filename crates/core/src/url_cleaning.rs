@@ -47,45 +47,49 @@ fn is_tracking_param(name: &str) -> bool {
     TRACKING_PARAMS.iter().any(|&p| p == lower)
 }
 
+/// Whether one `name=value` piece of a query string is a tracking parameter.
+fn is_tracking_segment(segment: &str) -> bool {
+    let raw_name = segment.split('=').next().unwrap_or(segment);
+    url::form_urlencoded::parse(raw_name.as_bytes())
+        .next()
+        .is_some_and(|(name, _)| is_tracking_param(&name))
+}
+
 /// Strip known tracking query parameters from a URL string.
 ///
-/// Properly parses the URL, removes tracking parameters, and reconstructs it.
-/// Returns the original string unchanged if parsing fails or there are no query
-/// parameters. Preserves fragments.
+/// Only the tracking parameters are cut out; every other character of the
+/// address is left exactly as it was written. A sign-in or reset link often
+/// carries a token whose `+`, `%20` or `%2B` must reach the site untouched:
+/// decoding and re-encoding the query would turn `+` into a space and open
+/// another address than the one in the message.
+///
+/// Returns the original string unchanged if it is not an absolute URL or
+/// carries no tracking parameter. Preserves fragments.
 pub fn strip_tracking_params(url: &str) -> String {
-    let Ok(mut parsed) = Url::parse(url) else {
+    if Url::parse(url).is_err() {
+        return url.to_owned();
+    }
+    let (before_fragment, fragment) = match url.find('#') {
+        Some(at) => url.split_at(at),
+        None => (url, ""),
+    };
+    let Some((base, query)) = before_fragment.split_once('?') else {
         return url.to_owned();
     };
-
-    // If no query string, nothing to do
-    if parsed.query().is_none() {
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|segment| !is_tracking_segment(segment))
+        .collect();
+    if kept.len() == query.split('&').count() {
         return url.to_owned();
     }
-
-    let retained: Vec<(String, String)> = parsed
-        .query_pairs()
-        .filter(|(name, _)| !is_tracking_param(name))
-        .map(|(k, v)| (k.into_owned(), v.into_owned()))
-        .collect();
-
-    if retained.is_empty() {
-        parsed.set_query(None);
-    } else {
-        // Reconstruct query string
-        let qs: Vec<String> = retained
-            .iter()
-            .map(|(k, v)| {
-                if v.is_empty() {
-                    urlencoding::encode(k).into_owned()
-                } else {
-                    format!("{}={}", urlencoding::encode(k), urlencoding::encode(v))
-                }
-            })
-            .collect();
-        parsed.set_query(Some(&qs.join("&")));
+    let mut cleaned = base.to_owned();
+    if !kept.is_empty() {
+        cleaned.push('?');
+        cleaned.push_str(&kept.join("&"));
     }
-
-    parsed.to_string()
+    cleaned.push_str(fragment);
+    cleaned
 }
 
 /// Check whether a URL contains any known tracking query parameters.
@@ -234,6 +238,27 @@ mod tests {
         let url = "https://example.com/page?utm_source=x#top";
         let result = strip_tracking_params(url);
         assert_eq!(result, "https://example.com/page#top");
+    }
+
+    /// A sign-in or reset token must reach the site byte for byte: `+` is
+    /// not a space to put back, and an escape is not to be rewritten.
+    #[test]
+    fn what_is_kept_is_left_exactly_as_written() {
+        let untouched = "https://example.com/reset?token=ab+cd%2Bef%20gh/ij==&next=%2Fhome";
+        assert_eq!(strip_tracking_params(untouched), untouched);
+
+        let tracked =
+            "https://example.com/reset?utm_source=mail&token=ab+cd%2Bef%20gh/ij==&fbclid=z#a+b";
+        assert_eq!(
+            strip_tracking_params(tracked),
+            "https://example.com/reset?token=ab+cd%2Bef%20gh/ij==#a+b"
+        );
+    }
+
+    #[test]
+    fn a_question_mark_in_the_fragment_is_not_a_query() {
+        let url = "https://example.com/page#section?utm_source=x";
+        assert_eq!(strip_tracking_params(url), url);
     }
 
     #[test]

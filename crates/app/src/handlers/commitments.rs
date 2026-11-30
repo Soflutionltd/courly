@@ -58,6 +58,39 @@ fn answered_params_of(mail: &ReplyNeededRow) -> service_api::CommitmentSaveParam
     }
 }
 
+/// The name and the address of the first person in an address header
+/// ("Name <a@b>, c@d"). The address is what later tells whose answer came:
+/// without it, a message from anyone else in the conversation would count.
+fn first_recipient(raw: Option<&str>) -> (Option<String>, Option<String>) {
+    let Some(raw) = raw else {
+        return (None, None);
+    };
+    // The first entry ends at the first separator outside a quoted name.
+    let mut quoted = false;
+    let end = raw
+        .char_indices()
+        .find(|&(_, c)| {
+            if c == '"' {
+                quoted = !quoted;
+            }
+            !quoted && (c == ',' || c == ';')
+        })
+        .map_or(raw.len(), |(at, _)| at);
+    let entry = raw[..end].trim();
+    let (name, address) = match entry.rsplit_once('<') {
+        Some((name, rest)) => (
+            name.trim().trim_matches('"').trim(),
+            rest.trim_end_matches('>').trim(),
+        ),
+        None => ("", entry),
+    };
+    let address = address.contains('@').then(|| address.to_owned());
+    let name = (!name.is_empty() && Some(name) != address.as_deref()).then(|| name.to_owned());
+    // An entry that is a bare name still names the person.
+    let name = name.or_else(|| (address.is_none() && !entry.is_empty()).then(|| entry.to_owned()));
+    (name, address)
+}
+
 impl ReadyApp {
     /// Open the dialog on the sentence the reader selected in the message
     /// at `message_index` of the open conversation.
@@ -73,10 +106,7 @@ impl ReadyApp {
         // The other person: whoever wrote the mail, or the first one it
         // was written to when the reader wrote it.
         let (person_name, person_address) = if message.is_own_message {
-            let first = crate::ui::invite_card::display_names(message.to_addresses.as_deref())
-                .into_iter()
-                .next();
-            (first, None)
+            first_recipient(message.to_addresses.as_deref())
         } else {
             (
                 message
@@ -294,5 +324,43 @@ impl ReadyApp {
             }
         }
         Task::none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_recipient;
+
+    fn person(name: Option<&str>, address: Option<&str>) -> (Option<String>, Option<String>) {
+        (name.map(str::to_owned), address.map(str::to_owned))
+    }
+
+    #[test]
+    fn the_first_recipient_gives_its_name_and_its_address() {
+        assert_eq!(
+            first_recipient(Some("Ada Lovelace <ada@example.org>, bob@example.net")),
+            person(Some("Ada Lovelace"), Some("ada@example.org"))
+        );
+        assert_eq!(
+            first_recipient(Some(
+                "\"Lovelace, Ada\" <ada@example.org>; Bob <bob@example.net>"
+            )),
+            person(Some("Lovelace, Ada"), Some("ada@example.org"))
+        );
+        assert_eq!(
+            first_recipient(Some("ada@example.org, bob@example.net")),
+            person(None, Some("ada@example.org"))
+        );
+        assert_eq!(
+            first_recipient(Some("<ada@example.org>")),
+            person(None, Some("ada@example.org"))
+        );
+    }
+
+    #[test]
+    fn a_header_without_an_address_names_the_person_at_most() {
+        assert_eq!(first_recipient(Some("Ada")), person(Some("Ada"), None));
+        assert_eq!(first_recipient(Some("  ")), person(None, None));
+        assert_eq!(first_recipient(None), person(None, None));
     }
 }
