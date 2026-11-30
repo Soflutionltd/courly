@@ -521,6 +521,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     html_body: Option<crate::ui::mail_body::BodyCards<'a, M>>,
     quoted_senders: Vec<Option<QuotedSender>>,
     body_tone: Option<(bool, M)>,
+    translate: Option<TranslateButton<M>>,
     on_link: impl Fn(String) -> M + 'a,
     on_pop_out: impl Fn(usize) -> M,
     on_reply: impl Fn(usize) -> M,
@@ -563,7 +564,21 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
         let ico = if original { icon::moon() } else { icon::sun() };
         header_icon_button(ico, on_press)
     });
+    let translate_button = translate.map(|translate| {
+        let globe = icon::globe().size(ICON_SM);
+        let globe = if translate.showing_translation {
+            globe.style(theme::TextClass::Accent.style())
+        } else {
+            globe.style(text::secondary)
+        };
+        let pressable = button(globe)
+            .on_press_maybe(translate.on_press)
+            .padding(PAD_ICON_BTN)
+            .style(theme::ButtonClass::Ghost.style());
+        super::format_menus::with_tooltip(pressable.into(), Cow::Owned(translate.label))
+    });
     let message_actions = row![
+        translate_button,
         tone_button,
         header_icon_button(icon::reply(), on_reply(index)),
         header_icon_button(icon::reply_all(), on_reply_all(index)),
@@ -1105,43 +1120,18 @@ pub fn verification_code_banner<'a, M: Clone + 'a>(
     .into()
 }
 
-/// The bar above a message written in another language: what it says and,
-/// when there is something to do, the button that does it.
-pub fn translation_banner<'a, M: Clone + 'a>(
-    message: String,
-    action: Option<(String, M)>,
-) -> Element<'a, M> {
-    let action = action.map(|(label, on_press)| {
-        button(text(label).size(TEXT_SM))
-            .on_press(on_press)
-            .padding(PAD_ICON_BTN)
-            .style(theme::ButtonClass::Secondary.style())
-    });
-    container(
-        row![
-            container(
-                icon::globe()
-                    .size(ICON_SM)
-                    .style(theme::TextClass::Muted.style()),
-            )
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center),
-            container(
-                text(message)
-                    .size(TEXT_SM)
-                    .style(theme::TextClass::Muted.style()),
-            )
-            .width(Length::Fill)
-            .align_y(Alignment::Center),
-            action,
-        ]
-        .spacing(SPACE_XS)
-        .align_y(Alignment::Center),
-    )
-    .padding(PAD_REMOTE_BANNER)
-    .width(Length::Fill)
-    .style(theme::ContainerClass::Badge.style())
-    .into()
+/// The translate button in the header of a message written in another
+/// language. It sits with the other message actions, so the bars above a
+/// message stay for what the reader must not miss (leaving a list, a
+/// suspect sender).
+pub struct TranslateButton<M> {
+    /// What the button does, shown when the pointer rests on it.
+    pub label: String,
+    /// The translation is on screen: the button is tinted, and pressing
+    /// it goes back to the original.
+    pub showing_translation: bool,
+    /// `None` while a translation is running.
+    pub on_press: Option<M>,
 }
 
 /// The bar above a message whose sender should not be taken at its word:
