@@ -240,12 +240,12 @@
 
 	/**
 	 * Archives or deletes the open message. It leaves the list at once and
-	 * comes back if Microsoft refuses the move.
+	 * comes back if Microsoft refuses the move. No other message is opened
+	 * in its place: opening one marks it read, which the reader did not ask.
 	 */
 	async function fileAway(destination: 'archive' | 'deleteditems') {
 		const message = selectedMessage;
 		if (!message) return;
-		const next = listed[selectedIndex + 1] ?? listed[selectedIndex - 1];
 		const foundBefore = searchResults;
 		// A search result may or may not be part of the local copy.
 		const stored = await db.messages.get(message.id);
@@ -255,7 +255,6 @@
 		try {
 			await moveMessage(token, message.id, destination);
 			notice = destination === 'archive' ? t.archived : t.deleted;
-			if (next) open(next.id);
 		} catch (error) {
 			if (stored) await db.messages.put(stored);
 			searchResults = foundBefore;
