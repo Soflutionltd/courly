@@ -57,7 +57,7 @@ const MICROSOFT_GRAPH_SCOPES: [&str; 13] = [
     "User.ReadBasic.All",
 ];
 
-use common::http::{oauth_token_http_client, shared_http_client};
+use common::http::{describe_request_error, oauth_token_http_client, shared_http_client};
 
 type OAuthFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -733,22 +733,78 @@ pub async fn oauth_exchange_token(
         params.push(("scope", s));
     }
 
-    let response = oauth_token_http_client()
-        .post(&token_url)
-        .form(&params)
-        .send()
-        .await
-        .map_err(|e| format!("Token exchange request failed: {e}"))?;
+    let send = || {
+        oauth_token_http_client()
+            .post(&token_url)
+            .form(&params)
+            .send()
+    };
+    let response = match send().await {
+        Ok(response) => response,
+        // No connection was made, so the code was not spent: the person has
+        // just signed in, and one more try after a short pause saves them
+        // from doing it again over a network hiccup.
+        Err(first) if first.is_connect() => {
+            tokio::time::sleep(TOKEN_EXCHANGE_RETRY_PAUSE).await;
+            send().await.map_err(|e| {
+                format!(
+                    "Token exchange request failed: {}",
+                    describe_request_error(&e)
+                )
+            })?
+        }
+        Err(e) => {
+            return Err(format!(
+                "Token exchange request failed: {}",
+                describe_request_error(&e)
+            ));
+        }
+    };
 
     if !response.status().is_success() {
         let status = response.status();
-        return Err(format!("Token exchange failed (HTTP {status})"));
+        let body = response.text().await.unwrap_or_default();
+        return Err(match token_endpoint_refusal(&body) {
+            Some(reason) => format!("Token exchange failed (HTTP {status}): {reason}"),
+            None => format!("Token exchange failed (HTTP {status})"),
+        });
     }
 
     response
         .json::<TokenExchangeResult>()
         .await
         .map_err(|e| format!("Failed to parse token response: {e}"))
+}
+
+/// How long the code exchange waits before its one retry.
+const TOKEN_EXCHANGE_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// How much of the provider's explanation an error message carries.
+const REFUSAL_DESCRIPTION_CHARS: usize = 300;
+
+/// Why a token endpoint refused, from its JSON error body (RFC 6749 section
+/// 5.2): the error code and the first line of its description. The body of
+/// a refusal names no token, so it is safe to show.
+fn token_endpoint_refusal(body: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Refusal {
+        error: String,
+        error_description: Option<String>,
+    }
+    let refusal: Refusal = serde_json::from_str(body).ok()?;
+    let description: String = refusal
+        .error_description
+        .as_deref()
+        .and_then(|text| text.lines().next())
+        .unwrap_or_default()
+        .chars()
+        .take(REFUSAL_DESCRIPTION_CHARS)
+        .collect();
+    Some(if description.is_empty() {
+        refusal.error
+    } else {
+        format!("{}: {description}", refusal.error)
+    })
 }
 
 // Phase 6b verification: `oauth_refresh_token` deleted. The
@@ -973,6 +1029,63 @@ mod tests {
         microsoft_userinfo_from_id_token, microsoft_userinfo_from_me,
     };
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+
+    #[test]
+    fn a_token_endpoint_refusal_gives_its_code_and_first_line() {
+        use super::token_endpoint_refusal;
+
+        assert_eq!(
+            token_endpoint_refusal(
+                r#"{"error":"invalid_grant","error_description":"AADSTS70008: The code has expired.\r\nTrace ID: abc"}"#
+            ),
+            Some("invalid_grant: AADSTS70008: The code has expired.".to_owned())
+        );
+        assert_eq!(
+            token_endpoint_refusal(r#"{"error":"invalid_client"}"#),
+            Some("invalid_client".to_owned())
+        );
+        assert_eq!(token_endpoint_refusal("<html>Bad gateway</html>"), None);
+    }
+
+    #[tokio::test]
+    async fn a_refused_code_exchange_says_why() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).await;
+                let body = r#"{"error":"invalid_grant","error_description":"The code was already redeemed."}"#;
+                let reply = format!(
+                    "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            }
+        });
+
+        let error = super::oauth_exchange_token(
+            format!("http://{addr}/token"),
+            "code".to_owned(),
+            "client".to_owned(),
+            "http://127.0.0.1:1".to_owned(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .err()
+        .expect("the exchange is refused");
+        server.abort();
+        assert_eq!(
+            error,
+            "Token exchange failed (HTTP 400 Bad Request): invalid_grant: The code was already redeemed."
+        );
+    }
 
     #[test]
     fn admin_consent_callback_needs_our_state_and_the_grant() {
