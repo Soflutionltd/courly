@@ -60,10 +60,17 @@ const REMOTE_MAX_REDIRECTS: usize = 5;
 /// A sender chooses these URLs, so they must not reach the user's own
 /// machine or network (router admin pages, LAN services, cloud metadata).
 /// Names are checked after DNS resolution, which also covers rebinding.
+///
+/// This client never goes through a proxy, the system's included. Through a
+/// proxy the name is resolved by the proxy, not here, so the check above
+/// would look at the proxy's address and let a name that points inside the
+/// network through. On a network that only lets traffic out through a
+/// proxy, remote images then stay unloaded rather than unchecked.
 static HTTP: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
     reqwest::Client::builder()
         .timeout(REMOTE_TIMEOUT)
         .user_agent("Mozilla/5.0")
+        .no_proxy()
         .dns_resolver(PublicOnlyResolver)
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= REMOTE_MAX_REDIRECTS {
