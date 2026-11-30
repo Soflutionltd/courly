@@ -233,11 +233,40 @@ fn numbered(name: &str, attempt: u32) -> String {
     }
 }
 
+/// Windows folder names that mark a place where a dropped file runs at login
+/// or is read as program data: the per-user and machine-wide Startup folders
+/// live under `AppData` and `ProgramData`, the rest belongs to the system.
+const WINDOWS_SENSITIVE: &[&str] = &[
+    "AppData",
+    "ProgramData",
+    "Windows",
+    "Program Files",
+    "Program Files (x86)",
+    "Start Menu",
+    "Startup",
+];
+
+/// Windows file names are case-insensitive, so the comparison is too.
+fn windows_sensitive(name: &str) -> bool {
+    WINDOWS_SENSITIVE
+        .iter()
+        .any(|sensitive| name.eq_ignore_ascii_case(sensitive))
+}
+
 /// Folders an agent may never save into, whatever the request says: places
 /// where a dropped file gets executed or read as configuration.
 fn refused_destination(directory: &Path, app_data_dir: &Path) -> Option<&'static str> {
     if directory.starts_with(app_data_dir) {
         return Some("Courly's own data folder");
+    }
+    // Unix prefixes below never match a Windows path, so Windows is judged
+    // by folder name instead, wherever the folder sits on the drive.
+    if cfg!(windows)
+        && directory.components().any(|component| {
+            matches!(component, Component::Normal(name) if windows_sensitive(&name.to_string_lossy()))
+        })
+    {
+        return Some("a system or startup folder");
     }
     if directory.components().any(|component| {
         matches!(component, Component::Normal(name) if name.to_string_lossy().starts_with('.'))
@@ -261,6 +290,9 @@ fn refused_destination(directory: &Path, app_data_dir: &Path) -> Option<&'static
         "/private/var",
         "/var",
         "/opt",
+        "/boot",
+        "/lib",
+        "/root",
     ];
     SYSTEM
         .iter()
@@ -403,6 +435,37 @@ mod tests {
         assert!(
             refused_destination(Path::new("/Users/someone/Documents/Invoices"), data).is_none()
         );
+    }
+
+    #[test]
+    fn windows_startup_and_system_folder_names_are_recognised() {
+        // Every folder on the way to the per-user Startup folder.
+        for name in [
+            "AppData",
+            "appdata",
+            "Start Menu",
+            "STARTUP",
+            "ProgramData",
+            "Windows",
+            "Program Files (x86)",
+        ] {
+            assert!(windows_sensitive(name), "{name}");
+        }
+        for name in ["Documents", "Downloads", "Invoices", "Startups 2026"] {
+            assert!(!windows_sensitive(name), "{name}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_startup_folder_is_refused() {
+        let data = Path::new(r"C:\Users\someone\AppData\Roaming\com.soflution.mail");
+        let startup = Path::new(
+            r"C:\Users\someone\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup",
+        );
+        assert!(refused_destination(startup, data).is_some());
+        assert!(refused_destination(Path::new(r"C:\Windows\System32"), data).is_some());
+        assert!(refused_destination(Path::new(r"C:\Users\someone\Documents"), data).is_none());
     }
 
     #[test]
