@@ -14,6 +14,9 @@ use super::views::{
     auth_method_selector, ghost_button, primary_button, security_selector, server_port_row,
 };
 
+/// How many provider cards the manual setup shows on one line.
+const PROVIDER_CARDS_PER_LINE: usize = 2;
+
 /// Three labeled text inputs - issuer URL, client ID, client secret - for
 /// the `CustomOidc*` provider variants. Client fields are optional;
 /// dynamic client registration (RFC 7591) fills them in when the user
@@ -217,27 +220,42 @@ impl AddAccountWizard {
                 .size(TEXT_SM)
                 .style(text::secondary),
         );
-        let mut provider_row = row![].spacing(SPACE_XS);
-        for &p in ManualProvider::ALL {
-            let selected = self.manual_config.selected_provider == Some(p);
-            let style = if selected {
-                theme::ButtonClass::ProtocolCardSelected
-            } else {
-                theme::ButtonClass::ProtocolCard
-            };
-            provider_row = provider_row.push(
-                button(
-                    container(text(p.label()).size(TEXT_LG).style(text::base))
+        // Two cards a line: six on one line left each too narrow for its
+        // name, which broke over several lines and ran into its neighbour.
+        let mut provider_grid = column![].spacing(SPACE_XS).width(Length::Fill);
+        for pair in ManualProvider::ALL.chunks(PROVIDER_CARDS_PER_LINE) {
+            let mut provider_row = row![].spacing(SPACE_XS).width(Length::Fill);
+            for &p in pair {
+                let selected = self.manual_config.selected_provider == Some(p);
+                let style = if selected {
+                    theme::ButtonClass::ProtocolCardSelected
+                } else {
+                    theme::ButtonClass::ProtocolCard
+                };
+                provider_row = provider_row.push(
+                    button(
+                        container(
+                            text(p.label())
+                                .size(TEXT_LG)
+                                .style(text::base)
+                                .wrapping(text::Wrapping::None),
+                        )
                         .padding(PAD_CARD)
                         .center_x(Length::Fill),
-                )
-                .on_press(AddAccountMessage::SelectManualProvider(p))
-                .padding(0)
-                .style(style.style())
-                .width(Length::FillPortion(1)),
-            );
+                    )
+                    .on_press(AddAccountMessage::SelectManualProvider(p))
+                    .padding(0)
+                    .style(style.style())
+                    .width(Length::FillPortion(1)),
+                );
+            }
+            // An odd last line keeps its card the width of the others.
+            for _ in pair.len()..PROVIDER_CARDS_PER_LINE {
+                provider_row = provider_row.push(Space::new().width(Length::FillPortion(1)));
+            }
+            provider_grid = provider_grid.push(provider_row);
         }
-        col = col.push(provider_row);
+        col = col.push(provider_grid);
 
         // Show fields based on selected provider
         match self.manual_config.selected_provider {
