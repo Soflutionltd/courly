@@ -5,7 +5,7 @@
  * the desktop app does.
  */
 
-import { safeLinks, withoutTrackingPixels } from './mail-safety';
+import { safeLinks, withoutTrackingPixels, withoutUnsafeLinks } from './mail-safety';
 
 const REMOTE_IMAGE = /<img\b[^>]*\bsrc\s*=\s*["']?\s*https?:/i;
 const REMOTE_CSS_URL = /url\(\s*["']?\s*https?:/i;
@@ -35,13 +35,13 @@ export function escapeHtml(text: string): string {
 }
 
 /**
- * The markup of an HTML mail made safe to show: tracking pixels are gone
- * even when images are allowed, links have lost their tracking parameters,
- * and a link whose text names another site says where it really goes
- * (`linkLabel` writes those words).
+ * The markup of an HTML mail made safe to show: links that would run code
+ * are disarmed, tracking pixels are gone even when images are allowed,
+ * links have lost their tracking parameters, and a link whose text names
+ * another site says where it really goes (`linkLabel` writes those words).
  */
 function safeHtml(html: string, allowRemoteImages: boolean, linkLabel: (target: string) => string): string {
-	const untracked = withoutTrackingPixels(html).html;
+	const untracked = withoutTrackingPixels(withoutUnsafeLinks(html)).html;
 	const linked = safeLinks(untracked, linkLabel).html;
 	return allowRemoteImages ? linked : withoutRemoteImages(linked);
 }

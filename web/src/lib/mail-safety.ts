@@ -82,7 +82,24 @@ function escapeAttribute(text: string): string {
 	return text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
 
-/** The address without the parameters that tell the sender who clicked. */
+/** Whether one `name=value` piece of a query string is a tracking parameter. */
+function isTrackingSegment(segment: string): boolean {
+	const rawName = segment.split('=')[0] ?? '';
+	let name: string;
+	try {
+		name = decodeURIComponent(rawName.replaceAll('+', ' '));
+	} catch {
+		name = rawName;
+	}
+	return TRACKING_PARAMS.has(name.toLowerCase());
+}
+
+/**
+ * The address without the parameters that tell the sender who clicked. Only
+ * those parameters are cut out: every other character stays as written, so a
+ * sign-in or reset token keeps its `+` and its escapes and still opens the
+ * address the message contained.
+ */
 export function stripTrackingParams(address: string): string {
 	let url: URL;
 	try {
@@ -91,10 +108,54 @@ export function stripTrackingParams(address: string): string {
 		return address;
 	}
 	if (url.protocol !== 'http:' && url.protocol !== 'https:') return address;
-	const tracked = [...url.searchParams.keys()].filter((name) => TRACKING_PARAMS.has(name.toLowerCase()));
-	if (tracked.length === 0) return address;
-	for (const name of tracked) url.searchParams.delete(name);
-	return url.toString();
+	const fragmentAt = address.indexOf('#');
+	const beforeFragment = fragmentAt < 0 ? address : address.slice(0, fragmentAt);
+	const fragment = fragmentAt < 0 ? '' : address.slice(fragmentAt);
+	const queryAt = beforeFragment.indexOf('?');
+	if (queryAt < 0) return address;
+	const segments = beforeFragment.slice(queryAt + 1).split('&');
+	const kept = segments.filter((segment) => !isTrackingSegment(segment));
+	if (kept.length === segments.length) return address;
+	return beforeFragment.slice(0, queryAt) + (kept.length > 0 ? `?${kept.join('&')}` : '') + fragment;
+}
+
+const HREF_ATTRIBUTE = /\bhref(\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/gi;
+const SAFE_LINK = /^(https?:|mailto:|tel:|#)/;
+
+/** A link address as the browser would read it, to tell its scheme. */
+function readAsBrowser(value: string): string {
+	const decoded = value
+		.replace(/&#x([0-9a-f]+);?/gi, (_, hex: string) => codePoint(Number.parseInt(hex, 16)))
+		.replace(/&#(\d+);?/g, (_, decimal: string) => codePoint(Number.parseInt(decimal, 10)))
+		.replace(/&colon;?/gi, ':')
+		.replace(/&(tab|newline);?/gi, '');
+	// Browsers drop tabs, line ends and other control characters from an address.
+	return [...decoded]
+		.filter((character) => (character.codePointAt(0) ?? 0) > LAST_CONTROL_OR_SPACE)
+		.join('')
+		.toLowerCase();
+}
+
+/** Space, and every control character below it. */
+const LAST_CONTROL_OR_SPACE = 0x20;
+
+/** The character of a numeric reference, or the replacement character when it names none. */
+function codePoint(value: number): string {
+	return Number.isInteger(value) && value > 0 && value <= 0x10ffff ? String.fromCodePoint(value) : '�';
+}
+
+/**
+ * The markup with every link kept only when it opens a web page, a mail
+ * address or a phone number. A mail's frame runs no script, but a link
+ * clicked in it opens a new tab outside the frame: a `javascript:` or
+ * `data:` address would run the sender's code there. Anything that is not
+ * plainly one of the allowed kinds loses its address.
+ */
+export function withoutUnsafeLinks(html: string): string {
+	return html.replace(HREF_ATTRIBUTE, (whole: string, _equals: string, quoted: string) => {
+		const value = /^["']/.test(quoted) ? quoted.slice(1, -1) : quoted;
+		return SAFE_LINK.test(readAsBrowser(value)) ? whole : 'data-blocked-href=""';
+	});
 }
 
 function isKnownTracker(address: string): boolean {

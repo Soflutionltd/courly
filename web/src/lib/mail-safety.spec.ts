@@ -1,10 +1,69 @@
 import { describe, expect, it } from 'vitest';
 import { mailDocument } from './mail-html';
-import { ownDomains, safeLinks, senderWarning, stripTrackingParams, withoutTrackingPixels } from './mail-safety';
+import {
+	ownDomains,
+	safeLinks,
+	senderWarning,
+	stripTrackingParams,
+	withoutTrackingPixels,
+	withoutUnsafeLinks
+} from './mail-safety';
 
 const label = (target: string) => `opens ${target}`;
 
+describe('unsafe links', () => {
+	it('keeps links to web pages, mail addresses and phone numbers', () => {
+		const html =
+			'<a href="https://example.org/a?b=1">a</a><a href=\'mailto:a@example.org\'>b</a>' +
+			'<a href=tel:+33100000000>c</a><a href="#top">d</a><a HREF="HTTP://example.org">e</a>';
+		expect(withoutUnsafeLinks(html)).toBe(html);
+	});
+
+	it('disarms every link that would run code, however it is disguised', () => {
+		for (const address of [
+			'"javascript:alert(1)"',
+			"'JavaScript:alert(1)'",
+			'javascript:alert(1)',
+			'" java\tscript:alert(1)"',
+			'"&#106;avascript:alert(1)"',
+			'"&#x6A;avascript&colon;alert(1)"',
+			'"jav&#x0A;ascript:alert(1)"',
+			'"data:text/html,<script>alert(1)</script>"',
+			'"vbscript:x"',
+			'"file:///etc/passwd"',
+			'"//example.org/x"',
+			'"page.html"'
+		]) {
+			const cleaned = withoutUnsafeLinks(`<a href=${address}>x</a>`);
+			// The link is gone as a link: only the inert marker is left.
+			expect(cleaned, address).toBe('<a data-blocked-href="">x</a>');
+		}
+		expect(withoutUnsafeLinks('<a/href="javascript:x">x</a>')).not.toContain('javascript');
+		expect(withoutUnsafeLinks('<svg><a xlink:href="javascript:x">x</a></svg>')).not.toContain('javascript');
+	});
+
+	it('disarms them in the document shown', () => {
+		const shown = mailDocument(
+			{ contentType: 'html', content: '<a href="javascript:alert(1)">x</a><a href="https://example.org/">y</a>' },
+			false
+		);
+		expect(shown).not.toContain('javascript');
+		expect(shown).toContain('href="https://example.org/"');
+	});
+});
+
 describe('tracking', () => {
+	it('leaves what it keeps exactly as written', () => {
+		const untouched = 'https://example.com/reset?token=ab+cd%2Bef%20gh/ij==&next=%2Fhome';
+		expect(stripTrackingParams(untouched)).toBe(untouched);
+		expect(
+			stripTrackingParams('https://example.com/reset?utm_source=mail&token=ab+cd%2Bef%20gh/ij==&fbclid=z#a+b')
+		).toBe('https://example.com/reset?token=ab+cd%2Bef%20gh/ij==#a+b');
+		expect(stripTrackingParams('https://example.com/page#section?utm_source=x')).toBe(
+			'https://example.com/page#section?utm_source=x'
+		);
+	});
+
 	it('strips tracking parameters and keeps the rest', () => {
 		expect(stripTrackingParams('https://example.com/p?utm_source=mail&id=5#top')).toBe(
 			'https://example.com/p?id=5#top'
