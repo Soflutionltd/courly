@@ -138,6 +138,8 @@ pub struct UiBootstrapSnapshot {
     pub inbox_view_mode: Option<String>,
     pub show_sync_status: bool,
     pub auto_update: bool,
+    /// Closing the main window leaves the app running.
+    pub keep_running: bool,
     pub task_sidebar_visible: bool,
     pub sidebar_nav_config: Option<String>,
     pub email_zoom: Option<String>,
@@ -355,6 +357,7 @@ pub fn get_ui_bootstrap_snapshot(
         inbox_view_mode: get("inbox_view_mode"),
         show_sync_status: get_bool("show_sync_status", true),
         auto_update: get_bool("auto_update", false),
+        keep_running: get_bool("keep_running", true),
         task_sidebar_visible: get("task_sidebar_visible").is_some_and(|value| value == "true"),
         sidebar_nav_config: get("sidebar_nav_config"),
         email_zoom: get("email_zoom"),

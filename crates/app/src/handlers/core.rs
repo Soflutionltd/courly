@@ -639,6 +639,7 @@ impl ReadyApp {
         let values = vec![
             SettingValue::ShowSyncStatus(prefs.sync_status_bar),
             SettingValue::AutoUpdate(prefs.auto_update),
+            SettingValue::KeepRunning(prefs.keep_running),
             SettingValue::BlockRemoteImages(prefs.block_remote_images),
             SettingValue::PhishingDetectionEnabled(prefs.phishing_detection),
             SettingValue::PhishingSensitivity(prefs.phishing_sensitivity.clone()),
@@ -1452,21 +1453,56 @@ impl ReadyApp {
         })
     }
 
+    /// Close the main window and end the app, whatever the keep-running
+    /// setting says: what an installed update needs to restart.
+    pub(crate) fn quit_from_main_window(&mut self) -> Task<Message> {
+        // Where the lists are scrolled is only known to the view: it is
+        // read first, so the next launch comes back to the same place.
+        // The delay covers a view that never answers.
+        if self.main_close != crate::app::MainClose::NotAsked {
+            return Task::none();
+        }
+        self.main_close = crate::app::MainClose::Measuring;
+        Task::batch([
+            self.measure_view_offsets().map(Message::MainCloseMeasured),
+            Task::perform(tokio::time::sleep(MAIN_CLOSE_MEASURE_DELAY), |()| {
+                Message::MainCloseMeasured(ui::scroll_probe::ViewPlace::default())
+            }),
+        ])
+    }
+
     pub(crate) fn handle_window_close(&mut self, id: iced::window::Id) -> Task<Message> {
         if id == self.main_window_id {
-            // Where the lists are scrolled is only known to the view: it is
-            // read first, so the next launch comes back to the same place.
-            // The delay covers a view that never answers.
-            if self.main_close == crate::app::MainClose::NotAsked {
-                self.main_close = crate::app::MainClose::Measuring;
-                return Task::batch([
-                    self.measure_view_offsets().map(Message::MainCloseMeasured),
-                    Task::perform(tokio::time::sleep(MAIN_CLOSE_MEASURE_DELAY), |()| {
-                        Message::MainCloseMeasured(ui::scroll_probe::ViewPlace::default())
-                    }),
-                ]);
+            // Mail keeps arriving with the window closed: the app is hidden
+            // instead, and quitting stays the Quit menu item. A message
+            // being written is saved first, since quitting from there ends
+            // the process without another close request.
+            if self.settings.keep_running && self.main_close == crate::app::MainClose::NotAsked {
+                match crate::keep_running::hide_app() {
+                    Ok(()) => {
+                        self.persist_window_state();
+                        // Only what changed since its last save is written.
+                        // The compose windows stay open: forcing a draft
+                        // for a reply nobody typed in, as a real close
+                        // does to restore it at the next launch, would
+                        // leave that draft behind once its window closes.
+                        let composes: Vec<_> = self
+                            .pop_out_windows
+                            .iter()
+                            .filter_map(|(&window_id, window)| {
+                                matches!(window, PopOutWindow::Compose(compose) if compose.draft_dirty)
+                                    .then_some(window_id)
+                            })
+                            .collect();
+                        for window_id in composes {
+                            self.save_compose_draft_sync(window_id);
+                        }
+                        return Task::none();
+                    }
+                    Err(error) => log::info!("Closing the main window quits: {error}"),
+                }
             }
-            return Task::none();
+            return self.quit_from_main_window();
         }
 
         if let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&id) {

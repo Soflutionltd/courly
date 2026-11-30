@@ -29,6 +29,9 @@ pub enum SettingValue {
     ShowSyncStatus(bool),
     /// Install app updates as soon as they are found instead of asking.
     AutoUpdate(bool),
+    /// Closing the main window leaves the app running, so mail keeps
+    /// arriving. Off, closing the window quits.
+    KeepRunning(bool),
     BlockRemoteImages(bool),
     PhishingDetectionEnabled(bool),
     PhishingSensitivity(String),
@@ -111,6 +114,7 @@ impl SettingValue {
         match self {
             Self::ShowSyncStatus(_) => "show_sync_status",
             Self::AutoUpdate(_) => "auto_update",
+            Self::KeepRunning(_) => "keep_running",
             Self::BlockRemoteImages(_) => "block_remote_images",
             Self::PhishingDetectionEnabled(_) => "phishing_detection_enabled",
             Self::PhishingSensitivity(_) => "phishing_sensitivity",
@@ -153,6 +157,7 @@ impl SettingValue {
         match self {
             Self::ShowSyncStatus(v)
             | Self::AutoUpdate(v)
+            | Self::KeepRunning(v)
             | Self::BlockRemoteImages(v)
             | Self::PhishingDetectionEnabled(v)
             | Self::CompressAttachments(v)
@@ -246,6 +251,7 @@ mod tests {
         let values = [
             SettingValue::ShowSyncStatus(true),
             SettingValue::AutoUpdate(false),
+            SettingValue::KeepRunning(true),
             SettingValue::BlockRemoteImages(true),
             SettingValue::PhishingDetectionEnabled(true),
             SettingValue::PhishingSensitivity("medium".to_string()),

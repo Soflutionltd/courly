@@ -83,7 +83,7 @@ impl ReadyApp {
             }
             UpdaterMessage::Quit => {
                 if matches!(self.updater.phase, Phase::Installed(_)) {
-                    self.handle_window_close(self.main_window_id)
+                    self.quit_from_main_window()
                 } else {
                     Task::none()
                 }
@@ -274,7 +274,7 @@ impl ReadyApp {
                 Ok(()) => {
                     log::info!("update {} installed, restarting", info.version);
                     self.updater.phase = Phase::Restarting(info);
-                    self.handle_window_close(self.main_window_id)
+                    self.quit_from_main_window()
                 }
                 Err(error) => {
                     log::warn!(

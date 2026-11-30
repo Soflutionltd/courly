@@ -757,6 +757,12 @@ impl Settings {
                     prefs.auto_update = v;
                 }
             }
+            SettingsMessage::ToggleKeepRunning(v) => {
+                self.keep_running = v;
+                if let Some(ref mut prefs) = self.editing_preferences {
+                    prefs.keep_running = v;
+                }
+            }
             SettingsMessage::ToggleBlockRemoteImages(v) => {
                 self.block_remote_images = v;
                 crate::ui::mail_body::set_remote_content_allowed(!v);
