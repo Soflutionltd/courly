@@ -39,7 +39,9 @@ impl ReadyApp {
                 Task::none()
             }
             AddAccountEvent::Cancelled => {
-                self.add_account_wizard = None;
+                // With no account there is nothing behind the wizard:
+                // cancelling a step goes back to the welcome step.
+                self.add_account_wizard = self.no_accounts.then(|| self.first_launch_wizard());
                 Task::none()
             }
         }

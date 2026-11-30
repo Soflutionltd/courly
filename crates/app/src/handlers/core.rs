@@ -554,7 +554,18 @@ impl ReadyApp {
         }
         self.calendar.workflow = crate::ui::calendar::CalendarWorkflow::Idle;
         self.calendar.sync_surfaces();
-        self.add_account_wizard = None;
+        // With no account, the wizard is the only way forward: it stays.
+        if !self.no_accounts {
+            self.add_account_wizard = None;
+        }
+    }
+
+    /// The wizard of an app without account, back on its welcome step.
+    pub(crate) fn first_launch_wizard(&self) -> crate::ui::add_account::AddAccountWizard {
+        crate::ui::add_account::AddAccountWizard::new_first_launch(
+            Arc::clone(&self.db),
+            self.service_client.clone(),
+        )
     }
 
     /// Open settings to a specific tab. Handles the full protocol:
@@ -564,6 +575,11 @@ impl ReadyApp {
     /// agent server's state, which changes without the app (a port taken by
     /// another program, a Service respawn).
     pub(crate) fn open_settings(&mut self, tab: crate::ui::settings::Tab) -> Task<Message> {
+        // The first-launch wizard covers the whole window: settings opened
+        // behind it would take the keys without being seen.
+        if self.no_accounts {
+            return Task::none();
+        }
         self.dismiss_overlays();
         self.show_settings = true;
         self.settings.active_sheet = None;
@@ -1810,6 +1826,10 @@ impl ReadyApp {
         );
         if self.sidebar.accounts.is_empty() {
             self.status = "No account yet".to_string();
+            self.no_accounts = true;
+            if self.add_account_wizard.is_none() {
+                self.add_account_wizard = Some(self.first_launch_wizard());
+            }
             return Task::none();
         }
         self.no_accounts = false;

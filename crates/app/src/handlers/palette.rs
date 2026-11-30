@@ -17,6 +17,11 @@ impl ReadyApp {
             msg,
             PaletteMessage::Open(_) | PaletteMessage::OpenCommand(..)
         ) {
+            // The first-launch wizard covers the whole window: a palette
+            // opened behind it would take the keys without being seen.
+            if self.no_accounts {
+                return Task::none();
+            }
             self.dismiss_overlays();
         }
 

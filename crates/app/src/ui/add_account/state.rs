@@ -12,6 +12,8 @@ use rtsk::discovery::types::{AuthMethod, DiscoveredConfig, ProtocolOption, Secur
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AddAccountStep {
+    /// First launch only: what Courly does, and a button to begin.
+    Welcome,
     /// Email input + Continue button.
     EmailInput,
     /// Discovery is running. Spinner shown.
@@ -271,6 +273,9 @@ pub struct OAuthSuccess {
 
 #[derive(Debug, Clone)]
 pub enum AddAccountMessage {
+    /// The welcome screen's button: go on to the email address.
+    StartSetup,
+
     // Step 1: Email
     EmailChanged(String),
     SubmitEmail,
@@ -425,6 +430,17 @@ impl AddAccountWizard {
         wizard
     }
 
+    /// The wizard shown when Courly holds no account: it opens on the welcome
+    /// step and cannot be cancelled.
+    pub fn new_first_launch(
+        db: Arc<Db>,
+        service_client: Option<Arc<crate::service_client::ServiceClient>>,
+    ) -> Self {
+        let mut wizard = Self::new(true, Vec::new(), db, service_client);
+        wizard.apply_admin_config(crate::admin_config());
+        wizard
+    }
+
     /// Pre-fill wizard state from the IT-distributable admin config.
     /// Only fills empty fields, so a wizard that already has values
     /// (e.g. a re-auth or post-discovery state) keeps them. Re-auth
@@ -555,7 +571,11 @@ impl AddAccountWizard {
             .unwrap_or(0);
 
         Self {
-            step: AddAccountStep::EmailInput,
+            step: if is_first_launch {
+                AddAccountStep::Welcome
+            } else {
+                AddAccountStep::EmailInput
+            },
             is_first_launch,
             email: String::new(),
             error: None,
@@ -612,6 +632,12 @@ impl Component for AddAccountWizard {
         message: AddAccountMessage,
     ) -> (Task<AddAccountMessage>, Option<AddAccountEvent>) {
         match message {
+            AddAccountMessage::StartSetup => {
+                if self.step == AddAccountStep::Welcome {
+                    self.step = AddAccountStep::EmailInput;
+                }
+                (Task::none(), None)
+            }
             AddAccountMessage::EmailChanged(email) => {
                 self.email = email;
                 self.error = None;
@@ -780,6 +806,7 @@ impl Component for AddAccountWizard {
 
     fn view(&self) -> Element<'_, AddAccountMessage> {
         match self.step {
+            AddAccountStep::Welcome => self.view_welcome(),
             AddAccountStep::EmailInput => self.view_email_input(),
             AddAccountStep::Discovering => super::discovery::view_discovering(),
             AddAccountStep::ProtocolSelection => self.view_protocol_selection(),
