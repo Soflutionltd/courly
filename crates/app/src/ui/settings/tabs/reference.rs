@@ -92,38 +92,40 @@ pub(super) fn about_tab(state: &Settings) -> Element<'_, SettingsMessage> {
         ],
     ));
 
-    col = col.push(section(
-        tr(t!("settings.reference.updates")),
-        vec![
-            action_row(
-                tr(t!("settings.reference.software_updates")),
-                Some(
-                    state
-                        .update_check_note
-                        .as_deref()
-                        .unwrap_or(tr(t!("settings.reference.check_for_updates"))),
-                ),
-                None,
-                ActionKind::InApp,
-                SettingsMessage::CheckForUpdates,
+    let mut update_rows = vec![
+        action_row(
+            tr(t!("settings.reference.software_updates")),
+            Some(
+                state
+                    .update_check_note
+                    .as_deref()
+                    .unwrap_or(tr(t!("settings.reference.check_for_updates"))),
             ),
-            toggle_row(
-                tr(t!("settings.general.auto_update")),
-                t!(
-                    "settings.general.auto_update_description",
-                    version = env!("CARGO_PKG_VERSION")
-                ),
-                state.auto_update,
-                SettingsMessage::ToggleAutoUpdate,
+            None,
+            ActionKind::InApp,
+            SettingsMessage::CheckForUpdates,
+        ),
+        toggle_row(
+            tr(t!("settings.general.auto_update")),
+            t!(
+                "settings.general.auto_update_description",
+                version = env!("CARGO_PKG_VERSION")
             ),
-            toggle_row(
-                tr(t!("settings.general.keep_running")),
-                t!("settings.general.keep_running_description"),
-                state.keep_running,
-                SettingsMessage::ToggleKeepRunning,
-            ),
-        ],
-    ));
+            state.auto_update,
+            SettingsMessage::ToggleAutoUpdate,
+        ),
+    ];
+    // Only macOS can keep the app running without its window; elsewhere
+    // closing the window quits, and the row would promise otherwise.
+    if cfg!(target_os = "macos") {
+        update_rows.push(toggle_row(
+            tr(t!("settings.general.keep_running")),
+            t!("settings.general.keep_running_description"),
+            state.keep_running,
+            SettingsMessage::ToggleKeepRunning,
+        ));
+    }
+    col = col.push(section(tr(t!("settings.reference.updates")), update_rows));
 
     col = col.push(section(
         tr(t!("settings.reference.license")),

@@ -1437,6 +1437,24 @@ impl ReadyApp {
         })
     }
 
+    /// Close the main window and end the app, whatever the keep-running
+    /// setting says: what an installed update needs to restart.
+    pub(crate) fn quit_from_main_window(&mut self) -> Task<Message> {
+        // Where the lists are scrolled is only known to the view: it is
+        // read first, so the next launch comes back to the same place.
+        // The delay covers a view that never answers.
+        if self.main_close != crate::app::MainClose::NotAsked {
+            return Task::none();
+        }
+        self.main_close = crate::app::MainClose::Measuring;
+        Task::batch([
+            self.measure_view_offsets().map(Message::MainCloseMeasured),
+            Task::perform(tokio::time::sleep(MAIN_CLOSE_MEASURE_DELAY), |()| {
+                Message::MainCloseMeasured(ui::scroll_probe::ViewPlace::default())
+            }),
+        ])
+    }
+
     pub(crate) fn handle_window_close(&mut self, id: iced::window::Id) -> Task<Message> {
         if id == self.main_window_id {
             // Mail keeps arriving with the window closed: the app is hidden
@@ -1447,15 +1465,25 @@ impl ReadyApp {
                 match crate::keep_running::hide_app() {
                     Ok(()) => {
                         self.persist_window_state();
-                        let dirty_composes: Vec<_> = self
+                        // As on a real close: a message with content, or a
+                        // reply, gets a draft even when nothing changed
+                        // since it was opened.
+                        let composes: Vec<_> = self
                             .pop_out_windows
-                            .iter()
-                            .filter_map(|(&window_id, window)| {
-                                matches!(window, PopOutWindow::Compose(compose) if compose.draft_dirty)
-                                    .then_some(window_id)
+                            .iter_mut()
+                            .filter_map(|(&window_id, window)| match window {
+                                PopOutWindow::Compose(compose) => {
+                                    if compose.has_user_content()
+                                        || compose.reply_thread_id.is_some()
+                                    {
+                                        compose.draft_dirty = true;
+                                    }
+                                    compose.draft_dirty.then_some(window_id)
+                                }
+                                _ => None,
                             })
                             .collect();
-                        for window_id in dirty_composes {
+                        for window_id in composes {
                             self.save_compose_draft_sync(window_id);
                         }
                         return Task::none();
@@ -1463,19 +1491,7 @@ impl ReadyApp {
                     Err(error) => log::info!("Closing the main window quits: {error}"),
                 }
             }
-            // Where the lists are scrolled is only known to the view: it is
-            // read first, so the next launch comes back to the same place.
-            // The delay covers a view that never answers.
-            if self.main_close == crate::app::MainClose::NotAsked {
-                self.main_close = crate::app::MainClose::Measuring;
-                return Task::batch([
-                    self.measure_view_offsets().map(Message::MainCloseMeasured),
-                    Task::perform(tokio::time::sleep(MAIN_CLOSE_MEASURE_DELAY), |()| {
-                        Message::MainCloseMeasured(ui::scroll_probe::ViewPlace::default())
-                    }),
-                ]);
-            }
-            return Task::none();
+            return self.quit_from_main_window();
         }
 
         if let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&id) {
