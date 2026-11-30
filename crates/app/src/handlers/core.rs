@@ -575,6 +575,11 @@ impl ReadyApp {
     /// agent server's state, which changes without the app (a port taken by
     /// another program, a Service respawn).
     pub(crate) fn open_settings(&mut self, tab: crate::ui::settings::Tab) -> Task<Message> {
+        // The first-launch wizard covers the whole window: settings opened
+        // behind it would take the keys without being seen.
+        if self.no_accounts {
+            return Task::none();
+        }
         self.dismiss_overlays();
         self.show_settings = true;
         self.settings.active_sheet = None;
