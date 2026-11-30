@@ -430,6 +430,17 @@ impl AddAccountWizard {
         wizard
     }
 
+    /// The wizard shown when Courly holds no account: it opens on the welcome
+    /// step and cannot be cancelled.
+    pub fn new_first_launch(
+        db: Arc<Db>,
+        service_client: Option<Arc<crate::service_client::ServiceClient>>,
+    ) -> Self {
+        let mut wizard = Self::new(true, Vec::new(), db, service_client);
+        wizard.apply_admin_config(crate::admin_config());
+        wizard
+    }
+
     /// Pre-fill wizard state from the IT-distributable admin config.
     /// Only fills empty fields, so a wizard that already has values
     /// (e.g. a re-auth or post-discovery state) keeps them. Re-auth

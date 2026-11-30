@@ -1810,6 +1810,14 @@ impl ReadyApp {
         );
         if self.sidebar.accounts.is_empty() {
             self.status = "No account yet".to_string();
+            self.no_accounts = true;
+            if self.add_account_wizard.is_none() {
+                self.add_account_wizard =
+                    Some(crate::ui::add_account::AddAccountWizard::new_first_launch(
+                        Arc::clone(&self.db),
+                        self.service_client.clone(),
+                    ));
+            }
             return Task::none();
         }
         self.no_accounts = false;
