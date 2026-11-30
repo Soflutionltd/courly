@@ -11,6 +11,7 @@ mod oauth;
 mod password_auth;
 mod state;
 mod views;
+mod welcome;
 
 pub use state::{AddAccountEvent, AddAccountMessage, AddAccountWizard};
 
