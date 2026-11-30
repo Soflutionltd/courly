@@ -12,7 +12,7 @@ const MICROSOFT_CLIENT_ID = '178b55ed-5064-4094-a26e-c081f946e49c';
  * for the sign-in itself (profile, User.Read and offline_access, which is
  * what gets us a refresh token).
  */
-const GRAPH_SCOPES = ['Mail.ReadWrite'];
+const GRAPH_SCOPES = ['Mail.ReadWrite', 'Mail.Send'];
 
 type Env = Record<string, string | undefined>;
 

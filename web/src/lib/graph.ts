@@ -221,3 +221,92 @@ export async function setRead(token: TokenSource, id: string, isRead: boolean): 
 		body: JSON.stringify({ isRead })
 	});
 }
+
+function jsonPost(body: unknown): RequestInit {
+	return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+}
+
+/**
+ * Moves a message to the Archive or Deleted Items folder of its mailbox.
+ * Nothing is ever deleted for good from here: a deleted message can be
+ * taken back out of Deleted Items.
+ */
+export async function moveMessage(
+	token: TokenSource,
+	id: string,
+	destination: 'archive' | 'deleteditems'
+): Promise<void> {
+	await graphFetch(token, `/me/messages/${encodeURIComponent(id)}/move`, jsonPost({ destinationId: destination }));
+}
+
+/** A message found by a search, with the folder it lives in. */
+export type GraphFoundMessage = GraphMessage & { parentFolderId?: string };
+
+/** How many messages a search shows. */
+export const SEARCH_LIMIT = 50;
+
+/** The messages of the whole mailbox that match `query`, best matches first. */
+export async function searchMessages(token: TokenSource, query: string): Promise<GraphFoundMessage[]> {
+	// Graph reads the search text as a quoted phrase: a quote or a backslash
+	// inside it would end the phrase early.
+	const phrase = query.replace(/["\\]/g, ' ').trim();
+	const page = await graphJson<Page<GraphFoundMessage>>(
+		token,
+		`/me/messages?$search=${encodeURIComponent(`"${phrase}"`)}&$top=${SEARCH_LIMIT}` +
+			`&$select=${MESSAGE_FIELDS},parentFolderId`
+	);
+	return page.value;
+}
+
+export type Recipient = { name?: string; address: string };
+
+function toGraphRecipients(recipients: Recipient[]): GraphRecipient[] {
+	return recipients.map((recipient) => ({
+		emailAddress: recipient.name ? { name: recipient.name, address: recipient.address } : { address: recipient.address }
+	}));
+}
+
+export type OutgoingMail = { to: Recipient[]; cc: Recipient[]; subject: string; text: string };
+
+/** Sends a new message. It lands in Sent Items like any other. */
+export async function sendMail(token: TokenSource, mail: OutgoingMail): Promise<void> {
+	await graphFetch(
+		token,
+		'/me/sendMail',
+		jsonPost({
+			message: {
+				subject: mail.subject,
+				body: { contentType: 'Text', content: mail.text },
+				toRecipients: toGraphRecipients(mail.to),
+				ccRecipients: toGraphRecipients(mail.cc)
+			}
+		})
+	);
+}
+
+export type AnswerKind = 'reply' | 'replyAll' | 'forward';
+
+/**
+ * Answers or forwards the message `id`. Microsoft quotes the original under
+ * `text` and keeps the conversation together; the recipients given replace
+ * the ones it would have picked.
+ */
+export async function answerMessage(
+	token: TokenSource,
+	id: string,
+	kind: AnswerKind,
+	mail: OutgoingMail
+): Promise<void> {
+	await graphFetch(
+		token,
+		`/me/messages/${encodeURIComponent(id)}/${kind}`,
+		jsonPost({
+			comment: mail.text,
+			message: {
+				subject: mail.subject,
+				toRecipients: toGraphRecipients(mail.to),
+				ccRecipients: toGraphRecipients(mail.cc)
+			}
+		})
+	);
+}
