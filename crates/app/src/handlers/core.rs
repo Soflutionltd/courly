@@ -1465,22 +1465,17 @@ impl ReadyApp {
                 match crate::keep_running::hide_app() {
                     Ok(()) => {
                         self.persist_window_state();
-                        // As on a real close: a message with content, or a
-                        // reply, gets a draft even when nothing changed
-                        // since it was opened.
+                        // Only what changed since its last save is written.
+                        // The compose windows stay open: forcing a draft
+                        // for a reply nobody typed in, as a real close
+                        // does to restore it at the next launch, would
+                        // leave that draft behind once its window closes.
                         let composes: Vec<_> = self
                             .pop_out_windows
-                            .iter_mut()
-                            .filter_map(|(&window_id, window)| match window {
-                                PopOutWindow::Compose(compose) => {
-                                    if compose.has_user_content()
-                                        || compose.reply_thread_id.is_some()
-                                    {
-                                        compose.draft_dirty = true;
-                                    }
-                                    compose.draft_dirty.then_some(window_id)
-                                }
-                                _ => None,
+                            .iter()
+                            .filter_map(|(&window_id, window)| {
+                                matches!(window, PopOutWindow::Compose(compose) if compose.draft_dirty)
+                                    .then_some(window_id)
                             })
                             .collect();
                         for window_id in composes {
