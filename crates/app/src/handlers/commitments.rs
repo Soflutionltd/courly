@@ -8,7 +8,11 @@ use crate::message::Message;
 use crate::ui::commitment_dialog::{
     CommitmentDialog, CommitmentDialogMessage, CommitmentDraft, Direction, TEXT_INPUT_ID,
 };
-use crate::ui::commitment_list::{CLOSED_SHOWN_FOR, CommitmentList, CommitmentListMessage};
+use crate::ui::commitment_list::{
+    CLOSED_SHOWN_FOR, CommitmentList, CommitmentListMessage, CommitmentsLoaded, TO_ANSWER_LIMIT,
+    TO_ANSWER_WINDOW,
+};
+use rtsk::db::queries_extra::ReplyNeededRow;
 use rtsk::db::types::DbCommitment;
 
 /// The request that stores `item` as it is, open or closed as `done` says.
@@ -24,6 +28,33 @@ fn save_params_of(item: &DbCommitment, done: bool) -> service_api::CommitmentSav
         thread_id: item.thread_id.clone(),
         message_id: item.message_id.clone(),
         done,
+    }
+}
+
+/// The request that records the answer owed to `mail` as dealt with: a
+/// closed commitment, so the mail stops waiting and shows among what was
+/// done lately.
+fn answered_params_of(mail: &ReplyNeededRow) -> service_api::CommitmentSaveParams {
+    let subject = mail.subject.as_deref().map(str::trim).unwrap_or_default();
+    let text = if subject.is_empty() {
+        t!("main.commitment.answer").into_owned()
+    } else {
+        t!("main.commitment.answer_about", subject = subject).into_owned()
+    };
+    service_api::CommitmentSaveParams {
+        id: uuid::Uuid::new_v4().to_string(),
+        account_id: mail.account_id.clone(),
+        direction: Direction::Owed.as_stored().to_owned(),
+        text,
+        person_name: mail
+            .from_name
+            .clone()
+            .filter(|name| !name.trim().is_empty()),
+        person_address: Some(mail.from_address.clone()),
+        due_date: None,
+        thread_id: Some(mail.thread_id.clone()),
+        message_id: Some(mail.message_id.clone()),
+        done: true,
     }
 }
 
@@ -133,11 +164,23 @@ impl ReadyApp {
 
     fn load_commitments(&self) -> Task<Message> {
         let db = std::sync::Arc::clone(&self.db);
-        let closed_since = jiff::Timestamp::now().as_second() - CLOSED_SHOWN_FOR;
+        let now = jiff::Timestamp::now().as_second();
+        let closed_since = now - CLOSED_SHOWN_FOR;
+        let to_answer_since_ms = (now - TO_ANSWER_WINDOW) * 1000;
         Task::perform(
             async move {
                 db.with_read(move |conn| {
-                    rtsk::db::queries_extra::list_commitments(conn, closed_since)
+                    Ok(CommitmentsLoaded {
+                        items: rtsk::db::queries_extra::list_commitments(conn, closed_since)?,
+                        replies: rtsk::db::queries_extra::commitment_replies(conn)?
+                            .into_iter()
+                            .collect(),
+                        to_answer: rtsk::db::queries_extra::threads_awaiting_reply(
+                            conn,
+                            to_answer_since_ms,
+                            TO_ANSWER_LIMIT,
+                        )?,
+                    })
                 })
                 .await
             },
@@ -150,7 +193,35 @@ impl ReadyApp {
             return Task::none();
         };
         match msg {
-            CommitmentListMessage::Loaded(Ok(items)) => list.set_items(items),
+            CommitmentListMessage::Loaded(Ok(loaded)) => list.set_loaded(loaded),
+            CommitmentListMessage::OpenToAnswer(message_id) => {
+                let Some((account_id, thread_id)) = list
+                    .find_to_answer(&message_id)
+                    .map(|mail| (mail.account_id.clone(), mail.thread_id.clone()))
+                else {
+                    return Task::none();
+                };
+                self.commitment_list = None;
+                return self.open_thread_of(account_id, thread_id);
+            }
+            CommitmentListMessage::Answered(message_id) => {
+                let Some(params) = list.find_to_answer(&message_id).map(answered_params_of) else {
+                    return Task::none();
+                };
+                let Some(client) = self.service_client.clone() else {
+                    list.error = Some(t!("main.commitment.service_not_connected").into_owned());
+                    return Task::none();
+                };
+                return Task::perform(
+                    async move {
+                        client
+                            .save_commitment(params)
+                            .await
+                            .map_err(|error| error.to_string())
+                    },
+                    |result| Message::CommitmentList(CommitmentListMessage::Written(result)),
+                );
+            }
             CommitmentListMessage::Loaded(Err(error))
             | CommitmentListMessage::Written(Err(error)) => list.error = Some(error),
             CommitmentListMessage::Written(Ok(())) => return self.load_commitments(),
