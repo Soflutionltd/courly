@@ -216,7 +216,9 @@ pub struct Tile {
     pub height: f32,
     pub px_width: u32,
     pub px_height: u32,
-    pub rgba: Vec<u8>,
+    /// The tile's rows. Every tile of a mail is a view into the one buffer
+    /// the mail was painted in, not a copy of its part.
+    pub rgba: Bytes,
 }
 
 #[derive(Debug, Clone)]
@@ -504,7 +506,7 @@ pub fn render(request: RenderRequest) -> RenderedMail {
     );
 
     let (cut_rows, quote_headers) = quote_rows(&document, quote_cards, zoom * scale, px_height);
-    let tiles = split_into_tiles(&buffer, px_width, px_height, scale, &cut_rows);
+    let tiles = split_into_tiles(buffer, px_width, px_height, scale, &cut_rows);
     let links = collect_links(&document, zoom);
     let text = text::collect_text(&document, zoom);
 
@@ -692,12 +694,13 @@ fn quote_rows(
 /// Cut the picture into tiles no taller than the GPU takes, and never
 /// across one of `cut_rows`.
 fn split_into_tiles(
-    buffer: &[u8],
+    buffer: Vec<u8>,
     px_width: u32,
     px_height: u32,
     scale: f32,
     cut_rows: &[u32],
 ) -> Vec<Tile> {
+    let buffer = Bytes::from(buffer);
     let row_bytes = px_width as usize * 4;
     let mut tiles = Vec::new();
     let mut top = 0;
@@ -715,7 +718,7 @@ fn split_into_tiles(
             height: rows as f32 / scale,
             px_width,
             px_height: rows,
-            rgba: buffer[start..end].to_vec(),
+            rgba: buffer.slice(start..end),
         });
         top += rows;
     }
@@ -858,6 +861,80 @@ mod tests {
 
     fn luma([red, green, blue]: [u8; 3]) -> f32 {
         0.299 * f32::from(red) + 0.587 * f32::from(green) + 0.114 * f32::from(blue)
+    }
+
+    /// At a reading zoom below 1 a 1px border is thinner than a layout
+    /// pixel, and rounding the layout used to leave it 0 or 1 wide by where
+    /// its box fell: of a column of identical bordered buttons (a Zendesk
+    /// survey's), some kept their border and the others lost all or part of
+    /// it. Each box here starts at a different fraction of a pixel; down
+    /// the middle of the boxes, every one must show its top and its bottom
+    /// edge.
+    #[test]
+    fn thin_borders_survive_a_fractional_zoom() {
+        let boxes: String = [3, 7, 11, 13, 17, 5]
+            .iter()
+            .map(|gap| {
+                format!(
+                    r#"<div style="border:1px solid #000;width:100px;height:20px;margin-bottom:{gap}px"></div>"#
+                )
+            })
+            .collect();
+        let mail = render(RenderRequest {
+            html: format!(r#"<body style="margin:0">{boxes}</body>"#),
+            width: 300.0,
+            zoom: 0.9,
+            inline_images: HashMap::new(),
+            remote: None,
+            appearance: Appearance::default(),
+            quote_only: false,
+        });
+        // Every device row: a border is under two device pixels thick here,
+        // so one row in two could fall between its lines.
+        let column = 90;
+        let mut edges = 0;
+        let mut inside = false;
+        for tile in &mail.tiles {
+            let row = tile.px_width.to_usize().expect("tile width");
+            for y in 0..tile.px_height.to_usize().expect("tile height") {
+                let offset = (y * row + column) * 4;
+                let dark = luma([
+                    tile.rgba[offset],
+                    tile.rgba[offset + 1],
+                    tile.rgba[offset + 2],
+                ]) < 128.0;
+                edges += usize::from(dark && !inside);
+                inside = dark;
+            }
+        }
+        assert_eq!(edges, 12, "{edges} of the 12 top and bottom edges painted");
+    }
+
+    /// Pixels darker than plain text's antialiasing threshold in the CSS
+    /// square from the origin to (`size`, `size`).
+    fn inked_pixels(mail: &RenderedMail, size: usize) -> usize {
+        let height = mail.height.to_usize().expect("height");
+        (0..size.min(height))
+            .flat_map(|y| (0..size).map(move |x| (x, y)))
+            .filter(|&(x, y)| luma(pixel(mail, x, y)) < 200.0)
+            .count()
+    }
+
+    /// Apple Color Emoji keeps each emoji as a PNG bitmap. The painter used
+    /// to skip PNG glyphs, so emoji laid out (the line took their height)
+    /// but painted nothing, in text and inside bordered survey buttons
+    /// alike.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_emoji_is_painted() {
+        let mail = render_html(
+            r#"<body style="margin:0"><p style="font-size:40px;margin:0">😍</p></body>"#,
+        );
+        assert!(
+            inked_pixels(&mail, 60) > 100,
+            "the emoji painted {} pixels",
+            inked_pixels(&mail, 60)
+        );
     }
 
     /// Darkest pixel of row `y` between CSS `x_from` and `x_to`.
@@ -1651,6 +1728,44 @@ mod tests {
         assert!(
             (150.0..200.0).contains(&left),
             "the column starts at {left}, outside its 300px room at 150"
+        );
+    }
+
+    /// Outlook signatures put a 120px logo in a `width="10"` cell. A browser
+    /// widens the column to the logo; capping the column at its declared
+    /// width let the logo run under the name and address in the next cell.
+    #[test]
+    fn a_cell_narrower_than_its_content_grows_to_it() {
+        let mail = render_html(
+            r#"<body style="margin:0"><table cellspacing="0" cellpadding="0" width="470"><tr>
+               <td width="10" valign="top"><div style="width:120px;height:40px"></div></td>
+               <td valign="top"><a href="https://example.com/">Name</a></td>
+               </tr></table></body>"#,
+        );
+        let left = mail.links[0].x;
+        assert!(
+            left >= 119.0,
+            "the second cell starts at {left}, over the 120px first cell"
+        );
+    }
+
+    /// An Apple receipt opens its item table with a `colspan="3"
+    /// width="350"` header. Giving those 350px to the first column alone
+    /// pushed the item's name into the price column, where a browser keeps
+    /// the 64px icon column as narrow as its cell asks.
+    #[test]
+    fn a_spanning_cell_does_not_widen_its_first_column() {
+        let mail = render_html(
+            r#"<body style="margin:0"><table width="660" cellspacing="0" cellpadding="0">
+               <tr><td colspan="3" width="350">App Store</td></tr>
+               <tr><td width="64"></td>
+               <td><a href="https://example.com/">Item</a></td>
+               <td width="100">2,99</td></tr></table></body>"#,
+        );
+        let left = mail.links[0].x;
+        assert!(
+            (60.0..120.0).contains(&left),
+            "the item starts at {left}, not just after the 64px icon column"
         );
     }
 

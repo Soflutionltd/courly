@@ -3,6 +3,7 @@ pub mod calendars;
 pub mod chats;
 pub mod config;
 pub mod contacts;
+pub mod injection;
 pub mod label_groups;
 pub mod people;
 pub mod pinned_searches;
@@ -130,6 +131,7 @@ pub fn seed_database(config: &Config, app_data_dir: &Path) -> Result<(), String>
     contacts::seed_groups(&conn, &mut rng, &pools.combined, &accs)?;
     label_groups::seed_label_groups(&conn, &mut rng, &accs)?;
     pinned_searches::seed_pinned_searches(&conn, &accs)?;
+    injection::seed_injection_probe(&conn, &accs, &mut pending_bodies, &mut stats)?;
 
     conn.execute_batch("COMMIT")
         .map_err(|e| format!("commit: {e}"))?;

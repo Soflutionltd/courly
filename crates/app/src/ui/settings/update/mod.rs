@@ -173,6 +173,58 @@ impl Component for Settings {
                 self.confirm_delete_signature = None;
                 return (Task::none(), None);
             }
+            SettingsMessage::UnblockSender {
+                account_id,
+                address,
+            } => {
+                return (
+                    Task::none(),
+                    Some(SettingsEvent::UnblockSender {
+                        account_id,
+                        address,
+                    }),
+                );
+            }
+            SettingsMessage::ToggleAgentServer(enabled) => {
+                // Show the new position at once; the Service's answer then
+                // replaces the whole status (port in use, failure).
+                if let Some(status) = self.agent_server.as_mut() {
+                    status.enabled = enabled;
+                }
+                return (
+                    Task::none(),
+                    Some(SettingsEvent::SetAgentServerEnabled(enabled)),
+                );
+            }
+            SettingsMessage::RegenerateAgentToken => {
+                return (Task::none(), Some(SettingsEvent::RegenerateAgentToken));
+            }
+            SettingsMessage::LeaveList(message_id) => {
+                use crate::unsubscribe::UnsubscribeStatus;
+
+                let Some(subscription) = self
+                    .subscriptions
+                    .iter_mut()
+                    .find(|subscription| subscription.message_id == message_id)
+                else {
+                    return (Task::none(), None);
+                };
+                if matches!(
+                    subscription.status,
+                    UnsubscribeStatus::Working | UnsubscribeStatus::Done
+                ) {
+                    return (Task::none(), None);
+                }
+                subscription.status = UnsubscribeStatus::Working;
+                return (
+                    Task::none(),
+                    Some(SettingsEvent::LeaveList {
+                        message_id,
+                        account_id: subscription.account_id.clone(),
+                        method: subscription.method.clone(),
+                    }),
+                );
+            }
             SettingsMessage::ListDragMove(list_id, point) => {
                 return (self.handle_drag_move(&list_id, point), None);
             }
@@ -681,6 +733,12 @@ impl Settings {
                     prefs.domain_expiry_alerts = v;
                 }
             }
+            SettingsMessage::ToggleAutoTranslate(v) => {
+                self.auto_translate = v;
+                if let Some(ref mut prefs) = self.editing_preferences {
+                    prefs.auto_translate = v;
+                }
+            }
             SettingsMessage::ToggleComposeAlwaysShowCc(v) => {
                 self.compose_always_show_cc = v;
                 if let Some(ref mut prefs) = self.editing_preferences {
@@ -703,6 +761,12 @@ impl Settings {
                 self.auto_update = v;
                 if let Some(ref mut prefs) = self.editing_preferences {
                     prefs.auto_update = v;
+                }
+            }
+            SettingsMessage::ToggleKeepRunning(v) => {
+                self.keep_running = v;
+                if let Some(ref mut prefs) = self.editing_preferences {
+                    prefs.keep_running = v;
                 }
             }
             SettingsMessage::ToggleBlockRemoteImages(v) => {
@@ -783,6 +847,7 @@ impl Settings {
                     prefs.vip_senders.clone_from(&self.vip_senders);
                 }
             }
+            SettingsMessage::BlockedSendersLoaded(senders) => self.blocked_senders = senders,
             SettingsMessage::AiProviderChanged(v) => {
                 self.ai_provider = v;
                 self.open_select = None;

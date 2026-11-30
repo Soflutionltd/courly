@@ -1,6 +1,20 @@
 # Branchement des IA à Courly par MCP (plan)
 
-Statut : plan validé dans son principe (phases 1 à 3), réalisation plus tard.
+Statut : phase 1 réalisée (serveur local, 17 outils, limites, journal, interrupteur dans
+Réglages > IA), décrite dans `reference/architecture.md` § « Local MCP server ». Phases 2
+et 3 à faire. Écarts de la phase 1 par rapport au plan ci-dessous :
+
+- `rmcp` 3.12 (la version courante) au lieu de 3.6 ;
+- le service est un processus enfant de l'app : le serveur ne répond que Courly ouvert,
+  contrairement à « il reste actif fenêtre fermée » plus bas ;
+- les outils de rangement agissent sur des conversations (`thread_ids`), comme la file
+  d'actions, pas sur des messages isolés ;
+- `new_messages_since` suit la date des messages, pas leur ordre d'arrivée dans la base ;
+- `policy.rs`, `approvals.rs` et `skills.rs` n'existent pas encore (phase 2), pas plus que
+  les boutons de connexion en un clic, le réglage par compte, l'écran du journal et la
+  ressource `courly://inbox/{compte}`.
+
+Plan d'origine, validé dans son principe (phases 1 à 3) :
 Politique d'envoi décidée le 2026-10-31 : envoi direct par l'IA autorisé, réglable par
 compte (niveau 4 sans liste blanche obligatoire), avec les exceptions toujours validées.
 

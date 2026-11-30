@@ -239,6 +239,25 @@ impl ReadyApp {
             }
             Message::Compose => self.open_new_message(),
             Message::Noop => Task::none(),
+            Message::BlockSelectedSender => self.block_menu_sender(),
+            Message::ForwardAsAttachmentReady(request, result) => {
+                self.handle_forward_as_attachment_ready(&request, result)
+            }
+            Message::MarkOpenFolderRead => self.mark_open_folder_read(),
+            Message::SenderBlocked(result) => self.handle_sender_blocked(result),
+            Message::SenderUnblocked(result) => self.handle_sender_unblocked(result),
+            Message::BlockedSendersLoaded(result) => {
+                match result {
+                    Ok(senders) => self.settings.blocked_senders = senders,
+                    Err(error) => log::warn!("blocked senders not loaded: {error}"),
+                }
+                Task::none()
+            }
+            Message::AgentServerStatus(result) => self.handle_agent_server_status(result),
+            Message::SubscriptionsLoaded(result) => {
+                self.handle_subscriptions_loaded(result);
+                Task::none()
+            }
             Message::AttachmentSaveFolderRemembered(key, folder) => {
                 self.attachment_last_folders.remember(key, folder);
                 Task::none()
@@ -649,6 +668,9 @@ impl ReadyApp {
             Message::EmailAction(action) => self.handle_email_action(action),
             Message::ConfirmPermanentDelete => self.confirm_permanent_delete(),
             Message::FolderDialog(msg) => self.handle_folder_dialog(msg),
+            Message::CommitmentDialog(msg) => self.handle_commitment_dialog(msg),
+            Message::OpenCommitments => self.open_commitments(),
+            Message::CommitmentList(msg) => self.handle_commitment_list(msg),
             Message::RecipientsDialog(msg) => {
                 use crate::ui::recipients::RecipientsMessage;
                 match msg {
@@ -692,7 +714,10 @@ impl ReadyApp {
                 Task::none()
             }
             Message::DesktopNotificationClicked(identifier) => {
-                self.open_notified_thread(&identifier)
+                match crate::desktop_notifications::copied_code(&identifier) {
+                    Some(code) => iced::clipboard::write(code.to_owned()).discard(),
+                    None => self.open_notified_thread(&identifier),
+                }
             }
             Message::ComposeAction(ref action) => self.handle_compose_action(action),
             Message::TaskAction(_action) => Task::none(),
@@ -1126,10 +1151,17 @@ impl ReadyApp {
             }
             Message::Undo => {
                 if let Some(entry) = self.undo_stack.pop() {
-                    return self.dispatch_undo(&entry);
+                    let task = self.dispatch_undo(&entry);
+                    if entry.redo.is_some() {
+                        self.undo_stack.stash_undone(entry);
+                    }
+                    return task;
                 }
                 Task::none()
             }
+            Message::Redo => self.redo_last_action(),
+            Message::MeetingFromEmail => self.create_meeting_from_email(),
+            Message::PrintMessage => self.print_open_message(),
             Message::UndoCompleted { desc, ref outcomes } => {
                 if outcomes.is_empty() {
                     return Task::none();

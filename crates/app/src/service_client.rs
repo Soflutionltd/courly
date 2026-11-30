@@ -1501,6 +1501,95 @@ impl ServiceClient {
         Ok(())
     }
 
+    /// Create a commitment or replace its content via `commitment.save`.
+    pub async fn save_commitment(
+        &self,
+        params: service_api::CommitmentSaveParams,
+    ) -> Result<(), ClientError> {
+        let _ack: service_api::CommitmentAck = self
+            .request(RequestParams::CommitmentSave { params })
+            .await?;
+        Ok(())
+    }
+
+    /// Delete a commitment via `commitment.delete`. Idempotent.
+    pub async fn delete_commitment(&self, id: String) -> Result<(), ClientError> {
+        let _ack: service_api::CommitmentAck = self
+            .request(RequestParams::CommitmentDelete {
+                params: service_api::CommitmentDeleteParams { id },
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// Add `sender_address` to the account's blocked list via
+    /// `sender.block`; returns whether it was newly blocked.
+    pub async fn block_sender(
+        &self,
+        account_id: String,
+        sender_address: String,
+    ) -> Result<bool, ClientError> {
+        let ack: service_api::SenderBlockAck = self
+            .request(RequestParams::SenderBlock {
+                params: service_api::SenderBlockParams {
+                    account_id,
+                    sender_address,
+                },
+            })
+            .await?;
+        Ok(ack.newly_blocked)
+    }
+
+    /// Remove `sender_address` from the account's blocked list via
+    /// `sender.unblock`; returns whether it was blocked. Idempotent.
+    pub async fn unblock_sender(
+        &self,
+        account_id: String,
+        sender_address: String,
+    ) -> Result<bool, ClientError> {
+        let ack: service_api::SenderUnblockAck = self
+            .request(RequestParams::SenderUnblock {
+                params: service_api::SenderBlockParams {
+                    account_id,
+                    sender_address,
+                },
+            })
+            .await?;
+        Ok(ack.was_blocked)
+    }
+
+    /// Read the local MCP server's state via `mcp.status`.
+    pub async fn mcp_status(&self) -> Result<service_api::McpStatusAck, ClientError> {
+        self.request(RequestParams::McpStatus {
+            params: service_api::McpStatusParams {},
+        })
+        .await
+    }
+
+    /// Switch the local MCP server on or off via `mcp.set_enabled`. The
+    /// answer carries the state that results, port conflict included.
+    pub async fn mcp_set_enabled(
+        &self,
+        enabled: bool,
+    ) -> Result<service_api::McpStatusAck, ClientError> {
+        self.request(RequestParams::McpSetEnabled {
+            params: service_api::McpSetEnabledParams {
+                enabled,
+                port: None,
+            },
+        })
+        .await
+    }
+
+    /// Replace the MCP bearer token via `mcp.regenerate_token`. Not
+    /// idempotent: each call mints a new token.
+    pub async fn mcp_regenerate_token(&self) -> Result<service_api::McpStatusAck, ClientError> {
+        self.request(RequestParams::McpRegenerateToken {
+            params: service_api::McpRegenerateTokenParams {},
+        })
+        .await
+    }
+
     /// Delete a template via `template.delete`. Idempotent.
     pub async fn delete_template(&self, id: String) -> Result<(), ClientError> {
         let _ack: TemplateDeleteAck = self

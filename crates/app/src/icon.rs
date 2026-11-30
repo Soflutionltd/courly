@@ -291,6 +291,9 @@ pub fn undo<'a>() -> Text<'a> {
 pub fn redo<'a>() -> Text<'a> {
     to_text('\u{e143}')
 }
+pub fn calendar_plus<'a>() -> Text<'a> {
+    to_text('\u{e2bc}')
+}
 pub fn refresh<'a>() -> Text<'a> {
     to_text('\u{e145}')
 }
@@ -327,6 +330,12 @@ pub fn unlock<'a>() -> Text<'a> {
 }
 pub fn shield<'a>() -> Text<'a> {
     to_text('\u{e158}')
+}
+pub fn user_x<'a>() -> Text<'a> {
+    to_text('\u{e1a3}')
+}
+pub fn mail_check<'a>() -> Text<'a> {
+    to_text('\u{e361}')
 }
 pub fn zap<'a>() -> Text<'a> {
     to_text('\u{e1b4}')

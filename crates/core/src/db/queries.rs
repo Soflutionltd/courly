@@ -138,6 +138,8 @@ pub struct UiBootstrapSnapshot {
     pub inbox_view_mode: Option<String>,
     pub show_sync_status: bool,
     pub auto_update: bool,
+    /// Closing the main window leaves the app running.
+    pub keep_running: bool,
     pub task_sidebar_visible: bool,
     pub sidebar_nav_config: Option<String>,
     pub email_zoom: Option<String>,
@@ -146,6 +148,8 @@ pub struct UiBootstrapSnapshot {
     pub sender_logos: bool,
     /// Warn when the domain name of an account is about to expire.
     pub domain_expiry_alerts: bool,
+    /// Translate a mail in another language as soon as it opens.
+    pub auto_translate: bool,
     pub compose_always_show_cc: bool,
     pub compose_request_read_receipt: bool,
     pub sidebar_layout: Option<String>,
@@ -355,12 +359,14 @@ pub fn get_ui_bootstrap_snapshot(
         inbox_view_mode: get("inbox_view_mode"),
         show_sync_status: get_bool("show_sync_status", true),
         auto_update: get_bool("auto_update", false),
+        keep_running: get_bool("keep_running", true),
         task_sidebar_visible: get("task_sidebar_visible").is_some_and(|value| value == "true"),
         sidebar_nav_config: get("sidebar_nav_config"),
         email_zoom: get("email_zoom"),
         thread_date_groups: get_bool("thread_date_groups", true),
         sender_logos: get_bool("sender_logos", true),
         domain_expiry_alerts: get_bool("domain_expiry_alerts", true),
+        auto_translate: get_bool("auto_translate", false),
         compose_always_show_cc: get_bool("compose_always_show_cc", false),
         compose_request_read_receipt: get_bool("compose_request_read_receipt", false),
         sidebar_layout: get("sidebar_layout"),

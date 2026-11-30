@@ -322,6 +322,31 @@ impl LabelGroupEditorState {
     }
 }
 
+/// One blocked address as Settings lists it, with the account it is
+/// blocked on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockedSender {
+    pub account_id: String,
+    pub account_email: String,
+    pub address: String,
+}
+
+/// One mailing list as Settings lists it: who sends it, how much it sent
+/// lately, and where leaving it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Subscription {
+    pub account_id: String,
+    pub account_email: String,
+    pub address: String,
+    pub name: Option<String>,
+    /// Messages received from it over the period the list covers.
+    pub count: i64,
+    /// The sender's latest message: leaving the list acts on it.
+    pub message_id: String,
+    pub(crate) method: crate::unsubscribe::UnsubscribeMethod,
+    pub status: crate::unsubscribe::UnsubscribeStatus,
+}
+
 pub struct Settings {
     pub active_tab: Tab,
     pub open_select: Option<SelectField>,
@@ -344,11 +369,19 @@ pub struct Settings {
     pub selected_theme: Option<usize>,
     pub sync_status_bar: bool,
     pub auto_update: bool,
+    pub keep_running: bool,
     /// Outcome of the last "Check for updates" press, shown in its row.
     pub update_check_note: Option<String>,
     pub block_remote_images: bool,
     pub phishing_detection: bool,
     pub phishing_sensitivity: String,
+    /// Addresses whose mail goes to Spam, loaded from the database.
+    pub blocked_senders: Vec<BlockedSender>,
+    /// The local MCP server as the Service last reported it; `None` until
+    /// the Service answered.
+    pub agent_server: Option<service_api::McpStatusAck>,
+    /// Mailing lists of the last months, busiest first.
+    pub subscriptions: Vec<Subscription>,
     pub date_display: DateDisplay,
     pub default_rendering_mode: RenderingMode,
     pub email_body_background: EmailBodyBackground,
@@ -358,6 +391,7 @@ pub struct Settings {
     pub sender_logos: bool,
     /// Warn when the domain name of an account is about to expire.
     pub domain_expiry_alerts: bool,
+    pub auto_translate: bool,
     pub mail_check_interval: String,
     // Composing
     pub compose_always_show_cc: bool,
@@ -493,6 +527,7 @@ impl Settings {
         }
         self.sync_status_bar = ui.show_sync_status;
         self.auto_update = ui.auto_update;
+        self.keep_running = ui.keep_running;
         self.block_remote_images = settings.block_remote_images;
         crate::ui::mail_body::set_remote_content_allowed(!self.block_remote_images);
         self.phishing_detection = settings.phishing_detection_enabled;
@@ -512,6 +547,7 @@ impl Settings {
         self.sender_logos = ui.sender_logos;
         crate::sender_logos::set_enabled(self.sender_logos);
         self.domain_expiry_alerts = ui.domain_expiry_alerts;
+        self.auto_translate = ui.auto_translate;
         self.compose_always_show_cc = ui.compose_always_show_cc;
         self.compose_request_read_receipt = ui.compose_request_read_receipt;
         self.sidebar_hidden =
@@ -536,7 +572,11 @@ impl Settings {
         if let Some(label) = ui.email_body_background.as_deref() {
             self.email_body_background = EmailBodyBackground::from_label(label);
         }
-        if let Some(display) = ui.date_display.as_deref().and_then(date_display_from_setting) {
+        if let Some(display) = ui
+            .date_display
+            .as_deref()
+            .and_then(date_display_from_setting)
+        {
             self.date_display = display;
         }
         self.notifications_enabled = settings.notifications_enabled;
@@ -620,6 +660,7 @@ impl Settings {
             reading_pane_position: self.reading_pane_position.clone(),
             sync_status_bar: self.sync_status_bar,
             auto_update: self.auto_update,
+            keep_running: self.keep_running,
             block_remote_images: self.block_remote_images,
             phishing_detection: self.phishing_detection,
             phishing_sensitivity: self.phishing_sensitivity.clone(),
@@ -629,6 +670,7 @@ impl Settings {
             thread_date_groups: self.thread_date_groups,
             sender_logos: self.sender_logos,
             domain_expiry_alerts: self.domain_expiry_alerts,
+            auto_translate: self.auto_translate,
             compose_always_show_cc: self.compose_always_show_cc,
             compose_request_read_receipt: self.compose_request_read_receipt,
             mark_as_read: self.mark_as_read.clone(),
@@ -651,6 +693,7 @@ impl Settings {
         self.reading_pane_position = prefs.reading_pane_position.clone();
         self.sync_status_bar = prefs.sync_status_bar;
         self.auto_update = prefs.auto_update;
+        self.keep_running = prefs.keep_running;
         self.block_remote_images = prefs.block_remote_images;
         crate::ui::mail_body::set_remote_content_allowed(!prefs.block_remote_images);
         self.phishing_detection = prefs.phishing_detection;
@@ -663,6 +706,7 @@ impl Settings {
         self.sender_logos = prefs.sender_logos;
         crate::sender_logos::set_enabled(prefs.sender_logos);
         self.domain_expiry_alerts = prefs.domain_expiry_alerts;
+        self.auto_translate = prefs.auto_translate;
         self.compose_always_show_cc = prefs.compose_always_show_cc;
         self.compose_request_read_receipt = prefs.compose_request_read_receipt;
         self.mark_as_read = prefs.mark_as_read.clone();
@@ -689,6 +733,7 @@ impl Default for Settings {
             reading_pane_position: "Right".into(),
             sync_status_bar: true,
             auto_update: false,
+            keep_running: true,
             block_remote_images: false,
             phishing_detection: true,
             phishing_sensitivity: "Default".into(),
@@ -698,6 +743,7 @@ impl Default for Settings {
             thread_date_groups: true,
             sender_logos: true,
             domain_expiry_alerts: true,
+            auto_translate: false,
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
             mark_as_read: "After 2 Seconds".into(),
@@ -723,10 +769,14 @@ impl Default for Settings {
             selected_theme: None,
             sync_status_bar: true,
             auto_update: false,
+            keep_running: true,
             update_check_note: None,
             block_remote_images: false,
             phishing_detection: true,
             phishing_sensitivity: "Default".into(),
+            blocked_senders: Vec::new(),
+            agent_server: None,
+            subscriptions: Vec::new(),
             date_display: DateDisplay::RelativeOffset,
             default_rendering_mode: RenderingMode::default(),
             email_body_background: EmailBodyBackground::default(),
@@ -734,6 +784,7 @@ impl Default for Settings {
             thread_date_groups: true,
             sender_logos: true,
             domain_expiry_alerts: true,
+            auto_translate: false,
             mail_check_interval: DEFAULT_MAIL_CHECK_INTERVAL.into(),
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
@@ -903,12 +954,14 @@ mod tests {
             inbox_view_mode: None,
             show_sync_status: true,
             auto_update: false,
+            keep_running: true,
             task_sidebar_visible: false,
             sidebar_nav_config: None,
             email_zoom: None,
             thread_date_groups: true,
             sender_logos: true,
             domain_expiry_alerts: true,
+            auto_translate: false,
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
             sidebar_layout: None,
@@ -1145,7 +1198,10 @@ mod tests {
         ui.mark_as_read_behavior = Some("instantly".into());
         settings.apply_bootstrap(&ui, &default_settings_snapshot());
         assert_eq!(settings.mark_as_read, "Instantly");
-        assert_eq!(MarkAsRead::from_setting(&settings.mark_as_read), MarkAsRead::Instantly);
+        assert_eq!(
+            MarkAsRead::from_setting(&settings.mark_as_read),
+            MarkAsRead::Instantly
+        );
 
         settings.begin_editing();
         let _ = crate::component::Component::update(

@@ -60,6 +60,22 @@ where
     run_service_with_io_and_lifecycle(reader, writer, lifecycle, config, app_data_dir).await
 }
 
+/// [`run_service_with_io`] with a caller-supplied config instead of argv.
+/// For in-process tests that need a test knob (`mcp_token_in_memory`).
+pub async fn run_service_with_io_and_config<R, W>(
+    reader: R,
+    writer: W,
+    app_data_dir: PathBuf,
+    config: DispatchConfig,
+) -> i32
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    let lifecycle = ServiceLifecycle::new(Some(app_data_dir.clone()));
+    run_service_with_io_and_lifecycle(reader, writer, lifecycle, config, app_data_dir).await
+}
+
 /// Run the three-phase dispatch sequence against a caller-supplied
 /// lifecycle and config. Used directly by `run_service_blocking` (to
 /// share the lifecycle with the SIGTERM handler) and by the in-process

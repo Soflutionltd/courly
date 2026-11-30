@@ -29,6 +29,9 @@ pub enum SettingValue {
     ShowSyncStatus(bool),
     /// Install app updates as soon as they are found instead of asking.
     AutoUpdate(bool),
+    /// Closing the main window leaves the app running, so mail keeps
+    /// arriving. Off, closing the window quits.
+    KeepRunning(bool),
     BlockRemoteImages(bool),
     PhishingDetectionEnabled(bool),
     PhishingSensitivity(String),
@@ -103,6 +106,9 @@ pub enum SettingValue {
     /// Warn when the domain name of an account is about to expire. Off,
     /// no registry is asked.
     DomainExpiryAlerts(bool),
+    /// Translate a mail written in another language as soon as it opens,
+    /// instead of offering to.
+    AutoTranslate(bool),
 }
 
 impl SettingValue {
@@ -111,6 +117,7 @@ impl SettingValue {
         match self {
             Self::ShowSyncStatus(_) => "show_sync_status",
             Self::AutoUpdate(_) => "auto_update",
+            Self::KeepRunning(_) => "keep_running",
             Self::BlockRemoteImages(_) => "block_remote_images",
             Self::PhishingDetectionEnabled(_) => "phishing_detection_enabled",
             Self::PhishingSensitivity(_) => "phishing_sensitivity",
@@ -143,6 +150,7 @@ impl SettingValue {
             Self::SidebarHidden(_) => "sidebar_hidden",
             Self::SenderLogos(_) => "sender_logos",
             Self::DomainExpiryAlerts(_) => "domain_expiry_alerts",
+            Self::AutoTranslate(_) => "auto_translate",
         }
     }
 
@@ -153,6 +161,7 @@ impl SettingValue {
         match self {
             Self::ShowSyncStatus(v)
             | Self::AutoUpdate(v)
+            | Self::KeepRunning(v)
             | Self::BlockRemoteImages(v)
             | Self::PhishingDetectionEnabled(v)
             | Self::CompressAttachments(v)
@@ -163,7 +172,8 @@ impl SettingValue {
             | Self::NotificationsEnabled(v)
             | Self::SmartNotifications(v)
             | Self::SenderLogos(v)
-            | Self::DomainExpiryAlerts(v) => {
+            | Self::DomainExpiryAlerts(v)
+            | Self::AutoTranslate(v) => {
                 if *v {
                     "true".to_string()
                 } else {
@@ -246,6 +256,7 @@ mod tests {
         let values = [
             SettingValue::ShowSyncStatus(true),
             SettingValue::AutoUpdate(false),
+            SettingValue::KeepRunning(true),
             SettingValue::BlockRemoteImages(true),
             SettingValue::PhishingDetectionEnabled(true),
             SettingValue::PhishingSensitivity("medium".to_string()),
@@ -266,6 +277,7 @@ mod tests {
             SettingValue::NotifyCategories("Primary".to_string()),
             SettingValue::NotificationVipSenders(String::new()),
             SettingValue::SenderLogos(true),
+            SettingValue::AutoTranslate(true),
         ];
         let mut keys: Vec<_> = values.iter().map(SettingValue::key).collect();
         keys.sort_unstable();

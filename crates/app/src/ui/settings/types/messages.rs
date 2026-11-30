@@ -21,6 +21,7 @@ pub enum SettingsMessage {
     ThemeSelected(usize),
     ToggleSyncStatusBar(bool),
     ToggleAutoUpdate(bool),
+    ToggleKeepRunning(bool),
     ToggleBlockRemoteImages(bool),
     TogglePhishingDetection(bool),
     PhishingSensitivityChanged(String),
@@ -30,6 +31,7 @@ pub enum SettingsMessage {
     ToggleThreadDateGroups(bool),
     ToggleSenderLogos(bool),
     ToggleDomainExpiryAlerts(bool),
+    ToggleAutoTranslate(bool),
     ToggleComposeAlwaysShowCc(bool),
     ToggleComposeRequestReadReceipt(bool),
     /// Show or hide a part of the folder column.
@@ -49,6 +51,22 @@ pub enum SettingsMessage {
     VipEmailChanged(String),
     AddVipSender,
     RemoveVipSender(String),
+    // Blocked senders
+    /// The blocked list was read from the database.
+    BlockedSendersLoaded(Vec<super::BlockedSender>),
+    /// The user asked to unblock one address on one account.
+    UnblockSender {
+        account_id: String,
+        address: String,
+    },
+    // AI agents (local MCP server)
+    /// The user flipped "Allow AI agents".
+    ToggleAgentServer(bool),
+    /// The user asked for a new bearer token.
+    RegenerateAgentToken,
+    // Subscriptions
+    /// The user asked to leave the list whose latest message has this id.
+    LeaveList(String),
     // AI
     AiProviderChanged(String),
     AiModelChanged(String),
@@ -294,6 +312,22 @@ pub enum SettingsEvent {
     ImportPastedSignature(String),
     /// Request the App to delete a signature by ID.
     DeleteSignature(String),
+    /// Request the App to unblock an address on an account via the Service.
+    UnblockSender {
+        account_id: String,
+        address: String,
+    },
+    /// Request the App to switch the local MCP server on or off.
+    SetAgentServerEnabled(bool),
+    /// Request the App to replace the MCP bearer token.
+    RegenerateAgentToken,
+    /// Request the App to leave a mailing list the way its latest message
+    /// offers.
+    LeaveList {
+        message_id: String,
+        account_id: String,
+        method: crate::unsubscribe::UnsubscribeMethod,
+    },
     /// Request the App to reorder signatures by ID list.
     ReorderSignatures(Vec<String>),
     /// Request the App to save a contact.

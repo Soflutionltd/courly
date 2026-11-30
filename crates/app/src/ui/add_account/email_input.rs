@@ -95,7 +95,9 @@ impl AddAccountWizard {
 
         if self.is_first_launch {
             col = col.push(
-                text(t!("account_setup.welcome_title"))
+                // The welcome screen already said welcome: this one names
+                // the step its button led to.
+                text(t!("account_setup.welcome_add_first"))
                     .size(TEXT_HEADING)
                     .style(text::base)
                     .font(iced::Font {

@@ -14,6 +14,7 @@ mod folder;
 mod framing;
 mod internal;
 mod label;
+mod mcp;
 mod notification;
 mod oauth;
 mod pinned_search;
@@ -21,6 +22,8 @@ mod push;
 mod redacted;
 mod request;
 mod response;
+mod commitment;
+mod sender;
 mod settings;
 mod signature;
 mod smart_folder;
@@ -94,6 +97,9 @@ pub use label::{
     LabelSaveAck,
     LabelSaveParams,
 };
+pub use mcp::{
+    McpRegenerateTokenParams, McpServerState, McpSetEnabledParams, McpStatusAck, McpStatusParams,
+};
 pub use notification::{CoalesceKey, Notification, NotificationClass, WithGeneration};
 pub use oauth::{OauthExchangeCodeAck, OauthExchangeCodeParams};
 pub use pinned_search::{
@@ -132,6 +138,8 @@ pub use request::{
     TestThreadReadParams,
 };
 pub use response::{HealthPingResponse, ShutdownResponse};
+pub use commitment::{CommitmentAck, CommitmentDeleteParams, CommitmentSaveParams};
+pub use sender::{SenderBlockAck, SenderBlockParams, SenderUnblockAck};
 pub use settings::{SettingValue, SettingsSetAck, SettingsSetParams};
 pub use signature::{
     SignatureCreateAck, SignatureCreateParams, SignatureDeleteAck, SignatureDeleteParams,

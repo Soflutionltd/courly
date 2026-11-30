@@ -43,6 +43,9 @@ pub enum ReadingPaneMessage {
     EditContact(String),
     /// Create a calendar event from this message (calendar button).
     CreateEventFromEmail(usize),
+    /// Write a commitment down from this message: its selected text, or
+    /// its subject when nothing is selected.
+    NoteCommitment(usize),
     /// Edit or answer the invite card of the message with this id.
     Invite(String, super::invite_card::InviteMessage),
     /// The invite of the message with this id resolved against the calendar.
@@ -61,6 +64,10 @@ pub enum ReadingPaneMessage {
     BodyLink(usize, super::mail_body::LinkAction),
     /// Copy the one-time code of the message with this id.
     CopyCode(String),
+    /// Open the held-back link after all.
+    OpenSuspectLink,
+    /// Leave the held-back link unopened.
+    DismissSuspectLink,
     /// The text selection in the HTML body of the message at this index.
     BodySelect(usize, super::mail_selection::SelectAction),
     /// The HTML body of the message at this index was laid out at a new width.
@@ -87,7 +94,36 @@ pub enum ReadingPaneMessage {
     /// List everyone the message at this index was sent to, or the message
     /// it quotes at this position when one is given.
     ShowRecipients(usize, Option<usize>),
+    /// The language of the message with this id was recognized.
+    LanguageDetected(String, crate::translate::Detection),
+    /// Show the message with this id in the reader's language.
+    Translate(String),
+    /// The translated HTML body of the message with this id came back.
+    /// Its second field is the request it answers: see `Translation::Running`.
+    Translated(String, u64, Result<String, String>),
+    /// Show the message with this id as it was written.
+    ShowUntranslated(String),
+    /// Open the system settings where translation languages are downloaded.
+    OpenTranslationLanguages,
     Noop,
+}
+
+/// Where the translation of one message stands.
+#[derive(Debug, Clone)]
+enum Translation {
+    /// Written in another language, which can be translated.
+    Offered(crate::translate::Language),
+    /// Written in a language whose pack is not downloaded on this machine.
+    NeedsDownload(crate::translate::Language),
+    /// The number is the request in flight: the helper is not stopped when
+    /// the reader leaves a conversation, so an answer to an earlier request
+    /// for the same message can still arrive, and is ignored.
+    Running(crate::translate::Language, u64),
+    /// The translated body is on screen.
+    Shown(crate::translate::Language, String),
+    /// Translated earlier, with the original back on screen.
+    SetAside(crate::translate::Language, String),
+    Failed(crate::translate::Language),
 }
 
 /// Events the reading pane emits upward to the App.
@@ -125,6 +161,12 @@ pub enum ReadingPaneEvent {
     /// User clicked the calendar button on a message to create a calendar event.
     CreateEventFromEmail {
         message_index: usize,
+    },
+    /// Write the selected text of a message down as a commitment.
+    NoteCommitment {
+        message_index: usize,
+        text: String,
+        direction: super::commitment_dialog::Direction,
     },
     /// Answer a synced meeting invite. Unsynced invites deliberately have
     /// no standalone iMIP mail-reply path.
@@ -230,6 +272,37 @@ pub struct ReadingPane {
     verification_codes: HashMap<String, String>,
     /// The message whose code was just copied, for the button's feedback.
     copied_code: Option<String>,
+    /// Whether suspect senders and links are reported (the setting).
+    pub phishing_detection: bool,
+    /// The domains of the reader's own addresses, for the lookalike check.
+    pub own_domains: Vec<String>,
+    /// Why not to take a sender at its word, by message id.
+    sender_warnings: HashMap<String, rtsk::phishing::SenderWarning>,
+    /// The links whose text names another site than they open, one list
+    /// per message.
+    deceptive_links: Vec<Vec<(mail_html::Url, rtsk::phishing::DeceptiveLink)>>,
+    /// A deceptive link the reader clicked, held back until confirmed.
+    suspect_link: Option<SuspectLink>,
+    /// Translate a message in another language as soon as it opens,
+    /// instead of offering to (the setting).
+    pub auto_translate: bool,
+    /// Where the translation of each message stands, by message id. A
+    /// message in the reader's language has no entry.
+    translations: HashMap<String, Translation>,
+    /// The messages whose language was asked for, so each is asked once.
+    language_asked: std::collections::HashSet<String>,
+    /// How many translations were asked for: each request takes the next
+    /// number, so a late answer is told from the current one.
+    translation_requests: u64,
+}
+
+/// A clicked link waiting for the reader to confirm it.
+#[derive(Debug, Clone)]
+struct SuspectLink {
+    /// Index of the message it is in.
+    index: usize,
+    url: String,
+    link: rtsk::phishing::DeceptiveLink,
 }
 
 /// A one-time code is useless long before this, so older emails get no
@@ -372,11 +445,13 @@ impl ReadingPane {
         if !start {
             return Task::none();
         }
-        let Some(html) = self
-            .thread_messages
-            .get(index)
-            .and_then(|msg| msg.body_html.clone())
-        else {
+        let Some(html) = self.thread_messages.get(index).and_then(|msg| {
+            // A translated message is drawn from its translated body.
+            match self.translations.get(&msg.id) {
+                Some(Translation::Shown(_, translated)) => Some(translated.clone()),
+                _ => msg.body_html.clone(),
+            }
+        }) else {
             return Task::none();
         };
         let Some(state) = self.html_bodies.get_mut(index) else {
@@ -418,6 +493,84 @@ impl ReadingPane {
         Task::batch([preview, full])
     }
 
+    /// Ask which language the message at `index` is written in, once its
+    /// text is on screen. Own messages, and machines without a translator,
+    /// are not asked about.
+    fn detect_language(&mut self, index: usize) -> Task<ReadingPaneMessage> {
+        if !crate::translate::is_available() {
+            return Task::none();
+        }
+        let Some(msg) = self.thread_messages.get(index) else {
+            return Task::none();
+        };
+        if msg.is_own_message || self.language_asked.contains(&msg.id) {
+            return Task::none();
+        }
+        let Some(text) = self
+            .html_bodies
+            .get(index)
+            .and_then(super::mail_body::HtmlBodyState::rendered_text)
+        else {
+            return Task::none();
+        };
+        let id = msg.id.clone();
+        self.language_asked.insert(id.clone());
+        Task::perform(crate::translate::detect(text), move |detection| {
+            ReadingPaneMessage::LanguageDetected(id.clone(), detection)
+        })
+    }
+
+    /// Start translating the message with this id, or bring back the
+    /// translation made earlier.
+    fn translate(&mut self, message_id: &str) -> Task<ReadingPaneMessage> {
+        let Some(index) = self
+            .thread_messages
+            .iter()
+            .position(|msg| msg.id == message_id)
+        else {
+            return Task::none();
+        };
+        let language = match self.translations.remove(message_id) {
+            Some(Translation::SetAside(language, translated)) => {
+                self.translations.insert(
+                    message_id.to_owned(),
+                    Translation::Shown(language, translated),
+                );
+                return self.redraw_body(index);
+            }
+            Some(Translation::Offered(language) | Translation::Failed(language)) => language,
+            Some(other) => {
+                self.translations.insert(message_id.to_owned(), other);
+                return Task::none();
+            }
+            None => return Task::none(),
+        };
+        let Some(html) = self.thread_messages[index].body_html.clone() else {
+            return Task::none();
+        };
+        let source = language.code.clone();
+        self.translation_requests += 1;
+        let request = self.translation_requests;
+        self.translations.insert(
+            message_id.to_owned(),
+            Translation::Running(language, request),
+        );
+        let id = message_id.to_owned();
+        Task::perform(
+            crate::translate::translate_html(html, source),
+            move |translated| ReadingPaneMessage::Translated(id.clone(), request, translated),
+        )
+    }
+
+    /// Draw the body at `index` again after what it shows changed.
+    fn redraw_body(&mut self, index: usize) -> Task<ReadingPaneMessage> {
+        let start = self
+            .html_bodies
+            .get_mut(index)
+            .is_some_and(super::mail_body::HtmlBodyState::restart);
+        self.start_html_render(index, start)
+    }
+
     /// Look for a one-time code in what the HTML body shows, for emails
     /// whose plain-text part is missing or leaves the code out.
     fn find_code_in_rendered_text(&mut self, index: usize) {
@@ -437,6 +590,28 @@ impl ReadingPane {
         }
     }
 
+    /// Why not to take the sender of this message at its word, when
+    /// detection is on and something says so.
+    pub fn sender_warning_of(&self, message_id: &str) -> Option<&rtsk::phishing::SenderWarning> {
+        self.sender_warnings
+            .get(message_id)
+            .filter(|_| self.phishing_detection)
+    }
+
+    /// What makes the link `url` of the message at `index` deceptive, when
+    /// detection is on and its text names another site than it opens.
+    fn deceptive_link(&self, index: usize, url: &str) -> Option<rtsk::phishing::DeceptiveLink> {
+        if !self.phishing_detection {
+            return None;
+        }
+        let url = mail_html::Url::parse(url).ok()?;
+        self.deceptive_links
+            .get(index)?
+            .iter()
+            .find(|(target, _)| *target == url)
+            .map(|(_, link)| link.clone())
+    }
+
     /// Any link action closes the open link menu, whichever message it is in.
     fn handle_body_link(
         &mut self,
@@ -450,7 +625,10 @@ impl ReadingPane {
             .for_each(super::mail_body::HtmlBodyState::close_link_menu);
         match action {
             LinkAction::Open(url) => {
-                open_url_in_browser(&url);
+                match self.deceptive_link(index, &url) {
+                    Some(link) => self.suspect_link = Some(SuspectLink { index, url, link }),
+                    None => open_url_in_browser(&url),
+                }
                 (Task::none(), None)
             }
             LinkAction::ShowMenu { href, at } => {
@@ -518,6 +696,15 @@ impl ReadingPane {
             unsubscribe_status: HashMap::new(),
             verification_codes: HashMap::new(),
             copied_code: None,
+            phishing_detection: true,
+            own_domains: Vec::new(),
+            sender_warnings: HashMap::new(),
+            deceptive_links: Vec::new(),
+            suspect_link: None,
+            auto_translate: false,
+            translations: HashMap::new(),
+            language_asked: std::collections::HashSet::new(),
+            translation_requests: 0,
         }
     }
 
@@ -549,6 +736,11 @@ impl ReadingPane {
         self.unsubscribe_methods.clear();
         self.verification_codes.clear();
         self.copied_code = None;
+        self.sender_warnings.clear();
+        self.deceptive_links.clear();
+        self.suspect_link = None;
+        self.translations.clear();
+        self.language_asked.clear();
     }
 
     /// Load thread detail from core's get_thread_detail response.
@@ -612,6 +804,31 @@ impl ReadingPane {
             })
             .collect();
         self.copied_code = None;
+        self.sender_warnings = detail
+            .messages
+            .iter()
+            .filter(|msg| !msg.is_own_message)
+            .filter_map(|msg| {
+                rtsk::phishing::sender_warning(
+                    rtsk::phishing::Sender {
+                        name: msg.from_name.as_deref(),
+                        address: msg.from_address.as_deref(),
+                        auth_results: msg.auth_results.as_deref(),
+                    },
+                    &self.own_domains,
+                )
+                .map(|warning| (msg.id.clone(), warning))
+            })
+            .collect();
+        self.deceptive_links = detail
+            .messages
+            .iter()
+            .map(|msg| match msg.body_html.as_deref() {
+                Some(html) if !msg.is_own_message => rtsk::phishing::deceptive_links(html),
+                _ => Vec::new(),
+            })
+            .collect();
+        self.suspect_link = None;
         self.thread_messages = detail.messages;
         self.thread_attachments = detail.attachments;
         self.attachment_menu = None;
@@ -871,6 +1088,23 @@ impl Component for ReadingPane {
             ReadingPaneMessage::EditContact(email) => {
                 (Task::none(), Some(ReadingPaneEvent::EditContact { email }))
             }
+            ReadingPaneMessage::NoteCommitment(index) => {
+                let selected = self
+                    .html_bodies
+                    .get(index)
+                    .and_then(super::mail_body::HtmlBodyState::selected_text);
+                let text = selected.or_else(|| {
+                    self.thread_messages
+                        .get(index)
+                        .and_then(|message| message.subject.clone())
+                });
+                let event = text.map(|text| ReadingPaneEvent::NoteCommitment {
+                    message_index: index,
+                    text,
+                    direction: super::commitment_dialog::Direction::Owed,
+                });
+                (Task::none(), event)
+            }
             ReadingPaneMessage::CreateEventFromEmail(index) => (
                 Task::none(),
                 Some(ReadingPaneEvent::CreateEventFromEmail {
@@ -969,7 +1203,38 @@ impl Component for ReadingPane {
                 self.copied_code = Some(message_id);
                 (task, None)
             }
+            ReadingPaneMessage::OpenSuspectLink => {
+                if let Some(suspect) = self.suspect_link.take() {
+                    open_url_in_browser(&suspect.url);
+                }
+                (Task::none(), None)
+            }
+            ReadingPaneMessage::DismissSuspectLink => {
+                self.suspect_link = None;
+                (Task::none(), None)
+            }
             ReadingPaneMessage::BodySelect(index, action) => {
+                use super::commitment_dialog::Direction;
+                use super::mail_selection::SelectAction;
+                let direction = match action {
+                    SelectAction::Owe => Some(Direction::Owed),
+                    SelectAction::Await => Some(Direction::Awaited),
+                    _ => None,
+                };
+                if let Some(direction) = direction {
+                    let state = self.html_bodies.get_mut(index);
+                    let text = state.as_ref().and_then(|state| state.selected_text());
+                    // Close the menu; the selection stays as it is.
+                    if let Some(state) = state {
+                        let _ = state.select(SelectAction::CloseMenu);
+                    }
+                    let event = text.map(|text| ReadingPaneEvent::NoteCommitment {
+                        message_index: index,
+                        text,
+                        direction,
+                    });
+                    return (Task::none(), event);
+                }
                 let copied = self
                     .html_bodies
                     .get_mut(index)
@@ -995,7 +1260,10 @@ impl Component for ReadingPane {
                     .get_mut(index)
                     .is_some_and(|state| state.finish(inputs, body));
                 self.find_code_in_rendered_text(index);
-                let render = self.start_html_render(index, again);
+                let render = Task::batch([
+                    self.start_html_render(index, again),
+                    self.detect_language(index),
+                ]);
                 // A mail drawn above the matched message, or the message
                 // itself, changes where it sits: follow it.
                 let follows = self
@@ -1047,6 +1315,92 @@ impl Component for ReadingPane {
                     .get_mut(index)
                     .is_some_and(super::mail_body::HtmlBodyState::allow_remote);
                 (self.start_html_render(index, start), None)
+            }
+            ReadingPaneMessage::LanguageDetected(message_id, detection) => {
+                use crate::translate::Detection;
+                // The conversation changed while the language was looked up.
+                if !self.thread_messages.iter().any(|msg| msg.id == message_id)
+                    || self.translations.contains_key(&message_id)
+                {
+                    return (Task::none(), None);
+                }
+                let task = match detection {
+                    Detection::Ready(language) => {
+                        self.translations
+                            .insert(message_id.clone(), Translation::Offered(language));
+                        if self.auto_translate {
+                            self.translate(&message_id)
+                        } else {
+                            Task::none()
+                        }
+                    }
+                    Detection::NeedsDownload(language) => {
+                        self.translations
+                            .insert(message_id, Translation::NeedsDownload(language));
+                        Task::none()
+                    }
+                    Detection::Nothing => Task::none(),
+                };
+                (task, None)
+            }
+            ReadingPaneMessage::Translate(message_id) => (self.translate(&message_id), None),
+            ReadingPaneMessage::Translated(message_id, request, translated) => {
+                // An answer to anything but the request in flight (the
+                // conversation changed meanwhile, or the message was asked
+                // for again) leaves the state alone.
+                if !matches!(
+                    self.translations.get(&message_id),
+                    Some(Translation::Running(_, running)) if *running == request
+                ) {
+                    return (Task::none(), None);
+                }
+                let Some(Translation::Running(language, _)) = self.translations.remove(&message_id)
+                else {
+                    return (Task::none(), None);
+                };
+                let index = self
+                    .thread_messages
+                    .iter()
+                    .position(|msg| msg.id == message_id);
+                match (translated, index) {
+                    (Ok(html), Some(index)) => {
+                        self.translations
+                            .insert(message_id, Translation::Shown(language, html));
+                        (self.redraw_body(index), None)
+                    }
+                    (Ok(_), None) => (Task::none(), None),
+                    (Err(error), _) => {
+                        log::warn!("mail translation failed: {error}");
+                        self.translations
+                            .insert(message_id, Translation::Failed(language));
+                        (Task::none(), None)
+                    }
+                }
+            }
+            ReadingPaneMessage::ShowUntranslated(message_id) => {
+                if !matches!(
+                    self.translations.get(&message_id),
+                    Some(Translation::Shown(..))
+                ) {
+                    return (Task::none(), None);
+                }
+                let Some(Translation::Shown(language, translated)) =
+                    self.translations.remove(&message_id)
+                else {
+                    return (Task::none(), None);
+                };
+                let index = self
+                    .thread_messages
+                    .iter()
+                    .position(|msg| msg.id == message_id);
+                self.translations
+                    .insert(message_id, Translation::SetAside(language, translated));
+                let task = index.map_or_else(Task::none, |index| self.redraw_body(index));
+                (task, None)
+            }
+            ReadingPaneMessage::OpenTranslationLanguages => {
+                crate::translate::open_language_settings();
+                (Task::none(), None)
             }
             ReadingPaneMessage::Noop => (Task::none(), None),
         }
@@ -1264,7 +1618,7 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
     // Every message of the conversation is shown in full: none is folded.
     for (i, msg) in pane.thread_messages.iter().enumerate() {
         let html_body = msg.body_html.as_ref().map(|_| {
-            super::mail_body::view_with_link_menu(
+            super::mail_body::view_with_commitments(
                 pane.html_bodies.get(i),
                 msg.body_text.as_deref(),
                 &pane.search_highlight_terms,
@@ -1322,6 +1676,22 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
                 ReadingPaneMessage::CopyCode(msg.id.clone()),
             )
         });
+        let mut security = Vec::new();
+        if pane.phishing_detection {
+            if let Some(warning) = pane.sender_warnings.get(&msg.id) {
+                security.push(widgets::sender_warning_banner(warning));
+            }
+            if let Some(suspect) = pane.suspect_link.as_ref().filter(|link| link.index == i) {
+                security.push(widgets::suspect_link_banner(
+                    &suspect.link,
+                    ReadingPaneMessage::OpenSuspectLink,
+                    ReadingPaneMessage::DismissSuspectLink,
+                ));
+            }
+        }
+        if let Some(translation) = pane.translations.get(&msg.id) {
+            security.push(translation_banner(translation, &msg.id));
+        }
         let card = widgets::expanded_message_card(
             msg,
             i,
@@ -1330,6 +1700,7 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
             &pane.search_highlight_terms,
             unsubscribe,
             verification_code,
+            security,
             invite,
             message_attachments(pane, &msg.id),
             html_body,
@@ -1346,6 +1717,7 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
             ReadingPaneMessage::Forward,
             ReadingPaneMessage::EditContact,
             ReadingPaneMessage::CreateEventFromEmail,
+            ReadingPaneMessage::NoteCommitment,
             ReadingPaneMessage::ShowRecipients,
         );
         // The card carries an id so the view can scroll to this message.
@@ -1432,6 +1804,59 @@ fn message_attachments<'a>(
     )
 }
 
+/// The bar above a message written in another language: what it is
+/// written in, and the one thing to do about it.
+fn translation_banner<'a>(
+    translation: &Translation,
+    message_id: &str,
+) -> Element<'a, ReadingPaneMessage> {
+    let id = || message_id.to_owned();
+    let (message, action) = match translation {
+        Translation::Offered(language) | Translation::SetAside(language, _) => (
+            t!(
+                "main.reading_pane.translate_offer",
+                language = language.name.as_str()
+            ),
+            Some((
+                t!("main.reading_pane.translate_action"),
+                ReadingPaneMessage::Translate(id()),
+            )),
+        ),
+        Translation::NeedsDownload(language) => (
+            t!(
+                "main.reading_pane.translate_needs_download",
+                language = language.name.as_str()
+            ),
+            Some((
+                t!("main.reading_pane.translate_open_settings"),
+                ReadingPaneMessage::OpenTranslationLanguages,
+            )),
+        ),
+        Translation::Running(..) => (t!("main.reading_pane.translate_running"), None),
+        Translation::Shown(language, _) => (
+            t!(
+                "main.reading_pane.translate_done",
+                language = language.name.as_str()
+            ),
+            Some((
+                t!("main.reading_pane.translate_show_original"),
+                ReadingPaneMessage::ShowUntranslated(id()),
+            )),
+        ),
+        Translation::Failed(_) => (
+            t!("main.reading_pane.translate_failed"),
+            Some((
+                t!("main.reading_pane.translate_retry"),
+                ReadingPaneMessage::Translate(id()),
+            )),
+        ),
+    };
+    widgets::translation_banner(
+        message.into_owned(),
+        action.map(|(label, message)| (label.into_owned(), message)),
+    )
+}
+
 /// Open a URL in the system default browser.
 pub(crate) fn open_url_in_browser(url: &str) {
     // Only allow safe URL schemes from untrusted email content
@@ -1441,6 +1866,14 @@ pub(crate) fn open_url_in_browser(url: &str) {
         log::warn!("Blocked URL with disallowed scheme: {url}");
         return;
     }
+    // The site opens the same page without the parameters that tell the
+    // sender who clicked.
+    let cleaned = if url.starts_with("mailto:") {
+        url.to_owned()
+    } else {
+        rtsk::url_cleaning::strip_tracking_params(url)
+    };
+    let url = cleaned.as_str();
 
     #[cfg(target_os = "linux")]
     {

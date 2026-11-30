@@ -7,6 +7,11 @@ use crate::app::ReadyApp;
 use crate::message::Message;
 use crate::unsubscribe::{UnsubscribeMethod, UnsubscribeStatus};
 
+/// How far back the Settings list of mailing lists looks.
+const SUBSCRIPTIONS_WINDOW_DAYS: i64 = 90;
+/// The most senders the Settings list shows.
+const SUBSCRIPTIONS_MAX: i64 = 100;
+
 impl ReadyApp {
     /// Carry out leaving a list the way its message offers.
     pub(crate) fn unsubscribe(
@@ -74,7 +79,87 @@ impl ReadyApp {
         if let Some(toast) = toast {
             self.status_bar.show_confirmation(toast.into_owned());
         }
+        if let Some(subscription) = self
+            .settings
+            .subscriptions
+            .iter_mut()
+            .find(|subscription| subscription.message_id == message_id)
+        {
+            subscription.status = status.clone();
+        }
         self.reading_pane.finish_unsubscribe(message_id, status);
+    }
+
+    /// Read the mailing lists of the last months for the Settings list:
+    /// every sender whose latest message still offers a way out.
+    pub(crate) fn load_subscriptions(&self) -> Task<Message> {
+        let db = std::sync::Arc::clone(&self.db);
+        let since_ms =
+            jiff::Timestamp::now().as_millisecond() - SUBSCRIPTIONS_WINDOW_DAYS * 86_400_000;
+        Task::perform(
+            async move {
+                let rows = rtsk::db::queries_extra::db_get_list_senders(
+                    &db.read_db_state(),
+                    since_ms,
+                    SUBSCRIPTIONS_MAX,
+                )
+                .await?;
+                Ok(rows
+                    .into_iter()
+                    // A bill or a payment reminder carries list headers too.
+                    .filter(|row| {
+                        !crate::unsubscribe::is_transactional(
+                            row.latest_subject.as_deref(),
+                            std::iter::empty(),
+                        )
+                    })
+                    .filter_map(|row| {
+                        let method =
+                            crate::unsubscribe::method_for(crate::unsubscribe::ListHeaders {
+                                list_unsubscribe: row.list_unsubscribe.as_deref(),
+                                list_unsubscribe_post: row.list_unsubscribe_post.as_deref(),
+                                auth_results: row.auth_results.as_deref(),
+                                body_html: None,
+                            })?;
+                        Some(crate::ui::settings::Subscription {
+                            account_id: row.account_id,
+                            account_email: row.account_email,
+                            address: row.from_address,
+                            name: row.from_name.filter(|name| !name.trim().is_empty()),
+                            count: row.message_count,
+                            message_id: row.latest_message_id,
+                            method,
+                            status: UnsubscribeStatus::Ready,
+                        })
+                    })
+                    .collect())
+            },
+            Message::SubscriptionsLoaded,
+        )
+    }
+
+    /// The mailing lists were read. A list being left, or left this session,
+    /// keeps saying so across reloads.
+    pub(crate) fn handle_subscriptions_loaded(
+        &mut self,
+        result: Result<Vec<crate::ui::settings::Subscription>, String>,
+    ) {
+        let mut loaded = match result {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                log::warn!("subscriptions not loaded: {error}");
+                return;
+            }
+        };
+        for subscription in &mut loaded {
+            if let Some(known) = self.settings.subscriptions.iter().find(|known| {
+                known.account_id == subscription.account_id && known.address == subscription.address
+            }) && known.status != UnsubscribeStatus::Ready
+            {
+                subscription.status = known.status.clone();
+            }
+        }
+        self.settings.subscriptions = loaded;
     }
 
     /// Send the RFC 2369 `mailto:` message from the account that received

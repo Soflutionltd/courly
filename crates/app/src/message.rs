@@ -164,6 +164,29 @@ pub enum Message {
     // Existing UI
     Compose,
     Noop,
+    /// The original source of a message to forward as an attachment was
+    /// fetched, or why it could not be.
+    ForwardAsAttachmentReady(
+        crate::handlers::pop_out::ForwardAsAttachment,
+        Result<crate::pop_out::compose::ComposeAttachment, String>,
+    ),
+    /// Block the selected thread's sender, from the toolbar, the menu bar
+    /// or the command palette.
+    BlockSelectedSender,
+    /// Mark every message of the open folder read, from the toolbar or the
+    /// palette; the menu bar's Mark All as Read does the same.
+    MarkOpenFolderRead,
+    /// `sender.block` answered: the blocked address, or why it failed.
+    SenderBlocked(Result<String, String>),
+    /// `sender.unblock` answered: the unblocked address, or why it failed.
+    SenderUnblocked(Result<String, String>),
+    /// The blocked senders of every account were read from the database.
+    BlockedSendersLoaded(Result<Vec<crate::ui::settings::BlockedSender>, String>),
+    /// The Service reported the local MCP server's state, after a read or
+    /// after Settings switched it or replaced its token.
+    AgentServerStatus(Result<service_api::McpStatusAck, String>),
+    /// The mailing lists of the last months were read for Settings.
+    SubscriptionsLoaded(Result<Vec<crate::ui::settings::Subscription>, String>),
     /// Attachments roadmap Phase 5: a Save / Save All dialog returned
     /// a chosen folder; remember it for the next Save inside the same
     /// thread. The tuple key is `(account_id, thread_id)`.
@@ -244,6 +267,10 @@ pub enum Message {
     ConfirmPermanentDelete,
     CancelPermanentDelete,
     FolderDialog(crate::ui::folder_dialog::FolderDialogMessage),
+    CommitmentDialog(crate::ui::commitment_dialog::CommitmentDialogMessage),
+    /// Open the list of commitments.
+    OpenCommitments,
+    CommitmentList(crate::ui::commitment_list::CommitmentListMessage),
     RecipientsDialog(crate::ui::recipients::RecipientsMessage),
     MoveMenu(crate::ui::move_menu::MoveMenuMessage),
     CategoryMenu(crate::ui::category_menu::CategoryMenuMessage),
@@ -478,6 +505,12 @@ pub enum Message {
 
     // Undo
     Undo,
+    /// Perform again the action undone last.
+    Redo,
+    /// Open a new meeting prefilled from the open message.
+    MeetingFromEmail,
+    /// Print the open message through the system print panel.
+    PrintMessage,
     /// Undo compensation completed.
     UndoCompleted {
         desc: String,

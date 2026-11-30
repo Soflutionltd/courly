@@ -30,6 +30,7 @@ use crate::label::{
     LabelDeleteParams, LabelGroupDeleteParams, LabelGroupReorderParams, LabelGroupSaveParams,
     LabelSaveParams,
 };
+use crate::mcp::{McpRegenerateTokenParams, McpSetEnabledParams, McpStatusParams};
 use crate::oauth::OauthExchangeCodeParams;
 use crate::pinned_search::{
     PinnedSearchCreateOrUpdateParams, PinnedSearchDeleteAllParams, PinnedSearchDeleteParams,
@@ -39,6 +40,8 @@ use crate::settings::SettingsSetParams;
 use crate::signature::{
     SignatureCreateParams, SignatureDeleteParams, SignatureReorderParams, SignatureUpdateParams,
 };
+use crate::commitment::{CommitmentDeleteParams, CommitmentSaveParams};
+use crate::sender::SenderBlockParams;
 use crate::smart_folder::SmartFolderCreateParams;
 use crate::sync::{
     SyncCancelAccountParams, SyncFocusFolderParams, SyncResumeAccountParams,
@@ -1287,6 +1290,33 @@ pub enum RequestParams {
     TemplateDelete {
         params: TemplateDeleteParams,
     },
+    /// Create a commitment, or replace the content of the one with this
+    /// id. Idempotent: saving the same content twice leaves one row.
+    ///
+    /// 5 s timeout: handler is one bounded statement.
+    CommitmentSave {
+        params: CommitmentSaveParams,
+    },
+    /// Delete a commitment. Idempotent; deleting one that is gone returns Ok.
+    ///
+    /// 5 s timeout: handler is one bounded statement.
+    CommitmentDelete {
+        params: CommitmentDeleteParams,
+    },
+    /// Add an address to an account's `blocked_senders` list. Idempotent:
+    /// blocking an address twice leaves one row.
+    ///
+    /// 5 s timeout: handler is one bounded statement.
+    SenderBlock {
+        params: SenderBlockParams,
+    },
+    /// Remove an address from an account's `blocked_senders` list.
+    /// Idempotent; unblocking an address that is not blocked returns Ok.
+    ///
+    /// 5 s timeout: handler is one bounded statement.
+    SenderUnblock {
+        params: SenderBlockParams,
+    },
     /// Phase 6a: assign `sort_order` to a flat list of signature ids
     /// in one transaction. Per-account ordering hazard documented on
     /// the wire type - stale acks are tolerable today; a generation
@@ -1594,6 +1624,23 @@ pub enum RequestParams {
     AttachmentClearCache {
         params: AttachmentClearCacheParams,
     },
+    /// Read the local MCP server's state for Settings: on or off, port,
+    /// address, bearer token, last agent call. 15 s timeout: the first
+    /// read of the token can wait on the system keychain.
+    McpStatus {
+        params: McpStatusParams,
+    },
+    /// Switch the local MCP server on or off and store the choice. Off
+    /// stops the listener and frees the port before the ack. 15 s timeout,
+    /// same reason.
+    McpSetEnabled {
+        params: McpSetEnabledParams,
+    },
+    /// Replace the bearer token, which disconnects every agent holding the
+    /// previous one. 15 s timeout, same reason.
+    McpRegenerateToken {
+        params: McpRegenerateTokenParams,
+    },
     /// Phase 7-4: read the ExtractRuntime's running status counters
     /// (queue depth + indexed/skipped/failed totals) for the
     /// status-bar polling.
@@ -1780,6 +1827,10 @@ impl RequestParams {
             Self::SignatureReorder { .. } => "signature.reorder",
             Self::TemplateSave { .. } => "template.save",
             Self::TemplateDelete { .. } => "template.delete",
+            Self::CommitmentSave { .. } => "commitment.save",
+            Self::CommitmentDelete { .. } => "commitment.delete",
+            Self::SenderBlock { .. } => "sender.block",
+            Self::SenderUnblock { .. } => "sender.unblock",
             Self::LabelGroupReorder { .. } => "label_group.reorder",
             Self::LabelSave { .. } => "label.save",
             Self::LabelDelete { .. } => "label.delete",
@@ -1815,6 +1866,9 @@ impl RequestParams {
             Self::MessageSource { .. } => "message.source",
             Self::AttachmentCacheSize { .. } => "attachment.cache_size",
             Self::AttachmentClearCache { .. } => "attachment.clear_cache",
+            Self::McpStatus { .. } => "mcp.status",
+            Self::McpSetEnabled { .. } => "mcp.set_enabled",
+            Self::McpRegenerateToken { .. } => "mcp.regenerate_token",
             Self::ExtractStatus { .. } => "extract.status",
             Self::IndexRebuild { .. } => "index.rebuild",
             Self::TestPanic => "test.panic",
@@ -1934,6 +1988,10 @@ impl RequestParams {
             | Self::SignatureReorder { .. }
             | Self::TemplateSave { .. }
             | Self::TemplateDelete { .. }
+            | Self::CommitmentSave { .. }
+            | Self::CommitmentDelete { .. }
+            | Self::SenderBlock { .. }
+            | Self::SenderUnblock { .. }
             | Self::LabelGroupReorder { .. }
             | Self::ContactsGroupSave { .. }
             | Self::ContactsGroupDelete { .. }
@@ -1978,6 +2036,12 @@ impl RequestParams {
             // doesn't get timed out on a 150 GB cache.
             Self::AttachmentClearCache { .. } => {
                 RequestTimeoutKind::Finite(Duration::from_secs(300))
+            }
+            // Bounded local work; the headroom covers a keychain prompt.
+            Self::McpStatus { .. }
+            | Self::McpSetEnabled { .. }
+            | Self::McpRegenerateToken { .. } => {
+                RequestTimeoutKind::Finite(Duration::from_secs(15))
             }
             // Phase 7-4: in-memory counter read; cheap.
             Self::ExtractStatus { .. } => RequestTimeoutKind::Finite(Duration::from_secs(5)),
@@ -2062,6 +2126,7 @@ impl RequestParams {
             // dispatcher's retry and leave the UI without a signal
             // that the work succeeded.
             | Self::AttachmentClearCache { .. }
+            | Self::McpStatus { .. }
             | Self::ExtractStatus { .. }
             | Self::AccountVerify { .. }
             | Self::SyncServerSearch { .. } => Idempotency::Idempotent,
@@ -2097,6 +2162,9 @@ impl RequestParams {
             | Self::FolderDelete { .. }
             | Self::FolderMarkAllRead { .. }
             | Self::FolderEmpty { .. }
+            // A replay would mint a second token and cut off the agents
+            // that already hold the first.
+            | Self::McpRegenerateToken { .. }
             | Self::PinnedSearchCreateOrUpdate { .. } => Idempotency::Mutating,
 
             Self::ActionMarkChatRead { .. }
@@ -2107,10 +2175,15 @@ impl RequestParams {
             | Self::CalendarSetVisibility { .. }
             | Self::ThreadUiStateSet { .. }
             | Self::SettingsSet { .. }
+            | Self::McpSetEnabled { .. }
             | Self::SignatureUpdate { .. }
             | Self::SignatureDelete { .. }
             | Self::SignatureReorder { .. }
             | Self::TemplateDelete { .. }
+            | Self::CommitmentSave { .. }
+            | Self::CommitmentDelete { .. }
+            | Self::SenderBlock { .. }
+            | Self::SenderUnblock { .. }
             // Deleting a draft that is already gone is a no-op.
             | Self::ActionDeleteDraft { .. }
             | Self::LabelGroupReorder { .. }
@@ -2233,6 +2306,11 @@ impl RequestParams {
             Self::SignatureReorder { params } => serde_json::json!({ "params": params }),
             Self::TemplateSave { params } => serde_json::json!({ "params": params }),
             Self::TemplateDelete { params } => serde_json::json!({ "params": params }),
+            Self::CommitmentSave { params } => serde_json::json!({ "params": params }),
+            Self::CommitmentDelete { params } => serde_json::json!({ "params": params }),
+            Self::SenderBlock { params } | Self::SenderUnblock { params } => {
+                serde_json::json!({ "params": params })
+            }
             Self::LabelGroupReorder { params } => serde_json::json!({ "params": params }),
             Self::LabelSave { params } => serde_json::json!({ "params": params }),
             Self::LabelDelete { params } => serde_json::json!({ "params": params }),
@@ -2270,6 +2348,9 @@ impl RequestParams {
             Self::MessageSource { params } => serde_json::json!({ "params": params }),
             Self::AttachmentCacheSize { params } => serde_json::json!({ "params": params }),
             Self::AttachmentClearCache { params } => serde_json::json!({ "params": params }),
+            Self::McpStatus { params } => serde_json::json!({ "params": params }),
+            Self::McpSetEnabled { params } => serde_json::json!({ "params": params }),
+            Self::McpRegenerateToken { params } => serde_json::json!({ "params": params }),
             Self::ExtractStatus { params } => serde_json::json!({ "params": params }),
             Self::IndexRebuild { params } => serde_json::json!({ "params": params }),
             Self::TestPanic => Value::Null,
@@ -2576,6 +2657,37 @@ impl RequestParams {
                 let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
                     .map_err(|e| format!("template.delete params: {e}"))?;
                 Ok(Self::TemplateDelete { params: p.params })
+            }
+            "commitment.save" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: CommitmentSaveParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("commitment.save params: {e}"))?;
+                Ok(Self::CommitmentSave { params: p.params })
+            }
+            "commitment.delete" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: CommitmentDeleteParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("commitment.delete params: {e}"))?;
+                Ok(Self::CommitmentDelete { params: p.params })
+            }
+            "sender.block" | "sender.unblock" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: SenderBlockParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("{method} params: {e}"))?;
+                if method == "sender.block" {
+                    Ok(Self::SenderBlock { params: p.params })
+                } else {
+                    Ok(Self::SenderUnblock { params: p.params })
+                }
             }
             "label_group.reorder" => {
                 #[derive(Deserialize)]
@@ -2901,6 +3013,35 @@ impl RequestParams {
                 let p: P =
                     serde_json::from_value(params.unwrap_or(Value::Null)).unwrap_or_default();
                 Ok(Self::AttachmentClearCache { params: p.params })
+            }
+            "mcp.status" => {
+                #[derive(Deserialize, Default)]
+                struct P {
+                    #[serde(default)]
+                    params: McpStatusParams,
+                }
+                let p: P =
+                    serde_json::from_value(params.unwrap_or(Value::Null)).unwrap_or_default();
+                Ok(Self::McpStatus { params: p.params })
+            }
+            "mcp.set_enabled" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: McpSetEnabledParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("mcp.set_enabled params: {e}"))?;
+                Ok(Self::McpSetEnabled { params: p.params })
+            }
+            "mcp.regenerate_token" => {
+                #[derive(Deserialize, Default)]
+                struct P {
+                    #[serde(default)]
+                    params: McpRegenerateTokenParams,
+                }
+                let p: P =
+                    serde_json::from_value(params.unwrap_or(Value::Null)).unwrap_or_default();
+                Ok(Self::McpRegenerateToken { params: p.params })
             }
             "extract.status" => {
                 #[derive(Deserialize)]
@@ -5241,6 +5382,67 @@ mod tests {
                 original.timeout(),
                 RequestTimeoutKind::Finite(Duration::from_secs(5)),
             );
+        }
+    }
+
+    #[test]
+    fn commitment_requests_round_trip_and_may_be_replayed() {
+        let save = RequestParams::CommitmentSave {
+            params: CommitmentSaveParams {
+                id: "c-1".into(),
+                account_id: "acct-1".into(),
+                direction: "awaited".into(),
+                text: "the signed contract".into(),
+                person_name: Some("Ada".into()),
+                person_address: Some("ada@example.com".into()),
+                due_date: Some("2026-12-04".into()),
+                thread_id: Some("thread-1".into()),
+                message_id: None,
+                done: false,
+            },
+        };
+        let delete = RequestParams::CommitmentDelete {
+            params: CommitmentDeleteParams { id: "c-1".into() },
+        };
+        for (original, method) in [(save, "commitment.save"), (delete, "commitment.delete")] {
+            assert_eq!(original.method_name(), method);
+            let parsed = RequestParams::from_method_params(
+                original.method_name(),
+                Some(original.params_value()),
+            )
+            .expect("parse");
+            assert_eq!(parsed, original);
+            assert_eq!(
+                original.timeout(),
+                RequestTimeoutKind::Finite(Duration::from_secs(5)),
+            );
+            assert_eq!(original.idempotency(), Idempotency::Conditional);
+        }
+    }
+
+    #[test]
+    fn sender_block_requests_round_trip_and_may_be_replayed() {
+        let params = SenderBlockParams {
+            account_id: "acct-1".into(),
+            sender_address: "spammer@example.com".into(),
+        };
+        let block = RequestParams::SenderBlock {
+            params: params.clone(),
+        };
+        let unblock = RequestParams::SenderUnblock { params };
+        for (original, method) in [(block, "sender.block"), (unblock, "sender.unblock")] {
+            assert_eq!(original.method_name(), method);
+            let parsed = RequestParams::from_method_params(
+                original.method_name(),
+                Some(original.params_value()),
+            )
+            .expect("parse");
+            assert_eq!(parsed, original);
+            assert_eq!(
+                original.timeout(),
+                RequestTimeoutKind::Finite(Duration::from_secs(5)),
+            );
+            assert_eq!(original.idempotency(), Idempotency::Conditional);
         }
     }
 

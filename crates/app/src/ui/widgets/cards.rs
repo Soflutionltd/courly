@@ -514,6 +514,8 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     // list is left by mail, and the message that leaves it.
     unsubscribe: Option<(crate::unsubscribe::UnsubscribeStatus, Option<String>, M)>,
     verification_code: Option<Element<'a, M>>,
+    // What says the sender or a clicked link is not what it seems.
+    security: Vec<Element<'a, M>>,
     invite: Option<Element<'a, M>>,
     attachments: Option<Element<'a, M>>,
     html_body: Option<crate::ui::mail_body::BodyCards<'a, M>>,
@@ -526,6 +528,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     on_forward: impl Fn(usize) -> M,
     on_edit_contact: impl Fn(String) -> M + 'a,
     on_create_event: impl Fn(usize) -> M,
+    on_note_commitment: impl Fn(usize) -> M,
     on_recipients: impl Fn(usize, Option<usize>) -> M,
 ) -> Element<'a, M> {
     let sender_name = sender_or_unknown(msg.from_name.as_deref(), msg.from_address.as_deref());
@@ -566,6 +569,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
         header_icon_button(icon::reply_all(), on_reply_all(index)),
         header_icon_button(icon::forward(), on_forward(index)),
         header_icon_button(icon::calendar(), on_create_event(index)),
+        header_icon_button(icon::check(), on_note_commitment(index)),
     ]
     .spacing(SPACE_XXXS)
     .align_y(Alignment::Center);
@@ -655,6 +659,9 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
         .into();
 
     let mut card_content = column![header].spacing(SPACE_XS);
+    for banner in security {
+        card_content = card_content.push(banner);
+    }
     if let Some((status, mail_to, on_unsubscribe)) = unsubscribe {
         card_content = card_content.push(unsubscribe_banner(status, mail_to, on_unsubscribe));
     }
@@ -1088,6 +1095,127 @@ pub fn verification_code_banner<'a, M: Clone + 'a>(
                 .on_press(on_copy)
                 .padding(PAD_ICON_BTN)
                 .style(theme::ButtonClass::Secondary.style()),
+        ]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center),
+    )
+    .padding(PAD_REMOTE_BANNER)
+    .width(Length::Fill)
+    .style(theme::ContainerClass::Badge.style())
+    .into()
+}
+
+/// The bar above a message written in another language: what it says and,
+/// when there is something to do, the button that does it.
+pub fn translation_banner<'a, M: Clone + 'a>(
+    message: String,
+    action: Option<(String, M)>,
+) -> Element<'a, M> {
+    let action = action.map(|(label, on_press)| {
+        button(text(label).size(TEXT_SM))
+            .on_press(on_press)
+            .padding(PAD_ICON_BTN)
+            .style(theme::ButtonClass::Secondary.style())
+    });
+    container(
+        row![
+            container(
+                icon::globe()
+                    .size(ICON_SM)
+                    .style(theme::TextClass::Muted.style()),
+            )
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+            container(
+                text(message)
+                    .size(TEXT_SM)
+                    .style(theme::TextClass::Muted.style()),
+            )
+            .width(Length::Fill)
+            .align_y(Alignment::Center),
+            action,
+        ]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center),
+    )
+    .padding(PAD_REMOTE_BANNER)
+    .width(Length::Fill)
+    .style(theme::ContainerClass::Badge.style())
+    .into()
+}
+
+/// The bar above a message whose sender should not be taken at its word:
+/// what was found, in plain words.
+pub fn sender_warning_banner<'a, M: Clone + 'a>(
+    warning: &rtsk::phishing::SenderWarning,
+) -> Element<'a, M> {
+    use rtsk::phishing::SenderWarning;
+
+    let message = match warning {
+        SenderWarning::Lookalike { domain, resembles } => t!(
+            "main.reading_pane.warning_lookalike",
+            domain = domain,
+            resembles = resembles
+        ),
+        SenderWarning::NameShowsOtherAddress { shown, actual } => t!(
+            "main.reading_pane.warning_name_address",
+            shown = shown,
+            actual = actual
+        ),
+        SenderWarning::Unverified { domain } => {
+            t!("main.reading_pane.warning_unverified", domain = domain)
+        }
+    };
+    warning_bar(message.into_owned(), None)
+}
+
+/// The bar that holds back a link whose text names another site than it
+/// opens: both sites, then Open or Cancel.
+pub fn suspect_link_banner<'a, M: Clone + 'a>(
+    link: &rtsk::phishing::DeceptiveLink,
+    on_open: M,
+    on_cancel: M,
+) -> Element<'a, M> {
+    let message = t!(
+        "main.reading_pane.warning_link",
+        shown = link.shown.as_str(),
+        target = link.target.as_str()
+    );
+    let buttons = row![
+        button(text(t!("main.reading_pane.warning_link_cancel")).size(TEXT_SM))
+            .on_press(on_cancel)
+            .padding(PAD_ICON_BTN)
+            .style(theme::ButtonClass::Secondary.style()),
+        button(text(t!("main.reading_pane.warning_link_open")).size(TEXT_SM))
+            .on_press(on_open)
+            .padding(PAD_ICON_BTN)
+            .style(theme::ButtonClass::Secondary.style()),
+    ]
+    .spacing(SPACE_XS);
+    warning_bar(message.into_owned(), Some(buttons.into()))
+}
+
+fn warning_bar<'a, M: Clone + 'a>(
+    message: String,
+    actions: Option<Element<'a, M>>,
+) -> Element<'a, M> {
+    container(
+        row![
+            container(
+                icon::alert_triangle()
+                    .size(ICON_SM)
+                    .style(theme::TextClass::Warning.style()),
+            )
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+            container(
+                text(message)
+                    .size(TEXT_SM)
+                    .style(theme::TextClass::Warning.style()),
+            )
+            .width(Length::Fill)
+            .align_y(Alignment::Center),
+            actions,
         ]
         .spacing(SPACE_XS)
         .align_y(Alignment::Center),

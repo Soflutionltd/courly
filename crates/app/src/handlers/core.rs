@@ -346,6 +346,11 @@ impl ReadyApp {
             ReadingPaneEvent::CreateEventFromEmail { message_index } => {
                 self.create_event_from_email(message_index)
             }
+            ReadingPaneEvent::NoteCommitment {
+                message_index,
+                text,
+                direction,
+            } => self.note_commitment(message_index, &text, direction),
             ReadingPaneEvent::RespondToMeetingInvite {
                 message_id,
                 account_id,
@@ -549,14 +554,32 @@ impl ReadyApp {
         }
         self.calendar.workflow = crate::ui::calendar::CalendarWorkflow::Idle;
         self.calendar.sync_surfaces();
-        self.add_account_wizard = None;
+        // With no account, the wizard is the only way forward: it stays.
+        if !self.no_accounts {
+            self.add_account_wizard = None;
+        }
+    }
+
+    /// The wizard of an app without account, back on its welcome step.
+    pub(crate) fn first_launch_wizard(&self) -> crate::ui::add_account::AddAccountWizard {
+        crate::ui::add_account::AddAccountWizard::new_first_launch(
+            Arc::clone(&self.db),
+            self.service_client.clone(),
+        )
     }
 
     /// Open settings to a specific tab. Handles the full protocol:
     /// dismiss conflicting overlays, show_settings, sheet reset, animation
     /// reset, tab, begin_editing. The returned task refreshes the account
-    /// list, whose sync times are otherwise only read at launch.
+    /// list, whose sync times are otherwise only read at launch, and the
+    /// agent server's state, which changes without the app (a port taken by
+    /// another program, a Service respawn).
     pub(crate) fn open_settings(&mut self, tab: crate::ui::settings::Tab) -> Task<Message> {
+        // The first-launch wizard covers the whole window: settings opened
+        // behind it would take the keys without being seen.
+        if self.no_accounts {
+            return Task::none();
+        }
         self.dismiss_overlays();
         self.show_settings = true;
         self.settings.active_sheet = None;
@@ -565,7 +588,11 @@ impl ReadyApp {
             .go_mut(false, iced::time::Instant::now());
         self.settings.active_tab = tab;
         self.settings.begin_editing();
-        self.refresh_managed_accounts()
+        Task::batch([
+            self.refresh_managed_accounts(),
+            self.load_agent_server_status(),
+            self.load_subscriptions(),
+        ])
     }
 
     pub(crate) fn handle_managed_accounts_refreshed(&mut self, accounts: &[db::Account]) {
@@ -612,6 +639,7 @@ impl ReadyApp {
         let values = vec![
             SettingValue::ShowSyncStatus(prefs.sync_status_bar),
             SettingValue::AutoUpdate(prefs.auto_update),
+            SettingValue::KeepRunning(prefs.keep_running),
             SettingValue::BlockRemoteImages(prefs.block_remote_images),
             SettingValue::PhishingDetectionEnabled(prefs.phishing_detection),
             SettingValue::PhishingSensitivity(prefs.phishing_sensitivity.clone()),
@@ -623,6 +651,7 @@ impl ReadyApp {
             SettingValue::ThreadDateGroups(prefs.thread_date_groups),
             SettingValue::SenderLogos(prefs.sender_logos),
             SettingValue::DomainExpiryAlerts(prefs.domain_expiry_alerts),
+            SettingValue::AutoTranslate(prefs.auto_translate),
             SettingValue::ComposeAlwaysShowCc(prefs.compose_always_show_cc),
             SettingValue::ComposeRequestReadReceipt(prefs.compose_request_read_receipt),
             SettingValue::MailCheckInterval(prefs.mail_check_interval.clone()),
@@ -867,6 +896,8 @@ impl ReadyApp {
 
     pub(crate) fn handle_settings(&mut self, msg: SettingsMessage) -> Task<Message> {
         let (task, event) = self.settings.update(msg);
+        self.reading_pane.phishing_detection = self.settings.phishing_detection;
+        self.reading_pane.auto_translate = self.settings.auto_translate;
         let mut tasks = vec![task.map(Message::Settings)];
         if let Some(evt) = event {
             tasks.push(self.handle_settings_event(evt));
@@ -930,6 +961,17 @@ impl ReadyApp {
                 handlers::signatures::handle_delete_signature(self.service_client.clone(), id)
                     .map(Message::SignatureOp)
             }
+            SettingsEvent::UnblockSender {
+                account_id,
+                address,
+            } => self.unblock_sender(account_id, address),
+            SettingsEvent::SetAgentServerEnabled(enabled) => self.set_agent_server_enabled(enabled),
+            SettingsEvent::RegenerateAgentToken => self.regenerate_agent_token(),
+            SettingsEvent::LeaveList {
+                message_id,
+                account_id,
+                method,
+            } => self.unsubscribe(message_id, &account_id, method),
             SettingsEvent::ReorderSignatures(ordered_ids) => {
                 handlers::signatures::handle_reorder_signatures(
                     self.service_client.clone(),
@@ -1413,21 +1455,56 @@ impl ReadyApp {
         })
     }
 
+    /// Close the main window and end the app, whatever the keep-running
+    /// setting says: what an installed update needs to restart.
+    pub(crate) fn quit_from_main_window(&mut self) -> Task<Message> {
+        // Where the lists are scrolled is only known to the view: it is
+        // read first, so the next launch comes back to the same place.
+        // The delay covers a view that never answers.
+        if self.main_close != crate::app::MainClose::NotAsked {
+            return Task::none();
+        }
+        self.main_close = crate::app::MainClose::Measuring;
+        Task::batch([
+            self.measure_view_offsets().map(Message::MainCloseMeasured),
+            Task::perform(tokio::time::sleep(MAIN_CLOSE_MEASURE_DELAY), |()| {
+                Message::MainCloseMeasured(ui::scroll_probe::ViewPlace::default())
+            }),
+        ])
+    }
+
     pub(crate) fn handle_window_close(&mut self, id: iced::window::Id) -> Task<Message> {
         if id == self.main_window_id {
-            // Where the lists are scrolled is only known to the view: it is
-            // read first, so the next launch comes back to the same place.
-            // The delay covers a view that never answers.
-            if self.main_close == crate::app::MainClose::NotAsked {
-                self.main_close = crate::app::MainClose::Measuring;
-                return Task::batch([
-                    self.measure_view_offsets().map(Message::MainCloseMeasured),
-                    Task::perform(tokio::time::sleep(MAIN_CLOSE_MEASURE_DELAY), |()| {
-                        Message::MainCloseMeasured(ui::scroll_probe::ViewPlace::default())
-                    }),
-                ]);
+            // Mail keeps arriving with the window closed: the app is hidden
+            // instead, and quitting stays the Quit menu item. A message
+            // being written is saved first, since quitting from there ends
+            // the process without another close request.
+            if self.settings.keep_running && self.main_close == crate::app::MainClose::NotAsked {
+                match crate::keep_running::hide_app() {
+                    Ok(()) => {
+                        self.persist_window_state();
+                        // Only what changed since its last save is written.
+                        // The compose windows stay open: forcing a draft
+                        // for a reply nobody typed in, as a real close
+                        // does to restore it at the next launch, would
+                        // leave that draft behind once its window closes.
+                        let composes: Vec<_> = self
+                            .pop_out_windows
+                            .iter()
+                            .filter_map(|(&window_id, window)| {
+                                matches!(window, PopOutWindow::Compose(compose) if compose.draft_dirty)
+                                    .then_some(window_id)
+                            })
+                            .collect();
+                        for window_id in composes {
+                            self.save_compose_draft_sync(window_id);
+                        }
+                        return Task::none();
+                    }
+                    Err(error) => log::info!("Closing the main window quits: {error}"),
+                }
             }
-            return Task::none();
+            return self.quit_from_main_window();
         }
 
         if let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&id) {
@@ -1759,6 +1836,8 @@ impl ReadyApp {
             };
         self.settings.apply_bootstrap(&ui_snap, &settings_snap);
         self.reading_pane.date_display = self.settings.date_display;
+        self.reading_pane.phishing_detection = self.settings.phishing_detection;
+        self.reading_pane.auto_translate = self.settings.auto_translate;
         self.sidebar.layouts =
             crate::ui::sidebar::order::SidebarLayouts::parse(ui_snap.sidebar_layout.as_deref());
         self.toolbar.layout =
@@ -1778,8 +1857,18 @@ impl ReadyApp {
     pub(crate) fn handle_accounts_loaded(&mut self, accounts: Vec<db::Account>) -> Task<Message> {
         let first_load = self.sidebar.accounts.is_empty();
         self.sidebar.accounts = accounts;
+        self.reading_pane.own_domains = rtsk::phishing::own_domains(
+            self.sidebar
+                .accounts
+                .iter()
+                .map(|account| account.email.as_str()),
+        );
         if self.sidebar.accounts.is_empty() {
             self.status = "No account yet".to_string();
+            self.no_accounts = true;
+            if self.add_account_wizard.is_none() {
+                self.add_account_wizard = Some(self.first_launch_wizard());
+            }
             return Task::none();
         }
         self.no_accounts = false;
@@ -1836,6 +1925,8 @@ impl ReadyApp {
             sync_task,
             auto_reply_task,
             domains_task,
+            self.load_blocked_senders(),
+            self.load_agent_server_status(),
         ])
     }
 

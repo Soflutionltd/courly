@@ -43,7 +43,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.2.10"
+version = "0.2.18"
 edition = "2024"
 authors = ["Soflution Ltd"]
 license = "LicenseRef-PolyForm-Shield-1.0.0"
@@ -113,8 +113,11 @@ rusqlite = { version = "0.43", features = ["bundled-windows"] }
 # dependency `brokkr deps` used to flag as stale.
 jiff = { version = "0.2.35", features = ["serde"] }
 
-# HTTP client
-reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "form"] }
+# HTTP client. `system-proxy` makes every client follow the proxy set in
+# the system's network settings, as a browser does: on a network that only
+# lets traffic out through a proxy, sign-in, sync and the update check all
+# failed while the browser worked.
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "form", "system-proxy"] }
 bytes = "1"
 
 # Conduit migration

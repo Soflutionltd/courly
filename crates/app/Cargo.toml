@@ -48,7 +48,8 @@ dashmap = "6.2.1"
 mime_guess = "2"
 sha2 = "0.11"
 blake3 = "1"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "ico", "gif"] }
+# qoi: rendered mail bodies are kept packed in it, see `ui/mail_body.rs`.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "ico", "gif", "qoi"] }
 resvg = { version = "0.45", default-features = false }
 dev-seed = { path = "../dev-seed", optional = true }
 hotpath = { workspace = true, optional = true }
@@ -73,6 +74,11 @@ block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-foundation = "0.3.2"
 objc2-user-notifications = "0.3.2"
+# Printing: WebKit lays the message out as Apple Mail does and AppKit runs
+# the system print panel.
+objc2-app-kit = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-web-kit = "0.3.2"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

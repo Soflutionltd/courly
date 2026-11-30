@@ -37,18 +37,19 @@ mod contact_photos;
 mod data_dir;
 mod db;
 mod desktop_notifications;
-mod domain_expiry;
 mod display;
+mod domain_expiry;
 mod draft_wal;
 mod favorites;
-mod hidden_addresses;
-mod sidebar_sections;
 mod font;
 mod handlers;
 pub mod harness;
 mod helpers;
+mod hidden_addresses;
 mod i18n;
 mod icon;
+mod install_location;
+mod keep_running;
 mod main_view;
 #[cfg(target_os = "macos")]
 mod menu_bar;
@@ -56,12 +57,15 @@ mod message;
 mod new_mail;
 pub mod notification_queue;
 mod pop_out;
-pub mod service_client;
+mod print_message;
 mod sender_logos;
+pub mod service_client;
 mod service_subscription;
+mod sidebar_sections;
 mod signature_html;
 mod subject;
 mod subscription;
+mod translate;
 mod ui;
 mod unsubscribe;
 mod update;
@@ -107,6 +111,7 @@ pub fn run_app_blocking() -> RunResult {
     env_logger::init();
     log::info!("Courly starting");
     i18n::init();
+    install_location::install_from_download();
     #[cfg(feature = "hotpath")]
     let _hotpath = hotpath::HotpathGuardBuilder::new("courly::main")
         .percentiles(&[50.0, 95.0, 99.0])

@@ -137,6 +137,10 @@ pub struct ReadyApp {
     pub(crate) pending_permanent_delete: Option<Vec<(String, String)>>,
     /// Dialog opened from the sidebar folder menu.
     pub(crate) folder_dialog: Option<crate::ui::folder_dialog::FolderDialog>,
+    /// Dialog writing a commitment down from the open mail.
+    pub(crate) commitment_dialog: Option<crate::ui::commitment_dialog::CommitmentDialog>,
+    /// The list of commitments, opened from the rail.
+    pub(crate) commitment_list: Option<crate::ui::commitment_list::CommitmentList>,
     /// Everyone a message was sent to, opened from the "To" line of its card.
     pub(crate) recipients_dialog: Option<crate::ui::recipients::RecipientsDialog>,
     /// The ribbon's Move menu, open under its button.
@@ -154,7 +158,11 @@ pub struct ReadyApp {
     pub(crate) toolbar: crate::ui::toolbar::Toolbar,
     pub(crate) search_scope: crate::ui::search_scope::SearchScopeState,
     pub(crate) palette: Palette,
-    pub(crate) undo_stack: UndoStack<crate::action_resolve::MailUndoPayload>,
+    /// Undo entries, each with the intent that redoes it once undone.
+    pub(crate) undo_stack: UndoStack<
+        crate::action_resolve::MailUndoPayload,
+        Option<crate::action_resolve::RedoAction>,
+    >,
 
     // Chat state
     pub(crate) chat_timeline: Option<crate::ui::chat_timeline::ChatTimeline>,
@@ -550,6 +558,8 @@ impl ReadyApp {
             pending_chord: None,
             pending_permanent_delete: None,
             folder_dialog: None,
+            commitment_dialog: None,
+            commitment_list: None,
             recipients_dialog: None,
             move_menu: None,
             category_menu: None,

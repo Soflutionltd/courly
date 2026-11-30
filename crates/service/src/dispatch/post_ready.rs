@@ -90,6 +90,23 @@ pub(crate) fn spawn_post_ready_push_startup(
     })
 }
 
+/// Post-ready: start the local MCP server when the user left it switched on.
+///
+/// Parks until `boot.ready`, since the switch lives in the `settings` table
+/// and the tools need the database. Off by default, so on most machines this
+/// reads one setting and ends.
+pub(crate) fn spawn_post_ready_mcp_startup(
+    boot_state: Arc<boot::BootSharedState>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        if boot_state.wait_for_ready().await.is_err() {
+            log::debug!("post-ready mcp startup: boot failed, skipping");
+            return;
+        }
+        crate::mcp::start_if_enabled(&boot_state).await;
+    })
+}
+
 /// Phase 5 task 8: post-ready calendar startup.
 ///
 /// Parks until `boot.ready`, constructs the `CalendarRuntime`, and

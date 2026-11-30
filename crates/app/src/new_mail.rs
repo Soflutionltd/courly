@@ -110,18 +110,38 @@ pub(crate) fn banners(rows: &[NewMailRow]) -> Vec<DesktopNotification> {
                 subject = subject_of(newest)
             )
             .into_owned(),
+            code: None,
         }];
     }
     rows.iter()
         .rev()
-        .map(|row| DesktopNotification {
-            identifier: identifier(&row.account_id, &row.thread_id, &row.message_id),
-            group: format!("{}\n{}", row.account_id, row.thread_id),
-            title: sender_of(row),
-            subtitle: subject_of(row),
-            body: row.snippet.clone().unwrap_or_default(),
+        .map(|row| {
+            // A verification email shows its code, with a button that
+            // copies it: the message need not be opened.
+            let code = code_of(row);
+            DesktopNotification {
+                identifier: identifier(&row.account_id, &row.thread_id, &row.message_id),
+                group: format!("{}\n{}", row.account_id, row.thread_id),
+                title: sender_of(row),
+                subtitle: subject_of(row),
+                body: match &code {
+                    Some(code) => t!("main.reading_pane.code_found", code = code).into_owned(),
+                    None => row.snippet.clone().unwrap_or_default(),
+                },
+                code,
+            }
         })
         .collect()
+}
+
+/// The one-time code of a verification email, read from what the banner
+/// has: its subject and the start of its text.
+fn code_of(row: &NewMailRow) -> Option<String> {
+    rtsk::verification_code::find(&format!(
+        "{}\n{}",
+        row.subject.as_deref().unwrap_or_default(),
+        row.snippet.as_deref().unwrap_or_default()
+    ))
 }
 
 fn sender_of(row: &NewMailRow) -> String {
@@ -130,7 +150,10 @@ fn sender_of(row: &NewMailRow) -> String {
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .or(row.from_address.as_deref())
-        .map_or_else(|| t!("main.notifications.unknown_sender").into_owned(), str::to_owned)
+        .map_or_else(
+            || t!("main.notifications.unknown_sender").into_owned(),
+            str::to_owned,
+        )
 }
 
 fn subject_of(row: &NewMailRow) -> String {
@@ -138,7 +161,10 @@ fn subject_of(row: &NewMailRow) -> String {
         .as_deref()
         .map(str::trim)
         .filter(|subject| !subject.is_empty())
-        .map_or_else(|| t!("main.notifications.no_subject").into_owned(), str::to_owned)
+        .map_or_else(
+            || t!("main.notifications.no_subject").into_owned(),
+            str::to_owned,
+        )
 }
 
 #[cfg(test)]
@@ -163,7 +189,11 @@ mod tests {
     fn the_first_look_only_records_what_is_there() {
         let mut watch = NewMailWatch::new(1_000_000_000);
         assert!(watch.needs_priming());
-        assert!(watch.take_new(vec![row("m1", "a@x.io", "Primary")]).is_empty());
+        assert!(
+            watch
+                .take_new(vec![row("m1", "a@x.io", "Primary")])
+                .is_empty()
+        );
         assert!(!watch.needs_priming());
         let fresh = watch.take_new(vec![
             row("m2", "b@x.io", "Primary"),
@@ -171,7 +201,11 @@ mod tests {
         ]);
         assert_eq!(fresh.len(), 1);
         assert_eq!(fresh[0].message_id, "m2");
-        assert!(watch.take_new(vec![row("m2", "b@x.io", "Primary")]).is_empty());
+        assert!(
+            watch
+                .take_new(vec![row("m2", "b@x.io", "Primary")])
+                .is_empty()
+        );
     }
 
     #[test]
@@ -180,7 +214,10 @@ mod tests {
         prefs.vip_senders = vec!["boss@x.io".into()];
         assert!(should_notify(&prefs, &row("1", "someone@x.io", "Primary")));
         assert!(!should_notify(&prefs, &row("2", "shop@x.io", "Promotions")));
-        assert!(should_notify(&prefs, &row("3", " Boss@X.io ", "Promotions")));
+        assert!(should_notify(
+            &prefs,
+            &row("3", " Boss@X.io ", "Promotions")
+        ));
 
         prefs.smart_notifications = false;
         assert!(should_notify(&prefs, &row("4", "shop@x.io", "Promotions")));
@@ -191,7 +228,9 @@ mod tests {
 
     #[test]
     fn many_messages_collapse_into_one_banner_that_opens_the_newest() {
-        let rows: Vec<_> = (0..5).map(|i| row(&i.to_string(), "a@x.io", "Primary")).collect();
+        let rows: Vec<_> = (0..5)
+            .map(|i| row(&i.to_string(), "a@x.io", "Primary"))
+            .collect();
         let summary = banners(&rows);
         assert_eq!(summary.len(), 1);
         assert_eq!(
@@ -202,7 +241,31 @@ mod tests {
         let few = banners(&rows[..2]);
         assert_eq!(few.len(), 2);
         assert_eq!(few[0].title, "a@x.io");
-        assert_eq!(thread_of(&few[0].identifier), Some(("acc".into(), "t-1".into())));
+        assert_eq!(
+            thread_of(&few[0].identifier),
+            Some(("acc".into(), "t-1".into()))
+        );
         assert_eq!(thread_of("other"), None);
+    }
+
+    #[test]
+    fn a_verification_email_shows_its_code_with_a_copy_button() {
+        let mut code_mail = row("9", "login@x.io", "Primary");
+        code_mail.subject = Some("Your verification code".into());
+        code_mail.snippet = Some("Use 482913 to sign in. It expires in 10 minutes.".into());
+        let shown = banners(&[code_mail, row("8", "a@x.io", "Primary")]);
+
+        assert_eq!(shown[0].code, None);
+        assert_eq!(shown[0].body, "Body");
+        assert_eq!(shown[1].code.as_deref(), Some("482913"));
+        assert!(shown[1].body.contains("482913"));
+        assert_eq!(
+            crate::desktop_notifications::copied_code("code\n482913"),
+            Some("482913")
+        );
+        assert_eq!(
+            crate::desktop_notifications::copied_code(&shown[1].identifier),
+            None
+        );
     }
 }

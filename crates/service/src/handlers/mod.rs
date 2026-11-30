@@ -17,9 +17,12 @@ mod gal;
 mod health;
 mod internal;
 mod label;
+mod mcp;
 mod oauth;
 mod pending_ops_kick;
 mod pinned_search;
+mod commitment;
+pub(crate) mod sender;
 mod settings;
 mod signature;
 mod smart_folder;
@@ -128,6 +131,16 @@ pub(crate) async fn dispatch(
         RequestParams::TemplateDelete { params } => {
             template::handle_delete(&boot_state, params).await
         }
+        RequestParams::CommitmentSave { params } => {
+            commitment::handle_save(&boot_state, params).await
+        }
+        RequestParams::CommitmentDelete { params } => {
+            commitment::handle_delete(&boot_state, params).await
+        }
+        RequestParams::SenderBlock { params } => sender::handle_block(&boot_state, params).await,
+        RequestParams::SenderUnblock { params } => {
+            sender::handle_unblock(&boot_state, params).await
+        }
         RequestParams::LabelGroupReorder { params } => {
             label::handle_reorder(&boot_state, params).await
         }
@@ -206,6 +219,13 @@ pub(crate) async fn dispatch(
         }
         RequestParams::AttachmentClearCache { params: _ } => {
             attachment::handle_clear_cache(&boot_state).await
+        }
+        RequestParams::McpStatus { params: _ } => mcp::handle_status(&boot_state).await,
+        RequestParams::McpSetEnabled { params } => {
+            mcp::handle_set_enabled(&boot_state, params).await
+        }
+        RequestParams::McpRegenerateToken { params: _ } => {
+            mcp::handle_regenerate_token(&boot_state).await
         }
         RequestParams::ExtractStatus { params } => {
             extract::handle_status(&boot_state, params).await

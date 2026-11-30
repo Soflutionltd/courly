@@ -88,7 +88,8 @@ pub fn undo_send_delay(seconds: &str) -> std::time::Duration {
 }
 
 /// Inbox categories a notification can be limited to, in display order.
-pub const NOTIFY_CATEGORIES: &[&str] = &["Primary", "Updates", "Promotions", "Social", "Newsletters"];
+pub const NOTIFY_CATEGORIES: &[&str] =
+    &["Primary", "Updates", "Promotions", "Social", "Newsletters"];
 
 /// Categories stored as "Primary,Updates", keeping only known ones.
 pub fn notify_categories_from_setting(value: &str) -> Vec<String> {
@@ -145,6 +146,7 @@ pub struct PreferencesState {
     pub reading_pane_position: String,
     pub sync_status_bar: bool,
     pub auto_update: bool,
+    pub keep_running: bool,
     pub block_remote_images: bool,
     pub phishing_detection: bool,
     pub phishing_sensitivity: String,
@@ -154,6 +156,7 @@ pub struct PreferencesState {
     pub thread_date_groups: bool,
     pub sender_logos: bool,
     pub domain_expiry_alerts: bool,
+    pub auto_translate: bool,
     pub compose_always_show_cc: bool,
     pub compose_request_read_receipt: bool,
     /// One of `MARK_AS_READ_OPTIONS`.
@@ -190,7 +193,10 @@ mod tests {
         );
         assert_eq!(
             vip_senders_from_setting(" Boss@Example.com \n\nceo@example.com"),
-            vec!["boss@example.com".to_string(), "ceo@example.com".to_string()]
+            vec![
+                "boss@example.com".to_string(),
+                "ceo@example.com".to_string()
+            ]
         );
     }
 

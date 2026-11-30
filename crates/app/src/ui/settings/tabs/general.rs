@@ -1,5 +1,5 @@
-use iced::Length;
-use iced::widget::{Space, column, text};
+use iced::widget::{Space, button, column, container, row, text};
+use iced::{Alignment, Length};
 use rust_i18n::t;
 
 use crate::ui::layout::*;
@@ -221,10 +221,163 @@ pub(super) fn reading_tab(state: &Settings) -> iced::Element<'_, SettingsMessage
                 state.phishing_detection,
                 SettingsMessage::TogglePhishingDetection,
             ),
+            toggle_row(
+                tr(t!("settings.general.auto_translate")),
+                t!("settings.general.auto_translate_description"),
+                state.auto_translate,
+                SettingsMessage::ToggleAutoTranslate,
+            ),
         ],
     ));
+    col = col.push(blocked_senders_section(state));
+    col = col.push(subscriptions_section(state));
 
     col.into()
+}
+
+/// The mailing lists of the last months, one row each with how much it
+/// sent and a button that leaves it, or how leaving it went.
+fn subscriptions_section(state: &Settings) -> iced::Element<'_, SettingsMessage> {
+    use crate::unsubscribe::UnsubscribeStatus;
+
+    let mut list = column![].spacing(SPACE_XXXS).width(Length::Fill);
+    let note = if state.subscriptions.is_empty() {
+        t!("settings.general.subscriptions_empty")
+    } else {
+        t!("settings.general.subscriptions_description")
+    };
+    list = list.push(
+        container(
+            text(note)
+                .size(TEXT_SM)
+                .style(theme::TextClass::Tertiary.style()),
+        )
+        .padding(PAD_SETTINGS_ROW)
+        .width(Length::Fill),
+    );
+    for subscription in &state.subscriptions {
+        let count = if subscription.count == 1 {
+            t!("settings.general.subscription_count_one")
+        } else {
+            t!(
+                "settings.general.subscription_count",
+                count = subscription.count
+            )
+        };
+        let title = subscription
+            .name
+            .clone()
+            .unwrap_or_else(|| subscription.address.clone());
+        let detail = format!(
+            "{} · {count} · {}",
+            subscription.address, subscription.account_email
+        );
+        let leave = |label: std::borrow::Cow<'static, str>| -> iced::Element<'_, SettingsMessage> {
+            button(text(label).size(TEXT_SM).style(text::danger))
+                .on_press(SettingsMessage::LeaveList(subscription.message_id.clone()))
+                .padding(PAD_ICON_BTN)
+                .style(theme::ButtonClass::Action.style())
+                .into()
+        };
+        let settled =
+            |label: std::borrow::Cow<'static, str>| -> iced::Element<'_, SettingsMessage> {
+                text(label)
+                    .size(TEXT_SM)
+                    .style(theme::TextClass::Tertiary.style())
+                    .into()
+            };
+        let action = match &subscription.status {
+            UnsubscribeStatus::Ready => leave(t!("main.reading_pane.unsubscribe")),
+            UnsubscribeStatus::Failed(_) => leave(t!("main.reading_pane.unsubscribe_retry")),
+            UnsubscribeStatus::Working => settled(t!("settings.general.subscription_working")),
+            UnsubscribeStatus::Done => settled(t!("settings.general.subscription_done")),
+            UnsubscribeStatus::Requested => settled(t!("settings.general.subscription_requested")),
+        };
+        list = list.push(
+            container(
+                row![
+                    container(
+                        column![
+                            text(title).size(TEXT_LG).style(text::base),
+                            text(detail)
+                                .size(TEXT_SM)
+                                .style(theme::TextClass::Tertiary.style()),
+                        ]
+                        .spacing(SPACE_XXXS),
+                    )
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill),
+                    action,
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding(PAD_SETTINGS_ROW)
+            .width(Length::Fill),
+        );
+    }
+    section(
+        tr(t!("settings.general.subscriptions")),
+        vec![static_row(list)],
+    )
+}
+
+/// Addresses whose mail goes to Junk, one row each with its account and an
+/// Unblock button. Blocking happens from a message's right-click menu.
+fn blocked_senders_section(state: &Settings) -> iced::Element<'_, SettingsMessage> {
+    let mut list = column![].spacing(SPACE_XXXS).width(Length::Fill);
+    let note = if state.blocked_senders.is_empty() {
+        t!("settings.general.blocked_senders_empty")
+    } else {
+        t!("settings.general.blocked_senders_description")
+    };
+    list = list.push(
+        container(
+            text(note)
+                .size(TEXT_SM)
+                .style(theme::TextClass::Tertiary.style()),
+        )
+        .padding(PAD_SETTINGS_ROW)
+        .width(Length::Fill),
+    );
+    for blocked in &state.blocked_senders {
+        list = list.push(
+            container(
+                row![
+                    container(
+                        column![
+                            text(blocked.address.clone())
+                                .size(TEXT_LG)
+                                .style(text::base),
+                            text(blocked.account_email.clone())
+                                .size(TEXT_SM)
+                                .style(theme::TextClass::Tertiary.style()),
+                        ]
+                        .spacing(SPACE_XXXS),
+                    )
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill),
+                    button(
+                        text(t!("settings.general.unblock"))
+                            .size(TEXT_SM)
+                            .style(text::danger)
+                    )
+                    .on_press(SettingsMessage::UnblockSender {
+                        account_id: blocked.account_id.clone(),
+                        address: blocked.address.clone(),
+                    })
+                    .padding(PAD_ICON_BTN)
+                    .style(theme::ButtonClass::Action.style()),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding(PAD_SETTINGS_ROW)
+            .width(Length::Fill),
+        );
+    }
+    section(
+        tr(t!("settings.general.blocked_senders")),
+        vec![static_row(list)],
+    )
 }
 
 pub(super) fn sending_section(state: &Settings) -> iced::Element<'_, SettingsMessage> {

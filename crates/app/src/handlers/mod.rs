@@ -7,11 +7,13 @@
 // Import types with `use crate::` paths.
 
 mod accounts;
+mod agents;
 pub(crate) mod attachments;
 mod calendar;
 mod category_menu;
 mod chat;
 pub(crate) mod commands;
+mod commitments;
 mod contacts;
 mod core;
 mod folders;

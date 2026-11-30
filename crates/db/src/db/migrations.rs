@@ -118,6 +118,76 @@ static MIGRATIONS: &[Migration] = &[
               )
               WHERE has_attachments = 1;",
     },
+    Migration {
+        version: 107,
+        description: "Blocked senders",
+        sql: "CREATE TABLE blocked_senders (
+                id TEXT PRIMARY KEY,
+                account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                sender_address TEXT NOT NULL,
+                provider_rule_id TEXT,
+                created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                UNIQUE(account_id, sender_address)
+              );
+              CREATE TABLE blocked_sender_moves (
+                account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                message_id TEXT NOT NULL,
+                moved_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                PRIMARY KEY (account_id, message_id)
+              );",
+    },
+    Migration {
+        version: 108,
+        description: "Signatures deleted here, for the mailbox sync",
+        sql: "CREATE TABLE signature_tombstones (
+                account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                server_id TEXT NOT NULL,
+                deleted_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                PRIMARY KEY (account_id, server_id)
+              );",
+    },
+    Migration {
+        version: 109,
+        description: "Agent action log",
+        // One row per tool call an AI agent made through the local MCP
+        // server. `summary` holds identifiers and counts only, never mail
+        // content. `account_id` carries no foreign key so the trail of a
+        // deleted account stays readable.
+        sql: "CREATE TABLE agent_actions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at INTEGER NOT NULL,
+                client TEXT NOT NULL,
+                tool TEXT NOT NULL,
+                risk TEXT NOT NULL CHECK (risk IN ('read', 'write', 'sensitive')),
+                account_id TEXT,
+                summary TEXT NOT NULL,
+                outcome TEXT NOT NULL
+                  CHECK (outcome IN ('ok', 'error', 'rate_limited', 'rejected')),
+                error TEXT,
+                duration_ms INTEGER NOT NULL DEFAULT 0
+              );
+              CREATE INDEX idx_agent_actions_created ON agent_actions(created_at DESC);",
+    },
+    Migration {
+        version: 110,
+        description: "Commitments: what is owed and what is awaited",
+        sql: "CREATE TABLE commitments (
+                id TEXT PRIMARY KEY,
+                account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                direction TEXT NOT NULL CHECK (direction IN ('owed', 'awaited')),
+                text TEXT NOT NULL,
+                person_name TEXT,
+                person_address TEXT,
+                due_date TEXT,
+                thread_id TEXT,
+                message_id TEXT,
+                done_at INTEGER,
+                created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+              );
+              CREATE INDEX idx_commitments_open ON commitments(done_at, due_date);
+              CREATE INDEX idx_commitments_thread ON commitments(account_id, thread_id);",
+    },
 ];
 
 /// Run all pending migrations. Called once at startup.
