@@ -141,7 +141,10 @@ impl<'a, M: Clone + 'a> Tool<'a, M> {
     }
 }
 
-fn with_tooltip<'a, M: 'a>(content: Element<'a, M>, label: Cow<'static, str>) -> Element<'a, M> {
+pub(super) fn with_tooltip<'a, M: 'a>(
+    content: Element<'a, M>,
+    label: Cow<'static, str>,
+) -> Element<'a, M> {
     tooltip(
         content,
         container(

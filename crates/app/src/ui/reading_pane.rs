@@ -1689,9 +1689,10 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
                 ));
             }
         }
-        if let Some(translation) = pane.translations.get(&msg.id) {
-            security.push(translation_banner(translation, &msg.id));
-        }
+        let translate = pane
+            .translations
+            .get(&msg.id)
+            .map(|translation| translate_button(translation, &msg.id));
         let card = widgets::expanded_message_card(
             msg,
             i,
@@ -1710,6 +1711,7 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
                 .and(pane.html_bodies.get(i))
                 .and_then(super::mail_body::HtmlBodyState::dark_tone)
                 .map(|original| (original, ReadingPaneMessage::ToggleOriginalTone(i))),
+            translate,
             ReadingPaneMessage::LinkClicked,
             ReadingPaneMessage::PopOut,
             ReadingPaneMessage::Reply,
@@ -1804,12 +1806,13 @@ fn message_attachments<'a>(
     )
 }
 
-/// The bar above a message written in another language: what it is
-/// written in, and the one thing to do about it.
-fn translation_banner<'a>(
+/// The translate button of a message written in another language: what
+/// its label says (the language, and the one thing to do about it) and
+/// what a press does.
+fn translate_button(
     translation: &Translation,
     message_id: &str,
-) -> Element<'a, ReadingPaneMessage> {
+) -> widgets::TranslateButton<ReadingPaneMessage> {
     let id = || message_id.to_owned();
     let (message, action) = match translation {
         Translation::Offered(language) | Translation::SetAside(language, _) => (
@@ -1851,10 +1854,15 @@ fn translation_banner<'a>(
             )),
         ),
     };
-    widgets::translation_banner(
-        message.into_owned(),
-        action.map(|(label, message)| (label.into_owned(), message)),
-    )
+    let (label, on_press) = match action {
+        Some((action, on_press)) => (format!("{message} {action}"), Some(on_press)),
+        None => (message.into_owned(), None),
+    };
+    widgets::TranslateButton {
+        label,
+        showing_translation: matches!(translation, Translation::Shown(..)),
+        on_press,
+    }
 }
 
 /// Open a URL in the system default browser.
