@@ -5,7 +5,7 @@
 
 use service_api::{
     ActionPlanAck, ActionWireOperation, ActionWirePlan, OperationId, PlanId, RequestParams,
-    WireMailOperation,
+    WireFolderId, WireMailOperation,
 };
 
 fn run_on_thread(
@@ -37,4 +37,26 @@ pub fn archive_thread(account_id: String, thread_id: String) -> Result<(), Strin
 /// Move the conversation to the trash.
 pub fn trash_thread(account_id: String, thread_id: String) -> Result<(), String> {
     run_on_thread(account_id, thread_id, WireMailOperation::Trash)
+}
+
+/// Put the conversation back in the inbox: what taking back a delete
+/// (`from_trash`) or an archive does. The folder it is taken out of is
+/// named: a move without its source only adds the inbox, and a
+/// conversation still filed in Trash or Archive stays out of the list.
+/// `INBOX`, `TRASH` and `archive` are the same folders for every provider,
+/// the ones `trash_thread` and `archive_thread` file into.
+pub fn restore_thread_to_inbox(
+    account_id: String,
+    thread_id: String,
+    from_trash: bool,
+) -> Result<(), String> {
+    let source = if from_trash { "TRASH" } else { "archive" };
+    run_on_thread(
+        account_id,
+        thread_id,
+        WireMailOperation::MoveToFolder {
+            dest: WireFolderId("INBOX".to_owned()),
+            source: Some(WireFolderId(source.to_owned())),
+        },
+    )
 }

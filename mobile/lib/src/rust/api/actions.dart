@@ -26,3 +26,19 @@ Future<void> trashThread({
   accountId: accountId,
   threadId: threadId,
 );
+
+/// Put the conversation back in the inbox: what taking back a delete
+/// (`from_trash`) or an archive does. The folder it is taken out of is
+/// named: a move without its source only adds the inbox, and a
+/// conversation still filed in Trash or Archive stays out of the list.
+/// `INBOX`, `TRASH` and `archive` are the same folders for every provider,
+/// the ones `trash_thread` and `archive_thread` file into.
+Future<void> restoreThreadToInbox({
+  required String accountId,
+  required String threadId,
+  required bool fromTrash,
+}) => RustLib.instance.api.crateApiActionsRestoreThreadToInbox(
+  accountId: accountId,
+  threadId: threadId,
+  fromTrash: fromTrash,
+);

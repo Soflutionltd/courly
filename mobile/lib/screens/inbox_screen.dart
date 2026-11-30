@@ -100,12 +100,31 @@ class _InboxScreenState extends State<InboxScreen> {
         ),
       ),
     );
-    if (outcome != null) {
-      _tell(
-        outcome == ThreadOutcome.archived
-            ? 'Conversation archivée'
-            : 'Conversation supprimée',
+    if (outcome != null) _tellFiled(thread, outcome);
+    _reload();
+  }
+
+  /// Say what became of the conversation, with a way to take it back.
+  void _tellFiled(ThreadSummary thread, ThreadOutcome outcome) {
+    _tell(
+      outcome == ThreadOutcome.archived
+          ? 'Conversation archivée'
+          : 'Conversation supprimée',
+      onUndo: () => _putBack(thread, outcome),
+    );
+  }
+
+  /// Take an archive or a delete back: the conversation returns to the
+  /// inbox, where it was filed from.
+  Future<void> _putBack(ThreadSummary thread, ThreadOutcome outcome) async {
+    try {
+      await restoreThreadToInbox(
+        accountId: thread.accountId,
+        threadId: thread.id,
+        fromTrash: outcome == ThreadOutcome.deleted,
       );
+    } catch (error) {
+      _tell('L\'annulation a échoué : $error');
     }
     _reload();
   }
@@ -125,11 +144,7 @@ class _InboxScreenState extends State<InboxScreen> {
           ? archiveThread
           : trashThread;
       await run(accountId: thread.accountId, threadId: thread.id);
-      _tell(
-        outcome == ThreadOutcome.archived
-            ? 'Conversation archivée'
-            : 'Conversation supprimée',
-      );
+      _tellFiled(thread, outcome);
     } catch (error) {
       _tell('L\'action a échoué : $error');
     }
@@ -151,9 +166,25 @@ class _InboxScreenState extends State<InboxScreen> {
     if (sent == true) _tell('Message envoyé');
   }
 
-  void _tell(String text) {
+  /// Show [text] in the card at the bottom. With [onUndo] the card carries
+  /// an "Annuler" button on its right; a newer card replaces the one on
+  /// screen, so the button always takes back the last action.
+  void _tell(String text, {VoidCallback? onUndo}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(text),
+          action: onUndo == null
+              ? null
+              : SnackBarAction(
+                  label: 'Annuler',
+                  textColor: Theme.of(context).colorScheme.inversePrimary,
+                  onPressed: onUndo,
+                ),
+        ),
+      );
   }
 
   AccountSummary? get _selectedAccount {
