@@ -83,6 +83,23 @@ for arch in arm64 x86_64; do
     die "the universal binary lacks the $arch architecture"
 done
 
+echo "==> Building the translation helper"
+# Apple's translation framework is Swift-only: the app runs this helper
+# beside its executable instead of linking it (crates/app/src/translate.rs).
+HELPER="$APP/Contents/MacOS/courly-translate"
+HELPER_SLICES=()
+for arch in arm64 x86_64; do
+  swiftc -O -target "${arch}-apple-macos13.0" crates/app/macos/courly-translate.swift \
+    -o "${OUT}/courly-translate-${arch}"
+  HELPER_SLICES+=("${OUT}/courly-translate-${arch}")
+done
+lipo -create "${HELPER_SLICES[@]}" -output "$HELPER"
+rm -f "${HELPER_SLICES[@]}"
+for arch in arm64 x86_64; do
+  lipo "$HELPER" -verify_arch "$arch" ||
+    die "the translation helper lacks the $arch architecture"
+done
+
 echo "==> Bundling"
 ICONSET="${OUT}/AppIcon.iconset"
 mkdir -p "$ICONSET"
@@ -137,6 +154,8 @@ cat >"$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 echo "==> Signing with ${SIGN_IDENTITY}"
+# Nested code is signed first: the signature of the app seals it.
+codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$HELPER"
 codesign --force --options runtime --timestamp \
   --entitlements assets/macos/Courly.entitlements --sign "$SIGN_IDENTITY" "$APP"
 codesign --verify --strict --verbose=2 "$APP"

@@ -6998,6 +6998,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hickory-resolver",
  "hotpath 0.27.0",
+ "html-escape",
  "jiff 0.2.46",
  "label-colors",
  "log",

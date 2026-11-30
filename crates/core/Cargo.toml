@@ -53,6 +53,7 @@ regex = "1"
 url = "2"
 psl = "2"
 lol_html = "3.0.0"
+html-escape = "0.2.15"
 ammonia = "4"
 calcard = "0.3.3"
 hotpath = { workspace = true, optional = true }

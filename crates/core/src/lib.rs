@@ -38,6 +38,7 @@ pub mod sender_logo;
 pub use sync;
 pub use sync::smart_labels;
 pub use sync::threading;
+pub mod translate_html;
 pub mod url_cleaning;
 pub mod verification_code;
 

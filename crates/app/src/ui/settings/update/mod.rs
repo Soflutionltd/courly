@@ -733,6 +733,12 @@ impl Settings {
                     prefs.domain_expiry_alerts = v;
                 }
             }
+            SettingsMessage::ToggleAutoTranslate(v) => {
+                self.auto_translate = v;
+                if let Some(ref mut prefs) = self.editing_preferences {
+                    prefs.auto_translate = v;
+                }
+            }
             SettingsMessage::ToggleComposeAlwaysShowCc(v) => {
                 self.compose_always_show_cc = v;
                 if let Some(ref mut prefs) = self.editing_preferences {
