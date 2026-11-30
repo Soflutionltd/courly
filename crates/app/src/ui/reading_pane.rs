@@ -99,7 +99,8 @@ pub enum ReadingPaneMessage {
     /// Show the message with this id in the reader's language.
     Translate(String),
     /// The translated HTML body of the message with this id came back.
-    Translated(String, Result<String, String>),
+    /// Its second field is the request it answers: see `Translation::Running`.
+    Translated(String, u64, Result<String, String>),
     /// Show the message with this id as it was written.
     ShowUntranslated(String),
     /// Open the system settings where translation languages are downloaded.
@@ -114,7 +115,10 @@ enum Translation {
     Offered(crate::translate::Language),
     /// Written in a language whose pack is not downloaded on this machine.
     NeedsDownload(crate::translate::Language),
-    Running(crate::translate::Language),
+    /// The number is the request in flight: the helper is not stopped when
+    /// the reader leaves a conversation, so an answer to an earlier request
+    /// for the same message can still arrive, and is ignored.
+    Running(crate::translate::Language, u64),
     /// The translated body is on screen.
     Shown(crate::translate::Language, String),
     /// Translated earlier, with the original back on screen.
@@ -287,6 +291,9 @@ pub struct ReadingPane {
     translations: HashMap<String, Translation>,
     /// The messages whose language was asked for, so each is asked once.
     language_asked: std::collections::HashSet<String>,
+    /// How many translations were asked for: each request takes the next
+    /// number, so a late answer is told from the current one.
+    translation_requests: u64,
 }
 
 /// A clicked link waiting for the reader to confirm it.
@@ -542,12 +549,16 @@ impl ReadingPane {
             return Task::none();
         };
         let source = language.code.clone();
-        self.translations
-            .insert(message_id.to_owned(), Translation::Running(language));
+        self.translation_requests += 1;
+        let request = self.translation_requests;
+        self.translations.insert(
+            message_id.to_owned(),
+            Translation::Running(language, request),
+        );
         let id = message_id.to_owned();
         Task::perform(
             crate::translate::translate_html(html, source),
-            move |translated| ReadingPaneMessage::Translated(id.clone(), translated),
+            move |translated| ReadingPaneMessage::Translated(id.clone(), request, translated),
         )
     }
 
@@ -693,6 +704,7 @@ impl ReadingPane {
             auto_translate: false,
             translations: HashMap::new(),
             language_asked: std::collections::HashSet::new(),
+            translation_requests: 0,
         }
     }
 
@@ -1332,16 +1344,17 @@ impl Component for ReadingPane {
                 (task, None)
             }
             ReadingPaneMessage::Translate(message_id) => (self.translate(&message_id), None),
-            ReadingPaneMessage::Translated(message_id, translated) => {
-                // A result for a message no longer being translated (the
-                // conversation changed meanwhile) leaves its state alone.
+            ReadingPaneMessage::Translated(message_id, request, translated) => {
+                // An answer to anything but the request in flight (the
+                // conversation changed meanwhile, or the message was asked
+                // for again) leaves the state alone.
                 if !matches!(
                     self.translations.get(&message_id),
-                    Some(Translation::Running(_))
+                    Some(Translation::Running(_, running)) if *running == request
                 ) {
                     return (Task::none(), None);
                 }
-                let Some(Translation::Running(language)) = self.translations.remove(&message_id)
+                let Some(Translation::Running(language, _)) = self.translations.remove(&message_id)
                 else {
                     return (Task::none(), None);
                 };
@@ -1819,7 +1832,7 @@ fn translation_banner<'a>(
                 ReadingPaneMessage::OpenTranslationLanguages,
             )),
         ),
-        Translation::Running(_) => (t!("main.reading_pane.translate_running"), None),
+        Translation::Running(..) => (t!("main.reading_pane.translate_running"), None),
         Translation::Shown(language, _) => (
             t!(
                 "main.reading_pane.translate_done",
