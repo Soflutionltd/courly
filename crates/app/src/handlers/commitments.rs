@@ -65,17 +65,33 @@ fn first_recipient(raw: Option<&str>) -> (Option<String>, Option<String>) {
     let Some(raw) = raw else {
         return (None, None);
     };
-    // The first entry ends at the first separator outside a quoted name.
+    // Where the first separator outside a quoted name is, and where the
+    // first address in angle brackets opens.
     let mut quoted = false;
-    let end = raw
-        .char_indices()
-        .find(|&(_, c)| {
-            if c == '"' {
-                quoted = !quoted;
+    let mut separator = None;
+    let mut bracket = None;
+    for (at, c) in raw.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            ',' | ';' if !quoted && separator.is_none() => separator = Some(at),
+            '<' if !quoted => {
+                bracket = Some(at);
+                break;
             }
-            !quoted && (c == ',' || c == ';')
-        })
-        .map_or(raw.len(), |(at, _)| at);
+            _ => {}
+        }
+    }
+    // A name is often written with a comma and no quotes ("Doe, Jane
+    // <jane@example.org>"): what stands before the bracket is all one name,
+    // unless its first piece is already an address of its own.
+    let bare_first = separator.is_some_and(|at| raw[..at].contains('@'));
+    let end = match (bracket, separator) {
+        (Some(open), _) if !bare_first => raw[open..]
+            .find('>')
+            .map_or(raw.len(), |close| open + close + 1),
+        (_, Some(at)) => at,
+        (_, None) => raw.len(),
+    };
     let entry = raw[..end].trim();
     let (name, address) = match entry.rsplit_once('<') {
         Some((name, rest)) => (
@@ -353,6 +369,23 @@ mod tests {
         );
         assert_eq!(
             first_recipient(Some("<ada@example.org>")),
+            person(None, Some("ada@example.org"))
+        );
+    }
+
+    #[test]
+    fn a_name_with_an_unquoted_comma_keeps_its_address() {
+        assert_eq!(
+            first_recipient(Some("Lovelace, Ada <ada@example.org>, bob@example.net")),
+            person(Some("Lovelace, Ada"), Some("ada@example.org"))
+        );
+        // A bare address first is an entry of its own.
+        assert_eq!(
+            first_recipient(Some("ada@example.org, Bob <bob@example.net>")),
+            person(None, Some("ada@example.org"))
+        );
+        assert_eq!(
+            first_recipient(Some("ada@example.org; Lovelace, Ada <other@example.org>")),
             person(None, Some("ada@example.org"))
         );
     }
