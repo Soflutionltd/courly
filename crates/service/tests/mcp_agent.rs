@@ -438,6 +438,16 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
     .await?;
     assert_eq!(backlog["messages"].as_array().map(Vec::len), Some(3));
     assert_eq!(backlog["has_more"], true);
+    // A folder id means nothing without its account.
+    let (folder_alone_refused, _) = call(
+        &agent,
+        "new_messages_since",
+        json!({ "folder_id": "INBOX" }),
+    )
+    .await?;
+    assert!(folder_alone_refused);
+    let every_inbox = ok(&agent, "new_messages_since", json!({})).await?;
+    assert_eq!(every_inbox["messages"], json!([]));
 
     let templates = ok(&agent, "list_templates", json!({})).await?;
     called.push("list_templates");
