@@ -1,12 +1,13 @@
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vitest/config';
-import adapter from '@sveltejs/adapter-static';
+import adapter from '@sveltejs/adapter-cloudflare';
 import { sveltekit } from '@sveltejs/kit/vite';
 
-// The web app is static files only: the browser talks to Microsoft directly,
-// so no request ever runs code on our side (static assets are free on
-// Cloudflare). Remote images are allowed by the page policy because a mail's
-// own frame decides, per message, whether they load.
+// The app is a prerendered page served as a static file; only the account
+// routes under /api/auth run code on our side. The mail itself goes from
+// Microsoft Graph straight to the browser. Remote images are allowed by the
+// page policy because a mail's own frame decides, per message, whether they
+// load.
 export default defineConfig({
 	plugins: [
 		tailwindcss(),
@@ -16,7 +17,7 @@ export default defineConfig({
 				runes: ({ filename }) =>
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
-			adapter: adapter({ fallback: '404.html' }),
+			adapter: adapter(),
 			csp: {
 				mode: 'hash',
 				directives: {
@@ -25,8 +26,8 @@ export default defineConfig({
 					'style-src': ['self', 'unsafe-inline'],
 					'img-src': ['self', 'data:', 'https:'],
 					'font-src': ['self'],
-					'connect-src': ['self', 'https://login.microsoftonline.com', 'https://graph.microsoft.com'],
-					'frame-src': ['self', 'https://login.microsoftonline.com'],
+					'connect-src': ['self', 'https://graph.microsoft.com'],
+					'frame-src': ['self'],
 					'object-src': ['none'],
 					'base-uri': ['self'],
 					'form-action': ['self']

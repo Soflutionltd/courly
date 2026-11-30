@@ -1,81 +1,72 @@
-import {
-	InteractionRequiredAuthError,
-	PublicClientApplication,
-	type AccountInfo
-} from '@azure/msal-browser';
+import { createAuthClient } from 'better-auth/svelte';
 
-// Same Entra registration as the desktop app (Soflution tenant, any work or
-// personal account). The web origin must be registered as a "Single-page
-// application" redirect URI on it.
-const MICROSOFT_CLIENT_ID = '178b55ed-5064-4094-a26e-c081f946e49c';
-const AUTHORITY = 'https://login.microsoftonline.com/common';
+const client = createAuthClient();
 
-export const GRAPH_SCOPES = ['User.Read', 'Mail.ReadWrite'];
+/** A mailbox connected to the Courly account that is signed in. */
+export interface MailAccount {
+	/** The Courly account's id of this mailbox: what a token is asked with. */
+	id: string;
+	/** Microsoft's id of the mailbox owner: names the copy kept in this browser. */
+	mailboxId: string;
+	username: string;
+}
 
-let client: PublicClientApplication | undefined;
+/** A Graph token is asked again when it has less than this left to live. */
+const TOKEN_MARGIN_MS = 60_000;
 
-function redirectUri(): string {
-	return `${window.location.origin}/`;
+let cachedToken: { accountId: string; value: string; expiresAt: number } | undefined;
+
+function failure(error: { message?: string; statusText: string }): Error {
+	return new Error(error.message || error.statusText);
 }
 
 /**
- * Starts MSAL and finishes a sign-in that is coming back from Microsoft.
- * Returns the signed-in account, or undefined when nobody is signed in.
+ * The mailbox of the Courly account signed in on this browser, or undefined
+ * when nobody is signed in.
  */
-export async function startAuth(): Promise<AccountInfo | undefined> {
-	const instance = new PublicClientApplication({
-		auth: {
-			clientId: MICROSOFT_CLIENT_ID,
-			authority: AUTHORITY,
-			redirectUri: redirectUri(),
-			postLogoutRedirectUri: redirectUri()
-		},
-		// Survives a closed tab, so reopening Courly does not ask to sign in
-		// again while Microsoft's session is valid.
-		cache: { cacheLocation: 'localStorage' }
-	});
-	await instance.initialize();
-	client = instance;
+export async function startAuth(): Promise<MailAccount | undefined> {
+	const session = await client.getSession();
+	if (session.error) throw failure(session.error);
+	if (!session.data) return undefined;
 
-	const result = await instance.handleRedirectPromise();
-	if (result?.account) {
-		instance.setActiveAccount(result.account);
-		return result.account;
-	}
-	const active = instance.getActiveAccount() ?? instance.getAllAccounts()[0];
-	if (active) instance.setActiveAccount(active);
-	return active ?? undefined;
+	const accounts = await client.listAccounts();
+	if (accounts.error) throw failure(accounts.error);
+	const mailbox = accounts.data.find((account) => account.providerId === 'microsoft');
+	if (!mailbox) return undefined;
+	return { id: mailbox.id, mailboxId: mailbox.accountId, username: session.data.user.email };
 }
 
-function requireClient(): PublicClientApplication {
-	if (!client) throw new Error('Microsoft sign-in is not started');
-	return client;
-}
-
+/** Sends the page to Microsoft; it comes back signed in. */
 export async function signIn(): Promise<void> {
-	await requireClient().loginRedirect({ scopes: GRAPH_SCOPES, prompt: 'select_account' });
+	const result = await client.signIn.social({ provider: 'microsoft', callbackURL: '/' });
+	if (result.error) throw failure(result.error);
 }
 
-/** Forgets the account in this browser. The Microsoft session itself stays. */
-export async function signOut(account: AccountInfo): Promise<void> {
-	await requireClient().clearCache({ account });
+/** Ends the Courly session of this browser. The Microsoft session itself stays. */
+export async function signOut(): Promise<void> {
+	cachedToken = undefined;
+	const result = await client.signOut();
+	if (result.error) throw failure(result.error);
 }
 
 /**
- * An access token for Microsoft Graph. When Microsoft wants the person to
- * sign in again (session expired, new consent), the page goes to Microsoft
- * and this promise never settles.
+ * An access token for Microsoft Graph. The server holds the mailbox's
+ * refresh token and hands out short-lived access tokens; one is reused here
+ * until it is about to expire.
  */
-export async function graphToken(account: AccountInfo): Promise<string> {
-	const instance = requireClient();
-	try {
-		const result = await instance.acquireTokenSilent({ scopes: GRAPH_SCOPES, account });
-		return result.accessToken;
-	} catch (error) {
-		if (error instanceof InteractionRequiredAuthError) {
-			await instance.acquireTokenRedirect({ scopes: GRAPH_SCOPES, account });
-			return new Promise<string>(() => {});
-		}
-		throw error;
+export async function graphToken(account: MailAccount): Promise<string> {
+	if (
+		cachedToken &&
+		cachedToken.accountId === account.id &&
+		cachedToken.expiresAt - Date.now() > TOKEN_MARGIN_MS
+	) {
+		return cachedToken.value;
 	}
+	const result = await client.getAccessToken({ accountId: account.id });
+	if (result.error) throw failure(result.error);
+	const expiresAt = result.data.accessTokenExpiresAt
+		? new Date(result.data.accessTokenExpiresAt).getTime()
+		: Date.now();
+	cachedToken = { accountId: account.id, value: result.data.accessToken, expiresAt };
+	return result.data.accessToken;
 }

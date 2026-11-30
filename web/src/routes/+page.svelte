@@ -1,7 +1,6 @@
 <script lang="ts">
-	import type { AccountInfo } from '@azure/msal-browser';
 	import { liveQuery } from 'dexie';
-	import { graphToken, signIn, signOut, startAuth } from '#lib/auth.ts';
+	import { graphToken, signIn, signOut, startAuth, type MailAccount } from '#lib/auth.ts';
 	import FolderPane from '#lib/components/folder-pane.svelte';
 	import ReadingPane from '#lib/components/reading-pane.svelte';
 	import SignIn from '#lib/components/sign-in.svelte';
@@ -20,7 +19,7 @@
 	const db = openMailDatabase();
 
 	let phase = $state<'starting' | 'signed-out' | 'signing-in' | 'ready'>('starting');
-	let account = $state<AccountInfo | undefined>();
+	let account = $state<MailAccount | undefined>();
 	let folders = $state<StoredFolder[]>([]);
 	let messages = $state<StoredMessage[]>([]);
 	let selectedFolderId = $state<string | undefined>();
@@ -57,7 +56,7 @@
 
 	// Folders of the signed-in account, from the local copy.
 	$effect(() => {
-		const accountId = account?.homeAccountId;
+		const accountId = account?.mailboxId;
 		if (!accountId) return;
 		const subscription = liveQuery(() => db.folders.where('accountId').equals(accountId).toArray()).subscribe({
 			next: (rows) => (folders = sortFolders(rows)),
@@ -87,13 +86,13 @@
 	});
 
 	async function refreshFolders() {
-		const accountId = account?.homeAccountId;
+		const accountId = account?.mailboxId;
 		if (!accountId) return;
 		await syncFolders(db, token, accountId);
 	}
 
 	async function refreshMessages(folderIds: (string | undefined)[]) {
-		const accountId = account?.homeAccountId;
+		const accountId = account?.mailboxId;
 		if (!accountId) return;
 		const unique = [...new Set(folderIds.filter((id): id is string => id !== undefined))];
 		if (unique.length === 0) return;
@@ -169,7 +168,7 @@
 	async function leave() {
 		if (!account) return;
 		try {
-			await signOut(account);
+			await signOut();
 			await db.delete();
 			window.location.reload();
 		} catch (error) {

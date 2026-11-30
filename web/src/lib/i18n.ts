@@ -1,7 +1,7 @@
 const fr = {
 	signInTitle: 'Votre courrier, partout',
 	signInBody:
-		'Connectez votre compte Microsoft. Vos mails restent chez Microsoft : Courly les affiche et en garde une copie dans ce navigateur.',
+		'Connectez votre compte Microsoft. Vos mails restent chez Microsoft : Courly les affiche et en garde une copie dans ce navigateur. Courly conserve, chiffrée, la clé qui vous évite de vous reconnecter chaque jour, jamais vos mails.',
 	signInMicrosoft: 'Se connecter avec Microsoft',
 	signOut: 'Se déconnecter de ce navigateur',
 	starting: 'Démarrage…',
@@ -37,7 +37,7 @@ type Messages = typeof fr;
 const en: Messages = {
 	signInTitle: 'Your mail, anywhere',
 	signInBody:
-		'Connect your Microsoft account. Your mail stays at Microsoft: Courly shows it and keeps a copy in this browser.',
+		'Connect your Microsoft account. Your mail stays at Microsoft: Courly shows it and keeps a copy in this browser. Courly keeps, encrypted, the key that saves you from signing in every day, never your mail.',
 	signInMicrosoft: 'Sign in with Microsoft',
 	signOut: 'Sign out of this browser',
 	starting: 'Starting…',
