@@ -18,6 +18,19 @@ pub(crate) struct DesktopNotification {
     pub title: String,
     pub subtitle: String,
     pub body: String,
+    /// The one-time code of a verification email: the banner then carries
+    /// a button that copies it without opening the message.
+    pub code: Option<String>,
+}
+
+/// What a click on the copy button of a banner reports instead of the
+/// banner's identifier: this prefix, then the code.
+const COPY_CODE_PREFIX: &str = "code\n";
+
+/// The code to copy when `clicked` is what the copy button of a banner
+/// reported, rather than the identifier of a banner clicked to be opened.
+pub(crate) fn copied_code(clicked: &str) -> Option<&str> {
+    clicked.strip_prefix(COPY_CODE_PREFIX)
 }
 
 #[cfg(target_os = "macos")]
@@ -29,16 +42,46 @@ mod platform {
     use objc2::rc::Retained;
     use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
     use objc2::{AnyThread, define_class, msg_send};
-    use objc2_foundation::{NSBundle, NSError, NSString};
+    use objc2_foundation::{NSArray, NSBundle, NSError, NSSet, NSString};
     use objc2_user_notifications::{
-        UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest,
-        UNNotificationResponse, UNNotificationSound, UNUserNotificationCenter,
-        UNUserNotificationCenterDelegate,
+        UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationAction,
+        UNNotificationActionOptions, UNNotificationCategory, UNNotificationCategoryOptions,
+        UNNotificationRequest, UNNotificationResponse, UNNotificationSound,
+        UNUserNotificationCenter, UNUserNotificationCenterDelegate,
     };
 
-    use super::DesktopNotification;
+    use super::{COPY_CODE_PREFIX, DesktopNotification};
 
     static CLICK_SENDER: Mutex<Option<UnboundedSender<String>>> = Mutex::new(None);
+
+    /// Category of the banners that carry a copy button.
+    const CODE_CATEGORY: &str = "courly-code";
+    /// The copy button of those banners.
+    const COPY_ACTION: &str = "courly-copy-code";
+    /// Codes kept for the copy button; older ones have expired anyway.
+    const CODES_KEPT: usize = 32;
+
+    /// The code of each recent banner that carries one, by banner
+    /// identifier, oldest first.
+    static CODES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+    fn remember_code(identifier: &str, code: &str) {
+        let Ok(mut codes) = CODES.lock() else {
+            return;
+        };
+        codes.retain(|(known, _)| known != identifier);
+        codes.push((identifier.to_owned(), code.to_owned()));
+        let excess = codes.len().saturating_sub(CODES_KEPT);
+        codes.drain(..excess);
+    }
+
+    fn code_of(identifier: &str) -> Option<String> {
+        let codes = CODES.lock().ok()?;
+        codes
+            .iter()
+            .find(|(known, _)| known == identifier)
+            .map(|(_, code)| code.clone())
+    }
 
     define_class!(
         // SAFETY: NSObject has no subclassing requirements and the class
@@ -58,7 +101,16 @@ mod platform {
                 completion_handler: &block2::DynBlock<dyn Fn()>,
             ) {
                 let identifier = response.notification().request().identifier().to_string();
-                if let Ok(sender) = CLICK_SENDER.lock()
+                // The copy button reports the code; a click on the banner
+                // itself reports the banner, which opens its message.
+                let copies = response.actionIdentifier().to_string() == COPY_ACTION;
+                let reported = if copies {
+                    code_of(&identifier).map(|code| format!("{COPY_CODE_PREFIX}{code}"))
+                } else {
+                    Some(identifier)
+                };
+                if let Some(identifier) = reported
+                    && let Ok(sender) = CLICK_SENDER.lock()
                     && let Some(sender) = sender.as_ref()
                 {
                     // The receiver only goes away with the subscription.
@@ -115,6 +167,10 @@ mod platform {
             content.setBody(&NSString::from_str(&notification.body));
             content.setThreadIdentifier(&NSString::from_str(&notification.group));
             content.setSound(Some(&UNNotificationSound::defaultSound()));
+            if let Some(code) = notification.code.as_deref() {
+                remember_code(&notification.identifier, code);
+                content.setCategoryIdentifier(&NSString::from_str(CODE_CATEGORY));
+            }
             let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
                 &NSString::from_str(&notification.identifier),
                 &content,
@@ -138,6 +194,20 @@ mod platform {
         let Some(center) = center() else {
             return;
         };
+        // The copy button runs without bringing Courly to the front.
+        let copy = UNNotificationAction::actionWithIdentifier_title_options(
+            &NSString::from_str(COPY_ACTION),
+            &NSString::from_str(&rust_i18n::t!("main.reading_pane.code_copy")),
+            UNNotificationActionOptions::empty(),
+        );
+        let category =
+            UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+                &NSString::from_str(CODE_CATEGORY),
+                &NSArray::from_retained_slice(&[copy]),
+                &NSArray::new(),
+                UNNotificationCategoryOptions::empty(),
+            );
+        center.setNotificationCategories(&NSSet::from_retained_slice(&[category]));
         let delegate = ClickDelegate::new();
         center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         // The center holds its delegate weakly; this one lives as long as

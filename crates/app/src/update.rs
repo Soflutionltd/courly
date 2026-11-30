@@ -254,6 +254,10 @@ impl ReadyApp {
                 Task::none()
             }
             Message::AgentServerStatus(result) => self.handle_agent_server_status(result),
+            Message::SubscriptionsLoaded(result) => {
+                self.handle_subscriptions_loaded(result);
+                Task::none()
+            }
             Message::AttachmentSaveFolderRemembered(key, folder) => {
                 self.attachment_last_folders.remember(key, folder);
                 Task::none()
@@ -707,7 +711,10 @@ impl ReadyApp {
                 Task::none()
             }
             Message::DesktopNotificationClicked(identifier) => {
-                self.open_notified_thread(&identifier)
+                match crate::desktop_notifications::copied_code(&identifier) {
+                    Some(code) => iced::clipboard::write(code.to_owned()).discard(),
+                    None => self.open_notified_thread(&identifier),
+                }
             }
             Message::ComposeAction(ref action) => self.handle_compose_action(action),
             Message::TaskAction(_action) => Task::none(),

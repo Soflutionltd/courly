@@ -1,5 +1,7 @@
 use super::super::ReadDbState;
-use super::super::types::{DbBlockedSenderEntry, DbLocalDraft, DbSignature, DbTemplate};
+use super::super::types::{
+    DbBlockedSenderEntry, DbListSender, DbLocalDraft, DbSignature, DbTemplate,
+};
 use crate::db::{query_as, query_one};
 use rusqlite::params;
 
@@ -63,6 +65,43 @@ pub async fn db_get_all_blocked_senders(
         )
     })
     .await
+}
+
+/// The senders whose mail carried a `List-Unsubscribe` header since
+/// `since_ms`, busiest first, each with the headers of its latest message.
+/// The date bound keeps the scan on the per-account date index.
+pub async fn db_get_list_senders(
+    db: &ReadDbState,
+    since_ms: i64,
+    limit: i64,
+) -> Result<Vec<DbListSender>, String> {
+    db.with_read(move |conn| get_list_senders_sync(conn, since_ms, limit))
+        .await
+}
+
+/// See [`db_get_list_senders`].
+pub fn get_list_senders_sync(
+    conn: &crate::ReadConn<'_>,
+    since_ms: i64,
+    limit: i64,
+) -> Result<Vec<DbListSender>, String> {
+    // With a single MAX(), SQLite takes the bare columns from the row that
+    // holds the maximum: the sender's latest message.
+    query_as::<DbListSender>(
+        conn,
+        "SELECT m.account_id, a.email AS account_email,
+                LOWER(m.from_address) AS from_address, m.from_name,
+                COUNT(*) AS message_count, MAX(m.date) AS latest_date,
+                m.id AS latest_message_id, m.subject AS latest_subject,
+                m.list_unsubscribe, m.list_unsubscribe_post, m.auth_results
+         FROM accounts a
+         JOIN messages m ON m.account_id = a.id AND m.date >= ?1
+         WHERE m.list_unsubscribe IS NOT NULL AND m.from_address IS NOT NULL
+         GROUP BY m.account_id, LOWER(m.from_address)
+         ORDER BY message_count DESC, from_address
+         LIMIT ?2",
+        &[&since_ms, &limit],
+    )
 }
 
 pub async fn db_resolve_signature_for_compose(

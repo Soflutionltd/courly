@@ -108,6 +108,7 @@ impl ReadyApp {
                 entry,
                 generation,
                 self.settings.default_rendering_mode,
+                self.settings.phishing_detection,
             );
             let account_id = entry.account_id.clone();
             let message_id = entry.message_id.clone();

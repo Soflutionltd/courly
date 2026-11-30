@@ -31,6 +31,8 @@ impl ReadyApp {
             generation,
             source_selection,
             self.settings.default_rendering_mode,
+            self.reading_pane.sender_warning_of(&msg.id).cloned(),
+            self.settings.phishing_detection && !msg.is_own_message,
         );
         let account_id = state.account_id.clone();
         let message_id = state.message_id.clone();
@@ -73,6 +75,7 @@ impl ReadyApp {
             generation,
             source_selection,
             self.settings.default_rendering_mode,
+            self.settings.phishing_detection,
         );
         let account_id = state.account_id.clone();
         let message_id = state.message_id.clone();

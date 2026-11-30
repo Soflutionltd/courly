@@ -398,6 +398,19 @@ impl_from_row!(DbBlockedSenderEntry {
     sender_address,
 });
 
+impl_from_row!(DbListSender {
+    account_id,
+    account_email,
+    from_address,
+    from_name,
+    message_count,
+    latest_message_id,
+    latest_subject,
+    list_unsubscribe,
+    list_unsubscribe_post,
+    auth_results,
+});
+
 impl_from_row!(DbSignature {
     id,
     account_id,

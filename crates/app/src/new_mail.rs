@@ -110,18 +110,38 @@ pub(crate) fn banners(rows: &[NewMailRow]) -> Vec<DesktopNotification> {
                 subject = subject_of(newest)
             )
             .into_owned(),
+            code: None,
         }];
     }
     rows.iter()
         .rev()
-        .map(|row| DesktopNotification {
-            identifier: identifier(&row.account_id, &row.thread_id, &row.message_id),
-            group: format!("{}\n{}", row.account_id, row.thread_id),
-            title: sender_of(row),
-            subtitle: subject_of(row),
-            body: row.snippet.clone().unwrap_or_default(),
+        .map(|row| {
+            // A verification email shows its code, with a button that
+            // copies it: the message need not be opened.
+            let code = code_of(row);
+            DesktopNotification {
+                identifier: identifier(&row.account_id, &row.thread_id, &row.message_id),
+                group: format!("{}\n{}", row.account_id, row.thread_id),
+                title: sender_of(row),
+                subtitle: subject_of(row),
+                body: match &code {
+                    Some(code) => t!("main.reading_pane.code_found", code = code).into_owned(),
+                    None => row.snippet.clone().unwrap_or_default(),
+                },
+                code,
+            }
         })
         .collect()
+}
+
+/// The one-time code of a verification email, read from what the banner
+/// has: its subject and the start of its text.
+fn code_of(row: &NewMailRow) -> Option<String> {
+    rtsk::verification_code::find(&format!(
+        "{}\n{}",
+        row.subject.as_deref().unwrap_or_default(),
+        row.snippet.as_deref().unwrap_or_default()
+    ))
 }
 
 fn sender_of(row: &NewMailRow) -> String {
@@ -226,5 +246,26 @@ mod tests {
             Some(("acc".into(), "t-1".into()))
         );
         assert_eq!(thread_of("other"), None);
+    }
+
+    #[test]
+    fn a_verification_email_shows_its_code_with_a_copy_button() {
+        let mut code_mail = row("9", "login@x.io", "Primary");
+        code_mail.subject = Some("Your verification code".into());
+        code_mail.snippet = Some("Use 482913 to sign in. It expires in 10 minutes.".into());
+        let shown = banners(&[code_mail, row("8", "a@x.io", "Primary")]);
+
+        assert_eq!(shown[0].code, None);
+        assert_eq!(shown[0].body, "Body");
+        assert_eq!(shown[1].code.as_deref(), Some("482913"));
+        assert!(shown[1].body.contains("482913"));
+        assert_eq!(
+            crate::desktop_notifications::copied_code("code\n482913"),
+            Some("482913")
+        );
+        assert_eq!(
+            crate::desktop_notifications::copied_code(&shown[1].identifier),
+            None
+        );
     }
 }
