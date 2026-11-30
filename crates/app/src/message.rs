@@ -185,6 +185,8 @@ pub enum Message {
     /// The Service reported the local MCP server's state, after a read or
     /// after Settings switched it or replaced its token.
     AgentServerStatus(Result<service_api::McpStatusAck, String>),
+    /// The mailing lists of the last months were read for Settings.
+    SubscriptionsLoaded(Result<Vec<crate::ui::settings::Subscription>, String>),
     /// Attachments roadmap Phase 5: a Save / Save All dialog returned
     /// a chosen folder; remember it for the next Save inside the same
     /// thread. The tuple key is `(account_id, thread_id)`.
@@ -265,6 +267,10 @@ pub enum Message {
     ConfirmPermanentDelete,
     CancelPermanentDelete,
     FolderDialog(crate::ui::folder_dialog::FolderDialogMessage),
+    CommitmentDialog(crate::ui::commitment_dialog::CommitmentDialogMessage),
+    /// Open the list of commitments.
+    OpenCommitments,
+    CommitmentList(crate::ui::commitment_list::CommitmentListMessage),
     RecipientsDialog(crate::ui::recipients::RecipientsMessage),
     MoveMenu(crate::ui::move_menu::MoveMenuMessage),
     CategoryMenu(crate::ui::category_menu::CategoryMenuMessage),

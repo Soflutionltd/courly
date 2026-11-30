@@ -43,6 +43,9 @@ pub enum ReadingPaneMessage {
     EditContact(String),
     /// Create a calendar event from this message (calendar button).
     CreateEventFromEmail(usize),
+    /// Write a commitment down from this message: its selected text, or
+    /// its subject when nothing is selected.
+    NoteCommitment(usize),
     /// Edit or answer the invite card of the message with this id.
     Invite(String, super::invite_card::InviteMessage),
     /// The invite of the message with this id resolved against the calendar.
@@ -61,6 +64,10 @@ pub enum ReadingPaneMessage {
     BodyLink(usize, super::mail_body::LinkAction),
     /// Copy the one-time code of the message with this id.
     CopyCode(String),
+    /// Open the held-back link after all.
+    OpenSuspectLink,
+    /// Leave the held-back link unopened.
+    DismissSuspectLink,
     /// The text selection in the HTML body of the message at this index.
     BodySelect(usize, super::mail_selection::SelectAction),
     /// The HTML body of the message at this index was laid out at a new width.
@@ -125,6 +132,12 @@ pub enum ReadingPaneEvent {
     /// User clicked the calendar button on a message to create a calendar event.
     CreateEventFromEmail {
         message_index: usize,
+    },
+    /// Write the selected text of a message down as a commitment.
+    NoteCommitment {
+        message_index: usize,
+        text: String,
+        direction: super::commitment_dialog::Direction,
     },
     /// Answer a synced meeting invite. Unsynced invites deliberately have
     /// no standalone iMIP mail-reply path.
@@ -230,6 +243,26 @@ pub struct ReadingPane {
     verification_codes: HashMap<String, String>,
     /// The message whose code was just copied, for the button's feedback.
     copied_code: Option<String>,
+    /// Whether suspect senders and links are reported (the setting).
+    pub phishing_detection: bool,
+    /// The domains of the reader's own addresses, for the lookalike check.
+    pub own_domains: Vec<String>,
+    /// Why not to take a sender at its word, by message id.
+    sender_warnings: HashMap<String, rtsk::phishing::SenderWarning>,
+    /// The links whose text names another site than they open, one list
+    /// per message.
+    deceptive_links: Vec<Vec<(mail_html::Url, rtsk::phishing::DeceptiveLink)>>,
+    /// A deceptive link the reader clicked, held back until confirmed.
+    suspect_link: Option<SuspectLink>,
+}
+
+/// A clicked link waiting for the reader to confirm it.
+#[derive(Debug, Clone)]
+struct SuspectLink {
+    /// Index of the message it is in.
+    index: usize,
+    url: String,
+    link: rtsk::phishing::DeceptiveLink,
 }
 
 /// A one-time code is useless long before this, so older emails get no
@@ -437,6 +470,28 @@ impl ReadingPane {
         }
     }
 
+    /// Why not to take the sender of this message at its word, when
+    /// detection is on and something says so.
+    pub fn sender_warning_of(&self, message_id: &str) -> Option<&rtsk::phishing::SenderWarning> {
+        self.sender_warnings
+            .get(message_id)
+            .filter(|_| self.phishing_detection)
+    }
+
+    /// What makes the link `url` of the message at `index` deceptive, when
+    /// detection is on and its text names another site than it opens.
+    fn deceptive_link(&self, index: usize, url: &str) -> Option<rtsk::phishing::DeceptiveLink> {
+        if !self.phishing_detection {
+            return None;
+        }
+        let url = mail_html::Url::parse(url).ok()?;
+        self.deceptive_links
+            .get(index)?
+            .iter()
+            .find(|(target, _)| *target == url)
+            .map(|(_, link)| link.clone())
+    }
+
     /// Any link action closes the open link menu, whichever message it is in.
     fn handle_body_link(
         &mut self,
@@ -450,7 +505,10 @@ impl ReadingPane {
             .for_each(super::mail_body::HtmlBodyState::close_link_menu);
         match action {
             LinkAction::Open(url) => {
-                open_url_in_browser(&url);
+                match self.deceptive_link(index, &url) {
+                    Some(link) => self.suspect_link = Some(SuspectLink { index, url, link }),
+                    None => open_url_in_browser(&url),
+                }
                 (Task::none(), None)
             }
             LinkAction::ShowMenu { href, at } => {
@@ -518,6 +576,11 @@ impl ReadingPane {
             unsubscribe_status: HashMap::new(),
             verification_codes: HashMap::new(),
             copied_code: None,
+            phishing_detection: true,
+            own_domains: Vec::new(),
+            sender_warnings: HashMap::new(),
+            deceptive_links: Vec::new(),
+            suspect_link: None,
         }
     }
 
@@ -549,6 +612,9 @@ impl ReadingPane {
         self.unsubscribe_methods.clear();
         self.verification_codes.clear();
         self.copied_code = None;
+        self.sender_warnings.clear();
+        self.deceptive_links.clear();
+        self.suspect_link = None;
     }
 
     /// Load thread detail from core's get_thread_detail response.
@@ -612,6 +678,31 @@ impl ReadingPane {
             })
             .collect();
         self.copied_code = None;
+        self.sender_warnings = detail
+            .messages
+            .iter()
+            .filter(|msg| !msg.is_own_message)
+            .filter_map(|msg| {
+                rtsk::phishing::sender_warning(
+                    rtsk::phishing::Sender {
+                        name: msg.from_name.as_deref(),
+                        address: msg.from_address.as_deref(),
+                        auth_results: msg.auth_results.as_deref(),
+                    },
+                    &self.own_domains,
+                )
+                .map(|warning| (msg.id.clone(), warning))
+            })
+            .collect();
+        self.deceptive_links = detail
+            .messages
+            .iter()
+            .map(|msg| match msg.body_html.as_deref() {
+                Some(html) if !msg.is_own_message => rtsk::phishing::deceptive_links(html),
+                _ => Vec::new(),
+            })
+            .collect();
+        self.suspect_link = None;
         self.thread_messages = detail.messages;
         self.thread_attachments = detail.attachments;
         self.attachment_menu = None;
@@ -871,6 +962,23 @@ impl Component for ReadingPane {
             ReadingPaneMessage::EditContact(email) => {
                 (Task::none(), Some(ReadingPaneEvent::EditContact { email }))
             }
+            ReadingPaneMessage::NoteCommitment(index) => {
+                let selected = self
+                    .html_bodies
+                    .get(index)
+                    .and_then(super::mail_body::HtmlBodyState::selected_text);
+                let text = selected.or_else(|| {
+                    self.thread_messages
+                        .get(index)
+                        .and_then(|message| message.subject.clone())
+                });
+                let event = text.map(|text| ReadingPaneEvent::NoteCommitment {
+                    message_index: index,
+                    text,
+                    direction: super::commitment_dialog::Direction::Owed,
+                });
+                (Task::none(), event)
+            }
             ReadingPaneMessage::CreateEventFromEmail(index) => (
                 Task::none(),
                 Some(ReadingPaneEvent::CreateEventFromEmail {
@@ -969,7 +1077,38 @@ impl Component for ReadingPane {
                 self.copied_code = Some(message_id);
                 (task, None)
             }
+            ReadingPaneMessage::OpenSuspectLink => {
+                if let Some(suspect) = self.suspect_link.take() {
+                    open_url_in_browser(&suspect.url);
+                }
+                (Task::none(), None)
+            }
+            ReadingPaneMessage::DismissSuspectLink => {
+                self.suspect_link = None;
+                (Task::none(), None)
+            }
             ReadingPaneMessage::BodySelect(index, action) => {
+                use super::commitment_dialog::Direction;
+                use super::mail_selection::SelectAction;
+                let direction = match action {
+                    SelectAction::Owe => Some(Direction::Owed),
+                    SelectAction::Await => Some(Direction::Awaited),
+                    _ => None,
+                };
+                if let Some(direction) = direction {
+                    let state = self.html_bodies.get_mut(index);
+                    let text = state.as_ref().and_then(|state| state.selected_text());
+                    // Close the menu; the selection stays as it is.
+                    if let Some(state) = state {
+                        let _ = state.select(SelectAction::CloseMenu);
+                    }
+                    let event = text.map(|text| ReadingPaneEvent::NoteCommitment {
+                        message_index: index,
+                        text,
+                        direction,
+                    });
+                    return (Task::none(), event);
+                }
                 let copied = self
                     .html_bodies
                     .get_mut(index)
@@ -1264,7 +1403,7 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
     // Every message of the conversation is shown in full: none is folded.
     for (i, msg) in pane.thread_messages.iter().enumerate() {
         let html_body = msg.body_html.as_ref().map(|_| {
-            super::mail_body::view_with_link_menu(
+            super::mail_body::view_with_commitments(
                 pane.html_bodies.get(i),
                 msg.body_text.as_deref(),
                 &pane.search_highlight_terms,
@@ -1322,6 +1461,19 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
                 ReadingPaneMessage::CopyCode(msg.id.clone()),
             )
         });
+        let mut security = Vec::new();
+        if pane.phishing_detection {
+            if let Some(warning) = pane.sender_warnings.get(&msg.id) {
+                security.push(widgets::sender_warning_banner(warning));
+            }
+            if let Some(suspect) = pane.suspect_link.as_ref().filter(|link| link.index == i) {
+                security.push(widgets::suspect_link_banner(
+                    &suspect.link,
+                    ReadingPaneMessage::OpenSuspectLink,
+                    ReadingPaneMessage::DismissSuspectLink,
+                ));
+            }
+        }
         let card = widgets::expanded_message_card(
             msg,
             i,
@@ -1330,6 +1482,7 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
             &pane.search_highlight_terms,
             unsubscribe,
             verification_code,
+            security,
             invite,
             message_attachments(pane, &msg.id),
             html_body,
@@ -1346,6 +1499,7 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
             ReadingPaneMessage::Forward,
             ReadingPaneMessage::EditContact,
             ReadingPaneMessage::CreateEventFromEmail,
+            ReadingPaneMessage::NoteCommitment,
             ReadingPaneMessage::ShowRecipients,
         );
         // The card carries an id so the view can scroll to this message.
@@ -1441,6 +1595,14 @@ pub(crate) fn open_url_in_browser(url: &str) {
         log::warn!("Blocked URL with disallowed scheme: {url}");
         return;
     }
+    // The site opens the same page without the parameters that tell the
+    // sender who clicked.
+    let cleaned = if url.starts_with("mailto:") {
+        url.to_owned()
+    } else {
+        rtsk::url_cleaning::strip_tracking_params(url)
+    };
+    let url = cleaned.as_str();
 
     #[cfg(target_os = "linux")]
     {

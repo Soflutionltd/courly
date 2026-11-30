@@ -18,6 +18,7 @@ pub use store::inline_image_store;
 pub use sync::filters;
 pub mod mdn;
 pub mod oauth;
+pub mod phishing;
 pub use ::db_read::blob_hash;
 pub use ::db_read::progress;
 pub mod provider;
@@ -42,3 +43,4 @@ pub mod verification_code;
 
 // Re-exports for app-layer convenience - avoids direct common dependency.
 pub use common::crypto::load_encryption_key;
+pub use common::tracking_pixels;

@@ -2,7 +2,7 @@
 //! and shown as image tiles with clickable link areas and selectable text.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
@@ -381,7 +381,8 @@ impl HtmlBodyState {
                 self.link_menu = None;
                 self.selection_menu = Some(at);
             }
-            SelectAction::CloseMenu => {}
+            // The host reads the selection itself, with `selected_text`.
+            SelectAction::CloseMenu | SelectAction::Owe | SelectAction::Await => {}
             SelectAction::Copy => {
                 return self
                     .selection
@@ -390,6 +391,14 @@ impl HtmlBodyState {
             }
         }
         None
+    }
+
+    /// The text the reader selected, when there is some.
+    pub fn selected_text(&self) -> Option<String> {
+        let lines = self.rendered.as_ref()?.text.as_slice();
+        self.selection
+            .map(|selection| selection.text(lines))
+            .filter(|text| !text.trim().is_empty())
     }
 
     /// The text of the current render, as a reader would copy all of it.
@@ -596,9 +605,12 @@ pub async fn render(
     inputs: RenderInputs,
     inline_images: HashMap<String, Bytes>,
 ) -> Option<Arc<RenderedBody>> {
-    let remote = inputs
-        .allow_remote
-        .then(|| remote_fetcher(tokio::runtime::Handle::current()));
+    let remote = inputs.allow_remote.then(|| {
+        remote_fetcher(
+            tokio::runtime::Handle::current(),
+            Arc::new(tracking_pixels(&html)),
+        )
+    });
     let result = tokio::task::spawn_blocking(move || {
         let mail = mail_html::render(RenderRequest {
             html,
@@ -617,11 +629,27 @@ pub async fn render(
         .ok()
 }
 
-fn remote_fetcher(runtime: tokio::runtime::Handle) -> RemoteFetcher {
+/// The images of `html` that show nothing and only tell the sender the
+/// message was opened: invisible ones and those of known tracking hosts.
+fn tracking_pixels(html: &str) -> HashSet<Url> {
+    rtsk::tracking_pixels::detect_tracking_pixels_in_html(html)
+        .into_iter()
+        .filter_map(|pixel| Url::parse(&pixel.url.replace("&amp;", "&")).ok())
+        .collect()
+}
+
+/// Whether fetching `url` would only report that the message was opened.
+fn is_tracker(url: &Url, pixels: &HashSet<Url>) -> bool {
+    pixels.contains(url) || rtsk::tracking_pixels::is_known_tracker(url.as_str())
+}
+
+/// Fetches the remote content of a message, except what tracks its reader:
+/// allowing images shows the pictures, it does not report the opening.
+fn remote_fetcher(runtime: tokio::runtime::Handle, pixels: Arc<HashSet<Url>>) -> RemoteFetcher {
     Arc::new(move |url: &Url| {
         let client = HTTP.as_ref()?;
         let url = url.clone();
-        if !is_public_url(&url) {
+        if !is_public_url(&url) || is_tracker(&url, &pixels) {
             return None;
         }
         runtime.block_on(async move {
@@ -656,6 +684,8 @@ enum Links<'a, M> {
         on_link: Rc<dyn Fn(LinkAction) -> M + 'a>,
         on_select: Rc<dyn Fn(SelectAction) -> M + 'a>,
         search_terms: &'a [String],
+        /// Whether the selection can be written down as a commitment.
+        commitments: bool,
     },
 }
 
@@ -773,6 +803,33 @@ pub fn view_with_link_menu<'a, M: Clone + 'a>(
             on_link: Rc::new(on_link),
             on_select: Rc::new(on_select),
             search_terms,
+            commitments: false,
+        },
+        on_show_remote,
+    )
+}
+
+/// [`view_with_link_menu`] for a message of the reading pane, whose
+/// selection can also be written down as a commitment: `on_select` then
+/// receives [`SelectAction::Owe`] and [`SelectAction::Await`].
+pub fn view_with_commitments<'a, M: Clone + 'a>(
+    state: Option<&'a HtmlBodyState>,
+    fallback_text: Option<&'a str>,
+    search_terms: &'a [String],
+    on_width: impl Fn(f32) -> M + 'a,
+    on_link: impl Fn(LinkAction) -> M + 'a,
+    on_select: impl Fn(SelectAction) -> M + 'a,
+    on_show_remote: M,
+) -> BodyCards<'a, M> {
+    body_view(
+        state,
+        fallback_text,
+        on_width,
+        &Links::WithMenu {
+            on_link: Rc::new(on_link),
+            on_select: Rc::new(on_select),
+            search_terms,
+            commitments: true,
         },
         on_show_remote,
     )
@@ -928,7 +985,10 @@ fn rendered_page<'a, M: Clone + 'a>(
         }
     };
     if let Links::WithMenu {
-        on_link, on_select, ..
+        on_link,
+        on_select,
+        commitments,
+        ..
     } = links
     {
         if let Some((href, at)) = link_menu.filter(|(_, at)| shows(*at)) {
@@ -939,7 +999,7 @@ fn rendered_page<'a, M: Clone + 'a>(
                 .on_dismiss(on_link(LinkAction::CloseMenu));
         } else if let Some(at) = selection_menu.filter(|at| shows(*at)) {
             page = page
-                .popup(selection_menu_card(on_select.as_ref()))
+                .popup(selection_menu_card(on_select.as_ref(), *commitments))
                 .anchor_offset(at - from_body)
                 .popup_width(SELECTION_MENU_WIDTH)
                 .on_dismiss(on_select(SelectAction::CloseMenu));
@@ -1014,22 +1074,35 @@ fn link_menu_card<'a, M: Clone + 'a>(
 /// The right-click menu of selected text.
 fn selection_menu_card<'a, M: Clone + 'a>(
     on_select: &(dyn Fn(SelectAction) -> M + 'a),
+    commitments: bool,
 ) -> Element<'a, M> {
-    container(
-        column![
-            link_menu_item(
-                icon::copy(),
-                t!("main.selection_menu.copy"),
-                on_select(SelectAction::Copy),
-            ),
-            link_menu_item(
-                icon::align_left(),
-                t!("main.selection_menu.select_all"),
-                on_select(SelectAction::SelectAll),
-            ),
-        ]
-        .spacing(SPACE_XXS),
-    )
+    let mut items = column![
+        link_menu_item(
+            icon::copy(),
+            t!("main.selection_menu.copy"),
+            on_select(SelectAction::Copy),
+        ),
+        link_menu_item(
+            icon::align_left(),
+            t!("main.selection_menu.select_all"),
+            on_select(SelectAction::SelectAll),
+        ),
+    ]
+    .spacing(SPACE_XXS);
+    if commitments {
+        items = items
+            .push(link_menu_item(
+                icon::send(),
+                t!("main.selection_menu.owe"),
+                on_select(SelectAction::Owe),
+            ))
+            .push(link_menu_item(
+                icon::clock(),
+                t!("main.selection_menu.await"),
+                on_select(SelectAction::Await),
+            ));
+    }
+    container(items)
     .padding(PAD_DROPDOWN)
     .style(theme::ContainerClass::SelectMenu.style())
     .into()
@@ -1103,6 +1176,27 @@ fn remote_banner<'a, M: Clone + 'a>(on_show_remote: M) -> Element<'a, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allowing_images_still_leaves_tracking_pixels_unfetched() {
+        let html = r#"<img src="https://cdn.example.com/logo.png" width="200" height="40">
+            <img src="https://mail.example.com/o?id=1&amp;u=2" width="1" height="1">
+            <img src="https://track.example.com/open.gif">"#;
+        let pixels = tracking_pixels(html);
+        let url = |text: &str| Url::parse(text).expect("url");
+        assert!(is_tracker(
+            &url("https://mail.example.com/o?id=1&u=2"),
+            &pixels
+        ));
+        assert!(is_tracker(
+            &url("https://track.example.com/open.gif"),
+            &pixels
+        ));
+        assert!(!is_tracker(
+            &url("https://cdn.example.com/logo.png"),
+            &pixels
+        ));
+    }
 
     #[test]
     fn remote_content_never_targets_local_or_private_hosts() {

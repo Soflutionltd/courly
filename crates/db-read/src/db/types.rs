@@ -565,6 +565,43 @@ pub struct DbBlockedSenderEntry {
     pub sender_address: String,
 }
 
+/// One mailing-list sender of an account: how much it sent lately, and the
+/// headers of its latest message, which say how to leave the list.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DbListSender {
+    pub account_id: String,
+    pub account_email: String,
+    pub from_address: String,
+    pub from_name: Option<String>,
+    pub message_count: i64,
+    pub latest_message_id: String,
+    pub latest_subject: Option<String>,
+    pub list_unsubscribe: Option<String>,
+    pub list_unsubscribe_post: Option<String>,
+    pub auth_results: Option<String>,
+}
+
+// ── Commitments ─────────────────────────────────────────────
+
+/// Something the user owes (`direction` "owed") or is waiting for
+/// ("awaited"), written down from a mail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DbCommitment {
+    pub id: String,
+    pub account_id: String,
+    pub direction: String,
+    pub text: String,
+    pub person_name: Option<String>,
+    pub person_address: Option<String>,
+    /// The day it is due, as `YYYY-MM-DD`.
+    pub due_date: Option<String>,
+    pub thread_id: Option<String>,
+    pub message_id: Option<String>,
+    pub done_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
 // ── Signature ───────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

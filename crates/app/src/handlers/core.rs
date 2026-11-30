@@ -346,6 +346,11 @@ impl ReadyApp {
             ReadingPaneEvent::CreateEventFromEmail { message_index } => {
                 self.create_event_from_email(message_index)
             }
+            ReadingPaneEvent::NoteCommitment {
+                message_index,
+                text,
+                direction,
+            } => self.note_commitment(message_index, &text, direction),
             ReadingPaneEvent::RespondToMeetingInvite {
                 message_id,
                 account_id,
@@ -570,6 +575,7 @@ impl ReadyApp {
         Task::batch([
             self.refresh_managed_accounts(),
             self.load_agent_server_status(),
+            self.load_subscriptions(),
         ])
     }
 
@@ -872,6 +878,7 @@ impl ReadyApp {
 
     pub(crate) fn handle_settings(&mut self, msg: SettingsMessage) -> Task<Message> {
         let (task, event) = self.settings.update(msg);
+        self.reading_pane.phishing_detection = self.settings.phishing_detection;
         let mut tasks = vec![task.map(Message::Settings)];
         if let Some(evt) = event {
             tasks.push(self.handle_settings_event(evt));
@@ -941,6 +948,11 @@ impl ReadyApp {
             } => self.unblock_sender(account_id, address),
             SettingsEvent::SetAgentServerEnabled(enabled) => self.set_agent_server_enabled(enabled),
             SettingsEvent::RegenerateAgentToken => self.regenerate_agent_token(),
+            SettingsEvent::LeaveList {
+                message_id,
+                account_id,
+                method,
+            } => self.unsubscribe(message_id, &account_id, method),
             SettingsEvent::ReorderSignatures(ordered_ids) => {
                 handlers::signatures::handle_reorder_signatures(
                     self.service_client.clone(),
@@ -1770,6 +1782,7 @@ impl ReadyApp {
             };
         self.settings.apply_bootstrap(&ui_snap, &settings_snap);
         self.reading_pane.date_display = self.settings.date_display;
+        self.reading_pane.phishing_detection = self.settings.phishing_detection;
         self.sidebar.layouts =
             crate::ui::sidebar::order::SidebarLayouts::parse(ui_snap.sidebar_layout.as_deref());
         self.toolbar.layout =
@@ -1789,6 +1802,12 @@ impl ReadyApp {
     pub(crate) fn handle_accounts_loaded(&mut self, accounts: Vec<db::Account>) -> Task<Message> {
         let first_load = self.sidebar.accounts.is_empty();
         self.sidebar.accounts = accounts;
+        self.reading_pane.own_domains = rtsk::phishing::own_domains(
+            self.sidebar
+                .accounts
+                .iter()
+                .map(|account| account.email.as_str()),
+        );
         if self.sidebar.accounts.is_empty() {
             self.status = "No account yet".to_string();
             return Task::none();

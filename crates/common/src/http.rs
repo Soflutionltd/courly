@@ -27,6 +27,24 @@ pub fn oauth_token_http_client() -> &'static reqwest::Client {
     })
 }
 
+/// A request failure with everything under it. reqwest's own message stops
+/// at "error sending request for url (...)": the reason (the name did not
+/// resolve, the connection was refused, the certificate was not trusted,
+/// the wait ran out) is in the chain of sources, which this spells out.
+pub fn describe_request_error(error: &reqwest::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        let cause_text = cause.to_string();
+        if !text.contains(&cause_text) {
+            text.push_str(": ");
+            text.push_str(&cause_text);
+        }
+        source = cause.source();
+    }
+    text
+}
+
 /// Check HTTP response status, returning error details on failure.
 ///
 /// `provider` is a prefix for error messages (e.g. "Gmail API", "Graph API").
@@ -134,5 +152,27 @@ mod tests {
             .expect("send");
         server.abort();
         assert_eq!(response.status().as_u16(), 307);
+    }
+
+    /// "error sending request for url" alone tells a reader nothing: the
+    /// description must reach the cause underneath.
+    #[tokio::test]
+    async fn a_request_error_is_described_down_to_its_cause() {
+        // A port that was just bound and released: nothing listens on it.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        drop(listener);
+
+        let error = oauth_token_http_client()
+            .post(format!("http://{addr}/token"))
+            .send()
+            .await
+            .expect_err("nothing listens");
+        assert!(error.is_connect());
+        let described = describe_request_error(&error);
+        assert!(described.starts_with(&error.to_string()), "{described}");
+        assert!(described.len() > error.to_string().len(), "{described}");
     }
 }
