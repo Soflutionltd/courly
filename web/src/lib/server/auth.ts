@@ -7,8 +7,12 @@ import { Pool } from 'pg';
 // refresh token that lasts weeks instead of the day a browser gets.
 const MICROSOFT_CLIENT_ID = '178b55ed-5064-4094-a26e-c081f946e49c';
 
-/** What the mailbox is asked for, on top of the sign-in itself. */
-const GRAPH_SCOPES = ['offline_access', 'User.Read', 'Mail.ReadWrite'];
+/**
+ * What the mailbox is asked for, on top of what the provider already asks
+ * for the sign-in itself (profile, User.Read and offline_access, which is
+ * what gets us a refresh token).
+ */
+const GRAPH_SCOPES = ['Mail.ReadWrite'];
 
 type Env = Record<string, string | undefined>;
 
