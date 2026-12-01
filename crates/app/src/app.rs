@@ -134,7 +134,8 @@ pub struct ReadyApp {
     pub(crate) pending_chord: Option<PendingChord>,
     /// Threads (account id, thread id) waiting for the user to confirm they
     /// go for good. Only asked in the trash, where nothing can bring them back.
-    pub(crate) pending_permanent_delete: Option<Vec<(String, String)>>,
+    pub(crate) pending_permanent_delete:
+        Option<(Vec<(String, String)>, crate::action_resolve::MessageTargets)>,
     /// Dialog opened from the sidebar folder menu.
     pub(crate) folder_dialog: Option<crate::ui::folder_dialog::FolderDialog>,
     /// Dialog writing a commitment down from the open mail.
@@ -159,10 +160,8 @@ pub struct ReadyApp {
     pub(crate) search_scope: crate::ui::search_scope::SearchScopeState,
     pub(crate) palette: Palette,
     /// Undo entries, each with the intent that redoes it once undone.
-    pub(crate) undo_stack: UndoStack<
-        crate::action_resolve::MailUndoPayload,
-        Option<crate::action_resolve::RedoAction>,
-    >,
+    pub(crate) undo_stack:
+        UndoStack<crate::action_resolve::MailUndoPayload, crate::action_resolve::UndoContext>,
 
     // Chat state
     pub(crate) chat_timeline: Option<crate::ui::chat_timeline::ChatTimeline>,
@@ -378,6 +377,9 @@ pub(crate) const RECENTLY_REMOVED_GRACE: std::time::Duration = std::time::Durati
 pub(crate) struct RecentlyRemoved {
     pub account_id: String,
     pub thread_id: String,
+    /// The message whose row left, in a list showing one row per message;
+    /// `None` for a whole conversation.
+    pub message_id: Option<String>,
     /// The view the thread left, from [`ReadyApp::view_key`].
     pub view: String,
     pub until: std::time::Instant,

@@ -85,18 +85,30 @@ impl ReadyApp {
                 let deleting = self
                     .deleting_drafts
                     .iter()
-                    .map(|(account_id, draft_id)| (account_id.as_str(), draft_id.as_str()));
+                    .map(|(account_id, draft_id)| (account_id.as_str(), draft_id.as_str(), None));
                 let view = self.view_key();
                 let in_flight = self
                     .pending_action_plans
                     .values()
                     .flat_map(|pending| &pending.plan.hidden.threads)
-                    .map(|hidden| (hidden.thread.account_id.as_str(), hidden.thread.id.as_str()));
+                    .map(|hidden| {
+                        (
+                            hidden.thread.account_id.as_str(),
+                            hidden.thread.id.as_str(),
+                            hidden.thread.message_id.as_deref(),
+                        )
+                    });
                 let just_removed = self
                     .recently_removed
                     .iter()
                     .filter(|removed| removed.view == view)
-                    .map(|removed| (removed.account_id.as_str(), removed.thread_id.as_str()));
+                    .map(|removed| {
+                        (
+                            removed.account_id.as_str(),
+                            removed.thread_id.as_str(),
+                            removed.message_id.as_deref(),
+                        )
+                    });
                 self.thread_list.pins_on_top = self.current_view_is_an_inbox();
                 self.thread_list.set_threads_keeping_hidden(
                     threads,
@@ -1152,7 +1164,7 @@ impl ReadyApp {
             Message::Undo => {
                 if let Some(entry) = self.undo_stack.pop() {
                     let task = self.dispatch_undo(&entry);
-                    if entry.redo.is_some() {
+                    if entry.redo.redo.is_some() {
                         self.undo_stack.stash_undone(entry);
                     }
                     return task;

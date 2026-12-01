@@ -46,7 +46,15 @@ pub fn to_wire_plan(plan_id: PlanId, plan: &ActionExecutionPlan) -> ActionWirePl
             account_id: account_id.clone(),
             thread_id: thread_id.clone(),
             operation: to_wire_op(op),
-            message_ids: None,
+            // Only an operation that can reach single messages carries
+            // them; any other acts on the whole conversation.
+            message_ids: crate::action_resolve::aims_at_messages(op)
+                .then(|| {
+                    plan.messages
+                        .get(&(account_id.clone(), thread_id.clone()))
+                        .cloned()
+                })
+                .flatten(),
         })
         .collect();
     ActionWirePlan {

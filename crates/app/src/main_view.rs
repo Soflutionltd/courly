@@ -74,9 +74,14 @@ impl ReadyApp {
             area.into()
         };
 
-        if let Some(threads) = self.pending_permanent_delete.as_ref() {
+        if let Some((threads, messages)) = self.pending_permanent_delete.as_ref() {
             use ui::dialog::{DialogAction, alert_dialog};
-            let count = threads.len();
+            // What goes: each message selected, in a list showing one row
+            // per message, or each conversation.
+            let count = threads
+                .iter()
+                .map(|key| messages.get(key).map_or(1, Vec::len))
+                .sum::<usize>();
             let (title, body) = if count == 1 {
                 (
                     t!("main.permanent_delete.title_one"),

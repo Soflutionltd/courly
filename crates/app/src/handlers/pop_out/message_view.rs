@@ -372,24 +372,40 @@ impl ReadyApp {
         window_id: iced::window::Id,
         intent: crate::action_resolve::MailActionIntent,
     ) -> Task<Message> {
-        let (threads, selection) = {
+        let grouping = self.settings.message_grouping.clone();
+        let (threads, selection, messages) = {
             let Some(PopOutWindow::MessageView(state)) = self.pop_out_windows.get_mut(&window_id)
             else {
                 return Task::none();
             };
             state.context_menu_open = false;
-            let threads = vec![(state.account_id.clone(), state.thread_id.clone())];
+            let key = (state.account_id.clone(), state.thread_id.clone());
             let selection = state
                 .source_selection
                 .clone()
                 .unwrap_or(types::SidebarSelection::Inbox);
-            (threads, selection)
+            // Opened from a folder listed one row per message, the window
+            // stands for its message: the action reaches that one.
+            let by_message = selection
+                .folder_id_for_thread_query()
+                .is_some_and(|folder_id| !grouping.shows_conversations(&folder_id));
+            let messages = if by_message {
+                crate::action_resolve::MessageTargets::from([(
+                    key.clone(),
+                    vec![state.message_id.clone()],
+                )])
+            } else {
+                crate::action_resolve::MessageTargets::new()
+            };
+            (vec![key], selection, messages)
         };
 
         use crate::action_resolve::{self as ar, UiContext};
         let ui_ctx = UiContext { selection };
         let outcome = ar::resolve_intent(intent, &ui_ctx);
-        let Some(plan) = ar::build_execution_plan(outcome, &threads, &mut self.thread_list) else {
+        let Some(plan) =
+            ar::build_execution_plan(outcome, &threads, &messages, &mut self.thread_list)
+        else {
             return Task::none();
         };
         self.dispatch_plan_advancing(plan)
