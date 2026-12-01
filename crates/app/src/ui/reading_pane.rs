@@ -104,14 +104,9 @@ pub enum ReadingPaneMessage {
     PrefetchDue(String),
     /// Show the message with this id in the reader's language.
     Translate(String),
-    /// More of the message with this id came back translated, or the
-    /// translation failed. Its second field is the request it answers: see
-    /// `Translation::Running`.
-    Translated(
-        String,
-        u64,
-        Result<crate::translate::TranslationStep, String>,
-    ),
+    /// The translated HTML body of the message with this id came back.
+    /// Its second field is the request it answers: see `Translation::Running`.
+    Translated(String, u64, Result<String, String>),
     /// Show the message with this id as it was written.
     ShowUntranslated(String),
     /// Open the system settings where translation languages are downloaded.
@@ -143,14 +138,13 @@ enum Translation {
     NeedsDownload,
     /// The number is the request in flight: the helper is not stopped when
     /// the reader leaves a conversation, so an answer to an earlier request
-    /// for the same message can still arrive, and is ignored. The body is
-    /// on screen with the sentences translated so far, once there are some.
-    Running(crate::translate::Language, u64, Option<String>),
+    /// for the same message can still arrive, and is ignored. The whole
+    /// translation shows at once when it comes, never piece by piece.
+    Running(crate::translate::Language, u64),
     /// Being translated ahead of a click, for the request with this
-    /// number, with the original on screen and the sentences translated
-    /// so far kept aside: a click shows them at once and the rest as it
-    /// comes.
-    Prefetching(crate::translate::Language, u64, Option<String>),
+    /// number, with the original on screen: a click then shows the
+    /// translation at once, or as soon as it is done.
+    Prefetching(crate::translate::Language, u64),
     /// The translated body is on screen.
     Shown(crate::translate::Language, String),
     /// Translated earlier, with the original back on screen.
@@ -517,11 +511,9 @@ impl ReadingPane {
         let Some(html) = self.thread_messages.get(index).and_then(|msg| {
             // A translated message is drawn from its translated body.
             match self.translations.get(&msg.id) {
-                Some(
-                    Translation::Shown(_, translated)
-                    | Translation::ShownInto(_, translated)
-                    | Translation::Running(_, _, Some(translated)),
-                ) => Some(translated.clone()),
+                Some(Translation::Shown(_, translated) | Translation::ShownInto(_, translated)) => {
+                    Some(translated.clone())
+                }
                 _ => msg.body_html.clone(),
             }
         }) else {
@@ -611,19 +603,13 @@ impl ReadingPane {
                 );
                 return self.redraw_body(index);
             }
-            // Already being translated ahead: what is done shows at once,
-            // the rest as it comes.
-            Some(Translation::Prefetching(language, request, so_far)) => {
-                let redraw = so_far.is_some();
+            // Already being translated ahead: shown as soon as it is done.
+            Some(Translation::Prefetching(language, request)) => {
                 self.translations.insert(
                     message_id.to_owned(),
-                    Translation::Running(language, request, so_far),
+                    Translation::Running(language, request),
                 );
-                return if redraw {
-                    self.redraw_body(index)
-                } else {
-                    Task::none()
-                };
+                return Task::none();
             }
             Some(Translation::Offered(language) | Translation::Failed(language)) => language,
             Some(other) => {
@@ -669,19 +655,15 @@ impl ReadingPane {
         self.translation_requests += 1;
         let request = self.translation_requests;
         let state = if ahead {
-            Translation::Prefetching(language, request, None)
+            Translation::Prefetching(language, request)
         } else {
-            Translation::Running(language, request, None)
+            Translation::Running(language, request)
         };
         self.translations.insert(message_id.to_owned(), state);
         let id = message_id.to_owned();
-        let (task, handle) = Task::run(
-            crate::translate::translate_html_in_steps(
-                html,
-                source,
-                crate::translate::Steps::READER,
-            ),
-            move |step| ReadingPaneMessage::Translated(id.clone(), request, step),
+        let (task, handle) = Task::perform(
+            crate::translate::translate_html(html, source),
+            move |translated| ReadingPaneMessage::Translated(id.clone(), request, translated),
         )
         .abortable();
         self.translation_tasks
@@ -1613,13 +1595,12 @@ impl Component for ReadingPane {
                 // for again) leaves the state alone.
                 if !matches!(
                     self.translations.get(&message_id),
-                    Some(
-                        Translation::Running(_, running, _)
-                            | Translation::Prefetching(_, running, _)
-                    ) if *running == request
+                    Some(Translation::Running(_, running) | Translation::Prefetching(_, running))
+                        if *running == request
                 ) {
                     return (Task::none(), None);
                 }
+                self.translation_tasks.remove(&message_id);
                 let Some(index) = self
                     .thread_messages
                     .iter()
@@ -1627,19 +1608,15 @@ impl Component for ReadingPane {
                 else {
                     return (Task::none(), None);
                 };
-                let (language, ahead, partial_on_screen) =
-                    match self.translations.remove(&message_id) {
-                        Some(Translation::Running(language, _, so_far)) => {
-                            (language, false, so_far.is_some())
-                        }
-                        Some(Translation::Prefetching(language, _, _)) => (language, true, false),
-                        _ => return (Task::none(), None),
-                    };
-                let step = match translated {
-                    Ok(step) => step,
+                let (language, ahead) = match self.translations.remove(&message_id) {
+                    Some(Translation::Running(language, _)) => (language, false),
+                    Some(Translation::Prefetching(language, _)) => (language, true),
+                    _ => return (Task::none(), None),
+                };
+                let html = match translated {
+                    Ok(html) => html,
                     Err(error) => {
                         log::warn!("mail translation failed: {error}");
-                        self.translation_tasks.remove(&message_id);
                         // A failure nobody asked to see stays silent: a
                         // click tries again.
                         let state = if ahead {
@@ -1648,69 +1625,35 @@ impl Component for ReadingPane {
                             Translation::Failed(language)
                         };
                         self.translations.insert(message_id, state);
-                        // The sentences translated before the failure leave
-                        // the screen.
-                        let task = if partial_on_screen {
-                            self.redraw_body(index)
-                        } else {
-                            Task::none()
-                        };
-                        return (task, None);
+                        return (Task::none(), None);
                     }
                 };
-                if !step.done {
-                    let state = if ahead {
-                        Translation::Prefetching(language, request, Some(step.html))
-                    } else {
-                        Translation::Running(language, request, Some(step.html))
-                    };
-                    self.translations.insert(message_id, state);
-                    let task = if ahead {
-                        Task::none()
-                    } else {
-                        self.redraw_body(index)
-                    };
-                    return (task, None);
-                }
-                self.translation_tasks.remove(&message_id);
                 let keep = crate::translation_cache::store(
                     self.thread_messages[index].account_id.clone(),
                     message_id.clone(),
                     crate::translate::target_language(),
-                    step.html.clone(),
+                    html.clone(),
                 );
                 let keep = Task::future(keep).discard();
                 if ahead {
                     // Made ahead: kept until the reader asks for it.
                     self.translations
-                        .insert(message_id, Translation::SetAside(language, step.html));
+                        .insert(message_id, Translation::SetAside(language, html));
                     return (keep, None);
                 }
                 self.translations
-                    .insert(message_id, Translation::Shown(language, step.html));
+                    .insert(message_id, Translation::Shown(language, html));
                 (Task::batch([self.redraw_body(index), keep]), None)
             }
             ReadingPaneMessage::ShowUntranslated(message_id) => {
-                let index = self
-                    .thread_messages
-                    .iter()
-                    .position(|msg| msg.id == message_id);
-                // Still on its way: the original comes back at once, and the
-                // translation goes on aside for the next click.
-                if let Some(Translation::Running(..)) = self.translations.get(&message_id)
-                    && let Some(Translation::Running(language, request, so_far)) =
-                        self.translations.remove(&message_id)
+                // Still on its way: the original stays, and the translation
+                // goes on aside for the next click.
+                if let Some(Translation::Running(language, request)) =
+                    self.translations.get(&message_id).cloned()
                 {
-                    let redraw = so_far.is_some();
-                    self.translations.insert(
-                        message_id,
-                        Translation::Prefetching(language, request, so_far),
-                    );
-                    let task = match index {
-                        Some(index) if redraw => self.redraw_body(index),
-                        _ => Task::none(),
-                    };
-                    return (task, None);
+                    self.translations
+                        .insert(message_id, Translation::Prefetching(language, request));
+                    return (Task::none(), None);
                 }
                 if let Some(Translation::RunningInto(..)) = self.translations.get(&message_id) {
                     self.translation_tasks.remove(&message_id);
@@ -2363,25 +2306,18 @@ mod tests {
 
     fn request_of(pane: &ReadingPane) -> u64 {
         match pane.translations.get("m1") {
-            Some(Translation::Prefetching(_, request, _) | Translation::Running(_, request, _)) => {
+            Some(Translation::Prefetching(_, request) | Translation::Running(_, request)) => {
                 *request
             }
             other => panic!("no translation under way: {other:?}"),
         }
     }
 
-    fn step(html: &str, done: bool) -> Result<crate::translate::TranslationStep, String> {
-        Ok(crate::translate::TranslationStep {
-            html: html.to_owned(),
-            done,
-        })
-    }
-
-    fn translated(pane: &mut ReadingPane, request: u64, html: &str, done: bool) {
+    fn translated(pane: &mut ReadingPane, request: u64, html: &str) {
         let _ = pane.update(ReadingPaneMessage::Translated(
             "m1".to_owned(),
             request,
-            step(html, done),
+            Ok(html.to_owned()),
         ));
     }
 
@@ -2404,7 +2340,7 @@ mod tests {
             pane.translations.get("m1"),
             Some(Translation::Prefetching(..))
         ));
-        translated(&mut pane, request, "<p>Bonjour</p>", true);
+        translated(&mut pane, request, "<p>Bonjour</p>");
         // Kept aside, the original still on screen.
         assert!(matches!(
             pane.translations.get("m1"),
@@ -2435,72 +2371,43 @@ mod tests {
     }
 
     #[test]
-    fn a_click_during_the_translation_ahead_shows_what_is_done_then_the_rest() {
+    fn a_click_during_the_translation_ahead_waits_for_it() {
         let mut pane = pane_with_one_message();
         nothing_kept(&mut pane);
         let _ = pane.update(ReadingPaneMessage::PrefetchDue("m1".to_owned()));
         let request = request_of(&pane);
-        translated(
-            &mut pane,
-            request,
-            "<p>Bonjour</p><p>Hello again</p>",
-            false,
-        );
         let _ = pane.update(ReadingPaneMessage::Translate("m1".to_owned()));
-        // The first sentences are on screen while the rest comes.
         assert!(matches!(
             pane.translations.get("m1"),
-            Some(Translation::Running(_, running, Some(_))) if *running == request
+            Some(Translation::Running(_, running)) if *running == request
         ));
-        translated(&mut pane, request, "<p>Bonjour</p><p>Re-bonjour</p>", true);
+        // An answer to an older request changes nothing.
+        translated(&mut pane, request + 1, "<p>Autre</p>");
         assert!(matches!(
             pane.translations.get("m1"),
-            Some(Translation::Shown(_, html)) if html.contains("Re-bonjour")
+            Some(Translation::Running(..))
+        ));
+        translated(&mut pane, request, "<p>Bonjour</p>");
+        assert!(matches!(
+            pane.translations.get("m1"),
+            Some(Translation::Shown(..))
         ));
         assert_eq!(pane.translation_requests, request);
     }
 
     #[test]
-    fn a_clicked_translation_shows_sentence_after_sentence() {
+    fn a_second_click_while_translating_keeps_the_original() {
         let mut pane = pane_with_one_message();
         let _ = pane.update(ReadingPaneMessage::Translate("m1".to_owned()));
         let request = request_of(&pane);
-        assert!(matches!(
-            pane.translations.get("m1"),
-            Some(Translation::Running(_, _, None))
-        ));
-        translated(&mut pane, request, "<p>Bonjour</p>", false);
-        assert!(matches!(
-            pane.translations.get("m1"),
-            Some(Translation::Running(_, _, Some(html))) if html == "<p>Bonjour</p>"
-        ));
-        // An answer to an older request changes nothing.
-        translated(&mut pane, request + 1, "<p>Autre</p>", true);
-        assert!(matches!(
-            pane.translations.get("m1"),
-            Some(Translation::Running(..))
-        ));
-        translated(&mut pane, request, "<p>Bonjour tout le monde</p>", true);
-        assert!(matches!(
-            pane.translations.get("m1"),
-            Some(Translation::Shown(..))
-        ));
-    }
-
-    #[test]
-    fn a_second_click_while_translating_brings_the_original_back() {
-        let mut pane = pane_with_one_message();
-        let _ = pane.update(ReadingPaneMessage::Translate("m1".to_owned()));
-        let request = request_of(&pane);
-        translated(&mut pane, request, "<p>Bonjour</p>", false);
         let _ = pane.update(ReadingPaneMessage::ShowUntranslated("m1".to_owned()));
-        // The original is back; the translation goes on aside.
+        // The original stays; the translation goes on aside.
         assert!(matches!(
             pane.translations.get("m1"),
-            Some(Translation::Prefetching(_, running, Some(_))) if *running == request
+            Some(Translation::Prefetching(_, running)) if *running == request
         ));
         assert!(pane.translation_tasks.contains_key("m1"));
-        translated(&mut pane, request, "<p>Bonjour à tous</p>", true);
+        translated(&mut pane, request, "<p>Bonjour</p>");
         let _ = pane.update(ReadingPaneMessage::Translate("m1".to_owned()));
         assert!(matches!(
             pane.translations.get("m1"),

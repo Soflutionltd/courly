@@ -143,6 +143,12 @@ pub(crate) async fn detect(text: String) -> Detection {
     }
 }
 
+/// `html` with its text translated from `source` into the reader's
+/// language, its markup untouched, in one request.
+pub(crate) async fn translate_html(html: String, source: String) -> Result<String, String> {
+    translate_html_into(&html, &source, &target_language()).await
+}
+
 /// How a mail is cut into successive requests to the translator.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Steps {
@@ -153,12 +159,6 @@ pub(crate) struct Steps {
 }
 
 impl Steps {
-    /// For a reader waiting: the first lines show within a second, then
-    /// larger requests, so that the mail is drawn again only a few times.
-    pub(crate) const READER: Self = Self {
-        first: 2,
-        growth: 4,
-    };
     /// For a mail translated in the background: small requests all along,
     /// so that a translation the reader asks for never waits long behind.
     pub(crate) const BACKGROUND: Self = Self {
@@ -201,7 +201,7 @@ pub(crate) fn translate_html_in_steps(
 
 /// The mail with the sentences translated so far.
 #[derive(Debug, Clone)]
-pub struct TranslationStep {
+pub(crate) struct TranslationStep {
     pub html: String,
     /// Every sentence is translated.
     pub done: bool,
