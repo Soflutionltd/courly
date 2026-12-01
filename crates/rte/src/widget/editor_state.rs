@@ -513,7 +513,13 @@ impl EditorState {
     /// Perform an action (called by the app in its `update` method).
     pub fn perform(&mut self, action: Action) {
         match action {
-            Action::Edit(edit_action) => self.apply_action(edit_action),
+            Action::Edit(edit_action) => {
+                self.apply_action(edit_action);
+                // An edit asked for from outside the text, a toolbar button
+                // above all, hands the keyboard back to the text: typing
+                // goes on at once, in the style just chosen, as in Word.
+                self.cursor.focus();
+            }
             Action::Undo => self.undo(),
             Action::Redo => self.redo(),
             Action::EnterCell(path) => self.enter_cell(path),
@@ -1310,10 +1316,15 @@ impl EditorState {
         self.cursor.reset_blink();
 
         let doc_pos = self.document.clamp_position(doc_pos);
+        // A click where the caret already is keeps the style and format
+        // chosen there for the next typing; a click elsewhere drops them.
+        let same_place = self.selection == DocSelection::caret(doc_pos);
         self.selection = DocSelection::caret(doc_pos);
         self.drag = Some(DragState::start(doc_pos));
-        self.pending_style = InlineStyle::empty();
-        self.pending_format = PendingFormat::default();
+        if !same_place {
+            self.pending_style = InlineStyle::empty();
+            self.pending_format = PendingFormat::default();
+        }
     }
 
     /// Handle a double-click: select the word at the clicked position.
@@ -2427,6 +2438,36 @@ mod tests {
             .expect("typed");
         assert!(!typed.style.contains(InlineStyle::BOLD), "{runs:?}");
         assert!(!state.current_style().contains(InlineStyle::BOLD));
+    }
+
+    #[test]
+    fn bold_chosen_from_the_toolbar_survives_a_click_back_on_the_caret() {
+        let mut state = EditorState::new();
+        type_chars(&mut state, "texte");
+        // The toolbar button takes the focus with its click, then toggles.
+        state.perform(Action::Blur);
+        state.perform(Action::Edit(EditAction::ToggleInlineStyle(
+            InlineStyle::BOLD,
+        )));
+        assert!(state.is_focused(), "the text gets the keyboard back");
+
+        // A click back where the caret is keeps the bold chosen.
+        state.perform(Action::Click(DocPosition::new(0, 5)));
+        assert!(state.current_style().contains(InlineStyle::BOLD));
+        type_chars(&mut state, " gras");
+        let runs = state.document.block(0).and_then(Block::runs).expect("runs");
+        let typed = runs
+            .iter()
+            .find(|run| run.text.contains("gras"))
+            .expect("typed");
+        assert!(typed.style.contains(InlineStyle::BOLD), "{runs:?}");
+
+        // A click elsewhere drops a choice not yet typed.
+        state.perform(Action::Edit(EditAction::ToggleInlineStyle(
+            InlineStyle::ITALIC,
+        )));
+        state.perform(Action::Click(DocPosition::new(0, 1)));
+        assert!(!state.current_style().contains(InlineStyle::ITALIC));
     }
 
     #[test]
