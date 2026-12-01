@@ -329,19 +329,15 @@ impl ReadyApp {
             request_read_receipt: state.request_read_receipt,
         };
 
-        // Once sent, the message is no draft: its saved copy leaves Drafts
-        // at the click, not when the Service confirms the send.
-        let saved_draft = (account_info.id.clone(), state.draft_id.clone());
         let delay = crate::ui::settings::types::undo_send_delay(&self.settings.undo_delay);
         let send_id = service_api::PlanId::new_v7();
         if delay.is_zero() {
+            // The compose stays open until the Service answers; its saved
+            // copy leaves Drafts with it, in `handle_send_completed`.
             state.sending = true;
             state.status = Some(t!("compose.sending").into_owned());
-            let hide = self.hide_local_draft(saved_draft.0, saved_draft.1);
-            let send = self.dispatch_send(SendOrigin::Window(window_id), send_id, send_req);
-            return Task::batch([hide, send]);
+            return self.dispatch_send(SendOrigin::Window(window_id), send_id, send_req);
         }
-        let hide = self.hide_local_draft(saved_draft.0, saved_draft.1);
 
         let Some(PopOutWindow::Compose(compose)) = self.pop_out_windows.remove(&window_id) else {
             return Task::none();
@@ -352,11 +348,18 @@ impl ReadyApp {
         } else {
             iced::window::close(window_id)
         };
+        // Once sent, the message is no draft: its saved copy leaves Drafts
+        // at the click. Only now, with the compose held in the outbox: hiding
+        // the row shown moves the reading pane to the next draft, and doing
+        // that while the compose was still open closed it as a draft and the
+        // send found nothing to send.
+        let saved_draft = (account_info.id.clone(), compose.draft_id.clone());
         self.delayed_sends.push(DelayedSend {
             send_id,
             request: send_req,
             compose,
         });
+        let hide = self.hide_local_draft(saved_draft.0, saved_draft.1);
         self.status_bar
             .show_pending_send(t!("compose.waiting_to_send").into_owned());
         Task::batch([
@@ -631,11 +634,24 @@ impl ReadyApp {
             | service_api::actions::ActionOutcome::NoOp => {
                 self.status_bar
                     .show_confirmation(t!("compose.message_sent").into_owned());
-                let forget = match self.pop_out_windows.get(&window_id) {
-                    Some(PopOutWindow::Compose(compose)) => self.delete_sent_draft(compose),
-                    _ => Task::none(),
+                let saved_draft = match self.pop_out_windows.get(&window_id) {
+                    Some(PopOutWindow::Compose(compose)) => compose
+                        .from_account
+                        .as_ref()
+                        .map(|account| (account.id.clone(), compose.draft_id.clone())),
+                    _ => None,
                 };
-                Task::batch([self.close_compose(window_id), forget])
+                // Closed first: hiding the row shown moves the reading pane
+                // to the next draft, which must not find this compose open.
+                let close = self.close_compose(window_id);
+                let forget = match saved_draft {
+                    Some((account_id, draft_id)) => {
+                        let hide = self.hide_local_draft(account_id.clone(), draft_id.clone());
+                        Task::batch([hide, self.delete_draft(account_id, draft_id)])
+                    }
+                    None => Task::none(),
+                };
+                Task::batch([close, forget])
             }
             // LocalOnly should not occur for send (send uses Failed for all
             // failures), but handle it defensively as failure for safety.
