@@ -473,6 +473,15 @@ impl Component for Settings {
                     )),
                 );
             }
+            SettingsMessage::ToggleConversations(conversations) => {
+                self.message_grouping.set_everywhere(conversations);
+                return (
+                    Task::none(),
+                    Some(SettingsEvent::MessageGroupingChanged(
+                        self.message_grouping.clone(),
+                    )),
+                );
+            }
             SettingsMessage::OpenLabelGroupEditor { group_id } => {
                 self.open_label_group_editor(group_id);
                 if let Some(id) = group_id {

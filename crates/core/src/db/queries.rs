@@ -163,6 +163,7 @@ pub struct UiBootstrapSnapshot {
     pub hidden_addresses: Option<String>,
     /// Sections taken out of the folder column, as comma-separated keys.
     pub sidebar_hidden: Option<String>,
+    pub message_grouping: Option<String>,
 }
 
 const SECURE_SETTING_KEYS: &[&str] = &[
@@ -378,6 +379,7 @@ pub fn get_ui_bootstrap_snapshot(
         favorite_contacts: get("favorite_contacts"),
         hidden_addresses: get("hidden_addresses"),
         sidebar_hidden: get("sidebar_hidden"),
+        message_grouping: get("message_grouping"),
     })
 }
 

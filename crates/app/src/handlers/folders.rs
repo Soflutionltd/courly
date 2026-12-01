@@ -99,6 +99,14 @@ impl ReadyApp {
                 account_ids,
                 folder_id,
             } => return self.mark_folder_read(account_ids, folder_id),
+            FolderCommand::ShowConversations {
+                folder_id,
+                conversations,
+            } => {
+                let mut grouping = self.settings.message_grouping.clone();
+                grouping.set_for_folder(&folder_id, conversations);
+                return self.apply_message_grouping(grouping);
+            }
             FolderCommand::Create { account_id, parent } => {
                 let Some(account) = self
                     .sidebar

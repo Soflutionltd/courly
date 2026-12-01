@@ -137,6 +137,12 @@ pub(super) fn layout_tab(state: &Settings) -> iced::Element<'_, SettingsMessage>
                 state.thread_date_groups,
                 SettingsMessage::ToggleThreadDateGroups,
             ),
+            toggle_row(
+                tr(t!("settings.general.show_conversations")),
+                t!("settings.general.show_conversations_description"),
+                state.message_grouping.conversations_everywhere(),
+                SettingsMessage::ToggleConversations,
+            ),
         ],
     ));
 

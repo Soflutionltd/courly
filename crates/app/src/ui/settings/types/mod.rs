@@ -398,6 +398,9 @@ pub struct Settings {
     pub compose_request_read_receipt: bool,
     /// Parts of the folder column taken out of it. Applied as it changes.
     pub sidebar_hidden: crate::sidebar_sections::HiddenSections,
+    /// Where the list shows conversations, and where one row per message.
+    /// Applied as it changes.
+    pub message_grouping: crate::message_grouping::MessageGrouping,
     pub undo_delay: String,
     pub mark_as_read: String,
     // Notifications
@@ -552,6 +555,8 @@ impl Settings {
         self.compose_request_read_receipt = ui.compose_request_read_receipt;
         self.sidebar_hidden =
             crate::sidebar_sections::HiddenSections::parse(ui.sidebar_hidden.as_deref());
+        self.message_grouping =
+            crate::message_grouping::MessageGrouping::parse(ui.message_grouping.as_deref());
         if let Some(seconds) = settings.undo_send_delay_seconds.as_deref()
             && UNDO_SEND_DELAYS.contains(&seconds)
         {
@@ -789,6 +794,7 @@ impl Default for Settings {
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
             sidebar_hidden: crate::sidebar_sections::HiddenSections::default(),
+            message_grouping: crate::message_grouping::MessageGrouping::default(),
             undo_delay: "5".into(),
             mark_as_read: "After 2 Seconds".into(),
             notifications_enabled: true,
@@ -973,6 +979,7 @@ mod tests {
             favorite_contacts: None,
             hidden_addresses: None,
             sidebar_hidden: None,
+            message_grouping: None,
         }
     }
 

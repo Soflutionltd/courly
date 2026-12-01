@@ -331,7 +331,7 @@ fn reorderable_row<'a>(
     }
 
     let items = match menu {
-        RowMenu::Folder(menu) => folder_menu_items(scope, menu, index),
+        RowMenu::Folder(menu) => folder_menu_items(sidebar, scope, menu, index),
         RowMenu::Separator(id) => column![menu_item(
             icon::x(),
             t!("main.sidebar.remove_separator"),
@@ -346,6 +346,7 @@ fn reorderable_row<'a>(
 /// then "Add Separator Below" (after the top-level row `menu.root_index`).
 /// `index` is the row's own place, for moving it up or down.
 pub(super) fn folder_menu_items<'a>(
+    sidebar: &Sidebar,
     scope: &ViewScope,
     menu: FolderMenu,
     index: usize,
@@ -357,6 +358,33 @@ pub(super) fn folder_menu_items<'a>(
         SidebarMessage::SearchHere(menu.query_prefix),
     )]
     .spacing(SPACE_XXS);
+
+    // A folder of mail offers the other way of listing it: conversations,
+    // or one row per message. Drafts list one message per row already.
+    let listed_folder = match &menu.folder {
+        MenuFolder::Own { folder_id, .. }
+        | MenuFolder::System {
+            folder_id: Some(folder_id),
+            ..
+        } if folder_id != "DRAFT" => Some(folder_id.clone()),
+        _ => None,
+    };
+    if let Some(folder_id) = listed_folder {
+        let conversations = sidebar.message_grouping.shows_conversations(&folder_id);
+        let label = if conversations {
+            t!("main.sidebar.show_messages")
+        } else {
+            t!("main.sidebar.show_conversations")
+        };
+        items = items.push(menu_item(
+            icon::mail(),
+            label,
+            folder(FolderCommand::ShowConversations {
+                folder_id,
+                conversations: !conversations,
+            }),
+        ));
+    }
 
     match &menu.folder {
         MenuFolder::Own {

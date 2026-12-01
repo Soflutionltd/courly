@@ -36,6 +36,8 @@ pub enum SettingsMessage {
     ToggleComposeRequestReadReceipt(bool),
     /// Show or hide a part of the folder column.
     ToggleSidebarSection(crate::sidebar_sections::SidebarSection, bool),
+    /// Show every folder as conversations, or one row per message.
+    ToggleConversations(bool),
     MailCheckIntervalChanged(String),
     ToggleSelect(SelectField),
     // About
@@ -366,6 +368,8 @@ pub enum SettingsEvent {
     ReorderLabelGroups(Vec<(i64, i64)>),
     /// The parts shown in the folder column changed: apply and persist.
     SidebarSectionsChanged(crate::sidebar_sections::HiddenSections),
+    /// Where the list shows conversations changed: store it and list again.
+    MessageGroupingChanged(crate::message_grouping::MessageGrouping),
     /// Create (`label_id: None`, one write per account) or update one
     /// provider label. `color` is `(bg, fg)`; `None` keeps the provider's.
     SaveLabel {
