@@ -21,9 +21,12 @@ writing a message. The code asks Microsoft for `Mail.ReadWrite` and
 `Mail.Send`. No public address is given here: whether and where it is
 deployed is not documented.
 
-The site's address must be registered as a redirect URI on the Courly Entra
-registration (`178b55ed-5064-4094-a26e-c081f946e49c`), and the service needs
-the four secrets named in `src/env.ts`.
+The service uses the Microsoft application id
+`178b55ed-5064-4094-a26e-c081f946e49c` (`src/lib/server/auth.ts`), the same
+id the desktop app uses as a public client, here with a client secret. To
+run it, the site's callback address must be accepted as a redirect URI by
+that registration, and the four values named in `src/env.ts` must be set.
+The registration itself is not described in this repository.
 
 Node 22.12+, 24 or 26+ (what vitest supports; Node 25 is refused).
 
@@ -35,5 +38,5 @@ pnpm lint
 pnpm test
 ```
 
-`pnpm build` writes the static site to `build/`, served by Cloudflare as
-static assets (`wrangler.jsonc`), which are not billed per request.
+`pnpm build` writes the static site to `build/`, to be served by Cloudflare
+as static assets (`wrangler.jsonc`).
