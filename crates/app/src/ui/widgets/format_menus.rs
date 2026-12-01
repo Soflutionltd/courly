@@ -14,8 +14,8 @@ use iced::{Alignment, Color, Element, Font, Length};
 use rust_i18n::t;
 
 use rte::{
-    BlockAttrs, BlockKind, EditAction, FontFamily, FormatChange, HeadingLevel, Rgb, RunFormat,
-    TableChange, TextAlignment,
+    BlockAttrs, BlockKind, EditAction, FontFamily, FormatChange, HeadingLevel, InlineStyle, Rgb,
+    RunFormat, TableChange, TextAlignment,
 };
 
 use crate::icon;
@@ -118,6 +118,37 @@ impl<'a, M: Clone + 'a> Tool<'a, M> {
             label,
             on_press,
         )
+    }
+
+    /// An icon button that turns a style on and off (bold, italic...): its
+    /// icon is drawn in the text color on a tinted ground while `active`,
+    /// so the style in force at the caret is seen at a glance.
+    pub fn toggle(
+        glyph: impl Fn() -> Text<'a>,
+        label: Cow<'static, str>,
+        on_press: M,
+        active: bool,
+    ) -> Self {
+        let content = || -> Element<'a, M> {
+            let glyph = glyph().size(ICON_SM);
+            if active {
+                glyph.style(text::base).into()
+            } else {
+                glyph.style(text::secondary).into()
+            }
+        };
+        let toggle = |on_press: M| -> Element<'a, M> {
+            button(content())
+                .on_press(on_press)
+                .padding(PAD_ICON_BTN)
+                .style(theme::ButtonClass::ToggleIcon { active }.style())
+                .into()
+        };
+        Self {
+            bar: with_tooltip(toggle(on_press.clone()), label.clone()),
+            panel: with_tooltip(toggle(on_press), label),
+            menu: None,
+        }
     }
 
     /// A button showing what `content` draws, named `label` in its tooltip.
@@ -310,8 +341,8 @@ const COLORS_PER_ROW: usize = 6;
 
 /// The text sizes listed as shortcuts, in CSS pixels. Any size in
 /// [`rte::RUN_SIZE_RANGE`] can be typed.
-const TEXT_SIZES: [u16; 18] = [
-    8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 32, 36, 48, 60, 72, 96, 144,
+const TEXT_SIZES: [u16; 21] = [
+    8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 22, 24, 26, 28, 32, 36, 48, 60, 72, 96, 144,
 ];
 
 /// Above this many matches, the installed fonts are listed in the interface
@@ -343,13 +374,27 @@ fn installed_font_families() -> &'static [FontFamily] {
     })
 }
 
-/// The size text takes when its format leaves the size automatic.
+/// The font mail text is written in when the writer picked none: Arial,
+/// which every reader has, so the mail looks the same in every mailbox. It
+/// is shown in the toolbar, drawn by the editors and sent with the mail.
+pub const MAIL_FONT: FontFamily = FontFamily::ARIAL;
+
+/// The size of mail text when the writer picked none, in CSS pixels:
+/// Gmail's "Normal".
+pub const MAIL_FONT_SIZE: u16 = 13;
+
+/// [`MAIL_FONT`] as the editors draw it.
+pub fn mail_font() -> Font {
+    Font::new(MAIL_FONT.name())
+}
+
+/// The size text takes when its format sets none.
 fn automatic_size(block: Option<BlockKind>) -> u16 {
     match block {
         Some(BlockKind::Heading(HeadingLevel::H1)) => 18,
         Some(BlockKind::Heading(HeadingLevel::H2)) => 16,
         Some(BlockKind::Heading(HeadingLevel::H3)) => 14,
-        _ => 13,
+        _ => MAIL_FONT_SIZE,
     }
 }
 
@@ -359,6 +404,9 @@ fn automatic_size(block: Option<BlockKind>) -> u16 {
 pub struct CaretContext {
     /// The color, font and size at the caret.
     pub format: RunFormat,
+    /// The bold, italic, underline and strikethrough the next typed text
+    /// takes, or the selection carries.
+    pub style: InlineStyle,
     /// The kind of the block holding the caret.
     pub block: Option<BlockKind>,
     /// That block's alignment, indent and line height.
@@ -372,6 +420,7 @@ impl CaretContext {
     pub fn of(editor: &rte::EditorState) -> Self {
         Self {
             format: editor.current_format(),
+            style: editor.current_style(),
             block: editor.current_block_kind(),
             attrs: editor.current_block_attrs(),
             in_table: !editor.scope().is_empty(),
@@ -392,13 +441,18 @@ pub fn format_bar<'a, M: Clone + 'a>(
         block,
         attrs,
         in_table,
+        ..
     } = caret;
     let set = |change: FormatChange| on_edit(EditAction::SetFormat(change));
     let query = state.query.as_str();
+    // The font and size the text at the caret is drawn and sent in: the
+    // ones it sets, or the mail's defaults.
+    let shown_font = current.font.unwrap_or(MAIL_FONT);
+    let shown_size = current.size.unwrap_or_else(|| automatic_size(block));
 
     let mut open_menu = match state.open {
-        Some(FormatMenu::Font) => Some(font_menu(query, current, on_query, &set)),
-        Some(FormatMenu::Size) => Some(size_menu(query, current, on_query, &set)),
+        Some(FormatMenu::Font) => Some(font_menu(query, shown_font, on_query, &set)),
+        Some(FormatMenu::Size) => Some(size_menu(query, shown_size, on_query, &set)),
         Some(FormatMenu::Color) => Some(color_menu(
             &TEXT_COLORS,
             query,
@@ -432,14 +486,8 @@ pub fn format_bar<'a, M: Clone + 'a>(
         }
     };
 
-    let font_label = current.font.map_or_else(
-        || t!("compose.format.font").into_owned(),
-        |font| font.name().to_owned(),
-    );
-    let size_label = current.size.map_or_else(
-        || t!("compose.format.size").into_owned(),
-        |size| size.to_string(),
-    );
+    let font_label = shown_font.name().to_owned();
+    let size_label = shown_size.to_string();
     let font = menu_tool(
         FormatMenu::Font,
         &|| label_with_chevron(font_label.clone()),
@@ -489,7 +537,6 @@ pub fn format_bar<'a, M: Clone + 'a>(
         SIDEBAR_MIN_WIDTH,
     );
 
-    let shown_size = current.size.unwrap_or_else(|| automatic_size(block));
     let step = |size: u16| set(FormatChange::Size(Some(rte::clamp_run_size(size))));
 
     FormatTools {
@@ -669,11 +716,12 @@ fn section_label<'a, M: 'a>(label: String) -> Element<'a, M> {
     .into()
 }
 
-/// A search field, "Automatic", the families a reader is likely to have,
-/// then every other installed family.
+/// A search field, the families a reader is likely to have, then every
+/// other installed family. `current` is the family the text is in, the
+/// mail's default when it sets none: there is no "automatic" font.
 fn font_menu<'a, M: Clone + 'a>(
     query: &'a str,
-    current: RunFormat,
+    current: FontFamily,
     on_query: impl Fn(String) -> M + 'a,
     set: &impl Fn(FormatChange) -> M,
 ) -> Element<'a, M> {
@@ -700,20 +748,12 @@ fn font_menu<'a, M: Clone + 'a>(
         menu_item(
             family.name().to_owned(),
             preview.then(|| Font::new(family.name())),
-            current.font == Some(family),
+            current == family,
             set(FormatChange::Font(Some(family))),
         )
     };
 
-    let mut items = Vec::with_capacity(safe.len() + others.len() + 3);
-    if needle.is_empty() {
-        items.push(menu_item(
-            t!("compose.format.automatic").into_owned(),
-            None,
-            current.font.is_none(),
-            set(FormatChange::Font(None)),
-        ));
-    }
+    let mut items = Vec::with_capacity(safe.len() + others.len() + 2);
     if !safe.is_empty() {
         items.push(section_label(
             t!("compose.format.fonts_common").into_owned(),
@@ -745,10 +785,11 @@ fn font_menu<'a, M: Clone + 'a>(
     menu(Some(field), items)
 }
 
-/// A field taking any size in the range, "Automatic", then the shortcuts.
+/// A field taking any size in the range, then the shortcuts. `current` is
+/// the size the text is in, the default when it sets none.
 fn size_menu<'a, M: Clone + 'a>(
     query: &'a str,
-    current: RunFormat,
+    current: u16,
     on_query: impl Fn(String) -> M + 'a,
     set: &impl Fn(FormatChange) -> M,
 ) -> Element<'a, M> {
@@ -769,20 +810,17 @@ fn size_menu<'a, M: Clone + 'a>(
         typed,
     );
 
-    let mut items = vec![menu_item(
-        t!("compose.format.automatic").into_owned(),
-        None,
-        current.size.is_none(),
-        set(FormatChange::Size(None)),
-    )];
-    items.extend(TEXT_SIZES.into_iter().map(|size| {
-        menu_item(
-            size.to_string(),
-            None,
-            current.size == Some(size),
-            set(FormatChange::Size(Some(size))),
-        )
-    }));
+    let items = TEXT_SIZES
+        .into_iter()
+        .map(|size| {
+            menu_item(
+                size.to_string(),
+                None,
+                current == size,
+                set(FormatChange::Size(Some(size))),
+            )
+        })
+        .collect();
     menu(Some(field), items)
 }
 

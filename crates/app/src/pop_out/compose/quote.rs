@@ -198,6 +198,14 @@ pub fn outgoing_body(
         text.push_str("\n\n\n");
         text.push_str(signature.text.trim_end());
     }
+    // What the writer wrote reads in the mail's font and size wherever its
+    // text sets none, as the editor showed it; the quoted history keeps
+    // the fonts it came with.
+    let mut html = format!(
+        "<div style=\"font-family:{};font-size:{}px\">{html}</div>",
+        crate::ui::widgets::MAIL_FONT.css(),
+        crate::ui::widgets::MAIL_FONT_SIZE,
+    );
     if let Some(quote) = quote {
         html.push_str("<br>");
         html.push_str(&quote.html);
@@ -418,6 +426,21 @@ mod tests {
         assert!(reply < sig && sig < rule);
         assert!(!html.contains("appendonsend") && !html.contains(SIGNATURE_MARKER));
         assert!(text.starts_with("Reply\n\n\nAntoine"));
+    }
+
+    #[test]
+    fn what_was_written_is_sent_in_the_mail_font_and_the_quote_keeps_its_own() {
+        let signature = HtmlBlock::signature("<p>Antoine</p>");
+        let quote = HtmlBlock::quote(&source(Some("<p>Hi</p>"), None));
+        let (html, _) = outgoing_body("<p>Reply</p>", "Reply", signature.as_ref(), quote.as_ref());
+        let wrapper = "<div style=\"font-family:Arial, Helvetica, sans-serif;font-size:13px\">";
+        assert!(html.starts_with(wrapper), "{html}");
+        let wrapper_end = html
+            .find("</div><br>")
+            .expect("the wrapper closes before the quote");
+        let sig = html.find("Antoine").expect("signature");
+        let rule = html.find("<hr").expect("rule");
+        assert!(sig < wrapper_end && wrapper_end < rule);
     }
 
     #[test]

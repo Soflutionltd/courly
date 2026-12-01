@@ -1,10 +1,9 @@
 use iced::widget::{Space, button, column, container, mouse_area, row, text, text_input};
 use iced::{Alignment, Element, Length};
-use rte::rich_text_editor;
+use rte::{InlineStyle, rich_text_editor};
 use rust_i18n::t;
 
 use crate::Message;
-use crate::font;
 use crate::icon;
 use crate::ui::layout::*;
 use crate::ui::theme;
@@ -489,9 +488,10 @@ fn formatting_toolbar<'a>(
     state: &'a ComposeState,
 ) -> Element<'a, Message> {
     let compose = move |message| Message::PopOut(window_id, PopOutMessage::Compose(message));
+    let caret = crate::ui::widgets::CaretContext::of(&state.body);
     let bar = crate::ui::widgets::format_bar(
         &state.format_bar,
-        crate::ui::widgets::CaretContext::of(&state.body),
+        caret,
         |menu| compose(ComposeMessage::ToggleFormatMenu(menu)),
         move |query| compose(ComposeMessage::FormatQuery(query)),
         |action| compose(ComposeMessage::FormatEdit(action)),
@@ -499,26 +499,34 @@ fn formatting_toolbar<'a>(
     let tool = |glyph: fn() -> iced::widget::Text<'a>, label, message| {
         Tool::icon(glyph, label, compose(message))
     };
+    // Bold, italic, underline and strikethrough show whether the text at
+    // the caret, or the selection, carries them.
+    let style_tool = |glyph: fn() -> iced::widget::Text<'a>, label, message, style: InlineStyle| {
+        Tool::toggle(glyph, label, compose(message), caret.style.contains(style))
+    };
 
     // Most used first: the bar folds the last ones into its "more" panel
     // when the window is too narrow, so it always holds on one line.
     let tools = vec![
         bar.font,
         bar.size,
-        tool(
+        style_tool(
             icon::bold,
             t!("compose.format.bold"),
             ComposeMessage::FormatBold,
+            InlineStyle::BOLD,
         ),
-        tool(
+        style_tool(
             icon::italic,
             t!("compose.format.italic"),
             ComposeMessage::FormatItalic,
+            InlineStyle::ITALIC,
         ),
-        tool(
+        style_tool(
             icon::underline,
             t!("compose.format.underline"),
             ComposeMessage::FormatUnderline,
+            InlineStyle::UNDERLINE,
         ),
         bar.color,
         bar.highlight,
@@ -545,10 +553,11 @@ fn formatting_toolbar<'a>(
         ),
         emoji_tool(window_id, state),
         bar.block,
-        tool(
+        style_tool(
             icon::strikethrough,
             t!("compose.format.strikethrough"),
             ComposeMessage::FormatStrikethrough,
+            InlineStyle::STRIKETHROUGH,
         ),
         bar.line_height,
         bar.outdent,
@@ -627,7 +636,8 @@ fn compose_body<'a>(
             )
         })
         .height(editor_height)
-        .font(font::text());
+        // Drawn in the font the mail is sent in.
+        .font(crate::ui::widgets::mail_font());
 
     // The page card stays put and the text scrolls inside it: a scrolled
     // card would get its rounded corners cut square by the viewport. The

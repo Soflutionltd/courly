@@ -21,6 +21,9 @@ pub enum ButtonClass {
     Ghost,
     /// Icon-only button on a weakest-background surface.
     BareIcon,
+    /// Icon-only toggle of a formatting toolbar (bold, italic...): bare
+    /// while off, on a tinted ground while on.
+    ToggleIcon { active: bool },
     /// Fully transparent button (no bg, no border).
     BareTransparent,
     /// Thread row icon: faded at rest, its tone on hover or while active.
@@ -83,6 +86,7 @@ impl ButtonClass {
             }
             Self::Ghost => style_ghost_button(theme, status),
             Self::BareIcon => style_bare_icon_button(theme, status),
+            Self::ToggleIcon { active } => style_toggle_icon_button(theme, status, active),
             Self::BareTransparent => style_bare_transparent_button(),
             Self::RowAction { tone, active } => {
                 style_row_action_button(theme, status, tone, active)
@@ -303,6 +307,25 @@ fn style_bare_icon_button(theme: &Theme, status: button::Status) -> button::Styl
             text_color: p.secondary.base.color,
             ..Default::default()
         },
+    }
+}
+
+/// Off, it is a bare icon button. On, it rests on the ground a bare button
+/// takes when hovered, and a hover goes one step further.
+fn style_toggle_icon_button(theme: &Theme, status: button::Status, active: bool) -> button::Style {
+    if !active {
+        return style_bare_icon_button(theme, status);
+    }
+    let p = theme.palette();
+    let ground = match status {
+        button::Status::Hovered | button::Status::Pressed => p.background.weak.color,
+        _ => p.background.weaker.color,
+    };
+    button::Style {
+        background: Some(ground.into()),
+        text_color: p.background.base.text,
+        border: border::rounded(RADIUS_SM),
+        ..Default::default()
     }
 }
 
