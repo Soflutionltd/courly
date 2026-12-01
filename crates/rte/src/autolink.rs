@@ -88,6 +88,123 @@ pub fn link_ops(doc: &Document, block_index: usize, start: usize, end: usize) ->
     replace_with_links(doc, block_index, found)
 }
 
+/// Ops that keep an address link whole after text was typed against it or
+/// inside it at `at`: "https://example.com/m" followed by "emo" is one
+/// link to "https://example.com/memo", up to the next blank.
+///
+/// Only a link that shows its own address is followed: its text is the
+/// URL or email it points to, give or take what was just typed. A link
+/// written as words ("click here") keeps its text and its target. Trailing
+/// punctuation stays outside, as when an address is first linked.
+pub fn grow_ops(doc: &Document, block_index: usize, at: usize) -> Vec<EditOp> {
+    let Some(block) = doc
+        .block(block_index)
+        .filter(|block| block.is_inline_block())
+    else {
+        return Vec::new();
+    };
+    let Some(runs) = block.runs() else {
+        return Vec::new();
+    };
+
+    let chars: Vec<char> = runs.iter().flat_map(|run| run.text.chars()).collect();
+    let at = at.min(chars.len());
+    let mut from = at;
+    while from > 0 && !chars[from - 1].is_whitespace() {
+        from -= 1;
+    }
+    let mut to = at;
+    while to < chars.len() && !chars[to].is_whitespace() {
+        to += 1;
+    }
+    if from == to {
+        return Vec::new();
+    }
+
+    // The address link in the word: its range and its target.
+    let mut linked: Option<(usize, usize, &str)> = None;
+    let mut position = 0;
+    for run in runs {
+        let run_end = position + run.char_len();
+        if run_end > from && position < to {
+            if run.format.image.is_some() {
+                return Vec::new();
+            }
+            if let Some(href) = run.link.as_deref() {
+                match &mut linked {
+                    Some((_, end, current)) if *current == href && *end == position => {
+                        *end = run_end;
+                    }
+                    Some(_) => {}
+                    None => linked = Some((position, run_end, href)),
+                }
+            }
+        }
+        position = run_end;
+    }
+    let Some((old_start, old_end, old_href)) = linked else {
+        return Vec::new();
+    };
+    let old_text: String = chars[old_start..old_end].iter().collect();
+    if !shows_an_address(&old_text, old_href) {
+        return Vec::new();
+    }
+
+    let word: String = chars[from..to].iter().collect();
+    let mut finder = LinkFinder::new();
+    finder.url_must_have_scheme(false);
+    let Some((start, end, href)) = finder.links(&word).find_map(|link| {
+        let start = from + word[..link.start()].chars().count();
+        let end = start + link.as_str().chars().count();
+        (start < old_end && end > old_start)
+            .then(|| href_for(link.kind(), link.as_str()).map(|href| (start, end, href)))
+            .flatten()
+    }) else {
+        return Vec::new();
+    };
+    if (start, end, href.as_str()) == (old_start, old_end, old_href) {
+        return Vec::new();
+    }
+
+    let len = block.char_len();
+    let mut new = block.clone();
+    let Some(new_runs) = new.runs_mut() else {
+        return Vec::new();
+    };
+    let old = isolate_runs(new_runs, old_start.min(len), old_end.min(len));
+    for run in &mut new_runs[old] {
+        run.link = None;
+    }
+    let range = isolate_runs(new_runs, start.min(len), end.min(len));
+    for run in &mut new_runs[range] {
+        run.link = Some(href.clone());
+    }
+    vec![EditOp::ReplaceBlock {
+        index: block_index,
+        old: block.clone(),
+        new,
+    }]
+}
+
+/// Whether a link's text is an address and its target is a web or mail
+/// address: the kind of link that follows its text as it is edited.
+fn shows_an_address(text: &str, href: &str) -> bool {
+    let lower = href.to_ascii_lowercase();
+    let is_address_target = lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:");
+    if !is_address_target {
+        return false;
+    }
+    let mut finder = LinkFinder::new();
+    finder.url_must_have_scheme(false);
+    finder.links(text).any(|link| {
+        link.start() == 0
+            && link.end() == text.len()
+            && href_for(link.kind(), link.as_str()).is_some()
+    })
+}
+
 /// Ops that make `[start..end)` of the block at `block_index` a link to
 /// `href`, whatever it was before.
 pub fn set_link_ops(
@@ -260,6 +377,114 @@ mod tests {
                 "https://example.com".to_owned(),
                 "https://other.example".to_owned()
             )]
+        );
+    }
+
+    /// The links of the block after `grow_ops` at `at`.
+    fn grown(runs: Vec<StyledRun>, at: usize) -> Vec<(String, String)> {
+        let mut doc = doc_with(runs);
+        for op in grow_ops(&doc, 0, at) {
+            op.apply(&mut doc);
+        }
+        let mut links: Vec<(String, String)> = Vec::new();
+        for run in doc.block(0).and_then(Block::runs).unwrap_or_default() {
+            if let Some(href) = &run.link {
+                match links.last_mut() {
+                    Some((text, last)) if last == href => text.push_str(&run.text),
+                    _ => links.push((run.text.clone(), href.clone())),
+                }
+            }
+        }
+        links
+    }
+
+    fn address(text: &str) -> StyledRun {
+        StyledRun::linked(text, InlineStyle::empty(), text)
+    }
+
+    #[test]
+    fn letters_typed_after_an_address_link_join_it() {
+        let link = "https://github.com/example/m";
+        assert_eq!(
+            grown(vec![address(link), StyledRun::plain("emo")], 31),
+            vec![(
+                "https://github.com/example/memo".to_owned(),
+                "https://github.com/example/memo".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn letters_typed_inside_an_address_link_update_its_target() {
+        assert_eq!(
+            grown(vec![address("https://exaXmple.com")], 12),
+            vec![(
+                "https://exaXmple.com".to_owned(),
+                "https://exaXmple.com".to_owned()
+            )]
+        );
+        // The run took the old target when the letter was typed into it.
+        assert_eq!(
+            grown(
+                vec![StyledRun::linked(
+                    "https://exaXmple.com",
+                    InlineStyle::empty(),
+                    "https://example.com"
+                )],
+                12
+            ),
+            vec![(
+                "https://exaXmple.com".to_owned(),
+                "https://exaXmple.com".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn a_blank_ends_the_link_and_punctuation_stays_out() {
+        let link = "https://example.com";
+        assert_eq!(
+            grown(vec![address(link), StyledRun::plain(" next")], 24),
+            vec![(link.to_owned(), link.to_owned())]
+        );
+        assert_eq!(
+            grown(vec![address(link), StyledRun::plain(".")], 20),
+            vec![(link.to_owned(), link.to_owned())]
+        );
+    }
+
+    #[test]
+    fn an_email_link_follows_its_text() {
+        assert_eq!(
+            grown(
+                vec![
+                    StyledRun::linked(
+                        "jo@example.co",
+                        InlineStyle::empty(),
+                        "mailto:jo@example.co"
+                    ),
+                    StyledRun::plain("m"),
+                ],
+                14
+            ),
+            vec![(
+                "jo@example.com".to_owned(),
+                "mailto:jo@example.com".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn a_link_written_as_words_is_left_alone() {
+        assert_eq!(
+            grown(
+                vec![
+                    StyledRun::linked("here", InlineStyle::empty(), "https://example.com"),
+                    StyledRun::plain("s"),
+                ],
+                5
+            ),
+            vec![("here".to_owned(), "https://example.com".to_owned())]
         );
     }
 

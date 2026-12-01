@@ -752,6 +752,8 @@ impl EditorState {
 
         if let Some(range) = word_end {
             self.link_addresses(&[range]);
+        } else if inserted_len.is_some() {
+            self.grow_link(cursor_after.focus);
         }
 
         // Clear pending style after any edit (it's consumed by the insertion).
@@ -788,6 +790,20 @@ impl EditorState {
         self.undo_stack.break_group();
         self.undo_stack.push(ops, selection, selection);
         self.undo_stack.break_group();
+    }
+
+    /// Keep the address link the caret at `at` just typed against whole,
+    /// in the same undo step as the typing: undo takes back both.
+    fn grow_link(&mut self, at: DocPosition) {
+        let ops = autolink::grow_ops(&self.document, at.block_index, at.offset);
+        if ops.is_empty() {
+            return;
+        }
+        for op in &ops {
+            op.apply(&mut self.document);
+        }
+        normalize_blocks(&mut self.document, &[at.block_index]);
+        self.undo_stack.extend_last(ops, self.selection);
     }
 
     /// Insert `text` at the caret, in place of the selection, as a link to
@@ -2564,6 +2580,33 @@ mod tests {
         type_chars(&mut state, "ok");
         assert_eq!(block_links(&state, 0).len(), 1);
         assert_eq!(block_links(&state, 0)[0].0, "www.example.com");
+    }
+
+    #[test]
+    fn letters_typed_after_a_pasted_address_join_its_link() {
+        let mut state = EditorState::new();
+        state.paste_plain_text("https://github.com/example/m");
+        type_chars(&mut state, "emo");
+        let full = "https://github.com/example/memo";
+        assert_eq!(
+            block_links(&state, 0),
+            vec![(full.to_owned(), full.to_owned())]
+        );
+
+        // A blank ends it: what follows is text.
+        type_chars(&mut state, " ok");
+        assert_eq!(
+            block_links(&state, 0),
+            vec![(full.to_owned(), full.to_owned())]
+        );
+
+        // Undo takes back the last letters typed with the growth they made.
+        state.perform(Action::Undo);
+        state.perform(Action::Undo);
+        let shorter = block_links(&state, 0);
+        assert_eq!(shorter.len(), 1);
+        assert_eq!(shorter[0].0, shorter[0].1);
+        assert!(full.starts_with(&shorter[0].0));
     }
 
     #[test]
