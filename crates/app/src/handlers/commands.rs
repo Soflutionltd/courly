@@ -962,6 +962,13 @@ impl ReadyApp {
                     .update_star(account_id, thread_id, *previous);
             }
         }
+        // A pin put back moves its row back to where it belongs.
+        if mutations
+            .iter()
+            .any(|m| matches!(m, OptimisticMutation::SetPinned { .. }))
+        {
+            self.thread_list.reorder_pins();
+        }
     }
 
     /// What the thread list is showing, to tell one view from another.

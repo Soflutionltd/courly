@@ -1017,6 +1017,12 @@ pub fn build_execution_plan(
                     );
                 }
             }
+            // A pinned mail goes up to the pinned group at the click, an
+            // unpinned one back among the others, without waiting for the
+            // list to reload.
+            if matches!(field, ToggleField::Pin) {
+                thread_list.reorder_pins();
+            }
 
             Some(ActionExecutionPlan {
                 operations,

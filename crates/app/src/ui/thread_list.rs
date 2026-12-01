@@ -304,6 +304,22 @@ impl ThreadList {
         self.pressed = None;
     }
 
+    /// Put the rows back in the order the list loads them in: pinned mail
+    /// first where pins go on top, then newest first. Called as soon as a
+    /// mail is pinned or unpinned, so it moves at the click instead of at
+    /// the next reload. The selection stays on its rows.
+    pub fn reorder_pins(&mut self) {
+        let pins_on_top = self.pins_on_top;
+        let mut threads = self.threads.clone();
+        threads.sort_by_key(|thread| {
+            (
+                !(pins_on_top && thread.is_pinned),
+                std::cmp::Reverse(thread.last_message_at),
+            )
+        });
+        self.set_threads(threads);
+    }
+
     /// The date group of each row, `None` when the list shows no headers.
     fn row_groups(&self) -> Option<Vec<DateGroup>> {
         if !self.date_groups {
@@ -1094,6 +1110,18 @@ fn thread_list_body(state: &ThreadList) -> Element<'_, ThreadListMessage> {
     for (i, thread) in state.threads.iter().enumerate() {
         match group_headers.get(i).copied().flatten() {
             Some(group) => {
+                // Each group ends with a line across the list, stronger than
+                // the one between two mails: Pinned, Today, Last Week...
+                // read as parts of their own.
+                if i > 0 {
+                    list = list.push(
+                        container(
+                            iced::widget::rule::horizontal(THREAD_GROUP_RULE)
+                                .style(theme::RuleClass::SidebarDivider.style()),
+                        )
+                        .padding(PAD_THREAD_GROUP_RULE),
+                    );
+                }
                 list = list.push(date_group_header(group, is_folded(i)));
             }
             None if is_folded(i) => {}
@@ -1271,6 +1299,33 @@ mod tests {
         assert!(!hidden.held_selection);
         assert_eq!(ids(&threads), ["b", "d"]);
         assert_eq!(threads.selected_thread, Some(1));
+    }
+
+    #[test]
+    fn a_mail_pinned_in_the_inbox_goes_up_at_once_and_back_when_unpinned() {
+        let mut threads = ThreadList::new();
+        threads.pins_on_top = true;
+        threads.set_threads(
+            ["a", "b", "c"]
+                .iter()
+                .zip([3, 2, 1])
+                .map(|(id, at)| Thread {
+                    last_message_at: Some(at),
+                    ..thread("acc", id)
+                })
+                .collect(),
+        );
+        threads.selected_thread = Some(2);
+
+        threads.threads[2].is_pinned = true;
+        threads.reorder_pins();
+        assert_eq!(ids(&threads), ["c", "a", "b"]);
+        // The selection follows its mail.
+        assert_eq!(threads.selected_thread, Some(0));
+
+        threads.threads[0].is_pinned = false;
+        threads.reorder_pins();
+        assert_eq!(ids(&threads), ["a", "b", "c"]);
     }
 
     #[test]

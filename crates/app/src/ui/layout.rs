@@ -229,6 +229,16 @@ pub const PAD_THREAD_GROUP_HEADER: Padding = Padding {
 };
 /// Fold chevron slot of a date group header.
 pub const THREAD_GROUP_CHEVRON_SLOT: f32 = 10.0;
+/// Thickness of the line that ends a date group.
+pub const THREAD_GROUP_RULE: f32 = 1.0;
+/// Space around the line that ends a date group: none at the sides, it
+/// runs across the list; a little above, away from the last mail.
+pub const PAD_THREAD_GROUP_RULE: Padding = Padding {
+    top: SPACE_XS,
+    right: 0.0,
+    bottom: 0.0,
+    left: 0.0,
+};
 /// Inset of the hairline between two thread cards.
 pub const PAD_THREAD_SEPARATOR: Padding = Padding {
     top: 0.0,
