@@ -111,8 +111,10 @@ impl HtmlBlock {
         let text = html_to_text(html);
         let has_image = html.to_ascii_lowercase().contains("<img");
         (has_image || !text.trim().is_empty()).then(|| {
-            // As it is sent: tables free to fit their content, links plain.
+            // As it is sent: tables free to fit their content, blank lines
+            // kept, links plain.
             let html = crate::signature_html::free_measured_table_widths(html);
+            let html = crate::signature_html::keep_blank_lines(&html);
             Self::new(crate::signature_html::plain_links(&html), text)
         })
     }
@@ -374,6 +376,21 @@ mod tests {
     #[test]
     fn nothing_to_quote_gives_none() {
         assert!(HtmlBlock::quote(&source(None, None)).is_none());
+    }
+
+    #[test]
+    fn the_signature_keeps_its_blank_lines_as_shown_and_sent() {
+        let html = r#"<table><tr><td><p style="margin:0"></p><p style="margin:0"></p><p style="margin:0">Bien cordialement</p></td></tr></table>"#;
+        let signature = HtmlBlock::signature(html).expect("a signature with text");
+        assert_eq!(
+            signature
+                .html
+                .matches("<p style=\"margin:0\"><br></p>")
+                .count(),
+            2
+        );
+        let (sent, _) = outgoing_body("<p>k</p>", "k", Some(&signature), None);
+        assert_eq!(sent.matches("<p style=\"margin:0\"><br></p>").count(), 2);
     }
 
     #[test]
