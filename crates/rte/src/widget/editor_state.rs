@@ -5,6 +5,7 @@
 //! This module is renderer-agnostic - it has no dependency on iced's widget or
 //! paragraph types.
 
+use crate::autolink;
 use crate::document::{
     Block, CellStep, DocPosition, DocSelection, DocSlice, Document, InlineStyle, RunFormat,
     StyledRun, Table, TableChange, text_len,
@@ -629,6 +630,12 @@ impl EditorState {
             EditAction::InsertText(text) => Some(text_len(text)),
             _ => None,
         };
+        // A space or a line break after an address ends it: it is then
+        // turned into a link.
+        let ends_word = matches!(
+            &action,
+            EditAction::InsertText(text) if text.ends_with(char::is_whitespace)
+        );
 
         let mut ops = rules::resolve(&self.document, self.selection, action, self.pending_style);
 
@@ -724,8 +731,28 @@ impl EditorState {
 
         let cursor_after = self.selection;
 
+        // Where an address may have just been ended: by the space typed, or
+        // by Enter, at the end of the line it split.
+        let word_end = match (ends_word, inserted_len) {
+            (true, Some(len)) => Some((
+                cursor_after.focus.block_index,
+                cursor_after.focus.offset.saturating_sub(len),
+                cursor_after.focus.offset,
+            )),
+            _ => ops.iter().find_map(|op| match op {
+                EditOp::SplitBlock { position } => {
+                    Some((position.block_index, position.offset, position.offset))
+                }
+                _ => None,
+            }),
+        };
+
         // Push to undo stack.
         self.undo_stack.push(ops, cursor_before, cursor_after);
+
+        if let Some(range) = word_end {
+            self.link_addresses(&[range]);
+        }
 
         // Clear pending style after any edit (it's consumed by the insertion).
         self.pending_style = InlineStyle::empty();
@@ -737,6 +764,54 @@ impl EditorState {
         self.cursor.clear_target_column();
 
         entered
+    }
+
+    /// Turn the web and email addresses written in each `(block, start,
+    /// end)` range into links, as an undo step of its own: undoing right
+    /// after keeps the text and drops only the links.
+    fn link_addresses(&mut self, ranges: &[(usize, usize, usize)]) {
+        let mut ops = Vec::new();
+        for &(block_index, start, end) in ranges {
+            let block_ops = autolink::link_ops(&self.document, block_index, start, end);
+            for op in &block_ops {
+                op.apply(&mut self.document);
+            }
+            if !block_ops.is_empty() {
+                normalize_blocks(&mut self.document, &[block_index]);
+            }
+            ops.extend(block_ops);
+        }
+        if ops.is_empty() {
+            return;
+        }
+        let selection = self.selection;
+        self.undo_stack.break_group();
+        self.undo_stack.push(ops, selection, selection);
+        self.undo_stack.break_group();
+    }
+
+    /// Insert `text` at the caret, in place of the selection, as a link to
+    /// `href`, in one undo step. An address given without a scheme gets
+    /// one: `mailto:` for an email address, `https://` otherwise.
+    pub fn insert_link(&mut self, text: &str, href: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let href = autolink::normalize_href(href);
+        self.undo_stack.break_group();
+        self.apply_action(EditAction::InsertText(text.to_owned()));
+        self.in_scope(|state| {
+            let end = state.selection.focus;
+            let start = end.offset.saturating_sub(text_len(text));
+            let ops =
+                autolink::set_link_ops(&state.document, end.block_index, start, end.offset, &href);
+            for op in &ops {
+                op.apply(&mut state.document);
+            }
+            normalize_blocks(&mut state.document, &[end.block_index]);
+            state.undo_stack.extend_last(ops, state.selection);
+        });
+        self.undo_stack.break_group();
     }
 
     /// Paste a structured `DocSlice` into the document, preserving block
@@ -819,19 +894,38 @@ impl EditorState {
     }
 
     fn paste_plain_text(&mut self, text: &str) {
+        let start = self.selection.start();
         if !text.contains('\n') && !text.contains('\r') {
             self.apply_action(EditAction::InsertText(text.to_owned()));
-            return;
+        } else {
+            let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+            let blocks = normalized.split('\n').map(Block::paragraph).collect();
+            let slice = DocSlice {
+                blocks,
+                open_start: false,
+                open_end: false,
+            };
+            self.paste_slice(&slice);
         }
 
-        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-        let blocks = normalized.split('\n').map(Block::paragraph).collect();
-        let slice = DocSlice {
-            blocks,
-            open_start: false,
-            open_end: false,
-        };
-        self.paste_slice(&slice);
+        // The addresses in pasted text become links, as typed ones do.
+        let end = self.selection.focus;
+        let ranges: Vec<(usize, usize, usize)> = (start.block_index..=end.block_index)
+            .map(|block_index| {
+                let from = if block_index == start.block_index {
+                    start.offset
+                } else {
+                    0
+                };
+                let to = if block_index == end.block_index {
+                    end.offset
+                } else {
+                    self.document.block(block_index).map_or(0, Block::char_len)
+                };
+                (block_index, from, to)
+            })
+            .collect();
+        self.link_addresses(&ranges);
     }
 
     /// Paste an inline fragment (single block, both ends open) at `pos`.
@@ -2419,6 +2513,140 @@ mod tests {
             .expect("inserted");
         assert_eq!(unlinked.link, None);
         assert!(!unlinked.style.contains(InlineStyle::BOLD));
+    }
+
+    /// The (text, href) of every link in the block, adjacent runs of one
+    /// link joined.
+    fn block_links(state: &EditorState, block_index: usize) -> Vec<(String, String)> {
+        let mut links: Vec<(String, String)> = Vec::new();
+        let runs = state
+            .document
+            .block(block_index)
+            .and_then(Block::runs)
+            .unwrap_or_default();
+        for run in runs {
+            if let Some(href) = &run.link {
+                match links.last_mut() {
+                    Some((text, last)) if last == href => text.push_str(&run.text),
+                    _ => links.push((run.text.clone(), href.clone())),
+                }
+            }
+        }
+        links
+    }
+
+    fn type_chars(state: &mut EditorState, text: &str) {
+        for ch in text.chars() {
+            state.perform(Action::Edit(EditAction::InsertText(ch.to_string())));
+        }
+    }
+
+    #[test]
+    fn an_address_becomes_a_link_when_the_space_after_it_is_typed() {
+        let mut state = EditorState::new();
+        type_chars(&mut state, "voir www.example.com");
+        assert!(block_links(&state, 0).is_empty());
+
+        type_chars(&mut state, " ");
+        assert_eq!(
+            block_links(&state, 0),
+            vec![(
+                "www.example.com".to_owned(),
+                "https://www.example.com".to_owned()
+            )]
+        );
+        assert_eq!(
+            state.selection,
+            DocSelection::caret(DocPosition::new(0, 21))
+        );
+
+        // Text typed after it is not part of the link.
+        type_chars(&mut state, "ok");
+        assert_eq!(block_links(&state, 0).len(), 1);
+        assert_eq!(block_links(&state, 0)[0].0, "www.example.com");
+    }
+
+    #[test]
+    fn undo_right_after_drops_the_link_and_keeps_the_text() {
+        let mut state = EditorState::new();
+        type_chars(&mut state, "https://example.com ");
+        assert_eq!(block_links(&state, 0).len(), 1);
+
+        state.perform(Action::Undo);
+        assert!(block_links(&state, 0).is_empty());
+        assert_eq!(block_texts(&state), vec!["https://example.com ".to_owned()]);
+
+        // A later space does not link it again.
+        type_chars(&mut state, "a ");
+        assert!(block_links(&state, 0).is_empty());
+
+        state.perform(Action::Redo);
+        assert!(block_links(&state, 0).is_empty());
+    }
+
+    #[test]
+    fn enter_after_an_address_links_it() {
+        let mut state = EditorState::new();
+        type_chars(&mut state, "jo@example.com");
+        state.perform(Action::Edit(EditAction::SplitBlock));
+        assert_eq!(
+            block_links(&state, 0),
+            vec![(
+                "jo@example.com".to_owned(),
+                "mailto:jo@example.com".to_owned()
+            )]
+        );
+        assert_eq!(state.selection, DocSelection::caret(DocPosition::new(1, 0)));
+    }
+
+    #[test]
+    fn pasted_addresses_become_links() {
+        let mut state = EditorState::new();
+        state.perform(Action::Paste(
+            "lien https://example.com/a\net www.example.org".into(),
+        ));
+        assert_eq!(
+            block_links(&state, 0),
+            vec![(
+                "https://example.com/a".to_owned(),
+                "https://example.com/a".to_owned()
+            )]
+        );
+        assert_eq!(
+            block_links(&state, 1),
+            vec![(
+                "www.example.org".to_owned(),
+                "https://www.example.org".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn insert_link_links_its_text_and_undoes_in_one_step() {
+        let mut state = EditorState::new();
+        type_chars(&mut state, "voir ");
+        state.insert_link("le site", "example.com");
+        assert_eq!(
+            block_links(&state, 0),
+            vec![("le site".to_owned(), "https://example.com".to_owned())]
+        );
+
+        state.perform(Action::Undo);
+        assert!(block_links(&state, 0).is_empty());
+        assert_eq!(block_texts(&state), vec!["voir ".to_owned()]);
+    }
+
+    #[test]
+    fn a_colored_link_stays_a_link() {
+        let mut state = EditorState::new();
+        type_chars(&mut state, "https://example.com ");
+        state.selection = DocSelection::range(DocPosition::new(0, 0), DocPosition::new(0, 19));
+        state.perform(Action::Edit(EditAction::SetFormat(FormatChange::Color(
+            Some(Rgb { r: 0, g: 0, b: 0 }),
+        ))));
+        let runs = state.document.block(0).and_then(Block::runs).expect("runs");
+        assert_eq!(runs[0].link.as_deref(), Some("https://example.com"));
+        assert!(runs[0].format.color.is_some());
     }
 
     #[test]

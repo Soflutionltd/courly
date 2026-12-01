@@ -96,6 +96,22 @@ impl UndoStack {
         }
     }
 
+    /// Add operations to the most recent group, which then ends at
+    /// `cursor_after`: they are undone together with it. With no group yet,
+    /// they start one.
+    pub fn extend_last(&mut self, ops: Vec<EditOp>, cursor_after: DocSelection) {
+        if ops.is_empty() {
+            return;
+        }
+        match self.undo.last_mut() {
+            Some(last) => {
+                last.ops.extend(ops);
+                last.cursor_after = cursor_after;
+            }
+            None => self.push(ops, cursor_after, cursor_after),
+        }
+    }
+
     /// Pop the most recent undo group. The caller is responsible for applying
     /// inverse operations and restoring `cursor_before`. The group is moved
     /// to the redo stack.

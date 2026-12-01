@@ -95,6 +95,22 @@ fn serialize_block(block: &Block, buf: &mut String) {
     serialize_block_in(block, false, buf);
 }
 
+/// The runs of a paragraph or heading, or a `<br>` when they hold nothing.
+/// An empty `<p></p>` has no height in a browser or a mail client: the
+/// blank lines typed to space out a signature or a message vanished from
+/// what was sent. The `<br>` gives the line its height, and reads back as
+/// an empty paragraph.
+fn serialize_runs_or_blank_line(runs: &[StyledRun], buf: &mut String) {
+    if runs
+        .iter()
+        .all(|run| run.is_empty() && run.format.image.is_none())
+    {
+        buf.push_str("<br>");
+    } else {
+        serialize_runs(runs, buf);
+    }
+}
+
 /// Serialize a block. `tight` is set inside a table cell: a paragraph is
 /// then written without its outer margins, which a mail client would add
 /// to the height of the cell.
@@ -104,7 +120,7 @@ fn serialize_block_in(block: &Block, tight: bool, buf: &mut String) {
             buf.push_str("<p");
             push_block_attrs(*attrs, tight, buf);
             buf.push('>');
-            serialize_runs(runs, buf);
+            serialize_runs_or_blank_line(runs, buf);
             buf.push_str("</p>");
         }
         Block::Heading { level, attrs, runs } => {
@@ -113,7 +129,7 @@ fn serialize_block_in(block: &Block, tight: bool, buf: &mut String) {
             buf.push(char::from(b'0' + n));
             push_block_attrs(*attrs, tight, buf);
             buf.push('>');
-            serialize_runs(runs, buf);
+            serialize_runs_or_blank_line(runs, buf);
             buf.push_str("</h");
             buf.push(char::from(b'0' + n));
             buf.push('>');
@@ -392,7 +408,31 @@ mod tests {
     #[test]
     fn empty_document() {
         let doc = Document::new();
-        assert_eq!(to_html(&doc), "<p></p>");
+        assert_eq!(to_html(&doc), "<p><br></p>");
+    }
+
+    #[test]
+    fn blank_lines_keep_their_height_and_read_back_as_blank_lines() {
+        // A signature spaced out from the message by two blank lines.
+        let doc = Document::from_blocks(vec![
+            Block::empty_paragraph(),
+            Block::empty_paragraph(),
+            Block::paragraph("Bien cordialement,"),
+        ]);
+        let html = to_html(&doc);
+        assert_eq!(html, "<p><br></p><p><br></p><p>Bien cordialement,</p>");
+
+        let back = crate::html_parse::from_html(&html);
+        assert_eq!(back.block_count(), 3);
+        assert_eq!(
+            back.block(0).map(Block::flattened_text).as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            back.block(1).map(Block::flattened_text).as_deref(),
+            Some("")
+        );
+        assert_eq!(to_html(&back), html);
     }
 
     #[test]

@@ -6978,6 +6978,7 @@ dependencies = [
  "hotpath 0.27.0",
  "html5ever 0.40.1",
  "iced",
+ "linkify",
  "markup5ever 0.40.0",
  "unicode-segmentation",
 ]
