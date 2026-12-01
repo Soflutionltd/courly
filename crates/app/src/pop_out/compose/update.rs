@@ -22,6 +22,10 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             state.subject = s;
             state.draft_dirty = true;
         }
+        // A link in the body is followed with the command key held.
+        ComposeMessage::BodyChanged(RteAction::LinkClicked(url)) => {
+            crate::ui::reading_pane::open_url_in_browser(&url);
+        }
         ComposeMessage::BodyChanged(action) => {
             state.body.perform(action);
             state.draft_dirty = true;
@@ -545,9 +549,8 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                         .body
                         .perform(RteAction::Edit(EditAction::DeleteSelection));
                 }
-                state
-                    .body
-                    .perform(RteAction::Edit(EditAction::InsertText(link_label)));
+                state.body.insert_link(&link_label, &url);
+                state.draft_dirty = true;
             }
             state.link_dialog_open = false;
             state.link_url.clear();
