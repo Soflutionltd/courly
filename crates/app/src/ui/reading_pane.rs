@@ -105,6 +105,9 @@ pub enum ReadingPaneMessage {
     ShowUntranslated(String),
     /// Open the system settings where translation languages are downloaded.
     OpenTranslationLanguages,
+    /// Take back the sent message with this send id, still in its undo
+    /// delay, into its compose.
+    CancelSend(String),
     Noop,
 }
 
@@ -193,6 +196,8 @@ pub enum ReadingPaneEvent {
     /// User clicked Download on an attachment chip.
     SaveAttachment(crate::handlers::attachments::SaveAttachmentParams),
     SaveAllAttachments(crate::handlers::attachments::SaveAllAttachmentsParams),
+    /// Take back the sent message with this send id into its compose.
+    CancelSend(String),
 }
 
 // ── State ──────────────────────────────────────────────
@@ -294,6 +299,22 @@ pub struct ReadingPane {
     /// How many translations were asked for: each request takes the next
     /// number, so a late answer is told from the current one.
     translation_requests: u64,
+    /// A sent message the app still holds, shown instead of a conversation
+    /// when its outbox row is opened.
+    pub held_send: Option<HeldSendPreview>,
+}
+
+/// A sent message that has not left yet, as the reading pane shows it:
+/// opening it in the outbox reads it, it does not take it back.
+#[derive(Debug, Clone)]
+pub struct HeldSendPreview {
+    pub send_id: String,
+    pub subject: Option<String>,
+    pub to: Option<String>,
+    pub body: String,
+    /// Still in its undo delay: it can be taken back. Once the Service
+    /// sends it, it cannot.
+    pub cancellable: bool,
 }
 
 /// A clicked link waiting for the reader to confirm it.
@@ -705,6 +726,7 @@ impl ReadingPane {
             translations: HashMap::new(),
             language_asked: std::collections::HashSet::new(),
             translation_requests: 0,
+            held_send: None,
         }
     }
 
@@ -718,6 +740,7 @@ impl ReadingPane {
     }
 
     pub fn set_thread(&mut self, thread: Option<&Thread>) {
+        self.held_send = None;
         self.current_thread = thread.map(|t| ThreadRef {
             account_id: t.account_id.clone(),
             id: t.id.clone(),
@@ -1402,6 +1425,9 @@ impl Component for ReadingPane {
                 crate::translate::open_language_settings();
                 (Task::none(), None)
             }
+            ReadingPaneMessage::CancelSend(send_id) => {
+                (Task::none(), Some(ReadingPaneEvent::CancelSend(send_id)))
+            }
             ReadingPaneMessage::Noop => (Task::none(), None),
         }
     }
@@ -1432,6 +1458,9 @@ impl ReadingPane {
         binding_table: &BindingTable,
         ctx: &CommandContext,
     ) -> Element<'_, Message> {
+        if let Some(held) = &self.held_send {
+            return held_send_view(held).map(Message::ReadingPane);
+        }
         match self.current_thread.as_ref() {
             None => empty_reading_pane().map(Message::ReadingPane),
             Some(thread_ref) => {
@@ -1481,6 +1510,61 @@ fn thread_view_with_commands<'a>(
 }
 
 // ── View helpers ────────────────────────────────────────
+
+/// A sent message that has not left yet: read only, with the one way to
+/// take it back while its undo delay runs.
+fn held_send_view(held: &HeldSendPreview) -> Element<'_, ReadingPaneMessage> {
+    let subject = held
+        .subject
+        .clone()
+        .unwrap_or_else(|| t!("main.no_subject").into_owned());
+    let to = held.to.clone().unwrap_or_default();
+    let status = if held.cancellable {
+        t!("main.reading_pane.held_send.waiting")
+    } else {
+        t!("main.reading_pane.held_send.leaving")
+    };
+    let mut status_row = row![
+        container(
+            text(status)
+                .size(TEXT_MD)
+                .style(theme::TextClass::Muted.style())
+        )
+        .width(Length::Fill)
+        .align_y(Alignment::Center)
+    ]
+    .spacing(SPACE_SM)
+    .align_y(Alignment::Center);
+    if held.cancellable {
+        status_row = status_row.push(
+            button(text(t!("main.reading_pane.held_send.cancel")).size(TEXT_MD))
+                .on_press(ReadingPaneMessage::CancelSend(held.send_id.clone()))
+                .padding(PAD_BUTTON)
+                .style(theme::ButtonClass::Primary.style()),
+        );
+    }
+    let header = column![
+        text(subject)
+            .size(TEXT_TITLE)
+            .font(crate::font::text_semibold()),
+        text(t!("main.reading_pane.held_send.to", to = to))
+            .size(TEXT_MD)
+            .style(theme::TextClass::Muted.style()),
+        status_row,
+    ]
+    .spacing(SPACE_XS);
+    let body = scrollable(
+        container(text(held.body.as_str()).size(TEXT_LG))
+            .padding(PAD_BODY)
+            .width(Length::Fill),
+    )
+    .height(Length::Fill);
+    container(column![header, body].spacing(SPACE_MD))
+        .padding(PAD_CONTENT)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
 
 fn empty_reading_pane<'a>() -> Element<'a, ReadingPaneMessage> {
     container(widgets::empty_placeholder(

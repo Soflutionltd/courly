@@ -302,6 +302,7 @@ impl ReadyApp {
 
     pub(crate) fn handle_reading_pane_event(&mut self, event: ReadingPaneEvent) -> Task<Message> {
         match event {
+            ReadingPaneEvent::CancelSend(send_id) => self.cancel_held_send(&send_id),
             ReadingPaneEvent::OpenMessagePopOut { message_index } => {
                 self.open_message_view_window(message_index)
             }
@@ -1628,9 +1629,9 @@ impl ReadyApp {
             log::debug!("Thread selected: {}", t.id);
         }
 
-        // A sent message still held reopens in its compose, taken back.
+        // A sent message still held opens to be read; the send goes on.
         if let Some(row_id) = selected_id.as_deref()
-            && let Some(task) = self.reopen_held_send(row_id)
+            && let Some(task) = self.show_held_send(row_id)
         {
             return task;
         }
