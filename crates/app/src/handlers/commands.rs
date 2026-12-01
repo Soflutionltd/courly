@@ -196,8 +196,27 @@ impl ReadyApp {
         account_id: String,
         draft_id: String,
     ) -> Task<Message> {
-        let advance = self.hide_local_draft(account_id.clone(), draft_id.clone());
-        Task::batch([advance, self.delete_draft(account_id, draft_id)])
+        // A compose open on the draft goes with it, unsaved: left open in the
+        // reading pane, it kept showing the draft after its row was gone,
+        // and leaving it would have saved the draft back.
+        let open_on_draft: Vec<iced::window::Id> = self
+            .pop_out_windows
+            .iter()
+            .filter(|(_, window)| {
+                matches!(window, crate::pop_out::PopOutWindow::Compose(compose)
+                    if compose.draft_id == draft_id)
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        let mut tasks: Vec<Task<Message>> = open_on_draft
+            .into_iter()
+            .map(|id| self.close_compose(id))
+            .collect();
+        // A save of it still queued for the Service would bring it back.
+        self.drafts_to_save.retain(|params| params.id != draft_id);
+        tasks.push(self.hide_local_draft(account_id.clone(), draft_id.clone()));
+        tasks.push(self.delete_draft(account_id, draft_id));
+        Task::batch(tasks)
     }
 
     /// Take the row of a draft that is going, deleted or sent, out of the
