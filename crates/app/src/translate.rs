@@ -143,10 +143,105 @@ pub(crate) async fn detect(text: String) -> Detection {
     }
 }
 
-/// `html` with its text translated from `source` into the reader's
-/// language, its markup untouched.
-pub(crate) async fn translate_html(html: String, source: String) -> Result<String, String> {
-    translate_html_into(&html, &source, &target_language()).await
+/// How a mail is cut into successive requests to the translator.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Steps {
+    /// Sentences in the first request.
+    pub first: usize,
+    /// How much larger each request is than the one before.
+    pub growth: usize,
+}
+
+impl Steps {
+    /// For a reader waiting: the first lines show within a second, then
+    /// larger requests, so that the mail is drawn again only a few times.
+    pub(crate) const READER: Self = Self {
+        first: 2,
+        growth: 4,
+    };
+    /// For a mail translated in the background: small requests all along,
+    /// so that a translation the reader asks for never waits long behind.
+    pub(crate) const BACKGROUND: Self = Self {
+        first: 4,
+        growth: 1,
+    };
+}
+
+/// `html` translated from `source` into the reader's language one step at
+/// a time, its markup untouched. Each item is the mail with the sentences
+/// translated so far, the rest still in the original, and says whether it
+/// is the whole of it.
+pub(crate) fn translate_html_in_steps(
+    html: String,
+    source: String,
+    steps: Steps,
+) -> impl iced::futures::Stream<Item = Result<TranslationStep, String>> + Send + 'static {
+    let originals = rtsk::translate_html::text_segments(&html);
+    let progress = Progress {
+        target: target_language(),
+        translated: originals.clone(),
+        html,
+        source,
+        originals,
+        next: 0,
+        size: steps.first.max(1),
+        growth: steps.growth.max(1),
+    };
+    iced::futures::stream::unfold(Some(progress), |progress| async move {
+        let mut progress = progress?;
+        match progress.advance().await {
+            Ok(step) => {
+                let rest = (!step.done).then_some(progress);
+                Some((Ok(step), rest))
+            }
+            Err(error) => Some((Err(error), None)),
+        }
+    })
+}
+
+/// The mail with the sentences translated so far.
+#[derive(Debug, Clone)]
+pub struct TranslationStep {
+    pub html: String,
+    /// Every sentence is translated.
+    pub done: bool,
+}
+
+struct Progress {
+    html: String,
+    source: String,
+    target: String,
+    originals: Vec<String>,
+    /// The originals, replaced by their translations as they come.
+    translated: Vec<String>,
+    /// The first sentence not translated yet.
+    next: usize,
+    /// Sentences in the next request.
+    size: usize,
+    growth: usize,
+}
+
+impl Progress {
+    async fn advance(&mut self) -> Result<TranslationStep, String> {
+        if self.originals.is_empty() {
+            return Err("the mail has no text to translate".to_string());
+        }
+        let end = (self.next + self.size).min(self.originals.len());
+        let batch = self.originals[self.next..end].to_vec();
+        let translated = translate_segments(&self.source, &self.target, batch).await?;
+        if translated.len() != end - self.next {
+            return Err("the translator returned another number of sentences".to_string());
+        }
+        self.translated.splice(self.next..end, translated);
+        self.next = end;
+        self.size = self.size.saturating_mul(self.growth);
+        let html = rtsk::translate_html::with_translated_text(&self.html, &self.translated)
+            .ok_or_else(|| "the translation does not match the mail".to_string())?;
+        Ok(TranslationStep {
+            html,
+            done: self.next == self.originals.len(),
+        })
+    }
 }
 
 /// The languages a message being written can be translated into, by their
@@ -247,6 +342,17 @@ async fn translate_html_into(html: &str, source: &str, target: &str) -> Result<S
     if segments.is_empty() {
         return Err("the mail has no text to translate".to_string());
     }
+    let translated = translate_segments(source, target, segments).await?;
+    rtsk::translate_html::with_translated_text(html, &translated)
+        .ok_or_else(|| "the translation does not match the mail".to_string())
+}
+
+/// `segments` translated from `source` into `target`, in the same order.
+async fn translate_segments(
+    source: &str,
+    target: &str,
+    segments: Vec<String>,
+) -> Result<Vec<String>, String> {
     let request = serde_json::json!({
         "op": "translate",
         "source": source,
@@ -257,11 +363,9 @@ async fn translate_html_into(html: &str, source: &str, target: &str) -> Result<S
     if let Some(error) = answer.error {
         return Err(error);
     }
-    let translated = answer
+    answer
         .segments
-        .ok_or_else(|| "the translator returned no text".to_string())?;
-    rtsk::translate_html::with_translated_text(html, &translated)
-        .ok_or_else(|| "the translation does not match the mail".to_string())
+        .ok_or_else(|| "the translator returned no text".to_string())
 }
 
 /// Answers awaited from the helper, by request id.

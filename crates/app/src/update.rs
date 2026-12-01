@@ -722,10 +722,7 @@ impl ReadyApp {
             Message::UnsubscribeFinished { message_id, result } => {
                 self.handle_unsubscribe_finished(&message_id, result)
             }
-            Message::NewMailLoaded(result) => {
-                self.handle_new_mail_loaded(result);
-                Task::none()
-            }
+            Message::NewMailLoaded(result) => self.handle_new_mail_loaded(result),
             Message::DesktopNotificationClicked(identifier) => {
                 match crate::desktop_notifications::copied_code(&identifier) {
                     Some(code) => iced::clipboard::write(code.to_owned()).discard(),

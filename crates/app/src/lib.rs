@@ -67,6 +67,7 @@ mod signature_html;
 mod subject;
 mod subscription;
 mod translate;
+mod translation_cache;
 mod ui;
 mod unsubscribe;
 mod update;

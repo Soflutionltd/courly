@@ -33,12 +33,15 @@ impl ReadyApp {
         )
     }
 
-    pub(crate) fn handle_new_mail_loaded(&mut self, result: Result<Vec<NewMailRow>, String>) {
+    pub(crate) fn handle_new_mail_loaded(
+        &mut self,
+        result: Result<Vec<NewMailRow>, String>,
+    ) -> Task<Message> {
         let rows = match result {
             Ok(rows) => rows,
             Err(e) => {
                 log::warn!("new mail check failed: {e}");
-                return;
+                return Task::none();
             }
         };
         let first_look = self.new_mail.needs_priming();
@@ -46,13 +49,25 @@ impl ReadyApp {
         if first_look && prefs.notifications_enabled {
             crate::desktop_notifications::request_authorization();
         }
-        let wanted: Vec<NewMailRow> = self
-            .new_mail
-            .take_new(rows)
+        let new = self.new_mail.take_new(rows);
+        // Mail in another language is translated as it arrives, so that
+        // opening it translated is instant.
+        let to_translate: Vec<(String, String)> = new
+            .iter()
+            .map(|row| (row.account_id.clone(), row.message_id.clone()))
+            .collect();
+        let wanted: Vec<NewMailRow> = new
             .into_iter()
             .filter(|row| crate::new_mail::should_notify(prefs, row))
             .collect();
         crate::desktop_notifications::post(&crate::new_mail::banners(&wanted));
+        match self.body_store.clone() {
+            Some(body_store) if !to_translate.is_empty() => Task::future(
+                crate::translation_cache::translate_new_mail(body_store, to_translate),
+            )
+            .discard(),
+            _ => Task::none(),
+        }
     }
 
     /// Show the thread a clicked notification points at: select it when the
