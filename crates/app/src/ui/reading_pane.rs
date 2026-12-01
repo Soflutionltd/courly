@@ -1434,6 +1434,21 @@ impl Component for ReadingPane {
                 (Task::none(), None)
             }
             ReadingPaneMessage::TranslateInto(message_id, target) => {
+                // Into the reader's language, a message whose language is
+                // known goes the usual way: no new recognition, and a
+                // translation made earlier comes back at once.
+                let known_source = matches!(
+                    self.translations.get(&message_id),
+                    Some(
+                        Translation::Offered(_)
+                            | Translation::SetAside(..)
+                            | Translation::Failed(_)
+                    )
+                );
+                if known_source && target == crate::translate::target_language() {
+                    self.translate_menu = None;
+                    return (self.translate(&message_id), None);
+                }
                 (self.translate_into(&message_id, target), None)
             }
             ReadingPaneMessage::TranslatedInto(message_id, request, translated) => {
@@ -2024,100 +2039,92 @@ fn message_attachments<'a>(
     )
 }
 
-/// The translate button of a message: what its label says (the language,
-/// and the one thing to do about it) and what a press does. A message in
-/// the reader's language opens a menu of languages, `menu_open` saying
-/// whether it is open.
+/// The translate button of a message: what its label says and what a
+/// press does. Until a translation is on screen, a press opens the menu of
+/// languages, the reader's first, `menu_open` saying whether it is open;
+/// with one on screen, a press brings the original back.
 fn translate_button(
     translation: &Translation,
     message_id: &str,
     menu_open: bool,
 ) -> widgets::TranslateButton<ReadingPaneMessage> {
     let id = || message_id.to_owned();
-    let (message, action) = match translation {
-        Translation::Choosable { note } => {
-            let menu = menu_open.then(|| {
-                let owner = id();
-                widgets::TranslateMenu {
-                    on_choose: Box::new(move |code| {
-                        ReadingPaneMessage::TranslateInto(owner.clone(), code)
-                    }) as Box<dyn Fn(String) -> ReadingPaneMessage>,
-                    on_download: ReadingPaneMessage::OpenTranslationLanguages,
-                    on_dismiss: ReadingPaneMessage::ToggleTranslateMenu(id()),
-                }
-            });
-            let action = t!("main.reading_pane.translate_choose");
-            let label = match note {
-                Some(note) => format!("{note} {action}"),
-                None => action.into_owned(),
-            };
-            return widgets::TranslateButton {
-                label,
-                showing_translation: false,
-                on_press: Some(ReadingPaneMessage::ToggleTranslateMenu(id())),
-                menu,
-            };
-        }
-        Translation::RunningInto(..) => (t!("main.reading_pane.translate_running"), None),
-        Translation::ShownInto(target, _) => (
-            t!(
-                "main.reading_pane.translate_done_into",
-                language = crate::translate::writing_language_name(target)
-            ),
-            Some((
-                t!("main.reading_pane.translate_show_original"),
-                ReadingPaneMessage::ShowUntranslated(id()),
-            )),
-        ),
-        Translation::Offered(language) | Translation::SetAside(language, _) => (
+    let choose = t!("main.reading_pane.translate_choose");
+    // What the label says before the action, while nothing is translated.
+    let offer = match translation {
+        Translation::Choosable { note } => Some(note.clone()),
+        Translation::Offered(language) | Translation::SetAside(language, _) => Some(Some(
             t!(
                 "main.reading_pane.translate_offer",
                 language = language.name.as_str()
-            ),
-            Some((
-                t!("main.reading_pane.translate_action"),
-                ReadingPaneMessage::Translate(id()),
-            )),
-        ),
-        Translation::NeedsDownload(language) => (
+            )
+            .into_owned(),
+        )),
+        Translation::NeedsDownload(language) => Some(Some(
             t!(
                 "main.reading_pane.translate_needs_download",
                 language = language.name.as_str()
-            ),
-            Some((
-                t!("main.reading_pane.translate_open_settings"),
-                ReadingPaneMessage::OpenTranslationLanguages,
-            )),
-        ),
-        Translation::Running(..) => (t!("main.reading_pane.translate_running"), None),
-        Translation::Shown(language, _) => (
-            t!(
-                "main.reading_pane.translate_done",
-                language = language.name.as_str()
-            ),
-            Some((
-                t!("main.reading_pane.translate_show_original"),
-                ReadingPaneMessage::ShowUntranslated(id()),
-            )),
-        ),
-        Translation::Failed(_) => (
-            t!("main.reading_pane.translate_failed"),
-            Some((
-                t!("main.reading_pane.translate_retry"),
-                ReadingPaneMessage::Translate(id()),
-            )),
-        ),
+            )
+            .into_owned(),
+        )),
+        Translation::Failed(_) => Some(Some(t!("main.reading_pane.translate_failed").into_owned())),
+        Translation::Running(..)
+        | Translation::RunningInto(..)
+        | Translation::Shown(..)
+        | Translation::ShownInto(..) => None,
     };
-    let (label, on_press) = match action {
-        Some((action, on_press)) => (format!("{message} {action}"), Some(on_press)),
-        None => (message.into_owned(), None),
+    if let Some(note) = offer {
+        let menu = menu_open.then(|| {
+            let owner = id();
+            widgets::TranslateMenu {
+                suggested: Some(crate::translate::target_language()),
+                on_choose: Box::new(move |code| {
+                    ReadingPaneMessage::TranslateInto(owner.clone(), code)
+                }) as Box<dyn Fn(String) -> ReadingPaneMessage>,
+                on_download: ReadingPaneMessage::OpenTranslationLanguages,
+                on_dismiss: ReadingPaneMessage::ToggleTranslateMenu(id()),
+            }
+        });
+        let label = match note {
+            Some(note) => format!("{note} {choose}"),
+            None => choose.into_owned(),
+        };
+        return widgets::TranslateButton {
+            label,
+            showing_translation: false,
+            on_press: Some(ReadingPaneMessage::ToggleTranslateMenu(id())),
+            menu,
+        };
+    }
+
+    let (label, on_press) = match translation {
+        Translation::Shown(language, _) => (
+            format!(
+                "{} {}",
+                t!(
+                    "main.reading_pane.translate_done",
+                    language = language.name.as_str()
+                ),
+                t!("main.reading_pane.translate_show_original")
+            ),
+            Some(ReadingPaneMessage::ShowUntranslated(id())),
+        ),
+        Translation::ShownInto(target, _) => (
+            format!(
+                "{} {}",
+                t!(
+                    "main.reading_pane.translate_done_into",
+                    language = crate::translate::writing_language_name(target)
+                ),
+                t!("main.reading_pane.translate_show_original")
+            ),
+            Some(ReadingPaneMessage::ShowUntranslated(id())),
+        ),
+        _ => (t!("main.reading_pane.translate_running").into_owned(), None),
     };
     widgets::TranslateButton {
         label,
-        showing_translation: matches!(
-            translation,
-            Translation::Shown(..) | Translation::ShownInto(..)
-        ),
+        showing_translation: on_press.is_some(),
         on_press,
         menu: None,
     }

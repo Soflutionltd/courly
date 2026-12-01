@@ -599,7 +599,10 @@ fn translate_tool<'a>(window_id: iced::window::Id, state: &'a ComposeState) -> T
     }
     let menu = crate::ui::widgets::language_menu(
         &crate::translate::WRITING_LANGUAGES,
-        state.reply_language.as_deref(),
+        state
+            .reply_language
+            .as_deref()
+            .map(|code| (code, t!("compose.translate.suggested").into_owned())),
         move |code| compose(ComposeMessage::TranslateTo(code)),
         compose(ComposeMessage::OpenTranslationLanguages),
     );

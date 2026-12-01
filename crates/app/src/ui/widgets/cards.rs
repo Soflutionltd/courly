@@ -581,7 +581,12 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
             Some(menu) => {
                 let languages = super::format_menus::language_menu(
                     &crate::translate::WRITING_LANGUAGES,
-                    None,
+                    menu.suggested.as_deref().map(|code| {
+                        (
+                            code,
+                            t!("main.reading_pane.translate_your_language").into_owned(),
+                        )
+                    }),
                     move |code| (menu.on_choose)(code),
                     menu.on_download,
                 );
@@ -1153,8 +1158,10 @@ pub struct TranslateButton<M> {
     pub menu: Option<TranslateMenu<M>>,
 }
 
-/// What the menu of languages under a translate button sends.
+/// What the menu of languages under a translate button offers and sends.
 pub struct TranslateMenu<M> {
+    /// The language offered first, by its code: the reader's.
+    pub suggested: Option<String>,
     /// A language was picked, by its code.
     pub on_choose: Box<dyn Fn(String) -> M>,
     /// The way to the system settings where languages are downloaded.

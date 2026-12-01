@@ -786,11 +786,12 @@ fn font_menu<'a, M: Clone + 'a>(
 }
 
 /// The menu of the languages a text can be translated into, each as
-/// `(code, name)`: the language of the message being answered first when
-/// it is known, then every language, then the way to download more.
+/// `(code, name)`: the suggested one first under `suggested_label` when
+/// there is one (the language of the message answered, or the reader's),
+/// then every language, then the way to download more.
 pub fn language_menu<'a, M: Clone + 'a>(
     languages: &[(&'static str, &'static str)],
-    suggested: Option<&str>,
+    suggested: Option<(&str, String)>,
     on_choose: impl Fn(String) -> M,
     on_download: M,
 ) -> Element<'a, M> {
@@ -798,12 +799,13 @@ pub fn language_menu<'a, M: Clone + 'a>(
         menu_item(name.to_owned(), None, false, on_choose(code.to_owned()))
     };
     let mut items = Vec::with_capacity(languages.len() + 4);
-    if let Some((code, name)) =
-        suggested.and_then(|code| languages.iter().find(|(known, _)| *known == code))
-    {
-        items.push(section_label(
-            t!("compose.translate.suggested").into_owned(),
-        ));
+    if let Some(((code, name), label)) = suggested.and_then(|(code, label)| {
+        languages
+            .iter()
+            .find(|(known, _)| *known == code)
+            .map(|language| (language, label))
+    }) {
+        items.push(section_label(label));
         items.push(item(code, name));
     }
     items.push(section_label(t!("compose.translate.all").into_owned()));
