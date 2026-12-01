@@ -169,6 +169,11 @@ impl HtmlBlock {
     }
 }
 
+/// The space always sent between the message and its signature: two blank
+/// lines, each a paragraph with a line break so every mail client gives it
+/// its height.
+const SIGNATURE_GAP: &str = "<p style=\"margin:0\"><br></p><p style=\"margin:0\"><br></p>";
+
 /// HTML and plain text sent to the recipient: the editor content, the
 /// signature, then the quoted original.
 pub fn outgoing_body(
@@ -184,8 +189,13 @@ pub fn outgoing_body(
         crate::signature_html::plain_links(&crate::signature_html::mail_paragraphs(editor_html));
     let mut text = editor_text.trim_end().to_string();
     if let Some(signature) = signature {
+        // A signature never sits right under the last line typed: two
+        // blank lines always keep it apart, whatever the signature holds.
+        // The writer does not set them, and the signature editor does not
+        // show them.
+        html.push_str(SIGNATURE_GAP);
         html.push_str(&format!("<div id=\"Signature\">{}</div>", signature.html));
-        text.push_str("\n\n");
+        text.push_str("\n\n\n");
         text.push_str(signature.text.trim_end());
     }
     if let Some(quote) = quote {
@@ -389,8 +399,11 @@ mod tests {
                 .count(),
             2
         );
-        let (sent, _) = outgoing_body("<p>k</p>", "k", Some(&signature), None);
-        assert_eq!(sent.matches("<p style=\"margin:0\"><br></p>").count(), 2);
+        let (sent, text) = outgoing_body("<p>k</p>", "k", Some(&signature), None);
+        // Its own two blank lines, after the two always put before it.
+        assert_eq!(sent.matches("<p style=\"margin:0\"><br></p>").count(), 4);
+        assert!(sent.contains(&format!("{SIGNATURE_GAP}<div id=\"Signature\">")));
+        assert!(text.starts_with("k\n\n\n"));
     }
 
     #[test]
@@ -404,7 +417,7 @@ mod tests {
         let rule = html.find("<hr").expect("rule");
         assert!(reply < sig && sig < rule);
         assert!(!html.contains("appendonsend") && !html.contains(SIGNATURE_MARKER));
-        assert!(text.starts_with("Reply\n\nAntoine"));
+        assert!(text.starts_with("Reply\n\n\nAntoine"));
     }
 
     #[test]
