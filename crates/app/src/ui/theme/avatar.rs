@@ -20,7 +20,7 @@ pub fn avatar_color(name: &str) -> Color {
 }
 
 /// Up to two initials, Outlook style: first and last word of a display
-/// name ("Julie Reibell" is "JR"). A bare address uses its local part, split
+/// name ("Julie Renard" is "JR"). A bare address uses its local part, split
 /// on dots, dashes and underscores ("jean.dupont@x.fr" is "JD").
 pub fn initials(name: &str) -> String {
     let name = name.trim();
@@ -46,7 +46,7 @@ mod tests {
 
     #[test]
     fn display_names_use_first_and_last_word() {
-        assert_eq!(initials("Julie Reibell"), "JR");
+        assert_eq!(initials("Julie Renard"), "JR");
         assert_eq!(initials("Do Not Reply"), "DR");
         assert_eq!(initials("Uber"), "U");
         assert_eq!(initials("  \"élodie\" Martin "), "ÉM");
@@ -55,7 +55,7 @@ mod tests {
     #[test]
     fn addresses_use_the_local_part() {
         assert_eq!(initials("jean.dupont@example.com"), "JD");
-        assert_eq!(initials("antoine@pinelli.fr"), "A");
+        assert_eq!(initials("camille@example.com"), "C");
     }
 
     #[test]

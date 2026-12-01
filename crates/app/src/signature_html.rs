@@ -793,16 +793,16 @@ mod tests {
     fn outlook_export_is_decoded_and_images_embedded() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/signature-import-test");
-        let files = dir.join("La Villa_files");
+        let files = dir.join("Mon Atelier_files");
         std::fs::create_dir_all(&files).expect("dir");
         std::fs::write(files.join("image001.png"), PNG_START).expect("png");
         let html = b"<html><head><meta charset=windows-1252><style>p{margin:0}</style></head>\
-            <body><p>H\xf4tel</p><img src=\"La%20Villa_files/image001.png\"></body></html>";
-        let path = dir.join("La Villa.htm");
+            <body><p>Bient\xf4t</p><img src=\"Mon%20Atelier_files/image001.png\"></body></html>";
+        let path = dir.join("Mon Atelier.htm");
         std::fs::write(&path, html).expect("htm");
 
         let imported = import_signature_file(&path).expect("import");
-        assert!(imported.starts_with("<style>p{margin:0}</style><p>H\u{f4}tel</p>"));
+        assert!(imported.starts_with("<style>p{margin:0}</style><p>Bient\u{f4}t</p>"));
         assert!(imported.contains("src=\"data:image/png;base64,iVBORw0KGgo=\""));
     }
 

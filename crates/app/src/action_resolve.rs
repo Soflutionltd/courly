@@ -1121,8 +1121,8 @@ mod tests {
             from("SENT")
         );
         assert_eq!(
-            trash_from(SidebarSelection::ProviderFolder(FolderId::from("g-hotel"))),
-            from("g-hotel")
+            trash_from(SidebarSelection::ProviderFolder(FolderId::from("g-devis"))),
+            from("g-devis")
         );
         // It still reads as a deletion, and its undo as one.
         let behavior = completion_behavior(&from("INBOX"));

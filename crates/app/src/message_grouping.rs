@@ -114,7 +114,7 @@ mod tests {
     #[test]
     fn the_setting_round_trips_and_survives_garbage() {
         let mut grouping = MessageGrouping::default();
-        grouping.set_for_folder("g-hotel", false);
+        grouping.set_for_folder("g-devis", false);
         assert_eq!(
             MessageGrouping::parse(Some(&grouping.to_setting())),
             grouping
