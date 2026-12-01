@@ -488,7 +488,7 @@ impl ReadyApp {
                     .into_owned(),
                 );
                 Task::perform(
-                    crate::translate::translate_writing(source_html, target),
+                    crate::translate::translate_into(source_html, target),
                     move |result| {
                         Message::PopOut(
                             window_id,

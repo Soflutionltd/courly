@@ -170,9 +170,10 @@ pub enum WritingTranslationError {
     Failed(String),
 }
 
-/// `html`, the text being written, translated into `target` from the
-/// language it is recognized in, its markup untouched.
-pub(crate) async fn translate_writing(
+/// `html` translated into `target` from the language it is recognized in,
+/// its markup untouched: the text being written, or a mail translated into
+/// a language the reader chose.
+pub(crate) async fn translate_into(
     html: String,
     target: String,
 ) -> Result<String, WritingTranslationError> {

@@ -575,7 +575,24 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
             .on_press_maybe(translate.on_press)
             .padding(PAD_ICON_BTN)
             .style(theme::ButtonClass::Ghost.style());
-        super::format_menus::with_tooltip(pressable.into(), Cow::Owned(translate.label))
+        let trigger =
+            super::format_menus::with_tooltip(pressable.into(), Cow::Owned(translate.label));
+        match translate.menu {
+            Some(menu) => {
+                let languages = super::format_menus::language_menu(
+                    &crate::translate::WRITING_LANGUAGES,
+                    None,
+                    move |code| (menu.on_choose)(code),
+                    menu.on_download,
+                );
+                crate::ui::anchored_overlay::anchored_overlay(trigger)
+                    .popup(languages)
+                    .on_dismiss(menu.on_dismiss)
+                    .popup_width(crate::ui::layout::SIDEBAR_MIN_WIDTH)
+                    .into()
+            }
+            None => trigger,
+        }
     });
     let message_actions = row![
         translate_button,
@@ -1120,10 +1137,9 @@ pub fn verification_code_banner<'a, M: Clone + 'a>(
     .into()
 }
 
-/// The translate button in the header of a message written in another
-/// language. It sits with the other message actions, so the bars above a
-/// message stay for what the reader must not miss (leaving a list, a
-/// suspect sender).
+/// The translate button in the header of a received message. It sits with
+/// the other message actions, so the bars above a message stay for what the
+/// reader must not miss (leaving a list, a suspect sender).
 pub struct TranslateButton<M> {
     /// What the button does, shown when the pointer rests on it.
     pub label: String,
@@ -1132,6 +1148,19 @@ pub struct TranslateButton<M> {
     pub showing_translation: bool,
     /// `None` while a translation is running.
     pub on_press: Option<M>,
+    /// The menu of the languages to translate into, dropped under the
+    /// button while open.
+    pub menu: Option<TranslateMenu<M>>,
+}
+
+/// What the menu of languages under a translate button sends.
+pub struct TranslateMenu<M> {
+    /// A language was picked, by its code.
+    pub on_choose: Box<dyn Fn(String) -> M>,
+    /// The way to the system settings where languages are downloaded.
+    pub on_download: M,
+    /// A click away closes the menu.
+    pub on_dismiss: M,
 }
 
 /// The bar above a message whose sender should not be taken at its word:
