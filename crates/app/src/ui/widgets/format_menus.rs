@@ -785,6 +785,38 @@ fn font_menu<'a, M: Clone + 'a>(
     menu(Some(field), items)
 }
 
+/// The menu of the languages a text can be translated into, each as
+/// `(code, name)`: the language of the message being answered first when
+/// it is known, then every language, then the way to download more.
+pub fn language_menu<'a, M: Clone + 'a>(
+    languages: &[(&'static str, &'static str)],
+    suggested: Option<&str>,
+    on_choose: impl Fn(String) -> M,
+    on_download: M,
+) -> Element<'a, M> {
+    let item = |code: &str, name: &str| {
+        menu_item(name.to_owned(), None, false, on_choose(code.to_owned()))
+    };
+    let mut items = Vec::with_capacity(languages.len() + 4);
+    if let Some((code, name)) =
+        suggested.and_then(|code| languages.iter().find(|(known, _)| *known == code))
+    {
+        items.push(section_label(
+            t!("compose.translate.suggested").into_owned(),
+        ));
+        items.push(item(code, name));
+    }
+    items.push(section_label(t!("compose.translate.all").into_owned()));
+    items.extend(languages.iter().map(|(code, name)| item(code, name)));
+    items.push(menu_item(
+        t!("compose.translate.download").into_owned(),
+        None,
+        false,
+        on_download,
+    ));
+    menu(None, items)
+}
+
 /// A field taking any size in the range, then the shortcuts. `current` is
 /// the size the text is in, the default when it sets none.
 fn size_menu<'a, M: Clone + 'a>(

@@ -118,14 +118,110 @@ pub(crate) async fn detect(text: String) -> Detection {
 /// `html` with its text translated from `source` into the reader's
 /// language, its markup untouched.
 pub(crate) async fn translate_html(html: String, source: String) -> Result<String, String> {
+    translate_html_into(&html, &source, &target_language()).await
+}
+
+/// The languages a message being written can be translated into, by their
+/// own names, so that each reads right whatever the interface language:
+/// the ones the on-device translator of macOS offers.
+pub(crate) const WRITING_LANGUAGES: [(&str, &str); 19] = [
+    ("en", "English"),
+    ("fr", "Français"),
+    ("de", "Deutsch"),
+    ("es", "Español"),
+    ("it", "Italiano"),
+    ("pt", "Português"),
+    ("nl", "Nederlands"),
+    ("pl", "Polski"),
+    ("ru", "Русский"),
+    ("uk", "Українська"),
+    ("tr", "Türkçe"),
+    ("ar", "العربية"),
+    ("hi", "हिन्दी"),
+    ("id", "Bahasa Indonesia"),
+    ("th", "ไทย"),
+    ("vi", "Tiếng Việt"),
+    ("zh-Hans", "中文"),
+    ("ja", "日本語"),
+    ("ko", "한국어"),
+];
+
+/// The name [`WRITING_LANGUAGES`] gives the language `code`, or the code.
+pub(crate) fn writing_language_name(code: &str) -> String {
+    WRITING_LANGUAGES
+        .iter()
+        .find(|(known, _)| *known == code)
+        .map_or_else(|| code.to_owned(), |(_, name)| (*name).to_owned())
+}
+
+/// Why the text being written was not translated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WritingTranslationError {
+    /// There is no text to translate.
+    Empty,
+    /// The text is already in the language asked for.
+    AlreadyInTarget,
+    /// The language of the text was not recognized.
+    UnknownLanguage,
+    /// The pair needs a language downloaded in the system settings.
+    NeedsDownload,
+    /// The translator cannot do it: unsupported pair or system, or a
+    /// failure of its own.
+    Failed(String),
+}
+
+/// `html`, the text being written, translated into `target` from the
+/// language it is recognized in, its markup untouched.
+pub(crate) async fn translate_writing(
+    html: String,
+    target: String,
+) -> Result<String, WritingTranslationError> {
     let segments = rtsk::translate_html::text_segments(&html);
+    if segments.iter().all(|segment| segment.trim().is_empty()) {
+        return Err(WritingTranslationError::Empty);
+    }
+    let sample: String = segments
+        .join("\n")
+        .chars()
+        .take(DETECTION_SAMPLE_CHARS)
+        .collect();
+    let ui = target_language();
+    let request = serde_json::json!({
+        "op": "detect",
+        "text": sample,
+        "target": target,
+        "ui": ui,
+    });
+    let answer = ask::<DetectAnswer>(&request)
+        .await
+        .map_err(WritingTranslationError::Failed)?;
+    let source = match (answer.status.as_str(), answer.source) {
+        ("installed", Some(source)) => source,
+        ("same", _) => return Err(WritingTranslationError::AlreadyInTarget),
+        ("supported", _) => return Err(WritingTranslationError::NeedsDownload),
+        ("unknown", _) | (_, None) => return Err(WritingTranslationError::UnknownLanguage),
+        (status, Some(_)) => {
+            return Err(WritingTranslationError::Failed(format!(
+                "the translator cannot translate this text ({status})"
+            )));
+        }
+    };
+    translate_html_into(&html, &source, &target)
+        .await
+        .map_err(WritingTranslationError::Failed)
+}
+
+/// `html` with its text translated from `source` into `target`, its markup
+/// untouched.
+async fn translate_html_into(html: &str, source: &str, target: &str) -> Result<String, String> {
+    let segments = rtsk::translate_html::text_segments(html);
     if segments.is_empty() {
         return Err("the mail has no text to translate".to_string());
     }
     let request = serde_json::json!({
         "op": "translate",
         "source": source,
-        "target": target_language(),
+        "target": target,
         "segments": segments,
     });
     let answer = ask::<TranslateAnswer>(&request).await?;
@@ -135,7 +231,7 @@ pub(crate) async fn translate_html(html: String, source: String) -> Result<Strin
     let translated = answer
         .segments
         .ok_or_else(|| "the translator returned no text".to_string())?;
-    rtsk::translate_html::with_translated_text(&html, &translated)
+    rtsk::translate_html::with_translated_text(html, &translated)
         .ok_or_else(|| "the translation does not match the mail".to_string())
 }
 

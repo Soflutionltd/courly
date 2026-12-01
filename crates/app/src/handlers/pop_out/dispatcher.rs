@@ -432,6 +432,74 @@ impl ReadyApp {
                     crate::pop_out::compose::ComposePreview::Signature,
                 )
             }
+            // The translate menu opens: the language of the message being
+            // answered is looked for once, to be offered first.
+            (
+                PopOutWindow::Compose(state),
+                PopOutMessage::Compose(ComposeMessage::ToggleTranslateMenu),
+            ) => {
+                crate::pop_out::compose::update_compose(state, ComposeMessage::ToggleTranslateMenu);
+                if !state.translate_menu_open || state.reply_language_checked {
+                    return Task::none();
+                }
+                let Some(quoted) = state.quote.as_ref().map(|quote| quote.text.clone()) else {
+                    state.reply_language_checked = true;
+                    return Task::none();
+                };
+                Task::perform(crate::translate::detect(quoted), move |detection| {
+                    use crate::translate::Detection;
+                    let code = match detection {
+                        Detection::Ready(language) | Detection::NeedsDownload(language) => {
+                            Some(language.code)
+                        }
+                        Detection::Nothing => None,
+                    };
+                    Message::PopOut(
+                        window_id,
+                        PopOutMessage::Compose(ComposeMessage::ReplyLanguageDetected(code)),
+                    )
+                })
+            }
+            // Translate the text being written, or its selection.
+            (
+                PopOutWindow::Compose(state),
+                PopOutMessage::Compose(ComposeMessage::TranslateTo(_)),
+            ) => {
+                let PopOutMessage::Compose(ComposeMessage::TranslateTo(target)) = pop_out_msg
+                else {
+                    return Task::none();
+                };
+                state.translate_menu_open = false;
+                state.translation_requests += 1;
+                let request = state.translation_requests;
+                let (source_html, selection_only) = state.body.translation_source();
+                state.translation = Some(crate::pop_out::compose::PendingTranslation {
+                    request,
+                    target: target.clone(),
+                    text_html: state.body.to_html(),
+                    selection_only,
+                    selection: state.body.selection,
+                });
+                state.status = Some(
+                    t!(
+                        "compose.translate.running",
+                        language = crate::translate::writing_language_name(&target)
+                    )
+                    .into_owned(),
+                );
+                Task::perform(
+                    crate::translate::translate_writing(source_html, target),
+                    move |result| {
+                        Message::PopOut(
+                            window_id,
+                            PopOutMessage::Compose(ComposeMessage::TranslationDone {
+                                request,
+                                result,
+                            }),
+                        )
+                    },
+                )
+            }
             // All other compose messages
             (PopOutWindow::Compose(state), PopOutMessage::Compose(_)) => {
                 let PopOutMessage::Compose(msg) = pop_out_msg else {

@@ -507,7 +507,7 @@ fn formatting_toolbar<'a>(
 
     // Most used first: the bar folds the last ones into its "more" panel
     // when the window is too narrow, so it always holds on one line.
-    let tools = vec![
+    let mut tools = vec![
         bar.font,
         bar.size,
         style_tool(
@@ -567,6 +567,10 @@ fn formatting_toolbar<'a>(
         bar.table,
         bar.clear,
     ];
+    // Only where this Mac has the translator.
+    if crate::translate::is_available() {
+        tools.push(translate_tool(window_id, state));
+    }
 
     container(crate::ui::widgets::toolbar(
         tools,
@@ -576,6 +580,30 @@ fn formatting_toolbar<'a>(
     .padding(PAD_TOOLBAR)
     .width(Length::Fill)
     .into()
+}
+
+/// The translate tool: what was written, or the selection, translated on
+/// this Mac into the language chosen in its menu. While a translation runs,
+/// the button waits.
+fn translate_tool<'a>(window_id: iced::window::Id, state: &'a ComposeState) -> Tool<'a, Message> {
+    let compose = move |message| Message::PopOut(window_id, PopOutMessage::Compose(message));
+    let toggle = compose(ComposeMessage::ToggleTranslateMenu);
+    let tool = Tool::toggle(
+        icon::globe,
+        t!("compose.format.translate"),
+        toggle.clone(),
+        state.translation.is_some(),
+    );
+    if !state.translate_menu_open {
+        return tool;
+    }
+    let menu = crate::ui::widgets::language_menu(
+        &crate::translate::WRITING_LANGUAGES,
+        state.reply_language.as_deref(),
+        move |code| compose(ComposeMessage::TranslateTo(code)),
+        compose(ComposeMessage::OpenTranslationLanguages),
+    );
+    tool.with_menu(menu, Some(SIDEBAR_MIN_WIDTH), toggle)
 }
 
 /// The emoji-picker tool, with the picker dropped beneath it when open.

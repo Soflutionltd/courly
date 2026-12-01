@@ -16,6 +16,55 @@ use super::types::{ComposeTokenDrag, ContextMenuKind, RecipientField, TokenConte
 /// this function. If it returns `true`, the caller should call
 /// `handlers::contacts::dispatch_autocomplete_search(db, window_id, state)`
 /// AFTER this function returns, to fire the async DB search.
+/// Put the translation asked for with `request` in place of the text it
+/// was made from, or say why not. An answer to an older request is
+/// dropped; one that finds the text or the selection changed since is not
+/// put in, so nothing typed meanwhile is lost.
+fn finish_translation(
+    state: &mut ComposeState,
+    request: u64,
+    result: Result<String, crate::translate::WritingTranslationError>,
+) {
+    use crate::translate::{WritingTranslationError, writing_language_name};
+
+    let Some(pending) = state
+        .translation
+        .take_if(|pending| pending.request == request)
+    else {
+        return;
+    };
+    let language = writing_language_name(&pending.target);
+    state.status = match result {
+        Ok(_) if state.body.to_html() != pending.text_html => {
+            Some(t!("compose.translate.changed").into_owned())
+        }
+        Ok(_) if pending.selection_only && state.body.selection != pending.selection => {
+            Some(t!("compose.translate.changed").into_owned())
+        }
+        Ok(html) => {
+            state
+                .body
+                .replace_with_translation(&html, pending.selection_only);
+            state.draft_dirty = true;
+            None
+        }
+        Err(WritingTranslationError::Empty) => Some(t!("compose.translate.empty").into_owned()),
+        Err(WritingTranslationError::AlreadyInTarget) => {
+            Some(t!("compose.translate.same", language = language).into_owned())
+        }
+        Err(WritingTranslationError::UnknownLanguage) => {
+            Some(t!("compose.translate.unknown").into_owned())
+        }
+        Err(WritingTranslationError::NeedsDownload) => {
+            Some(t!("compose.translate.needs_download", language = language).into_owned())
+        }
+        Err(WritingTranslationError::Failed(error)) => {
+            log::warn!("translation of the text being written failed: {error}");
+            Some(t!("compose.translate.failed").into_owned())
+        }
+    };
+}
+
 pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
     match msg {
         ComposeMessage::SubjectChanged(s) => {
@@ -500,6 +549,26 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                 rte::BlockKind::ListItem { ordered: true },
             )));
             state.draft_dirty = true;
+        }
+        ComposeMessage::ToggleTranslateMenu => {
+            state.translate_menu_open = !state.translate_menu_open;
+            if state.translate_menu_open {
+                state.format_bar.close();
+                state.emoji_picker_open = false;
+            }
+        }
+        ComposeMessage::ReplyLanguageDetected(code) => {
+            state.reply_language_checked = true;
+            state.reply_language = code;
+        }
+        ComposeMessage::TranslateTo(_) => {
+            // Started by the window's dispatcher, which runs the translator.
+        }
+        ComposeMessage::TranslationDone { request, result } => {
+            finish_translation(state, request, result);
+        }
+        ComposeMessage::OpenTranslationLanguages => {
+            crate::translate::open_language_settings();
         }
         ComposeMessage::ToggleEmojiPicker => {
             state.emoji_picker_open = !state.emoji_picker_open;

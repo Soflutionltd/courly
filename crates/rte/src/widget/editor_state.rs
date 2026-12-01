@@ -352,6 +352,32 @@ impl EditorState {
         to_html(&self.document)
     }
 
+    /// The text a translation takes, as HTML: the selection when there is
+    /// one, the whole text otherwise. The flag says which.
+    pub fn translation_source(&self) -> (String, bool) {
+        if self.selection.is_collapsed() {
+            return (to_html(&self.active_document()), false);
+        }
+        let slice = self
+            .active_document()
+            .slice(self.selection.start(), self.selection.end());
+        match slice {
+            Some(slice) => (to_html(&Document::from_blocks(slice.blocks)), true),
+            None => (to_html(&self.active_document()), false),
+        }
+    }
+
+    /// Put `html`, the translation of what [`Self::translation_source`]
+    /// gave, in its place, as one undo step: the selection when
+    /// `selection_only`, the whole text otherwise.
+    pub fn replace_with_translation(&mut self, html: &str, selection_only: bool) {
+        if !selection_only {
+            self.perform(Action::SelectAll);
+        }
+        self.insert_html(html);
+        self.cursor.focus();
+    }
+
     /// Insert parsed HTML at the caret, replacing any selection, as one
     /// undo step. A single paragraph goes inline; anything longer starts and
     /// ends on its own lines when text sits before or after the caret.
@@ -2481,6 +2507,40 @@ mod tests {
         }]));
         state.selection = DocSelection::range(DocPosition::new(0, 0), DocPosition::new(0, 8));
         assert_eq!(state.current_style(), InlineStyle::ITALIC);
+    }
+
+    #[test]
+    fn a_translation_replaces_the_whole_text_and_undoes_in_one_step() {
+        let mut state = EditorState::from_html("<p>Bonjour</p><p><b>Merci</b></p>");
+        let original = state.to_html();
+        let (source, selection_only) = state.translation_source();
+        assert!(!selection_only);
+        assert!(source.contains("Bonjour") && source.contains("Merci"));
+
+        state.replace_with_translation("<p>Hello</p><p><b>Thanks</b></p>", false);
+        assert_eq!(block_texts(&state), ["Hello", "Thanks"]);
+        assert!(state.is_focused());
+
+        state.perform(Action::Undo);
+        assert_eq!(state.to_html(), original);
+    }
+
+    #[test]
+    fn a_translation_of_a_selection_replaces_only_it() {
+        let mut state = EditorState::from_html("<p>Bonjour Julie</p><p>Merci</p>");
+        state.set_selection(DocSelection::range(
+            DocPosition::new(0, 0),
+            DocPosition::new(0, 7),
+        ));
+        let (source, selection_only) = state.translation_source();
+        assert!(selection_only);
+        assert!(
+            source.contains("Bonjour") && !source.contains("Merci"),
+            "{source}"
+        );
+
+        state.replace_with_translation("<p>Hello</p>", true);
+        assert_eq!(block_texts(&state), ["Hello Julie", "Merci"]);
     }
 
     #[test]

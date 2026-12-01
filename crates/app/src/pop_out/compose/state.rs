@@ -14,6 +14,22 @@ use super::types::{
     ComposeTokenDrag, RecipientField, TokenContextMenuState,
 };
 
+/// A translation of the text being written, asked for and not yet back.
+pub struct PendingTranslation {
+    /// Its request number.
+    pub request: u64,
+    /// The language asked for.
+    pub target: String,
+    /// The whole text when it was asked for: an answer that finds the text
+    /// changed since is not put in, so nothing typed meanwhile is lost.
+    pub text_html: String,
+    /// Only the selection was sent to the translator.
+    pub selection_only: bool,
+    /// The selection when it was asked for: the translation of a selection
+    /// replaces that selection, so it must still be the one made.
+    pub selection: rte::DocSelection,
+}
+
 /// Per-window state for a compose pop-out.
 pub struct ComposeState {
     // Recipients
@@ -101,6 +117,20 @@ pub struct ComposeState {
     pub save_group_error: Option<String>,
     pub save_group_in_flight: bool,
 
+    // Translation of the text being written
+    /// The menu of the languages to translate into is open.
+    pub translate_menu_open: bool,
+    /// The language of the message being answered, when it was recognized
+    /// and is not the interface's; `None` until known.
+    pub reply_language: Option<String>,
+    /// The language of the message being answered was looked for.
+    pub reply_language_checked: bool,
+    /// The translation under way, if any.
+    pub translation: Option<PendingTranslation>,
+    /// How many translations were asked for: each takes the next number,
+    /// so a late answer to an earlier one is told apart.
+    pub translation_requests: u64,
+
     // Emoji picker (toolbar overlay)
     pub emoji_picker_open: bool,
     /// The color, font or size menu of the formatting toolbar that is open.
@@ -175,6 +205,11 @@ impl ComposeState {
             save_group_name: String::new(),
             save_group_error: None,
             save_group_in_flight: false,
+            translate_menu_open: false,
+            reply_language: None,
+            reply_language_checked: false,
+            translation: None,
+            translation_requests: 0,
             emoji_picker_open: false,
             format_bar: crate::ui::widgets::FormatBarState::default(),
             emoji_picker_query: String::new(),
@@ -286,6 +321,11 @@ impl ComposeState {
             save_group_name: String::new(),
             save_group_error: None,
             save_group_in_flight: false,
+            translate_menu_open: false,
+            reply_language: None,
+            reply_language_checked: false,
+            translation: None,
+            translation_requests: 0,
             emoji_picker_open: false,
             format_bar: crate::ui::widgets::FormatBarState::default(),
             emoji_picker_query: String::new(),

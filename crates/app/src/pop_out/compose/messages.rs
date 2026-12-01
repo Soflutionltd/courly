@@ -89,6 +89,23 @@ pub enum ComposeMessage {
     InsertImage,
     /// The picked image as an edit, `Ok(None)` when the picker was cancelled.
     ImagePicked(Result<Option<rte::EditAction>, String>),
+    /// Open or close the menu of the languages the text can be
+    /// translated into.
+    ToggleTranslateMenu,
+    /// The language the message being answered is written in, when it is
+    /// not the interface's: offered first in the translate menu.
+    ReplyLanguageDetected(Option<String>),
+    /// Translate the text being written, or its selection, into the
+    /// language with this code.
+    TranslateTo(String),
+    /// The translation asked for with this request number came back.
+    TranslationDone {
+        request: u64,
+        result: Result<String, crate::translate::WritingTranslationError>,
+    },
+    /// Open the system settings where translation languages are
+    /// downloaded.
+    OpenTranslationLanguages,
     /// Toggle the emoji-picker overlay anchored at the toolbar button.
     ToggleEmojiPicker,
     /// Search-input change inside the emoji picker.
