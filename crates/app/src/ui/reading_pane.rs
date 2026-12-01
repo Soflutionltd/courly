@@ -140,7 +140,7 @@ enum Translation {
     /// Written in another language, which can be translated.
     Offered(crate::translate::Language),
     /// Written in a language whose pack is not downloaded on this machine.
-    NeedsDownload(crate::translate::Language),
+    NeedsDownload,
     /// The number is the request in flight: the helper is not stopped when
     /// the reader leaves a conversation, so an answer to an earlier request
     /// for the same message can still arrive, and is ignored. The body is
@@ -157,11 +157,8 @@ enum Translation {
     SetAside(crate::translate::Language, String),
     Failed(crate::translate::Language),
     /// In the reader's language, or in one not recognized: it can be
-    /// translated into a language picked from a menu. `note` says why the
-    /// last attempt did not go through.
-    Choosable {
-        note: Option<String>,
-    },
+    /// translated into a language picked from a menu.
+    Choosable,
     /// Being translated into the language with this code, for the request
     /// with this number.
     RunningInto(String, u64),
@@ -1512,16 +1509,15 @@ impl Component for ReadingPane {
                             ReadingPaneMessage::KeptTranslation(message_id.clone(), kept)
                         })
                     }
-                    Detection::NeedsDownload(language) => {
+                    Detection::NeedsDownload(_) => {
                         self.translations
-                            .insert(message_id, Translation::NeedsDownload(language));
+                            .insert(message_id, Translation::NeedsDownload);
                         Task::none()
                     }
                     // In the reader's language, or not recognized: the
                     // button is there all the same, to pick a language.
                     Detection::Nothing => {
-                        self.translations
-                            .insert(message_id, Translation::Choosable { note: None });
+                        self.translations.insert(message_id, Translation::Choosable);
                         Task::none()
                     }
                 };
@@ -1584,7 +1580,6 @@ impl Component for ReadingPane {
                 (self.translate_into(&message_id, target), None)
             }
             ReadingPaneMessage::TranslatedInto(message_id, request, translated) => {
-                use crate::translate::{WritingTranslationError, writing_language_name};
                 // Only the answer to the request in flight counts.
                 let target = match self.translations.get(&message_id) {
                     Some(Translation::RunningInto(target, running)) if *running == request => {
@@ -1597,38 +1592,19 @@ impl Component for ReadingPane {
                     .thread_messages
                     .iter()
                     .position(|msg| msg.id == message_id);
-                let language = writing_language_name(&target);
-                let note = match (translated, index) {
+                match (translated, index) {
                     (Ok(html), Some(index)) => {
                         self.translations
                             .insert(message_id, Translation::ShownInto(target, html));
-                        return (self.redraw_body(index), None);
+                        (self.redraw_body(index), None)
                     }
-                    (Ok(_), None) => return (Task::none(), None),
-                    (Err(WritingTranslationError::AlreadyInTarget), _) => {
-                        t!("compose.translate.same", language = language)
+                    (Ok(_), None) => (Task::none(), None),
+                    (Err(error), _) => {
+                        log::warn!("mail translation into {target} failed: {error:?}");
+                        self.translations.insert(message_id, Translation::Choosable);
+                        (Task::none(), None)
                     }
-                    (Err(WritingTranslationError::NeedsDownload), _) => {
-                        t!("compose.translate.needs_download", language = language)
-                    }
-                    (Err(WritingTranslationError::UnknownLanguage), _) => {
-                        t!("compose.translate.unknown")
-                    }
-                    (Err(WritingTranslationError::Empty), _) => {
-                        t!("main.reading_pane.translate_failed")
-                    }
-                    (Err(WritingTranslationError::Failed(error)), _) => {
-                        log::warn!("mail translation failed: {error}");
-                        t!("main.reading_pane.translate_failed")
-                    }
-                };
-                self.translations.insert(
-                    message_id,
-                    Translation::Choosable {
-                        note: Some(note.into_owned()),
-                    },
-                );
-                (Task::none(), None)
+                }
             }
             ReadingPaneMessage::Translate(message_id) => (self.translate(&message_id), None),
             ReadingPaneMessage::Translated(message_id, request, translated) => {
@@ -1715,6 +1691,32 @@ impl Component for ReadingPane {
                 (Task::batch([self.redraw_body(index), keep]), None)
             }
             ReadingPaneMessage::ShowUntranslated(message_id) => {
+                let index = self
+                    .thread_messages
+                    .iter()
+                    .position(|msg| msg.id == message_id);
+                // Still on its way: the original comes back at once, and the
+                // translation goes on aside for the next click.
+                if let Some(Translation::Running(..)) = self.translations.get(&message_id)
+                    && let Some(Translation::Running(language, request, so_far)) =
+                        self.translations.remove(&message_id)
+                {
+                    let redraw = so_far.is_some();
+                    self.translations.insert(
+                        message_id,
+                        Translation::Prefetching(language, request, so_far),
+                    );
+                    let task = match index {
+                        Some(index) if redraw => self.redraw_body(index),
+                        _ => Task::none(),
+                    };
+                    return (task, None);
+                }
+                if let Some(Translation::RunningInto(..)) = self.translations.get(&message_id) {
+                    self.translation_tasks.remove(&message_id);
+                    self.translations.insert(message_id, Translation::Choosable);
+                    return (Task::none(), None);
+                }
                 // A translation into a chosen language is dropped: the
                 // button offers the menu again.
                 if matches!(
@@ -1722,7 +1724,7 @@ impl Component for ReadingPane {
                     Some(Translation::ShownInto(..))
                 ) {
                     self.translations
-                        .insert(message_id.clone(), Translation::Choosable { note: None });
+                        .insert(message_id.clone(), Translation::Choosable);
                     let index = self
                         .thread_messages
                         .iter()
@@ -2254,92 +2256,23 @@ fn translate_button(
             on_dismiss: ReadingPaneMessage::ToggleTranslateMenu(id()),
         }
     });
-    let click_hint = t!(
-        "main.reading_pane.translate_click",
-        language = crate::translate::writing_language_name(&reader_language)
-    );
-    let other_hint = t!("main.reading_pane.translate_other_languages");
-
-    let (note, on_press, showing) = match translation {
-        Translation::Offered(language)
-        | Translation::Prefetching(language, _, _)
-        | Translation::SetAside(language, _) => (
-            format!(
-                "{} {click_hint}",
-                t!(
-                    "main.reading_pane.translate_offer",
-                    language = language.name.as_str()
-                )
-            ),
-            Some(into_reader_language),
-            false,
-        ),
-        Translation::NeedsDownload(language) => (
-            t!(
-                "main.reading_pane.translate_needs_download",
-                language = language.name.as_str()
-            )
-            .into_owned(),
-            Some(ReadingPaneMessage::OpenTranslationLanguages),
-            false,
-        ),
-        Translation::Failed(_) => (
-            format!("{} {click_hint}", t!("main.reading_pane.translate_failed")),
-            Some(into_reader_language),
-            false,
-        ),
+    let untranslate = Some(ReadingPaneMessage::ShowUntranslated(id()));
+    let (on_press, showing) = match translation {
+        Translation::Offered(_)
+        | Translation::Prefetching(..)
+        | Translation::SetAside(..)
+        | Translation::Failed(_) => (Some(into_reader_language), false),
+        Translation::NeedsDownload => (Some(ReadingPaneMessage::OpenTranslationLanguages), false),
         // Already in the reader's language, or not recognized: a click
         // picks a language.
-        Translation::Choosable { note } => {
-            let choose = t!("main.reading_pane.translate_choose");
-            (
-                match note {
-                    Some(note) => format!("{note} {choose}"),
-                    None => choose.into_owned(),
-                },
-                Some(toggle_menu.clone()),
-                false,
-            )
-        }
-        Translation::Shown(language, _) => (
-            format!(
-                "{} {}",
-                t!(
-                    "main.reading_pane.translate_done",
-                    language = language.name.as_str()
-                ),
-                t!("main.reading_pane.translate_show_original")
-            ),
-            Some(ReadingPaneMessage::ShowUntranslated(id())),
-            true,
-        ),
-        Translation::ShownInto(target, _) => (
-            format!(
-                "{} {}",
-                t!(
-                    "main.reading_pane.translate_done_into",
-                    language = crate::translate::writing_language_name(target)
-                ),
-                t!("main.reading_pane.translate_show_original")
-            ),
-            Some(ReadingPaneMessage::ShowUntranslated(id())),
-            true,
-        ),
-        // Still being translated: no click, but the menu of the other
-        // languages stays a right click away.
-        Translation::Running(_, _, so_far) => (
-            t!("main.reading_pane.translate_running").into_owned(),
-            None,
-            so_far.is_some(),
-        ),
-        Translation::RunningInto(..) => (
-            t!("main.reading_pane.translate_running").into_owned(),
-            None,
-            false,
-        ),
+        Translation::Choosable => (Some(toggle_menu.clone()), false),
+        // On screen, or on its way: a click brings the original back.
+        Translation::Shown(..)
+        | Translation::ShownInto(..)
+        | Translation::Running(..)
+        | Translation::RunningInto(..) => (untranslate, true),
     };
     widgets::TranslateButton {
-        label: format!("{note} {other_hint}"),
         showing_translation: showing,
         on_press,
         on_right_press: Some(toggle_menu),
@@ -2552,6 +2485,28 @@ mod tests {
             pane.translations.get("m1"),
             Some(Translation::Shown(..))
         ));
+    }
+
+    #[test]
+    fn a_second_click_while_translating_brings_the_original_back() {
+        let mut pane = pane_with_one_message();
+        let _ = pane.update(ReadingPaneMessage::Translate("m1".to_owned()));
+        let request = request_of(&pane);
+        translated(&mut pane, request, "<p>Bonjour</p>", false);
+        let _ = pane.update(ReadingPaneMessage::ShowUntranslated("m1".to_owned()));
+        // The original is back; the translation goes on aside.
+        assert!(matches!(
+            pane.translations.get("m1"),
+            Some(Translation::Prefetching(_, running, Some(_))) if *running == request
+        ));
+        assert!(pane.translation_tasks.contains_key("m1"));
+        translated(&mut pane, request, "<p>Bonjour à tous</p>", true);
+        let _ = pane.update(ReadingPaneMessage::Translate("m1".to_owned()));
+        assert!(matches!(
+            pane.translations.get("m1"),
+            Some(Translation::Shown(..))
+        ));
+        assert_eq!(pane.translation_requests, request);
     }
 
     #[test]

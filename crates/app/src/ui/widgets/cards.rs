@@ -575,14 +575,14 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
             .on_press_maybe(translate.on_press)
             .padding(PAD_ICON_BTN)
             .style(theme::ButtonClass::Ghost.style());
-        // A right click opens the menu of the other languages.
-        let pressable: Element<'a, M> = match translate.on_right_press {
+        // A right click opens the menu of the other languages. No tooltip:
+        // a click translates and a second click brings the original back.
+        let trigger: Element<'a, M> = match translate.on_right_press {
             Some(on_right_press) => iced::widget::mouse_area(pressable)
                 .on_right_press(on_right_press)
                 .into(),
             None => pressable.into(),
         };
-        let trigger = super::format_menus::with_tooltip(pressable, Cow::Owned(translate.label));
         match translate.menu {
             Some(menu) => {
                 let languages = super::format_menus::language_menu(
@@ -1153,8 +1153,6 @@ pub fn verification_code_banner<'a, M: Clone + 'a>(
 /// the other message actions, so the bars above a message stay for what the
 /// reader must not miss (leaving a list, a suspect sender).
 pub struct TranslateButton<M> {
-    /// What the button does, shown when the pointer rests on it.
-    pub label: String,
     /// The translation is on screen: the button is tinted, and pressing
     /// it goes back to the original.
     pub showing_translation: bool,
