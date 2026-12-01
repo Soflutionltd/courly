@@ -104,8 +104,9 @@ pub struct EditorState {
     pub selection: DocSelection,
     /// Undo/redo history.
     pub undo_stack: UndoStack,
-    /// Pending inline style (for typing at a collapsed caret after toggling
-    /// a format shortcut before typing).
+    /// Inline styles toggled at a collapsed caret before typing. Each one
+    /// flips the style the typed text would take from the caret: bold
+    /// toggled inside bold text types plain.
     pub pending_style: InlineStyle,
     /// Pending color, font and size, chosen at a collapsed caret for the
     /// text typed next.
@@ -444,6 +445,19 @@ impl EditorState {
             .block(self.selection.focus.block_index)
             .map(Block::attrs)
             .unwrap_or_default()
+    }
+
+    /// The bold, italic, underline and strikethrough a toolbar should show as
+    /// on: those the next typed character takes at a caret, toggles chosen
+    /// beforehand included, or those of the first selected character.
+    pub fn current_style(&self) -> InlineStyle {
+        let document = self.active_document();
+        if self.selection.is_collapsed() {
+            rules::resolve_style_at(&document, self.selection.focus)
+                .symmetric_difference(self.pending_style)
+        } else {
+            rules::style_at_position(&document, self.selection.start())
+        }
     }
 
     /// The color, font and size a toolbar should show as current: those of
@@ -2391,6 +2405,41 @@ mod tests {
                 .all(|r| r.style.contains(InlineStyle::BOLD)),
             "all non-empty runs should be bold, got: {bold_runs:?}",
         );
+    }
+
+    #[test]
+    fn bold_toggled_inside_bold_text_types_plain_and_shows_off() {
+        let mut state = EditorState::from_document(Document::from_blocks(vec![Block::Paragraph {
+            attrs: Default::default(),
+            runs: vec![StyledRun::styled("gras", InlineStyle::BOLD)],
+        }]));
+        state.selection = DocSelection::caret(DocPosition::new(0, 4));
+        assert!(state.current_style().contains(InlineStyle::BOLD));
+
+        state.apply_action(EditAction::ToggleInlineStyle(InlineStyle::BOLD));
+        assert!(!state.current_style().contains(InlineStyle::BOLD));
+        state.apply_action(EditAction::InsertText("x".into()));
+
+        let runs = state.document.block(0).and_then(Block::runs).expect("runs");
+        let typed = runs
+            .iter()
+            .find(|run| run.text.contains('x'))
+            .expect("typed");
+        assert!(!typed.style.contains(InlineStyle::BOLD), "{runs:?}");
+        assert!(!state.current_style().contains(InlineStyle::BOLD));
+    }
+
+    #[test]
+    fn a_selection_shows_the_style_of_its_first_character() {
+        let mut state = EditorState::from_document(Document::from_blocks(vec![Block::Paragraph {
+            attrs: Default::default(),
+            runs: vec![
+                StyledRun::styled("ital", InlineStyle::ITALIC),
+                StyledRun::plain(" plain"),
+            ],
+        }]));
+        state.selection = DocSelection::range(DocPosition::new(0, 0), DocPosition::new(0, 8));
+        assert_eq!(state.current_style(), InlineStyle::ITALIC);
     }
 
     #[test]
