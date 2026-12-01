@@ -134,8 +134,10 @@ pub enum ReadingPaneMessage {
 enum Translation {
     /// Written in another language, which can be translated.
     Offered(crate::translate::Language),
-    /// Written in a language whose pack is not downloaded on this machine.
-    NeedsDownload,
+    /// Written in a language whose models were not on this machine when
+    /// the message opened. A click looks again, since the reader may have
+    /// downloaded them since.
+    NeedsDownload(crate::translate::Language),
     /// The number is the request in flight: the helper is not stopped when
     /// the reader leaves a conversation, so an answer to an earlier request
     /// for the same message can still arrive, and is ignored. The whole
@@ -614,6 +616,17 @@ impl ReadingPane {
                 return Task::none();
             }
             Some(Translation::Offered(language) | Translation::Failed(language)) => language,
+            // Downloaded since the message opened: translated now. Still
+            // missing: the languages to download, in the settings.
+            Some(Translation::NeedsDownload(language)) => {
+                let target = crate::translate::target_language();
+                if crate::translation_models::chain(&language.code, &target).is_err() {
+                    self.translations
+                        .insert(message_id.to_owned(), Translation::NeedsDownload(language));
+                    return Task::done(ReadingPaneMessage::OpenTranslationLanguages);
+                }
+                language
+            }
             Some(other) => {
                 self.translations.insert(message_id.to_owned(), other);
                 return Task::none();
@@ -1493,9 +1506,9 @@ impl Component for ReadingPane {
                             ReadingPaneMessage::KeptTranslation(message_id.clone(), kept)
                         })
                     }
-                    Detection::NeedsDownload(_) => {
+                    Detection::NeedsDownload(language) => {
                         self.translations
-                            .insert(message_id, Translation::NeedsDownload);
+                            .insert(message_id, Translation::NeedsDownload(language));
                         Task::none()
                     }
                     // In the reader's language, or not recognized: the
@@ -1552,6 +1565,7 @@ impl Component for ReadingPane {
                     self.translations.get(&message_id),
                     Some(
                         Translation::Offered(_)
+                            | Translation::NeedsDownload(_)
                             | Translation::Prefetching(..)
                             | Translation::SetAside(..)
                             | Translation::Failed(_)
@@ -2207,7 +2221,8 @@ fn translate_button(
         | Translation::Prefetching(..)
         | Translation::SetAside(..)
         | Translation::Failed(_) => (Some(into_reader_language), false),
-        Translation::NeedsDownload => (Some(ReadingPaneMessage::OpenTranslationLanguages), false),
+        // Downloaded meanwhile or not, the click decides.
+        Translation::NeedsDownload(_) => (Some(ReadingPaneMessage::Translate(id())), false),
         // Already in the reader's language, or not recognized: a click
         // picks a language.
         Translation::Choosable => (Some(toggle_menu.clone()), false),
@@ -2355,6 +2370,20 @@ mod tests {
         ));
         // No second translation was asked for.
         assert_eq!(pane.translation_requests, request);
+    }
+
+    #[test]
+    fn a_click_on_a_language_still_missing_leads_to_the_settings() {
+        let mut pane = pane_with_one_message();
+        pane.translations
+            .insert("m1".to_owned(), Translation::NeedsDownload(english()));
+        // Nothing is downloaded in tests: the models are still missing.
+        let _ = pane.update(ReadingPaneMessage::Translate("m1".to_owned()));
+        assert!(matches!(
+            pane.translations.get("m1"),
+            Some(Translation::NeedsDownload(_))
+        ));
+        assert_eq!(pane.translation_requests, 0);
     }
 
     #[test]
