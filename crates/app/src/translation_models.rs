@@ -192,8 +192,9 @@ struct Registry {
 
 #[derive(Deserialize)]
 struct RegistryModel {
+    /// Absent on models Mozilla has not released yet.
     #[serde(rename = "releaseStatus")]
-    release_status: String,
+    release_status: Option<String>,
     files: std::collections::HashMap<String, RegistryFile>,
 }
 
@@ -242,11 +243,11 @@ pub(crate) async fn download(code: String) -> Result<(), String> {
     let mut fetched = 0;
     for (source, target) in [(code.as_str(), PIVOT), (PIVOT, code.as_str())] {
         let pair = format!("{source}-{target}");
-        let Some(model) = registry
-            .models
-            .get(&pair)
-            .and_then(|models| models.iter().find(|m| m.release_status == "Release"))
-        else {
+        let Some(model) = registry.models.get(&pair).and_then(|models| {
+            models
+                .iter()
+                .find(|m| m.release_status.as_deref() == Some("Release"))
+        }) else {
             continue;
         };
         if installed_pair(source, target).is_none() {
@@ -401,6 +402,40 @@ mod tests {
         .expect("a complete model");
         assert!(config.contains("  - srcvocab.zhen.spm\n  - trgvocab.zhen.spm\n"));
         assert!(config.contains("gemm-precision: int8shiftAll"));
+    }
+
+    #[test]
+    fn the_registry_reads_with_models_not_yet_released() {
+        let registry: Registry = serde_json::from_str(
+            r#"{"baseUrl": "https://example.com", "models": {"fr-en": [
+                {"releaseStatus": null, "files": {}},
+                {"releaseStatus": "Release", "files": {"model": {"path": "m.bin.gz"}}}
+            ]}}"#,
+        )
+        .expect("a registry with an unreleased model");
+        let released = registry.models["fr-en"]
+            .iter()
+            .filter(|m| m.release_status.as_deref() == Some("Release"))
+            .count();
+        assert_eq!(released, 1);
+    }
+
+    /// Downloads French from Mozilla for real, into `target/`.
+    #[test]
+    #[ignore = "downloads about 75 MB from Mozilla"]
+    fn french_downloads_from_mozilla() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/translation-download-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        crate::APP_DATA_DIR
+            .set(dir)
+            .expect("the data folder is set once");
+        let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+        runtime
+            .block_on(download("fr".to_owned()))
+            .expect("French downloads");
+        assert!(installed_pair("fr", "en").is_some());
+        assert!(installed_pair("en", "fr").is_some());
     }
 
     #[test]
