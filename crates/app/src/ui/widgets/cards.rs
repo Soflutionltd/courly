@@ -593,6 +593,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
                             t!("main.reading_pane.translate_your_language").into_owned(),
                         )
                     }),
+                    menu.checked.as_deref(),
                     move |code| (menu.on_choose)(code),
                     menu.on_download,
                 );
@@ -1170,6 +1171,9 @@ pub struct TranslateButton<M> {
 pub struct TranslateMenu<M> {
     /// The language offered first, by its code: the reader's.
     pub suggested: Option<String>,
+    /// The language ticked, by its code: the one the message is shown in,
+    /// or else the one a click translates into.
+    pub checked: Option<String>,
     /// A language was picked, by its code.
     pub on_choose: Box<dyn Fn(String) -> M>,
     /// The way to the system settings where languages are downloaded.

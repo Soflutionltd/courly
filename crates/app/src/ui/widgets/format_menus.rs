@@ -788,15 +788,23 @@ fn font_menu<'a, M: Clone + 'a>(
 /// The menu of the languages a text can be translated into, each as
 /// `(code, name)`: the suggested one first under `suggested_label` when
 /// there is one (the language of the message answered, or the reader's),
-/// then every language, then the way to download more.
+/// then every language, then the way to download more. `checked` is the
+/// language a click on the button translates into, ticked wherever it
+/// appears.
 pub fn language_menu<'a, M: Clone + 'a>(
     languages: &[(&'static str, &'static str)],
     suggested: Option<(&str, String)>,
+    checked: Option<&str>,
     on_choose: impl Fn(String) -> M,
     on_download: M,
 ) -> Element<'a, M> {
     let item = |code: &str, name: &str| {
-        menu_item(name.to_owned(), None, false, on_choose(code.to_owned()))
+        menu_item(
+            name.to_owned(),
+            None,
+            checked == Some(code),
+            on_choose(code.to_owned()),
+        )
     };
     let mut items = Vec::with_capacity(languages.len() + 4);
     if let Some(((code, name), label)) = suggested.and_then(|(code, label)| {

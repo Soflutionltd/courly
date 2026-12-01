@@ -603,6 +603,7 @@ fn translate_tool<'a>(window_id: iced::window::Id, state: &'a ComposeState) -> T
             .reply_language
             .as_deref()
             .map(|code| (code, t!("compose.translate.suggested").into_owned())),
+        None,
         move |code| compose(ComposeMessage::TranslateTo(code)),
         compose(ComposeMessage::OpenTranslationLanguages),
     );

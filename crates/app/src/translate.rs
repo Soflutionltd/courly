@@ -5,12 +5,16 @@
 //! anywhere. Where it is missing (another platform, a build without it)
 //! no translation is offered at all.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Deserialize;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::{mpsc, oneshot};
 
 const HELPER_NAME: &str = "courly-translate";
 
@@ -260,8 +264,41 @@ async fn translate_html_into(html: &str, source: &str, target: &str) -> Result<S
         .ok_or_else(|| "the translation does not match the mail".to_string())
 }
 
-/// Run the helper on one request and parse its answer.
-async fn ask<T: for<'de> Deserialize<'de>>(request: &serde_json::Value) -> Result<T, String> {
+/// Answers awaited from the helper, by request id.
+type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Vec<u8>>>>>;
+
+/// The helper, started once and kept running: each language pair's model
+/// stays loaded between translations, which saves about a second each time.
+struct Resident {
+    /// Request lines, written to the helper in order by one task.
+    lines: mpsc::UnboundedSender<String>,
+    pending: Pending,
+    /// False once the helper stopped: the next request starts another.
+    alive: Arc<AtomicBool>,
+}
+
+static RESIDENT: Mutex<Option<Resident>> = Mutex::new(None);
+static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
+
+/// The running helper's input and its table of awaited answers, starting
+/// it when it is not running.
+fn resident() -> Result<(mpsc::UnboundedSender<String>, Pending), String> {
+    let mut slot = RESIDENT
+        .lock()
+        .map_err(|_| "the translator is unusable".to_string())?;
+    if let Some(resident) = slot
+        .as_ref()
+        .filter(|resident| resident.alive.load(Ordering::Acquire))
+    {
+        return Ok((resident.lines.clone(), Arc::clone(&resident.pending)));
+    }
+    let resident = start_resident()?;
+    let handles = (resident.lines.clone(), Arc::clone(&resident.pending));
+    *slot = Some(resident);
+    Ok(handles)
+}
+
+fn start_resident() -> Result<Resident, String> {
     let helper = helper_path().ok_or_else(|| "no translator on this machine".to_string())?;
     let mut child = tokio::process::Command::new(helper)
         .stdin(Stdio::piped())
@@ -274,18 +311,118 @@ async fn ask<T: for<'de> Deserialize<'de>>(request: &serde_json::Value) -> Resul
         .stdin
         .take()
         .ok_or_else(|| "the translator has no input".to_string())?;
-    let body = serde_json::to_vec(request).map_err(|error| error.to_string())?;
-    stdin
-        .write_all(&body)
-        .await
-        .map_err(|error| format!("the translator did not take the request: {error}"))?;
-    // Closing the input is what tells the helper the request is complete.
-    drop(stdin);
-    let output = tokio::time::timeout(HELPER_TIMEOUT, child.wait_with_output())
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "the translator has no output".to_string())?;
+    let pending: Pending = Arc::default();
+    let alive = Arc::new(AtomicBool::new(true));
+    let (lines, mut to_write) = mpsc::unbounded_channel::<String>();
+
+    let writer_alive = Arc::clone(&alive);
+    tokio::spawn(async move {
+        while let Some(line) = to_write.recv().await {
+            if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                writer_alive.store(false, Ordering::Release);
+                break;
+            }
+        }
+    });
+
+    let reader_pending = Arc::clone(&pending);
+    let reader_alive = Arc::clone(&alive);
+    tokio::spawn(async move {
+        let mut answers = BufReader::new(stdout).lines();
+        while let Ok(Some(line)) = answers.next_line().await {
+            let Some(id) = serde_json::from_str::<AnswerId>(&line)
+                .ok()
+                .and_then(|answer| u64::try_from(answer.id).ok())
+            else {
+                log::warn!("the translator answered a line with no request");
+                continue;
+            };
+            let waiting = reader_pending
+                .lock()
+                .ok()
+                .and_then(|mut pending| pending.remove(&id));
+            if let Some(waiting) = waiting {
+                // The request may have been given up meanwhile.
+                let _ = waiting.send(line.into_bytes());
+            }
+        }
+        // The helper stopped: whoever still waits gets an error at once,
+        // by the dropped senders.
+        reader_alive.store(false, Ordering::Release);
+        if let Ok(mut pending) = reader_pending.lock() {
+            pending.clear();
+        }
+        if let Err(error) = child.wait().await {
+            log::warn!("the translator could not be waited for: {error}");
+        }
+    });
+
+    Ok(Resident {
+        lines,
+        pending,
+        alive,
+    })
+}
+
+#[derive(Deserialize)]
+struct AnswerId {
+    id: i64,
+}
+
+/// Tells the helper to drop a request whose answer is no longer awaited:
+/// the reader left the message before it was translated.
+struct CancelOnDrop {
+    id: u64,
+    lines: mpsc::UnboundedSender<String>,
+    pending: Pending,
+    answered: bool,
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if self.answered {
+            return;
+        }
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.remove(&self.id);
+        }
+        let cancel =
+            serde_json::json!({ "id": 0, "op": "cancel", "target": "", "cancels": self.id });
+        // A helper already gone has nothing to cancel.
+        let _ = self.lines.send(format!("{cancel}\n"));
+    }
+}
+
+/// Send one request to the resident helper and parse its answer.
+async fn ask<T: for<'de> Deserialize<'de>>(request: &serde_json::Value) -> Result<T, String> {
+    let (lines, pending) = resident()?;
+    let id = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
+    let mut request = request.clone();
+    request["id"] = serde_json::Value::from(id);
+    let (answer_to, answer) = oneshot::channel();
+    pending
+        .lock()
+        .map_err(|_| "the translator is unusable".to_string())?
+        .insert(id, answer_to);
+    let mut guard = CancelOnDrop {
+        id,
+        lines: lines.clone(),
+        pending,
+        answered: false,
+    };
+    lines
+        .send(format!("{request}\n"))
+        .map_err(|_| "the translator stopped".to_string())?;
+    let line = tokio::time::timeout(HELPER_TIMEOUT, answer)
         .await
         .map_err(|_| "the translator did not answer in time".to_string())?
-        .map_err(|error| format!("the translator stopped: {error}"))?;
-    serde_json::from_slice(&output.stdout)
+        .map_err(|_| "the translator stopped".to_string())?;
+    guard.answered = true;
+    serde_json::from_slice(&line)
         .map_err(|error| format!("the translator answered something unreadable: {error}"))
 }
 
