@@ -28,14 +28,14 @@
 - **Yes, if** you use a Mac, your mail is on Microsoft 365 or Outlook.com (or on an IMAP or JMAP server, and you are ready to report what breaks), and you accept software that changes every week.
 - **Probably not, if** your main mailbox is a Google account. The public source contains no Google OAuth client ID, so the Google sign-in of the add-account screen has nothing to sign in with ([details](#accounts-and-protocols)).
 - **Probably not, if** you need Exchange on your own servers (EWS or ActiveSync), CalDAV calendars, PGP or S/MIME, or a client that has been through a security audit.
-- **Not on Windows or Linux.** No build is published for them. The code is compiled there in CI, but nothing is tested there, and notifications, printing, updates, translation and the system address book only exist on macOS.
+- **Not on Windows or Linux.** No build is published for them. A workflow that compiles the code there exists, but it only runs when started by hand, and nothing is tested there, and notifications, printing, updates, translation and the system address book only exist on macOS.
 
 Systems: macOS 13 or later, Apple silicon or Intel. Interface in English and French.
 
 ## Before you install
 
 - **License.** Source-available, not open source: [PolyForm Shield 1.0.0](LICENSE). You may read, build, use and modify the code, including inside a company. You may not use it to provide a product that competes with Courly. See [License and attribution](#license-and-attribution).
-- **Origin of the code.** Courly was forked from Ratatoskr on 29 October 2026. Its protocol engine (`crates/conduit`) comes from [bifrost](https://github.com/folknor/bifrost) by the same author, which itself descends from `jmap-client` (Stalwart Labs), `lettre` and `daaki-imap`. The rendering uses a fork of [iced](https://github.com/iced-rs/iced) and of [sluggrs](https://github.com/folknor/sluggrs). How much of the code was written after the fork has not been measured. The public git history of this repository starts on 20 November 2026 with one commit that holds the whole tree.
+- **Origin of the code.** According to [NOTICE](NOTICE), Courly was forked from Ratatoskr on 29 October 2026; the public history cannot confirm that date. Its protocol engine (`crates/conduit`) comes from [bifrost](https://github.com/folknor/bifrost) by the same author, which itself descends from `jmap-client` (Stalwart Labs), `lettre` and `daaki-imap`. The rendering uses a fork of [iced](https://github.com/iced-rs/iced) and of [sluggrs](https://github.com/folknor/sluggrs). How much of the code was written after the fork has not been measured. The public git history of this repository starts on 20 November 2026 with one commit that holds the whole tree.
 - **Signed binary.** Releases are built by `scripts/release-macos.sh`. It signs the app with the Developer ID certificate of Soflution (team `TB8CC687M3`), submits it to Apple for notarization, and stops if Gatekeeper does not accept the result. To check a download yourself: `spctl --assess --type open --context context:primary-signature -v Courly.dmg`.
 - **Updates.** While it runs, Courly asks GitHub for `latest.json` every 3 minutes. A new version is downloaded from this repository's releases only, and its minisign signature is checked against a public key built into the app. Courly asks before installing. "Install updates automatically" is off by default.
 - **What keeps running.** Closing the window hides Courly and it keeps receiving mail; Quit stops it. This is a setting ("Receive mail with the window closed", on by default). Courly installs no login item and no background service of its own. It starts one child process (the sync service) and, for translation, a helper. Both end with the app.
@@ -69,7 +69,7 @@ To look around without connecting a mailbox, build from source with the demo dat
 
 A Gmail mailbox may be reachable as a plain IMAP account with a Google app password, through manual setup. This was not tested for this page.
 
-Microsoft mailboxes are polled, every 2 seconds by default (adjustable from 2 to 300 seconds). IMAP uses IDLE and JMAP uses push.
+Microsoft mailboxes are polled, every 2 seconds by default. The settings offer 2, 15 or 60 seconds. IMAP uses IDLE and JMAP uses push.
 
 ### Features
 
@@ -143,7 +143,7 @@ The desktop app has no Courly server, no account to create with Soflution, no te
 
 | When | To | What is sent |
 | --- | --- | --- |
-| Every 3 minutes while running | `github.com` | A request for the update manifest. No identifier. |
+| Every 3 minutes while running | `github.com` | A request for the update manifest. It carries the User-Agent `Courly/<version>` and no account or device identifier. |
 | Adding an account | Your mail domain | DNS lookups, then requests to `autoconfig.<your domain>` and `<your domain>/.well-known/...` that carry your email address. |
 | Signing in to Microsoft | `login.microsoftonline.com` | The OAuth sign-in, in your browser. Courly listens on `127.0.0.1:17248` for the answer. |
 | Sender logos (on by default, can be switched off in Settings) | DNS, and the website of the sender's domain | A request for the domain's BIMI record and site icons. Only for senders you have known for 30 days or who are contacts, and whose mail passes DMARC. That website sees your IP address. |
@@ -151,11 +151,11 @@ The desktop app has no Courly server, no account to create with Soflution, no te
 | You allow remote images in a message | The servers named in the message | Image requests. Remote images are blocked by default. Images recognised as tracking pixels are skipped even when you allow the rest. |
 | You click Unsubscribe | The mailing list's server | The unsubscribe request, or a message to the list. |
 | You click a link | Your browser | The link, with known tracking parameters removed. |
-| You print a message | The servers named in the message | The system's WebKit lays the page out with scripts off. Remote images are not blocked on this path. |
+| You print a message | The servers named in the message | The message's HTML is handed as received to the system's WebKit, with scripts off and no sanitizing pass. WebKit loads every remote resource the message refers to: images, style sheets, fonts, backgrounds. |
 
 ### AI
 
-- **Agent server (MCP).** Off by default. Switched on in Settings, it listens on `127.0.0.1:47831` and requires a bearer token. An agent that holds the token can list accounts and folders, search and read every message and attachment, create drafts, move, flag and label messages, create folders, and save attachments to a folder. It has no tool to send mail. Whatever the agent reads goes to the model provider of that agent, outside Courly's control. An email can contain text written to mislead an agent: keep the agent's write tools on manual approval.
+- **Agent server (MCP).** Off by default. Switched on in Settings, it listens on `127.0.0.1:47831` and requires a bearer token. An agent that holds the token can list accounts and folders, search and read every message and attachment, create drafts, move messages (to any folder, the archive or the trash), flag and label them, create folders, and save attachments to a folder. It has no tool to send mail or to delete permanently, but moving to the trash is within its reach, and a server may empty the trash on its own schedule. Whatever the agent reads goes to the model provider of that agent, outside Courly's control. An email can contain text written to mislead an agent: keep the agent's write tools on manual approval.
 - **AI provider settings.** The settings show a provider and API key section (OpenAI, Gemini, Anthropic, GitHub Copilot, a local server). In this version no feature of the app calls those providers.
 - **Translation** runs on the Mac. Nothing is sent.
 
@@ -179,9 +179,9 @@ The repository also holds an experimental browser client for Microsoft mailboxes
 - **Mail at rest is not encrypted** by Courly, and the credential key is a file beside the database.
 - **The CalDAV / CardDAV password is stored in clear** in the database.
 - **Drafts stay on this Mac.**
-- **Printing loads remote images** even when they are blocked in the reading pane.
+- **Printing loads remote content** (images, style sheets, fonts) even when remote images are blocked in the reading pane.
 - **Tests.** CI runs clippy and the unit tests on macOS for each change. The end-to-end sync scenarios need a mock server that is not in this repository and do not run in CI. Nothing is tested automatically against live Microsoft, Google, IMAP or JMAP servers.
-- **Windows and Linux** are compiled in CI and nothing more.
+- **Windows and Linux**: a build workflow exists and is started by hand (`workflow_dispatch`). It does not run on each change, and no test runs on those systems.
 - **How this page was checked.** Its statements were compared with the source at version 0.2.21, mostly by reading the code, not by running each feature. If the code and this page disagree, please open an issue.
 
 ## Build from source
@@ -201,7 +201,7 @@ cargo +1.99.0 run -p runner --features dev-seed   # demo data, no account needed
 cargo +1.99.0 build --release -p runner           # optimised build, binary `courly`
 ```
 
-You need [Rust](https://rustup.rs) 1.99.0 and, on macOS, the Xcode command line tools. A build you make yourself is not signed and has no translation helper.
+CI and the release script use [Rust](https://rustup.rs) 1.99.0; the manifest declares 1.97 as the minimum (`rust-version`), which is not tested. On macOS you also need the Xcode command line tools. A build you make yourself is not signed and has no translation helper.
 
 ### Layout
 
@@ -242,6 +242,8 @@ Courly is **source-available** under the [PolyForm Shield License 1.0.0](LICENSE
 That table is a summary. The [license text](LICENSE) is what counts.
 
 Courly is derived from [Ratatoskr](https://github.com/folknor/ratatoskr), and its protocol engine from [bifrost](https://github.com/folknor/bifrost), both by folknor. The code as published upstream remains available under its original license (Apache 2.0 for Ratatoskr; Apache 2.0 or MIT for bifrost). Changes made by Soflution since the fork are under PolyForm Shield. [NOTICE](NOTICE) and [crates/conduit/NOTICE](crates/conduit/NOTICE) give the details and name the earlier projects bifrost builds on. Third-party libraries keep their own licenses, listed in `THIRD-PARTY-LICENSES.html` inside the app.
+
+`vendor/blitz-dom` is a copy of a crate of [Blitz](https://github.com/DioxusLabs/blitz). Its manifest declares `MIT OR Apache-2.0`, but the folder holds no license file of its own.
 
 <p align="center">
   <sub>Published by <a href="https://github.com/Soflutionltd">Soflution</a></sub>
