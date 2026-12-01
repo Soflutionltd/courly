@@ -788,7 +788,7 @@ fn font_menu<'a, M: Clone + 'a>(
 /// The menu of the languages a text can be translated into, each as
 /// `(code, name)`: the suggested one first under `suggested_label` when
 /// there is one (the language of the message answered, or the reader's),
-/// then every language, then the way to download more. `checked` is the
+/// then every other language, then the way to download more. `checked` is the
 /// language a click on the button translates into, ticked wherever it
 /// appears.
 pub fn language_menu<'a, M: Clone + 'a>(
@@ -807,6 +807,7 @@ pub fn language_menu<'a, M: Clone + 'a>(
         )
     };
     let mut items = Vec::with_capacity(languages.len() + 4);
+    let mut shown_above = None;
     if let Some(((code, name), label)) = suggested.and_then(|(code, label)| {
         languages
             .iter()
@@ -815,9 +816,16 @@ pub fn language_menu<'a, M: Clone + 'a>(
     }) {
         items.push(section_label(label));
         items.push(item(code, name));
+        shown_above = Some(*code);
     }
     items.push(section_label(t!("compose.translate.all").into_owned()));
-    items.extend(languages.iter().map(|(code, name)| item(code, name)));
+    // The suggested language is not listed a second time.
+    items.extend(
+        languages
+            .iter()
+            .filter(|(code, _)| Some(*code) != shown_above)
+            .map(|(code, name)| item(code, name)),
+    );
     items.push(menu_item(
         t!("compose.translate.download").into_owned(),
         None,
