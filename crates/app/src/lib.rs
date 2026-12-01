@@ -68,6 +68,7 @@ mod subject;
 mod subscription;
 mod translate;
 mod translation_cache;
+mod translation_models;
 mod ui;
 mod unsubscribe;
 mod update;

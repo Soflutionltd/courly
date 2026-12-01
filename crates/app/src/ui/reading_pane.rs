@@ -229,6 +229,8 @@ pub enum ReadingPaneEvent {
     SaveAllAttachments(crate::handlers::attachments::SaveAllAttachmentsParams),
     /// Take back the sent message with this send id into its compose.
     CancelSend(String),
+    /// Open the settings where translation languages are downloaded.
+    OpenTranslator,
 }
 
 // ── State ──────────────────────────────────────────────
@@ -1696,8 +1698,8 @@ impl Component for ReadingPane {
                 (task, None)
             }
             ReadingPaneMessage::OpenTranslationLanguages => {
-                crate::translate::open_language_settings();
-                (Task::none(), None)
+                self.translate_menu = None;
+                (Task::none(), Some(ReadingPaneEvent::OpenTranslator))
             }
             ReadingPaneMessage::CancelSend(send_id) => {
                 (Task::none(), Some(ReadingPaneEvent::CancelSend(send_id)))

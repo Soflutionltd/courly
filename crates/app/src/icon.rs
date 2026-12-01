@@ -322,6 +322,9 @@ pub fn monitor<'a>() -> Text<'a> {
 pub fn globe<'a>() -> Text<'a> {
     to_text('\u{e0e8}')
 }
+pub fn sparkles<'a>() -> Text<'a> {
+    to_text('\u{e412}')
+}
 pub fn lock<'a>() -> Text<'a> {
     to_text('\u{e10b}')
 }

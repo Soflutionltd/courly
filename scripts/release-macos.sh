@@ -12,8 +12,8 @@
 # Bump `version` in the workspace Cargo.toml and push that commit first:
 # the script refuses to publish a dirty tree or an existing tag.
 #
-# Needs: gh (write access to the repo), cargo-about, create-dmg and
-# rsvg-convert (brew install create-dmg librsvg), both Rust targets
+# Needs: gh (write access to the repo), cargo-about, cmake, create-dmg and
+# rsvg-convert (brew install cmake create-dmg librsvg), both Rust targets
 # (rustup target add x86_64-apple-darwin), the Developer ID certificate in
 # the login keychain, the App Store Connect API key used for notarization,
 # and the updater signing key (backup in 1Password, vault Soflution).
@@ -84,14 +84,14 @@ for arch in arm64 x86_64; do
 done
 
 echo "==> Building the translation helper"
-# Apple's translation framework is Swift-only: the app runs this helper
-# beside its executable instead of linking it (crates/app/src/translate.rs).
-HELPER="$APP/Contents/MacOS/courly-translate"
+# Bergamot, the translation engine of Firefox, runs in this helper beside
+# the executable (crates/app/src/translate.rs); the app downloads its
+# models on demand.
+HELPER="$APP/Contents/MacOS/courly-bergamot"
 HELPER_SLICES=()
 for arch in arm64 x86_64; do
-  swiftc -O -target "${arch}-apple-macos13.0" crates/app/macos/courly-translate.swift \
-    -o "${OUT}/courly-translate-${arch}"
-  HELPER_SLICES+=("${OUT}/courly-translate-${arch}")
+  scripts/build-bergamot.sh "$arch" "${OUT}/courly-bergamot-${arch}"
+  HELPER_SLICES+=("${OUT}/courly-bergamot-${arch}")
 done
 lipo -create "${HELPER_SLICES[@]}" -output "$HELPER"
 rm -f "${HELPER_SLICES[@]}"
@@ -113,6 +113,8 @@ rm -rf "$ICONSET"
 cp LICENSE NOTICE "$APP/Contents/Resources/"
 cp -R assets/macos/fr.lproj "$APP/Contents/Resources/"
 cp LICENSES/Apache-2.0.txt "$APP/Contents/Resources/LICENSE-APACHE"
+# The translator is built from Bergamot, under the Mozilla Public License.
+cp target/bergamot/src/LICENSE "$APP/Contents/Resources/LICENSE-MPL"
 cargo about generate --manifest-path crates/runner/Cargo.toml --locked about.hbs \
   -o "$APP/Contents/Resources/THIRD-PARTY-LICENSES.html"
 mkdir -p "$APP/Contents/Resources/fonts"

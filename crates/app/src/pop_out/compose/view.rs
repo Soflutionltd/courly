@@ -598,7 +598,7 @@ fn translate_tool<'a>(window_id: iced::window::Id, state: &'a ComposeState) -> T
         return tool;
     }
     let menu = crate::ui::widgets::language_menu(
-        &crate::translate::WRITING_LANGUAGES,
+        &crate::translate::menu_languages(),
         state
             .reply_language
             .as_deref()

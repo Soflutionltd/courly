@@ -70,7 +70,7 @@
 //   ExecuteParameterized | KeyEvent | Escape | Compose | FocusSearch
 //   FocusSearchBar | SearchBlur | SearchQueryChanged | SearchExecute
 //   SearchCompleted | SearchClear | SearchHistoryLoaded | SearchHere
-//   SaveAsSmartFolder | SmartFolderCreateAck | ShowHelp
+//   SaveAsSmartFolder | SmartFolderCreateAck | ShowHelp | ShowTranslator
 //
 // Pinned-search and snooze messages: dropped while Booting (the periodic
 // timers will fire again after Booting -> Ready):
@@ -341,6 +341,8 @@ pub enum Message {
     ToggleSidebar,
     FocusSearch,
     ShowHelp,
+    /// Open the settings where translation languages are downloaded.
+    ShowTranslator,
     SyncCurrentFolder,
     /// Periodic sync timer tick.
     SyncTick,

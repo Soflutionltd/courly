@@ -567,8 +567,9 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         ComposeMessage::TranslationDone { request, result } => {
             finish_translation(state, request, result);
         }
+        // The dispatcher opens the settings; the menu closes here.
         ComposeMessage::OpenTranslationLanguages => {
-            crate::translate::open_language_settings();
+            state.translate_menu_open = false;
         }
         ComposeMessage::ToggleEmojiPicker => {
             state.emoji_picker_open = !state.emoji_picker_open;

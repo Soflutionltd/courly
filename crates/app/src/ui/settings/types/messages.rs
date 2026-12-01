@@ -69,6 +69,13 @@ pub enum SettingsMessage {
     // Subscriptions
     /// The user asked to leave the list whose latest message has this id.
     LeaveList(String),
+    // Translator
+    /// Download the translation models of the language with this code.
+    DownloadLanguage(String),
+    /// Remove the translation models of the language with this code.
+    RemoveLanguage(String),
+    /// A download or removal of the language with this code ended.
+    LanguageWorkDone(String, Result<(), String>),
     // AI
     AiProviderChanged(String),
     AiModelChanged(String),

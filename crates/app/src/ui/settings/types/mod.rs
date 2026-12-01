@@ -21,12 +21,20 @@ use crate::pop_out::RenderingMode;
 use crate::ui::layout::Density;
 use crate::ui::undoable::UndoableText;
 
+/// What is under way for a translation language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LanguageWork {
+    Downloading,
+    Removing,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Accounts,
     Appearance,
     Notifications,
     Ai,
+    Translator,
     Shortcuts,
     Layout,
     Reading,
@@ -48,6 +56,7 @@ impl Tab {
                 Tab::Appearance,
                 Tab::Notifications,
                 Tab::Ai,
+                Tab::Translator,
                 Tab::Shortcuts,
             ],
         ),
@@ -70,6 +79,7 @@ impl Tab {
             Tab::Appearance => t!("settings.tabs.appearance"),
             Tab::Notifications => t!("settings.tabs.notifications"),
             Tab::Ai => t!("settings.tabs.ai"),
+            Tab::Translator => t!("settings.tabs.translator"),
             Tab::Shortcuts => t!("settings.tabs.shortcuts"),
             Tab::Layout => t!("settings.tabs.layout"),
             Tab::Reading => t!("settings.tabs.reading"),
@@ -88,7 +98,8 @@ impl Tab {
             Tab::Accounts => icon::users(),
             Tab::Appearance => icon::palette(),
             Tab::Notifications => icon::bell(),
-            Tab::Ai => icon::globe(),
+            Tab::Ai => icon::sparkles(),
+            Tab::Translator => icon::globe(),
             Tab::Shortcuts => icon::zap(),
             Tab::Layout => icon::layout_template(),
             Tab::Reading => icon::eye(),
@@ -382,6 +393,10 @@ pub struct Settings {
     pub agent_server: Option<service_api::McpStatusAck>,
     /// Mailing lists of the last months, busiest first.
     pub subscriptions: Vec<Subscription>,
+    /// Translation languages being downloaded or removed, by code.
+    pub language_work: std::collections::HashMap<String, LanguageWork>,
+    /// Why the last download or removal of a language failed.
+    pub language_error: Option<String>,
     pub date_display: DateDisplay,
     pub default_rendering_mode: RenderingMode,
     pub email_body_background: EmailBodyBackground,
@@ -782,6 +797,8 @@ impl Default for Settings {
             blocked_senders: Vec::new(),
             agent_server: None,
             subscriptions: Vec::new(),
+            language_work: std::collections::HashMap::new(),
+            language_error: None,
             date_display: DateDisplay::RelativeOffset,
             default_rendering_mode: RenderingMode::default(),
             email_body_background: EmailBodyBackground::default(),

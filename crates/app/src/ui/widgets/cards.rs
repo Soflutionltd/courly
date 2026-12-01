@@ -586,7 +586,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
         match translate.menu {
             Some(menu) => {
                 let languages = super::format_menus::language_menu(
-                    &crate::translate::WRITING_LANGUAGES,
+                    &crate::translate::menu_languages(),
                     menu.suggested.as_deref().map(|code| {
                         (
                             code,

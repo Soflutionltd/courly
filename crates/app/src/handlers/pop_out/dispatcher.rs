@@ -460,6 +460,17 @@ impl ReadyApp {
                     )
                 })
             }
+            // More languages are downloaded in the main window's settings.
+            (
+                PopOutWindow::Compose(state),
+                PopOutMessage::Compose(ComposeMessage::OpenTranslationLanguages),
+            ) => {
+                crate::pop_out::compose::update_compose(
+                    state,
+                    ComposeMessage::OpenTranslationLanguages,
+                );
+                Task::done(Message::ShowTranslator)
+            }
             // Translate the text being written, or its selection.
             (
                 PopOutWindow::Compose(state),

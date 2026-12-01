@@ -333,6 +333,9 @@ impl ReadyApp {
     pub(crate) fn handle_reading_pane_event(&mut self, event: ReadingPaneEvent) -> Task<Message> {
         match event {
             ReadingPaneEvent::CancelSend(send_id) => self.cancel_held_send(&send_id),
+            ReadingPaneEvent::OpenTranslator => {
+                self.open_settings(crate::ui::settings::Tab::Translator)
+            }
             ReadingPaneEvent::OpenMessagePopOut { message_index } => {
                 self.open_message_view_window(message_index)
             }
