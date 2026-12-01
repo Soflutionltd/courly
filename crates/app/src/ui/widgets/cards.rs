@@ -575,8 +575,14 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
             .on_press_maybe(translate.on_press)
             .padding(PAD_ICON_BTN)
             .style(theme::ButtonClass::Ghost.style());
-        let trigger =
-            super::format_menus::with_tooltip(pressable.into(), Cow::Owned(translate.label));
+        // A right click opens the menu of the other languages.
+        let pressable: Element<'a, M> = match translate.on_right_press {
+            Some(on_right_press) => iced::widget::mouse_area(pressable)
+                .on_right_press(on_right_press)
+                .into(),
+            None => pressable.into(),
+        };
+        let trigger = super::format_menus::with_tooltip(pressable, Cow::Owned(translate.label));
         match translate.menu {
             Some(menu) => {
                 let languages = super::format_menus::language_menu(
@@ -1153,6 +1159,8 @@ pub struct TranslateButton<M> {
     pub showing_translation: bool,
     /// `None` while a translation is running.
     pub on_press: Option<M>,
+    /// What a right click sends: the menu of the other languages.
+    pub on_right_press: Option<M>,
     /// The menu of the languages to translate into, dropped under the
     /// button while open.
     pub menu: Option<TranslateMenu<M>>,

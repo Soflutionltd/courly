@@ -65,9 +65,34 @@ pub(crate) fn open_language_settings() {
     }
 }
 
-/// The language mails are translated into: the one of the interface.
+/// The language mails are translated into: the reader's, the first
+/// language of the system when the translator offers it (a German reader
+/// gets German even though the interface has no German), the language of
+/// the interface otherwise.
 pub(crate) fn target_language() -> String {
+    sys_locale::get_locales()
+        .next()
+        .and_then(|locale| writing_language_of(&locale))
+        .unwrap_or_else(interface_language)
+}
+
+/// The language of the interface, which names languages to the reader.
+fn interface_language() -> String {
     rust_i18n::locale().to_string()
+}
+
+/// The code [`WRITING_LANGUAGES`] lists for a system locale such as
+/// "de-DE" or "zh-Hans-CN", or `None` for a language it does not list.
+fn writing_language_of(locale: &str) -> Option<String> {
+    let lower = locale.to_ascii_lowercase().replace('_', "-");
+    WRITING_LANGUAGES
+        .iter()
+        .map(|(code, _)| *code)
+        .find(|code| {
+            let code = code.to_ascii_lowercase();
+            lower == code || lower.starts_with(&format!("{code}-"))
+        })
+        .map(str::to_owned)
 }
 
 #[derive(Deserialize)]
@@ -87,12 +112,11 @@ struct TranslateAnswer {
 /// into the reader's language.
 pub(crate) async fn detect(text: String) -> Detection {
     let sample: String = text.chars().take(DETECTION_SAMPLE_CHARS).collect();
-    let target = target_language();
     let request = serde_json::json!({
         "op": "detect",
         "text": sample,
-        "target": target,
-        "ui": target,
+        "target": target_language(),
+        "ui": interface_language(),
     });
     let answer = match ask::<DetectAnswer>(&request).await {
         Ok(answer) => answer,
@@ -186,7 +210,7 @@ pub(crate) async fn translate_into(
         .chars()
         .take(DETECTION_SAMPLE_CHARS)
         .collect();
-    let ui = target_language();
+    let ui = interface_language();
     let request = serde_json::json!({
         "op": "detect",
         "text": sample,
@@ -263,4 +287,25 @@ async fn ask<T: for<'de> Deserialize<'de>>(request: &serde_json::Value) -> Resul
         .map_err(|error| format!("the translator stopped: {error}"))?;
     serde_json::from_slice(&output.stdout)
         .map_err(|error| format!("the translator answered something unreadable: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_system_locale_gives_the_language_mails_are_translated_into() {
+        assert_eq!(writing_language_of("fr-FR").as_deref(), Some("fr"));
+        assert_eq!(writing_language_of("de_DE").as_deref(), Some("de"));
+        assert_eq!(writing_language_of("en").as_deref(), Some("en"));
+        assert_eq!(
+            writing_language_of("zh-Hans-CN").as_deref(),
+            Some("zh-Hans")
+        );
+        assert_eq!(writing_language_of("pt-BR").as_deref(), Some("pt"));
+        // Not offered by the translator: the interface language is used.
+        assert_eq!(writing_language_of("eu-ES"), None);
+        // A code is not mistaken for the start of a longer one.
+        assert_eq!(writing_language_of("frr"), None);
+    }
 }

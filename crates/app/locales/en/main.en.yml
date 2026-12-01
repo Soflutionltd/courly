@@ -112,6 +112,8 @@ main.reading_pane.translate_done: "Translated on this Mac. Original language: %{
 main.reading_pane.translate_show_original: "Show original"
 main.reading_pane.translate_choose: "Translate this message"
 main.reading_pane.translate_your_language: "Your language"
+main.reading_pane.translate_click: "Click: translate (%{language})."
+main.reading_pane.translate_other_languages: "Right click: other languages."
 main.reading_pane.translate_done_into: "Translated into %{language} on this Mac."
 main.reading_pane.translate_failed: "The translation did not go through."
 main.reading_pane.warning_lookalike: "Careful: this message comes from %{domain}, which looks like your domain %{resembles} but is not the same."

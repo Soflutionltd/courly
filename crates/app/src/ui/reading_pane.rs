@@ -2039,65 +2039,78 @@ fn message_attachments<'a>(
     )
 }
 
-/// The translate button of a message: what its label says and what a
-/// press does. Until a translation is on screen, a press opens the menu of
-/// languages, the reader's first, `menu_open` saying whether it is open;
-/// with one on screen, a press brings the original back.
+/// The translate button of a message: what its label says, what a click
+/// does and what a right click does.
+///
+/// A click translates into the reader's language, and a second click
+/// brings the original back; a right click opens the menu of the other
+/// languages, `menu_open` saying whether it is open. A message already in
+/// the reader's language has nothing to translate into it, so a click
+/// opens that menu as well.
 fn translate_button(
     translation: &Translation,
     message_id: &str,
     menu_open: bool,
 ) -> widgets::TranslateButton<ReadingPaneMessage> {
     let id = || message_id.to_owned();
-    let choose = t!("main.reading_pane.translate_choose");
-    // What the label says before the action, while nothing is translated.
-    let offer = match translation {
-        Translation::Choosable { note } => Some(note.clone()),
-        Translation::Offered(language) | Translation::SetAside(language, _) => Some(Some(
-            t!(
-                "main.reading_pane.translate_offer",
-                language = language.name.as_str()
-            )
-            .into_owned(),
-        )),
-        Translation::NeedsDownload(language) => Some(Some(
+    let toggle_menu = ReadingPaneMessage::ToggleTranslateMenu(id());
+    let reader_language = crate::translate::target_language();
+    let into_reader_language = ReadingPaneMessage::TranslateInto(id(), reader_language.clone());
+    let menu = menu_open.then(|| {
+        let owner = id();
+        widgets::TranslateMenu {
+            suggested: Some(reader_language.clone()),
+            on_choose: Box::new(move |code| ReadingPaneMessage::TranslateInto(owner.clone(), code))
+                as Box<dyn Fn(String) -> ReadingPaneMessage>,
+            on_download: ReadingPaneMessage::OpenTranslationLanguages,
+            on_dismiss: ReadingPaneMessage::ToggleTranslateMenu(id()),
+        }
+    });
+    let click_hint = t!(
+        "main.reading_pane.translate_click",
+        language = crate::translate::writing_language_name(&reader_language)
+    );
+    let other_hint = t!("main.reading_pane.translate_other_languages");
+
+    let (note, on_press, showing) = match translation {
+        Translation::Offered(language) | Translation::SetAside(language, _) => (
+            format!(
+                "{} {click_hint}",
+                t!(
+                    "main.reading_pane.translate_offer",
+                    language = language.name.as_str()
+                )
+            ),
+            Some(into_reader_language),
+            false,
+        ),
+        Translation::NeedsDownload(language) => (
             t!(
                 "main.reading_pane.translate_needs_download",
                 language = language.name.as_str()
             )
             .into_owned(),
-        )),
-        Translation::Failed(_) => Some(Some(t!("main.reading_pane.translate_failed").into_owned())),
-        Translation::Running(..)
-        | Translation::RunningInto(..)
-        | Translation::Shown(..)
-        | Translation::ShownInto(..) => None,
-    };
-    if let Some(note) = offer {
-        let menu = menu_open.then(|| {
-            let owner = id();
-            widgets::TranslateMenu {
-                suggested: Some(crate::translate::target_language()),
-                on_choose: Box::new(move |code| {
-                    ReadingPaneMessage::TranslateInto(owner.clone(), code)
-                }) as Box<dyn Fn(String) -> ReadingPaneMessage>,
-                on_download: ReadingPaneMessage::OpenTranslationLanguages,
-                on_dismiss: ReadingPaneMessage::ToggleTranslateMenu(id()),
-            }
-        });
-        let label = match note {
-            Some(note) => format!("{note} {choose}"),
-            None => choose.into_owned(),
-        };
-        return widgets::TranslateButton {
-            label,
-            showing_translation: false,
-            on_press: Some(ReadingPaneMessage::ToggleTranslateMenu(id())),
-            menu,
-        };
-    }
-
-    let (label, on_press) = match translation {
+            Some(ReadingPaneMessage::OpenTranslationLanguages),
+            false,
+        ),
+        Translation::Failed(_) => (
+            format!("{} {click_hint}", t!("main.reading_pane.translate_failed")),
+            Some(into_reader_language),
+            false,
+        ),
+        // Already in the reader's language, or not recognized: a click
+        // picks a language.
+        Translation::Choosable { note } => {
+            let choose = t!("main.reading_pane.translate_choose");
+            (
+                match note {
+                    Some(note) => format!("{note} {choose}"),
+                    None => choose.into_owned(),
+                },
+                Some(toggle_menu.clone()),
+                false,
+            )
+        }
         Translation::Shown(language, _) => (
             format!(
                 "{} {}",
@@ -2108,6 +2121,7 @@ fn translate_button(
                 t!("main.reading_pane.translate_show_original")
             ),
             Some(ReadingPaneMessage::ShowUntranslated(id())),
+            true,
         ),
         Translation::ShownInto(target, _) => (
             format!(
@@ -2119,14 +2133,24 @@ fn translate_button(
                 t!("main.reading_pane.translate_show_original")
             ),
             Some(ReadingPaneMessage::ShowUntranslated(id())),
+            true,
         ),
-        _ => (t!("main.reading_pane.translate_running").into_owned(), None),
+        Translation::Running(..) | Translation::RunningInto(..) => {
+            return widgets::TranslateButton {
+                label: t!("main.reading_pane.translate_running").into_owned(),
+                showing_translation: false,
+                on_press: None,
+                on_right_press: None,
+                menu: None,
+            };
+        }
     };
     widgets::TranslateButton {
-        label,
-        showing_translation: on_press.is_some(),
+        label: format!("{note} {other_hint}"),
+        showing_translation: showing,
         on_press,
-        menu: None,
+        on_right_press: Some(toggle_menu),
+        menu,
     }
 }
 
