@@ -122,15 +122,15 @@ const PEOPLE_TYPEAHEAD_MAX_WORDS: usize = 6;
 const SHORT_WORD: usize = 2;
 
 /// People matching every typed word in their name, address or company, as
-/// Outlook suggests them: "florian contemporary" finds Florian Koenig at
-/// noacontemporary.com.
+/// Outlook suggests them: "florian contemporary" finds Florian Keller at
+/// neocontemporary.example.
 ///
 /// The closest come first. A name that starts with the first typed word is
-/// what was most likely meant: "julie" suggests every Julie before Debhora
+/// what was most likely meant: "julie" suggests every Julie before Solange
 /// Saint Julien. Then names holding each typed word as the start of a word,
 /// then addresses and companies that do, then people who only hold the
 /// letters somewhere: "nat" suggests Nathalie before Jonathan or an address
-/// at dream-international.com. Within each, people are listed by name in
+/// at north-international.example. Within each, people are listed by name in
 /// alphabetical order, as a reader looks a name up. Each address appears
 /// once, with the name the address book gives it when it is in one.
 pub fn search_people_for_typeahead_sync(
