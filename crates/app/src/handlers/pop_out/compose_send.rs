@@ -329,13 +329,19 @@ impl ReadyApp {
             request_read_receipt: state.request_read_receipt,
         };
 
+        // Once sent, the message is no draft: its saved copy leaves Drafts
+        // at the click, not when the Service confirms the send.
+        let saved_draft = (account_info.id.clone(), state.draft_id.clone());
         let delay = crate::ui::settings::types::undo_send_delay(&self.settings.undo_delay);
         let send_id = service_api::PlanId::new_v7();
         if delay.is_zero() {
             state.sending = true;
             state.status = Some(t!("compose.sending").into_owned());
-            return self.dispatch_send(SendOrigin::Window(window_id), send_id, send_req);
+            let hide = self.hide_local_draft(saved_draft.0, saved_draft.1);
+            let send = self.dispatch_send(SendOrigin::Window(window_id), send_id, send_req);
+            return Task::batch([hide, send]);
         }
+        let hide = self.hide_local_draft(saved_draft.0, saved_draft.1);
 
         let Some(PopOutWindow::Compose(compose)) = self.pop_out_windows.remove(&window_id) else {
             return Task::none();
@@ -355,6 +361,7 @@ impl ReadyApp {
             .show_pending_send(t!("compose.waiting_to_send").into_owned());
         Task::batch([
             close,
+            hide,
             self.refresh_outbox(),
             Task::perform(
                 async move {
@@ -428,6 +435,9 @@ impl ReadyApp {
         compose.sending = false;
         compose.status = status;
         compose.draft_dirty = true;
+        if let Some(account) = compose.from_account.as_ref() {
+            self.show_local_draft_again(&account.id, &compose.draft_id);
+        }
         if compose.inline && self.release_inline_compose() {
             let id = iced::window::Id::unique();
             self.pop_out_windows
@@ -443,11 +453,7 @@ impl ReadyApp {
     fn fail_send(&mut self, origin: SendOrigin, status: String) -> Task<Message> {
         match origin {
             SendOrigin::Window(window_id) => {
-                if let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id)
-                {
-                    state.sending = false;
-                    state.status = Some(status);
-                }
+                self.compose_send_failed(window_id, status);
                 Task::none()
             }
             SendOrigin::Detached(compose) => self.restore_compose(compose, Some(status)),
@@ -635,14 +641,29 @@ impl ReadyApp {
             // failures), but handle it defensively as failure for safety.
             service_api::actions::ActionOutcome::Failed { error }
             | service_api::actions::ActionOutcome::LocalOnly { reason: error, .. } => {
-                if let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id)
-                {
-                    state.sending = false;
-                    state.status =
-                        Some(t!("compose.send_failed", error = error.user_message()).into_owned());
-                }
+                self.compose_send_failed(
+                    window_id,
+                    t!("compose.send_failed", error = error.user_message()).into_owned(),
+                );
                 Task::none()
             }
+        }
+    }
+
+    /// A send from a compose still open did not go: the compose says why,
+    /// and its saved copy is a draft again.
+    fn compose_send_failed(&mut self, window_id: iced::window::Id, status: String) {
+        let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id) else {
+            return;
+        };
+        state.sending = false;
+        state.status = Some(status);
+        let saved_draft = state
+            .from_account
+            .as_ref()
+            .map(|account| (account.id.clone(), state.draft_id.clone()));
+        if let Some((account_id, draft_id)) = saved_draft {
+            self.show_local_draft_again(&account_id, &draft_id);
         }
     }
 }

@@ -196,10 +196,52 @@ impl ReadyApp {
         account_id: String,
         draft_id: String,
     ) -> Task<Message> {
+        let advance = self.hide_local_draft(account_id.clone(), draft_id.clone());
+        Task::batch([advance, self.delete_draft(account_id, draft_id)])
+    }
+
+    /// Take the row of a draft that is going, deleted or sent, out of the
+    /// list, and keep it out across reloads until the Service has dropped
+    /// it. When it was the row shown, the next one is shown in its place,
+    /// as after any delete.
+    pub(crate) fn hide_local_draft(
+        &mut self,
+        account_id: String,
+        draft_id: String,
+    ) -> Task<Message> {
         let key = (account_id, draft_id);
-        let _ = self.thread_list.hide_threads(std::slice::from_ref(&key));
-        self.deleting_drafts.push(key.clone());
-        self.delete_draft(key.0, key.1)
+        let hidden = self.thread_list.hide_threads(std::slice::from_ref(&key));
+        if !self.deleting_drafts.contains(&key) {
+            self.deleting_drafts.push(key);
+        }
+        if hidden.held_selection {
+            self.handle_thread_list(crate::ui::thread_list::ThreadListMessage::AutoAdvance)
+        } else {
+            Task::none()
+        }
+    }
+
+    /// In Drafts, a list that comes in with nothing selected opens its first
+    /// draft, so the folder never opens on an empty reading pane. A place
+    /// being restored after a relaunch, a selection already made and a
+    /// message being written in the reading pane are left alone.
+    pub(crate) fn open_first_draft_if_none(&mut self) -> Task<Message> {
+        if !self.thread_list.in_drafts
+            || self.thread_list.selection_count() > 0
+            || self.resume_point.is_some()
+            || self.inline_compose.is_some()
+        {
+            return Task::none();
+        }
+        self.handle_thread_list(crate::ui::thread_list::ThreadListMessage::SelectFirst)
+    }
+
+    /// Let a draft hidden by `hide_local_draft` show again: its send was
+    /// taken back or failed, so it is still a draft. The next reload of the
+    /// list brings its row back.
+    pub(crate) fn show_local_draft_again(&mut self, account_id: &str, draft_id: &str) {
+        self.deleting_drafts
+            .retain(|(account, draft)| account != account_id || draft != draft_id);
     }
 
     pub(crate) fn confirm_permanent_delete(&mut self) -> Task<Message> {

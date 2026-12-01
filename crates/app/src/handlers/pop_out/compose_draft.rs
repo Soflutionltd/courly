@@ -213,8 +213,14 @@ impl ReadyApp {
             .pop_out_windows
             .iter()
             .filter_map(|(&id, w)| {
+                // A message being sent is no draft any more: saving it would
+                // bring its copy back into Drafts.
                 if let PopOutWindow::Compose(s) = w {
-                    if s.draft_dirty { Some(id) } else { None }
+                    if s.draft_dirty && !s.sending {
+                        Some(id)
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 }
