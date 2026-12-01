@@ -45,6 +45,6 @@ mod tests {
         assert!(is_outbox_name("Boîte d\u{2019}envoi"));
         assert!(is_outbox_name(" OUTBOX "));
         assert!(is_outbox_name("Исходящие"));
-        assert!(!is_outbox_name("Hotel"));
+        assert!(!is_outbox_name("Devis"));
     }
 }

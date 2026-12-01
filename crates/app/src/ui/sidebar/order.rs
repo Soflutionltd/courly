@@ -162,9 +162,9 @@ mod tests {
                 "INBOX", "STARRED", "SNOOZED", "SENT", "DRAFT", "archive", "TRASH", "SPAM",
             ],
             &[
-                ("g-hotel", "Hotel"),
+                ("g-devis", "Devis"),
                 ("g-out", "Boîte d'envoi"),
-                ("g-immo", "Immobilier"),
+                ("g-factures", "Factures"),
             ],
         );
         assert_eq!(
@@ -179,8 +179,8 @@ mod tests {
                 folder("archive"),
                 folder("STARRED"),
                 folder("SNOOZED"),
-                folder("g-hotel"),
-                folder("g-immo"),
+                folder("g-devis"),
+                folder("g-factures"),
             ]
         );
     }

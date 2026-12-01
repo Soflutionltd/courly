@@ -256,15 +256,15 @@ mod tests {
             username: UsernameFormat::EmailAddress,
         };
         Protocol::Imap {
-            incoming: server("lavillart.com", 993),
-            outgoing: server("lavillart.com", 465),
+            incoming: server("example.com", 993),
+            outgoing: server("example.com", 465),
         }
     }
 
     fn config(options: Vec<ProtocolOption>) -> DiscoveredConfig {
         DiscoveredConfig {
-            email: "contact@lavillart.com".to_string(),
-            domain: "lavillart.com".to_string(),
+            email: "contact@example.com".to_string(),
+            domain: "example.com".to_string(),
             options,
             resolved_domain: None,
             oidc_endpoints: None,
@@ -275,10 +275,10 @@ mod tests {
     #[test]
     fn microsoft_365_domain_goes_straight_to_microsoft_sign_in() {
         let mx = DiscoverySource::MxLookup {
-            mx_domain: "lavillart-com.mail.protection.outlook.com".to_string(),
+            mx_domain: "example-com.mail.protection.outlook.com".to_string(),
         };
         let autoconfig = DiscoverySource::AutoconfigXml {
-            url: "https://autoconfig.lavillart.com".to_string(),
+            url: "https://autoconfig.example.com".to_string(),
         };
         let found = config(vec![
             option(imap(), autoconfig.clone()),
