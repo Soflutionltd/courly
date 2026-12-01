@@ -337,7 +337,7 @@ fn folder_row<'a>(
     super::nav::with_row_menu(
         scope,
         row_el,
-        super::nav::folder_menu_items(scope, menu, root_index),
+        super::nav::folder_menu_items(sidebar, scope, menu, root_index),
     )
 }
 

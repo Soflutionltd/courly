@@ -402,10 +402,12 @@ impl ThreadList {
     pub fn set_threads(&mut self, threads: Vec<Thread>) {
         self.pressed = None;
         self.senders_unseen = true;
+        // A row is its thread, and its message in a list showing one row
+        // per message, where one thread has several rows.
         let key_at = |idx: usize| {
             self.threads
                 .get(idx)
-                .map(|t| (t.account_id.clone(), t.id.clone()))
+                .map(|t| (t.account_id.clone(), t.id.clone(), t.message_id.clone()))
         };
         let selected = self.selected_thread.and_then(key_at);
         let anchor = self.last_selected_anchor.and_then(key_at);
@@ -416,10 +418,17 @@ impl ThreadList {
             .filter_map(|&idx| key_at(idx))
             .collect();
         self.threads = threads;
-        let index_of = |key: &(String, String)| {
+        let index_of = |key: &(String, String, Option<String>)| {
             self.threads
                 .iter()
-                .position(|t| t.account_id == key.0 && t.id == key.1)
+                .position(|t| t.account_id == key.0 && t.id == key.1 && t.message_id == key.2)
+                .or_else(|| {
+                    // The list changed between conversations and messages:
+                    // the thread's first row.
+                    self.threads
+                        .iter()
+                        .position(|t| t.account_id == key.0 && t.id == key.1)
+                })
         };
         self.selected_thread = selected.as_ref().and_then(index_of);
         self.last_selected_anchor = anchor.as_ref().and_then(index_of);
@@ -435,14 +444,32 @@ impl ThreadList {
     /// flight and those just removed. A reload that read the database before
     /// the move was written, or after a sync pass briefly wrote the thread
     /// back, would otherwise show them again.
+    ///
+    /// A key naming a message leaves out the row of that message only, in a
+    /// list showing one row per message; without one, every row of the
+    /// thread goes.
     pub fn set_threads_keeping_hidden<'h>(
         &mut self,
         mut threads: Vec<Thread>,
-        hidden: impl IntoIterator<Item = (&'h str, &'h str)>,
+        hidden: impl IntoIterator<Item = (&'h str, &'h str, Option<&'h str>)>,
     ) {
-        let hidden: HashSet<(&str, &str)> = hidden.into_iter().collect();
-        if !hidden.is_empty() {
-            threads.retain(|t| !hidden.contains(&(t.account_id.as_str(), t.id.as_str())));
+        let mut whole: HashSet<(&str, &str)> = HashSet::new();
+        let mut rows: HashSet<(&str, &str, &str)> = HashSet::new();
+        for (account_id, thread_id, message_id) in hidden {
+            match message_id {
+                Some(message_id) => rows.insert((account_id, thread_id, message_id)),
+                None => whole.insert((account_id, thread_id)),
+            };
+        }
+        if !whole.is_empty() || !rows.is_empty() {
+            threads.retain(|t| {
+                let thread = (t.account_id.as_str(), t.id.as_str());
+                let row = t
+                    .message_id
+                    .as_deref()
+                    .map(|message_id| (thread.0, thread.1, message_id));
+                !whole.contains(&thread) && !row.is_some_and(|row| rows.contains(&row))
+            });
         }
         self.set_threads(threads);
     }
@@ -451,13 +478,31 @@ impl ThreadList {
     /// answers. When the selection goes with them, the cursor stays on the
     /// first selected row so auto-advance picks its neighbour.
     pub fn hide_threads(&mut self, keys: &[(String, String)]) -> HiddenThreads {
+        self.hide_rows(keys, &crate::action_resolve::MessageTargets::new())
+    }
+
+    /// Like [`ThreadList::hide_threads`], but a thread listed in `only`
+    /// loses the rows of those messages alone: the list shows one row per
+    /// message and the action reaches the messages selected.
+    pub fn hide_rows(
+        &mut self,
+        keys: &[(String, String)],
+        only: &crate::action_resolve::MessageTargets,
+    ) -> HiddenThreads {
         let gone: Vec<usize> = self
             .threads
             .iter()
             .enumerate()
             .filter(|(_, t)| {
-                keys.iter()
-                    .any(|(account_id, id)| *account_id == t.account_id && *id == t.id)
+                keys.iter().any(|(account_id, id)| {
+                    *account_id == t.account_id
+                        && *id == t.id
+                        && only
+                            .get(&(account_id.clone(), id.clone()))
+                            .is_none_or(|ids| {
+                                t.message_id.as_ref().is_some_and(|m| ids.contains(m))
+                            })
+                })
             })
             .map(|(idx, _)| idx)
             .collect();
@@ -1250,16 +1295,130 @@ mod tests {
 
         threads.set_threads_keeping_hidden(
             list(&["a", "b", "c"]),
-            hidden
-                .threads
-                .iter()
-                .map(|h| (h.thread.account_id.as_str(), h.thread.id.as_str())),
+            hidden.threads.iter().map(|h| {
+                (
+                    h.thread.account_id.as_str(),
+                    h.thread.id.as_str(),
+                    h.thread.message_id.as_deref(),
+                )
+            }),
         );
         assert_eq!(ids(&threads), ["a", "c"]);
         assert_eq!(threads.selected_thread, Some(1));
 
         threads.restore_threads(&hidden.threads);
         assert_eq!(ids(&threads), ["a", "b", "c"]);
+    }
+
+    /// Two mails sent in one conversation, listed one row per message.
+    fn two_sent_mails() -> Vec<Thread> {
+        list(&["t", "t"])
+            .into_iter()
+            .zip(["m1", "m2"])
+            .map(|(row, message_id)| Thread {
+                message_id: Some(message_id.to_owned()),
+                ..row
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_action_on_a_message_row_reaches_that_message_alone() {
+        use crate::action_resolve::{
+            CompensationContext, MessageTargets, ResolveOutcome, ResolvedIntent, ToggleField,
+            build_execution_plan,
+        };
+        use service_api::actions::{FolderId, MailOperation};
+
+        let only = MessageTargets::from([(key("t"), vec!["m1".to_owned()])]);
+        let wire_ids = |plan: &crate::action_resolve::ActionExecutionPlan| {
+            crate::action_wire::to_wire_plan(service_api::PlanId::new_v7(), plan)
+                .operations
+                .into_iter()
+                .map(|op| op.message_ids)
+                .collect::<Vec<_>>()
+        };
+
+        // A delete from Sent: the first mail leaves, the second stays, and
+        // the Service is told which mail.
+        let mut threads = ThreadList::new();
+        threads.set_threads(two_sent_mails());
+        let delete = ResolveOutcome::Resolved(ResolvedIntent {
+            operation: MailOperation::MoveToFolder {
+                dest: FolderId::from("TRASH"),
+                source: Some(FolderId::from("SENT")),
+            },
+            compensation: CompensationContext::None,
+        });
+        let plan = build_execution_plan(delete, &[key("t")], &only, &mut threads)
+            .expect("a delete has a plan");
+        assert_eq!(threads.threads.len(), 1);
+        assert_eq!(threads.threads[0].message_id.as_deref(), Some("m2"));
+        assert_eq!(wire_ids(&plan), [Some(vec!["m1".to_owned()])]);
+
+        // Marking it unread flips its row only.
+        let mut threads = ThreadList::new();
+        threads.set_threads(two_sent_mails());
+        let unread = ResolveOutcome::PerThreadToggle {
+            field: ToggleField::Read,
+            compensation: CompensationContext::None,
+        };
+        let plan = build_execution_plan(unread, &[key("t")], &only, &mut threads)
+            .expect("a toggle has a plan");
+        assert!(!threads.threads[0].is_read);
+        assert!(threads.threads[1].is_read);
+        assert_eq!(wire_ids(&plan), [Some(vec!["m1".to_owned()])]);
+
+        // Pinning belongs to the conversation: every row, no message list.
+        let mut threads = ThreadList::new();
+        threads.set_threads(two_sent_mails());
+        let pin = ResolveOutcome::PerThreadToggle {
+            field: ToggleField::Pin,
+            compensation: CompensationContext::None,
+        };
+        let plan = build_execution_plan(pin, &[key("t")], &only, &mut threads)
+            .expect("a toggle has a plan");
+        assert!(threads.threads.iter().all(|t| t.is_pinned));
+        assert_eq!(wire_ids(&plan), [None]);
+    }
+
+    #[test]
+    fn a_reload_keeps_the_selection_on_the_same_message() {
+        let mut threads = ThreadList::new();
+        threads.set_threads(two_sent_mails());
+        threads.selected_thread = Some(1);
+        threads.set_threads(two_sent_mails());
+        assert_eq!(threads.selected_thread, Some(1));
+    }
+
+    #[test]
+    fn deleting_one_mail_of_a_conversation_keeps_the_others_row() {
+        let mut threads = ThreadList::new();
+        threads.set_threads(two_sent_mails());
+        let only = crate::action_resolve::MessageTargets::from([(key("t"), vec!["m1".to_owned()])]);
+        let hidden = threads.hide_rows(&[key("t")], &only);
+        let left = |threads: &ThreadList| {
+            threads
+                .threads
+                .iter()
+                .map(|t| t.message_id.clone().unwrap_or_default())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(left(&threads), ["m2"]);
+
+        // A reload before the delete is written keeps the deleted one out,
+        // and the other in.
+        threads.set_threads_keeping_hidden(
+            two_sent_mails(),
+            hidden.threads.iter().map(|h| {
+                (
+                    h.thread.account_id.as_str(),
+                    h.thread.id.as_str(),
+                    h.thread.message_id.as_deref(),
+                )
+            }),
+        );
+        assert_eq!(left(&threads), ["m2"]);
     }
 
     #[test]

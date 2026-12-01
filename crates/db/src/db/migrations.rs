@@ -188,6 +188,14 @@ static MIGRATIONS: &[Migration] = &[
               CREATE INDEX idx_commitments_open ON commitments(done_at, due_date);
               CREATE INDEX idx_commitments_thread ON commitments(account_id, thread_id);",
     },
+    Migration {
+        version: 111,
+        description: "Journaled actions aimed at some messages of a conversation",
+        // A JSON array of message ids: the action touches those messages
+        // only. NULL, as for every row journaled before, is the whole
+        // conversation.
+        sql: "ALTER TABLE action_job_ops ADD COLUMN message_ids TEXT;",
+    },
 ];
 
 /// Run all pending migrations. Called once at startup.

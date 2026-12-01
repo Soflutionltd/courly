@@ -114,6 +114,7 @@ impl ReadyApp {
         let db = Arc::clone(&self.db);
         let view_scope = self.sidebar.selected_scope.clone();
         let selection = self.sidebar.selection.clone();
+        let grouping = self.settings.message_grouping.clone();
         Task::perform(
             async move {
                 let r = match &view_scope {
@@ -162,13 +163,15 @@ impl ReadyApp {
                         load_namespace_threads(db, aid, NamespaceKind::Public, fid).await
                     }
                     ViewScope::AllAccounts => {
-                        load_personal_scope_threads(db, AccountScope::All, selection).await
+                        load_personal_scope_threads(db, AccountScope::All, selection, &grouping)
+                            .await
                     }
                     ViewScope::Account(account_id) => {
                         load_personal_scope_threads(
                             db,
                             AccountScope::Single(account_id.clone()),
                             selection,
+                            &grouping,
                         )
                         .await
                     }
@@ -226,6 +229,7 @@ async fn load_personal_scope_threads(
     db: Arc<Db>,
     scope: AccountScope,
     selection: SidebarSelection,
+    grouping: &crate::message_grouping::MessageGrouping,
 ) -> Result<Vec<Thread>, String> {
     match &selection {
         SidebarSelection::Bundle(bundle) => load_threads_for_bundle_view(db, scope, *bundle).await,
@@ -255,9 +259,54 @@ async fn load_personal_scope_threads(
         SidebarSelection::SmartFolder { .. } => Ok(Vec::new()),
         _ => {
             let label_id = selection.folder_id_for_thread_query();
-            load_threads_scoped(db, scope, label_id).await
+            match label_id {
+                // Drafts and the outbox list what is not sent yet: each is
+                // one message already, whatever the choice.
+                Some(folder_id)
+                    if folder_id != "DRAFT"
+                        && folder_id != types::outbox::OUTBOX_VIEW_ID
+                        && !grouping.shows_conversations(&folder_id) =>
+                {
+                    load_folder_messages(db, scope, folder_id).await
+                }
+                label_id => load_threads_scoped(db, scope, label_id).await,
+            }
         }
     }
+}
+
+/// The messages of one folder, one row each, newest first. A row keeps the
+/// id of its conversation and names its message in `message_id`, so that
+/// opening it shows that message and an action on it touches it alone.
+async fn load_folder_messages(
+    db: Arc<Db>,
+    scope: AccountScope,
+    folder_id: String,
+) -> Result<Vec<Thread>, String> {
+    db.with_read(move |conn| {
+        let rows =
+            rtsk::db::queries_extra::get_folder_messages_scoped(conn, &scope, &folder_id, 1000)?;
+        let replies: Vec<(bool, bool)> = rows
+            .iter()
+            .map(|row| (row.is_replied, row.is_forwarded))
+            .collect();
+        let mut threads: Vec<Thread> = rows
+            .into_iter()
+            .map(|row| Thread {
+                message_id: Some(row.message_id),
+                ..db_thread_to_app_thread(row.thread)
+            })
+            .collect();
+        apply_thread_decorations(conn, &mut threads)?;
+        // Answered and forwarded are the message's own, not its
+        // conversation's.
+        for (thread, (replied, forwarded)) in threads.iter_mut().zip(replies) {
+            thread.is_replied = replied;
+            thread.is_forwarded = forwarded;
+        }
+        Ok(threads)
+    })
+    .await
 }
 
 #[cfg_attr(feature = "hotpath", hotpath::measure)]

@@ -152,6 +152,11 @@ pub enum FolderCommand {
         folder_id: String,
         name: String,
     },
+    /// List this folder as conversations, or one row per message.
+    ShowConversations {
+        folder_id: String,
+        conversations: bool,
+    },
 }
 
 /// The folder open in the thread list, for the menu bar's folder actions.
@@ -307,6 +312,9 @@ pub struct Sidebar {
     /// the outbox. The database does not know them; the outbox count adds
     /// them.
     pub held_sends: Vec<String>,
+    /// Where the list shows conversations, copied by the App when it
+    /// changes: the folder menu offers the other choice.
+    pub message_grouping: crate::message_grouping::MessageGrouping,
 }
 
 /// The sidebar's text size setting, as an offset from the default sizes.
@@ -409,6 +417,7 @@ impl Sidebar {
             text_size: SidebarTextSize::default(),
             density: Density::default(),
             held_sends: Vec::new(),
+            message_grouping: crate::message_grouping::MessageGrouping::default(),
         }
     }
 

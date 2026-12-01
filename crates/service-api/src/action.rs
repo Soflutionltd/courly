@@ -145,6 +145,10 @@ pub struct ActionWireOperation {
     pub account_id: String,
     pub thread_id: String,
     pub operation: WireMailOperation,
+    /// The messages of the thread the operation touches, when the list
+    /// shows one row per message; `None` is the whole thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_ids: Option<Vec<String>>,
 }
 
 /// Resolved-and-planned action ready for IPC dispatch. The UI builds
@@ -586,12 +590,14 @@ mod tests {
                     account_id: "acc-1".into(),
                     thread_id: "thr-9".into(),
                     operation: WireMailOperation::Archive,
+                    message_ids: None,
                 },
                 ActionWireOperation {
                     operation_id: OperationId(1),
                     account_id: "acc-1".into(),
                     thread_id: "thr-10".into(),
                     operation: WireMailOperation::SetStarred { to: true },
+                    message_ids: Some(vec!["msg-1".into()]),
                 },
             ],
         };

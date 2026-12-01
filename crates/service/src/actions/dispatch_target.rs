@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use common::types::{FolderKind, NamespaceAttribution};
 use conduit_sync::Error as EngineError;
 use conduit_sync::IdempotencyVendor;
 use conduit_types::{
@@ -7,7 +8,6 @@ use conduit_types::{
     Importance, Label as ConduitLabel, LabelId as ConduitLabelId, MailboxId, MembershipScope,
     MutationTarget, ObjectId, ProtocolKind, Provenance,
 };
-use common::types::{FolderKind, NamespaceAttribution};
 use types::{ImportanceLevel, LabelKind};
 
 use super::context::ActionContext;
@@ -217,6 +217,24 @@ async fn thread_messages_in(
         })
         .await
         .map_err(ActionError::db)?;
+
+    // Aimed at some messages of the thread: the provider is asked to change
+    // those only. A message gone since is not retried for.
+    let rows = match ctx.only_messages.as_deref() {
+        Some(only) => {
+            let rows: Vec<_> = rows
+                .into_iter()
+                .filter(|(message_id, ..)| only.contains(message_id))
+                .collect();
+            if rows.is_empty() {
+                return Err(ActionError::not_found(format!(
+                    "none of the messages aimed at in thread {thread_id} is stored any more"
+                )));
+            }
+            rows
+        }
+        None => rows,
+    };
 
     if rows.is_empty() {
         return Err(ActionError::remote_with_kind(

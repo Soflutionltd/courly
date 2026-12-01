@@ -3419,6 +3419,7 @@ mod tests {
                     dest: WireFolderId("inbox".into()),
                     source: Some(WireFolderId("archive".into())),
                 },
+                message_ids: None,
             }],
         };
         let original = RequestParams::ActionExecutePlan { plan };

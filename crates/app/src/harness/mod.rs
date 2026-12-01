@@ -3863,6 +3863,7 @@ fn parse_action_operation(
         account_id,
         thread_id,
         operation,
+        message_ids: None,
     })
 }
 

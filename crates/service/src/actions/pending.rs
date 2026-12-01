@@ -16,6 +16,24 @@ use db::db::pending_ops::{
 
 const STALE_LABEL_INTENT_AGE_SECS: i64 = 48 * 60 * 60;
 
+/// Parameter of a queued op aimed at some messages of its thread: their
+/// ids. Absent, the op is for the whole thread.
+const MESSAGE_IDS_PARAM: &str = "messageIds";
+
+/// `params_json` with the messages the op is aimed at added to it.
+///
+/// The queue keeps one op per (thread, type): a second op of the same type
+/// aimed at other messages of the same thread replaces the first. The next
+/// sync then brings back what the first did not reach on the server.
+fn with_message_ids(params_json: &str, message_ids: &[String]) -> String {
+    let mut params = serde_json::from_str::<serde_json::Value>(params_json)
+        .ok()
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    params[MESSAGE_IDS_PARAM] = serde_json::json!(message_ids);
+    params.to_string()
+}
+
 /// Per-action-type retry policy.
 struct RetryPolicy {
     max_retries: i64,
@@ -98,7 +116,10 @@ pub async fn enqueue_if_retryable_with_id(
         let account_id = account_id.to_string();
         let operation_type = operation_type.to_string();
         let resource_id = resource_id.to_string();
-        let params_json = params_json.to_string();
+        let params_json = match ctx.only_messages.as_deref() {
+            Some(message_ids) => with_message_ids(params_json, message_ids),
+            None => params_json.to_string(),
+        };
         let enqueue_result = write_db
             .with_write({
                 let op_id = op_id.clone();
@@ -387,8 +408,23 @@ async fn dispatch_pending_op(
             };
         }
     };
+    // A retry of an op aimed at some messages of the thread aims at them
+    // again.
+    let only_messages: Option<Vec<String>> = params
+        .get(MESSAGE_IDS_PARAM)
+        .and_then(serde_json::Value::as_array)
+        .map(|ids| {
+            ids.iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        });
+    let scoped_ctx = only_messages.map(|ids| ActionContext {
+        only_messages: Some(ids.into()),
+        ..ctx.clone()
+    });
     let mut outcomes = super::batch_execute(
-        ctx,
+        scoped_ctx.as_ref().unwrap_or(ctx),
         sync_runtime,
         vec![(account_id.to_string(), resource_id.to_string(), op)],
     )

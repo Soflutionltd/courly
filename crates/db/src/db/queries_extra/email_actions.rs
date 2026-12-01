@@ -76,3 +76,93 @@ pub fn move_thread_messages(
     .map_err(|e| format!("take thread messages out of source folder: {e}"))?;
     Ok(())
 }
+
+/// Move some messages of a thread, those named in `message_ids` (a JSON
+/// array of ids), as a list showing one row per message asks: out of
+/// `from` when it is given, into `to` when it is given. The thread's
+/// folders are then rebuilt from its messages, so a thread keeps a folder
+/// as long as one of its messages is still filed in it. Returns whether a
+/// membership changed.
+pub fn move_some_thread_messages(
+    conn: &impl crate::db::WriteTransactionTarget,
+    account_id: &str,
+    thread_id: &str,
+    message_ids: &str,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> Result<bool, String> {
+    let tx = conn
+        .transaction()
+        .map_err(|e| format!("begin message move: {e}"))?;
+    let mut changed = 0;
+    if let Some(to) = to {
+        changed += tx
+            .execute(
+                "INSERT OR IGNORE INTO message_folders (account_id, message_id, folder_id) \
+                 SELECT m.account_id, m.id, ?4 FROM messages m \
+                 WHERE m.account_id = ?1 AND m.thread_id = ?2 \
+                   AND m.id IN (SELECT value FROM json_each(?3))",
+                params![account_id, thread_id, message_ids, to],
+            )
+            .map_err(|e| format!("file messages in destination folder: {e}"))?;
+    }
+    if let Some(from) = from {
+        changed += tx
+            .execute(
+                "DELETE FROM message_folders \
+                 WHERE account_id = ?1 AND folder_id = ?4 \
+                   AND message_id IN (SELECT value FROM json_each(?3)) \
+                   AND message_id IN (SELECT id FROM messages \
+                                      WHERE account_id = ?1 AND thread_id = ?2)",
+                params![account_id, thread_id, message_ids, from],
+            )
+            .map_err(|e| format!("take messages out of source folder: {e}"))?;
+    }
+    super::recompute_thread_folders_from_messages(&tx, account_id, thread_id)?;
+    tx.commit()
+        .map_err(|e| format!("commit message move: {e}"))?;
+    Ok(changed > 0)
+}
+
+/// Which flag of a message `set_some_thread_messages_flag` sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageFlag {
+    Read,
+    Starred,
+}
+
+/// Set the read or starred flag of some messages of a thread, those named
+/// in `message_ids` (a JSON array of ids), then the thread's own flags from
+/// all of its messages: read when every message is, starred when one is.
+/// Returns whether a message changed.
+pub fn set_some_thread_messages_flag(
+    conn: &impl crate::db::WriteTransactionTarget,
+    account_id: &str,
+    thread_id: &str,
+    message_ids: &str,
+    flag: MessageFlag,
+    value: bool,
+) -> Result<bool, String> {
+    let column = match flag {
+        MessageFlag::Read => "is_read",
+        MessageFlag::Starred => "is_starred",
+    };
+    let tx = conn
+        .transaction()
+        .map_err(|e| format!("begin message flag: {e}"))?;
+    let changed = tx
+        .execute(
+            &format!(
+                "UPDATE messages SET {column} = ?4 \
+                 WHERE account_id = ?1 AND thread_id = ?2 \
+                   AND id IN (SELECT value FROM json_each(?3)) \
+                   AND COALESCE({column}, 0) != ?4"
+            ),
+            params![account_id, thread_id, message_ids, value],
+        )
+        .map_err(|e| format!("set message {column}: {e}"))?;
+    super::recompute_thread_read_starred(&tx, account_id, thread_id)?;
+    tx.commit()
+        .map_err(|e| format!("commit message flag: {e}"))?;
+    Ok(changed > 0)
+}

@@ -96,6 +96,36 @@ impl ReadyApp {
         }
     }
 
+    /// Where the list shows conversations changed, from the settings or a
+    /// folder's menu: keep it, store it, and list the current folder again.
+    pub(crate) fn apply_message_grouping(
+        &mut self,
+        grouping: crate::message_grouping::MessageGrouping,
+    ) -> Task<Message> {
+        let stored = grouping.to_setting();
+        self.sidebar.message_grouping = grouping.clone();
+        self.settings.message_grouping = grouping;
+        let reload = self.load_navigation_and_threads();
+        let Some(client) = self.service_client.as_ref().cloned() else {
+            log::warn!("settings.set: no ServiceClient yet; message grouping not persisted");
+            return reload;
+        };
+        let persist = Task::perform(
+            async move {
+                client
+                    .set_settings(vec![service_api::SettingValue::MessageGrouping(stored)])
+                    .await
+            },
+            |result| {
+                if let Err(e) = result {
+                    log::warn!("settings.set message_grouping failed: {e}");
+                }
+                Message::Noop
+            },
+        );
+        Task::batch([reload, persist])
+    }
+
     fn persist_sidebar_layout(&self, json: String) -> Task<Message> {
         let Some(client) = self.service_client.as_ref().cloned() else {
             log::warn!("settings.set: no ServiceClient yet; sidebar layout not persisted");
@@ -991,6 +1021,9 @@ impl ReadyApp {
                 handlers::labels::load_label_group_members_async(&self.db, group_id)
             }
             SettingsEvent::ReorderLabelGroups(orders) => self.handle_reorder_label_groups(orders),
+            SettingsEvent::MessageGroupingChanged(grouping) => {
+                self.apply_message_grouping(grouping)
+            }
             SettingsEvent::SidebarSectionsChanged(hidden) => {
                 let stored = hidden.to_setting();
                 self.sidebar.hidden_sections = hidden;
@@ -1851,6 +1884,7 @@ impl ReadyApp {
         self.settings.hidden_addresses = self.hidden_addresses.addresses().to_vec();
         self.sidebar.hidden_sections =
             crate::sidebar_sections::HiddenSections::parse(ui_snap.sidebar_hidden.as_deref());
+        self.sidebar.message_grouping = self.settings.message_grouping.clone();
         self.sync_sidebar_favorites();
         self.settings.persisted_preferences = Some(self.settings.committed_preferences.clone());
     }

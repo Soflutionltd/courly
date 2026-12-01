@@ -127,6 +127,10 @@ impl ReadyApp {
         );
         let mut local_drafts: Vec<(String, String)> = Vec::new();
         let mut selected_threads: Vec<(String, String)> = Vec::new();
+        // A list showing one row per message acts on the messages of the
+        // rows selected: two rows of one conversation are one target with
+        // those two messages.
+        let mut messages = crate::action_resolve::MessageTargets::new();
         for thread in self
             .thread_list
             .selected_indices()
@@ -140,7 +144,15 @@ impl ReadyApp {
             let key = (thread.account_id.clone(), thread.id.clone());
             if deletes && thread.is_local_draft {
                 local_drafts.push(key);
-            } else {
+                continue;
+            }
+            if let Some(message_id) = &thread.message_id {
+                messages
+                    .entry(key.clone())
+                    .or_default()
+                    .push(message_id.clone());
+            }
+            if !selected_threads.contains(&key) {
                 selected_threads.push(key);
             }
         }
@@ -158,11 +170,11 @@ impl ReadyApp {
             intent,
             crate::action_resolve::MailActionIntent::PermanentDelete
         ) {
-            self.pending_permanent_delete = Some(selected_threads);
+            self.pending_permanent_delete = Some((selected_threads, messages));
             return Task::batch(tasks);
         }
 
-        tasks.push(self.run_email_action(intent, &selected_threads, false));
+        tasks.push(self.run_email_action(intent, &selected_threads, &messages, false));
         Task::batch(tasks)
     }
 
@@ -171,10 +183,10 @@ impl ReadyApp {
         let Some(entry) = self.undo_stack.pop_undone() else {
             return Task::none();
         };
-        let Some(redo) = entry.redo else {
+        let Some(redo) = entry.redo.redo else {
             return Task::none();
         };
-        self.run_email_action(redo.intent, &redo.threads, true)
+        self.run_email_action(redo.intent, &redo.threads, &redo.messages, true)
     }
 
     /// Delete a draft not yet synced. Its row goes at the click; the store
@@ -191,22 +203,25 @@ impl ReadyApp {
     }
 
     pub(crate) fn confirm_permanent_delete(&mut self) -> Task<Message> {
-        let Some(threads) = self.pending_permanent_delete.take() else {
+        let Some((threads, messages)) = self.pending_permanent_delete.take() else {
             return Task::none();
         };
         self.run_email_action(
             crate::action_resolve::MailActionIntent::PermanentDelete,
             &threads,
+            &messages,
             false,
         )
     }
 
-    /// Resolve, plan and dispatch an intent on threads. `redone` marks a
-    /// replay by redo, which keeps the rest of the redo list.
+    /// Resolve, plan and dispatch an intent on threads, or on the messages
+    /// of them `messages` names. `redone` marks a replay by redo, which
+    /// keeps the rest of the redo list.
     fn run_email_action(
         &mut self,
         intent: crate::action_resolve::MailActionIntent,
         selected_threads: &[(String, String)],
+        messages: &crate::action_resolve::MessageTargets,
         redone: bool,
     ) -> Task<Message> {
         // ── Resolve → Plan → Dispatch ───────────────────────────
@@ -217,11 +232,12 @@ impl ReadyApp {
         let redo = ar::RedoAction {
             intent: intent.clone(),
             threads: selected_threads.to_vec(),
+            messages: messages.clone(),
         };
         let outcome = ar::resolve_intent(intent, &ui_ctx);
 
         let Some(mut plan) =
-            ar::build_execution_plan(outcome, selected_threads, &mut self.thread_list)
+            ar::build_execution_plan(outcome, selected_threads, messages, &mut self.thread_list)
         else {
             // NoOp (Unsubscribe): no core operation, the open thread's
             // list headers say how to leave. The result toast comes from
@@ -343,7 +359,7 @@ impl ReadyApp {
         let Some(client) = self.service_client.as_ref().cloned() else {
             // Pre-Ready (no client) or Service crashed without respawn:
             // roll back optimistic state and surface a toast.
-            self.rollback_optimistic(&plan.optimistic);
+            self.rollback_optimistic(&plan.optimistic, &plan.messages);
             self.thread_list.restore_threads(&plan.hidden.threads);
             self.status_bar
                 .show_confirmation(t!("main.action.unavailable_not_connected").into_owned());
@@ -370,7 +386,7 @@ impl ReadyApp {
             log::debug!(
                 "dispatch_plan dropped: target inside 200ms throttle window (double-click absorbed)",
             );
-            self.rollback_optimistic(&plan.optimistic);
+            self.rollback_optimistic(&plan.optimistic, &plan.messages);
             self.thread_list.restore_threads(&plan.hidden.threads);
             return Task::none();
         }
@@ -403,7 +419,7 @@ impl ReadyApp {
                 "dispatch_plan blocked: {} plan(s) on these accounts pending reconciliation",
                 blocking.len(),
             );
-            self.rollback_optimistic(&plan.optimistic);
+            self.rollback_optimistic(&plan.optimistic, &plan.messages);
             self.thread_list.restore_threads(&plan.hidden.threads);
             self.status_bar
                 .show_confirmation(t!("main.action.deferred_reconciling").into_owned());
@@ -514,6 +530,7 @@ impl ReadyApp {
                     held_selection: false,
                 },
                 replay: plan.replay.for_account(&account_id),
+                messages: crate::action_resolve::messages_of_account(&plan.messages, &account_id),
             };
             tasks.push(self.dispatch_plan_with_undo(sub_plan, undo_description.cloned()));
         }
@@ -570,7 +587,7 @@ impl ReadyApp {
                         self.action_throttle
                             .remove(&(account_id.clone(), thread_id.clone()));
                     }
-                    self.rollback_optimistic(&state.plan.optimistic);
+                    self.rollback_optimistic(&state.plan.optimistic, &state.plan.messages);
                     self.thread_list.restore_threads(&state.plan.hidden.threads);
                 }
                 log::warn!("action plan {plan_id} dispatch failed: {reason}");
@@ -717,7 +734,7 @@ impl ReadyApp {
                         self.action_throttle
                             .remove(&(account_id.clone(), thread_id.clone()));
                     }
-                    self.rollback_optimistic(&state.plan.optimistic);
+                    self.rollback_optimistic(&state.plan.optimistic, &state.plan.messages);
                     self.thread_list.restore_threads(&state.plan.hidden.threads);
                     self.status_bar
                         .show_confirmation(t!("main.action.lost_on_restart").into_owned());
@@ -896,68 +913,53 @@ impl ReadyApp {
     }
 
     /// Rollback optimistic mutations when dispatch cannot proceed (I4).
-    fn rollback_optimistic(&mut self, mutations: &[crate::action_resolve::OptimisticMutation]) {
+    /// Every row the mutation flipped goes back: all the rows of the
+    /// thread, or those of the messages `messages` names for it.
+    fn rollback_optimistic(
+        &mut self,
+        mutations: &[crate::action_resolve::OptimisticMutation],
+        messages: &crate::action_resolve::MessageTargets,
+    ) {
         use crate::action_resolve::OptimisticMutation;
         for m in mutations {
-            match m {
-                OptimisticMutation::SetStarred {
-                    account_id,
-                    thread_id,
-                    previous,
-                } => {
-                    if let Some(t) = self
-                        .thread_list
-                        .threads
-                        .iter_mut()
-                        .find(|t| t.account_id == *account_id && t.id == *thread_id)
-                    {
-                        t.is_starred = *previous;
-                    }
-                    self.reading_pane
-                        .update_star(account_id, thread_id, *previous);
+            let (OptimisticMutation::SetStarred {
+                account_id,
+                thread_id,
+                previous,
+            }
+            | OptimisticMutation::SetRead {
+                account_id,
+                thread_id,
+                previous,
+            }
+            | OptimisticMutation::SetPinned {
+                account_id,
+                thread_id,
+                previous,
+            }
+            | OptimisticMutation::SetMuted {
+                account_id,
+                thread_id,
+                previous,
+            }) = m;
+            let only = messages.get(&(account_id.clone(), thread_id.clone()));
+            let rows = self.thread_list.threads.iter_mut().filter(|t| {
+                t.account_id == *account_id
+                    && t.id == *thread_id
+                    && only
+                        .is_none_or(|ids| t.message_id.as_ref().is_some_and(|id| ids.contains(id)))
+            });
+            for t in rows {
+                match m {
+                    OptimisticMutation::SetStarred { .. } => t.is_starred = *previous,
+                    OptimisticMutation::SetRead { .. } => t.is_read = *previous,
+                    OptimisticMutation::SetPinned { .. } => t.is_pinned = *previous,
+                    OptimisticMutation::SetMuted { .. } => t.is_muted = *previous,
                 }
-                OptimisticMutation::SetRead {
-                    account_id,
-                    thread_id,
-                    previous,
-                } => {
-                    if let Some(t) = self
-                        .thread_list
-                        .threads
-                        .iter_mut()
-                        .find(|t| t.account_id == *account_id && t.id == *thread_id)
-                    {
-                        t.is_read = *previous;
-                    }
-                }
-                OptimisticMutation::SetPinned {
-                    account_id,
-                    thread_id,
-                    previous,
-                } => {
-                    if let Some(t) = self
-                        .thread_list
-                        .threads
-                        .iter_mut()
-                        .find(|t| t.account_id == *account_id && t.id == *thread_id)
-                    {
-                        t.is_pinned = *previous;
-                    }
-                }
-                OptimisticMutation::SetMuted {
-                    account_id,
-                    thread_id,
-                    previous,
-                } => {
-                    if let Some(t) = self
-                        .thread_list
-                        .threads
-                        .iter_mut()
-                        .find(|t| t.account_id == *account_id && t.id == *thread_id)
-                    {
-                        t.is_muted = *previous;
-                    }
-                }
+            }
+            if matches!(m, OptimisticMutation::SetStarred { .. }) {
+                self.reading_pane
+                    .update_star(account_id, thread_id, *previous);
             }
         }
     }
@@ -1009,7 +1011,7 @@ impl ReadyApp {
             );
             // Rollback all optimistic toggle mutations on total failure
             if !plan.optimistic.is_empty() {
-                self.rollback_optimistic(&plan.optimistic);
+                self.rollback_optimistic(&plan.optimistic, &plan.messages);
             }
             self.thread_list.restore_threads(&plan.hidden.threads);
             return Task::none();
@@ -1031,9 +1033,9 @@ impl ReadyApp {
                 .map(|(m, _)| m.clone())
                 .collect();
             if all_failed {
-                self.rollback_optimistic(&plan.optimistic);
+                self.rollback_optimistic(&plan.optimistic, &plan.messages);
             } else {
-                self.rollback_optimistic(&failed_mutations);
+                self.rollback_optimistic(&failed_mutations, &plan.messages);
             }
         }
 
@@ -1059,38 +1061,44 @@ impl ReadyApp {
             .hidden
             .threads
             .iter()
-            .map(|hidden| (&hidden.thread.account_id, &hidden.thread.id))
-            .filter(|(account_id, thread_id)| {
+            .map(|hidden| &hidden.thread)
+            .filter(|row| {
                 !plan.operations.iter().zip(outcomes.iter()).any(
                     |((account, thread, _), outcome)| {
-                        outcome.is_failed() && account == *account_id && thread == *thread_id
+                        outcome.is_failed() && *account == row.account_id && *thread == row.id
                     },
                 )
             })
-            .map(|(account_id, thread_id)| crate::app::RecentlyRemoved {
-                account_id: account_id.clone(),
-                thread_id: thread_id.clone(),
+            .map(|row| crate::app::RecentlyRemoved {
+                account_id: row.account_id.clone(),
+                thread_id: row.id.clone(),
+                message_id: row.message_id.clone(),
                 view: view.clone(),
                 until,
             })
             .collect::<Vec<_>>();
         self.recently_removed.extend(removed);
 
-        // Build and push undo payloads (C2, C4, C5)
+        // Build and push undo payloads (C2, C4, C5). The undo aims at the
+        // messages the action was aimed at.
         if matches!(behavior.undo, UndoBehavior::Reversible) {
             let payloads = ar::build_undo_payloads(plan, outcomes);
             if !payloads.is_empty() {
                 let desc = ar::undo_description(&payloads);
+                let context = |redo: Option<&ar::RedoAction>| ar::UndoContext {
+                    redo: redo.cloned(),
+                    messages: plan.messages.clone(),
+                };
                 match &plan.replay {
                     ar::Replay::Redone(redo) => {
                         self.undo_stack
-                            .push_redone(desc, payloads, Some(redo.clone()));
+                            .push_redone(desc, payloads, context(Some(redo)));
                     }
                     ar::Replay::Fresh(redo) => {
                         self.undo_stack
-                            .push_action(desc, payloads, Some(redo.clone()));
+                            .push_action(desc, payloads, context(Some(redo)));
                     }
-                    ar::Replay::None => self.undo_stack.push_action(desc, payloads, None),
+                    ar::Replay::None => self.undo_stack.push_action(desc, payloads, context(None)),
                 }
             }
         }
@@ -1135,7 +1143,7 @@ impl ReadyApp {
         &mut self,
         entry: &cmdk::UndoEntry<
             crate::action_resolve::MailUndoPayload,
-            Option<crate::action_resolve::RedoAction>,
+            crate::action_resolve::UndoContext,
         >,
     ) -> Task<Message> {
         use crate::action_resolve as ar;
@@ -1210,6 +1218,7 @@ impl ReadyApp {
             optimistic: Vec::new(),
             hidden: ar::HiddenThreads::default(),
             replay: ar::Replay::None,
+            messages: entry.redo.messages.clone(),
         };
         Task::batch([
             cancel_task,

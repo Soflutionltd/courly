@@ -127,11 +127,23 @@ fn serialize_ops(plan: ActionWirePlan) -> Result<Vec<PlanOpInsert>, ServiceError
                 "plan has more than u32::MAX operations ({ordinal})",
             ))
         })?;
+        let message_ids = op
+            .message_ids
+            .map(|ids| {
+                serde_json::to_string(&ids).map_err(|e| {
+                    ServiceError::Internal(format!(
+                        "serialize message ids for op {:?}: {e}",
+                        op.operation_id
+                    ))
+                })
+            })
+            .transpose()?;
         out.push(PlanOpInsert {
             operation_id: op.operation_id.0,
             ordinal: ordinal_u32,
             thread_id: op.thread_id,
             operation_blob: blob,
+            message_ids,
         });
     }
     Ok(out)
@@ -148,6 +160,7 @@ mod tests {
             account_id: account.into(),
             thread_id: format!("thr-{op_id}"),
             operation: op,
+            message_ids: None,
         }
     }
 

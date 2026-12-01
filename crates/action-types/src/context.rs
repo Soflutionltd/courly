@@ -36,6 +36,11 @@ pub struct ActionContext {
     /// pending-ops worker to prevent retried actions from re-enqueuing
     /// themselves (which would create duplicate pending ops).
     pub suppress_pending_enqueue: bool,
+    /// The messages an operation touches when it is aimed at some of a
+    /// thread's messages, not the whole thread: set by the worker for one
+    /// op whose row lists them, as a list showing one row per message
+    /// sends. `None` is the whole thread.
+    pub only_messages: Option<Arc<[String]>>,
     /// Tracks threads with in-flight mutations. Key: `"{account_id}:{thread_id}"`.
     ///
     /// Policy: one mutation at a time per thread, regardless of action type.
