@@ -84,6 +84,9 @@ pub(crate) async fn dispatch(
         RequestParams::ActionDeleteDraft { params } => {
             action_scheduled_send::handle_delete_draft(&boot_state, params).await
         }
+        RequestParams::ActionSaveDraft { params } => {
+            action_scheduled_send::handle_save_draft(&boot_state, params).await
+        }
         RequestParams::SyncStartAccount { params } => {
             sync::handle_start_account(&boot_state, params).await
         }

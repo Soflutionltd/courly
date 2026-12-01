@@ -111,7 +111,7 @@ pub use push::PushEvent;
 pub use redacted::{RedactedBytes, RedactedString};
 pub use request::{
     DeleteDraftAck, DeleteDraftParams, RequestParams, RequestTimeoutKind, RescheduleSendParams,
-    ScheduledSendAck, ScheduledSendHandleParams,
+    SaveDraftAck, SaveDraftParams, ScheduledSendAck, ScheduledSendHandleParams,
 };
 pub use request::{
     TestConduitArmHookAck, TestConduitArmHookParams, TestConduitAttachAck, TestConduitAttachParams,

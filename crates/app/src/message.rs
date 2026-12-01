@@ -436,6 +436,8 @@ pub enum Message {
     LocalDraftLoaded(Result<Option<rtsk::db::types::DbLocalDraft>, String>),
     /// The Service finished deleting a saved draft.
     DraftDeleted(Result<(), String>),
+    /// The Service finished saving the drafts handed to it.
+    DraftsSavedInService(Result<(), String>),
     /// Session-restore draft load completed for an already-open compose
     /// pop-out. The window opened at boot with default geometry; this
     /// fills the `ComposeState` in place (or closes the window if the

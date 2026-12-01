@@ -136,6 +136,9 @@ pub struct ReadyApp {
     /// go for good. Only asked in the trash, where nothing can bring them back.
     pub(crate) pending_permanent_delete:
         Option<(Vec<(String, String)>, crate::action_resolve::MessageTargets)>,
+    /// Drafts written to the draft WAL and not yet handed to the Service,
+    /// which saves them into `local_drafts` for the Drafts folder to show.
+    pub(crate) drafts_to_save: Vec<rtsk::db::queries_extra::SaveLocalDraftParams>,
     /// Dialog opened from the sidebar folder menu.
     pub(crate) folder_dialog: Option<crate::ui::folder_dialog::FolderDialog>,
     /// Dialog writing a commitment down from the open mail.
@@ -559,6 +562,7 @@ impl ReadyApp {
             is_online: true,
             pending_chord: None,
             pending_permanent_delete: None,
+            drafts_to_save: Vec::new(),
             folder_dialog: None,
             commitment_dialog: None,
             commitment_list: None,
@@ -1173,6 +1177,7 @@ impl App {
                     ready.sync_email_appearance(),
                     ready.persist_preferences_if_changed(),
                     logos,
+                    ready.save_drafts_in_service(),
                 ])
             }
         }

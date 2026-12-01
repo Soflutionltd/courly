@@ -1501,6 +1501,17 @@ impl ServiceClient {
         Ok(())
     }
 
+    /// Save a compose draft into `local_drafts` via `action.save_draft`,
+    /// `draft_json` being the draft as its WAL entry's `params` object.
+    pub async fn save_draft(&self, draft_json: String) -> Result<(), ClientError> {
+        let _ack: service_api::SaveDraftAck = self
+            .request(RequestParams::ActionSaveDraft {
+                params: service_api::SaveDraftParams { draft_json },
+            })
+            .await?;
+        Ok(())
+    }
+
     /// Create a commitment or replace its content via `commitment.save`.
     pub async fn save_commitment(
         &self,

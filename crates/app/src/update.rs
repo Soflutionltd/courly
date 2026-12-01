@@ -1001,6 +1001,14 @@ impl ReadyApp {
                 log::error!("Failed to load local draft: {e}");
                 Task::none()
             }
+            Message::DraftsSavedInService(result) => {
+                // The Service announces the change itself; on failure the
+                // next boot replays the WAL.
+                if let Err(error) = result {
+                    log::warn!("Saving drafts in the Service failed: {error}");
+                }
+                Task::none()
+            }
             Message::DraftDeleted(Ok(())) => self.reload_after_server_change(),
             Message::DraftDeleted(Err(error)) => {
                 log::error!("Deleting a draft failed: {error}");
