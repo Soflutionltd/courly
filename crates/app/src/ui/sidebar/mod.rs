@@ -302,6 +302,11 @@ pub struct Sidebar {
     pub text_size: SidebarTextSize,
     /// Row density chosen in settings, copied by the App after each message.
     pub density: Density,
+    /// The account of each sent message that has not left yet (in its undo
+    /// delay, or being sent), set by the App whenever one enters or leaves
+    /// the outbox. The database does not know them; the outbox count adds
+    /// them.
+    pub held_sends: Vec<String>,
 }
 
 /// The sidebar's text size setting, as an offset from the default sizes.
@@ -403,7 +408,23 @@ impl Sidebar {
             hovered_folder: None,
             text_size: SidebarTextSize::default(),
             density: Density::default(),
+            held_sends: Vec::new(),
         }
+    }
+
+    /// How many sent messages that have not left yet the outbox of `scope`
+    /// counts: every one for all accounts, those of the account otherwise.
+    pub(super) fn held_send_count(&self, scope: &ViewScope) -> i64 {
+        let count = match scope {
+            ViewScope::AllAccounts => self.held_sends.len(),
+            ViewScope::Account(account_id) => self
+                .held_sends
+                .iter()
+                .filter(|held| *held == account_id)
+                .count(),
+            _ => 0,
+        };
+        i64::try_from(count).unwrap_or(i64::MAX)
     }
 
     /// Messages from these accounts start moving over the sidebar.
@@ -1130,6 +1151,15 @@ mod tests {
         assert_eq!(folder_display_name(&outbox), t!("main.folder.outbox"));
         let hotel = folder("g-hotel", "Hotel", "AccountFolder");
         assert_eq!(folder_display_name(&hotel), "Hotel");
+    }
+
+    #[test]
+    fn held_sends_count_in_the_outbox_of_their_account_and_of_all() {
+        let mut sidebar = Sidebar::new();
+        sidebar.held_sends = vec!["a".to_string(), "b".to_string(), "a".to_string()];
+        assert_eq!(sidebar.held_send_count(&ViewScope::AllAccounts), 3);
+        assert_eq!(sidebar.held_send_count(&ViewScope::Account("a".into())), 2);
+        assert_eq!(sidebar.held_send_count(&ViewScope::Account("c".into())), 0);
     }
 
     fn sidebar() -> Sidebar {

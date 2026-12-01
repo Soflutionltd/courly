@@ -42,6 +42,25 @@ fn universal_folders<'a>(sidebar: &'a Sidebar, scope: &ViewScope) -> Vec<&'a Nav
         .collect()
 }
 
+/// The pill of a universal folder row. Sent shows none: what left is not
+/// waiting for anything. The outbox counts every message that has not left,
+/// the ones the app still holds included.
+fn universal_badge(
+    sidebar: &Sidebar,
+    scope: &ViewScope,
+    folder: &NavigationFolder,
+) -> Option<widgets::NavBadge> {
+    match folder.id.as_str() {
+        "SENT" => None,
+        types::outbox::OUTBOX_VIEW_ID => Some(widgets::NavBadge::General(
+            folder.unread_count() + sidebar.held_send_count(scope),
+        )),
+        _ => folder
+            .universal_unread_count()
+            .map(widgets::NavBadge::Universal),
+    }
+}
+
 fn order_for(
     sidebar: &Sidebar,
     scope: &ViewScope,
@@ -136,9 +155,7 @@ pub(super) fn nav_items<'a>(
                         folder_display_name(folder),
                         active,
                         sidebar.text_size.nav(sidebar.density),
-                        folder
-                            .universal_unread_count()
-                            .map(widgets::NavBadge::Universal),
+                        universal_badge(sidebar, scope, folder),
                     );
                     col = col.push(reorderable_row(
                         sidebar,
@@ -169,7 +186,9 @@ pub(super) fn nav_items<'a>(
                             folder_display_name(root.folder),
                             active,
                             sidebar.text_size.nav(sidebar.density),
-                            Some(widgets::NavBadge::General(root.folder.unread_count())),
+                            Some(widgets::NavBadge::General(
+                                root.folder.unread_count() + sidebar.held_send_count(scope),
+                            )),
                         )
                     } else {
                         folder_row_content(

@@ -126,8 +126,31 @@ impl ReadyApp {
         rows
     }
 
-    /// Reload the outbox when it is on screen: a message entered or left it.
+    /// Give the sidebar the account of every sent message that has not left
+    /// yet, the same ones `held_send_rows` lists, for its outbox count.
+    pub(crate) fn sync_held_sends(&mut self) {
+        let waiting = self
+            .delayed_sends
+            .iter()
+            .map(|delayed| delayed.compose.as_ref());
+        let leaving = self
+            .in_flight_sends
+            .values()
+            .filter_map(|origin| match origin {
+                SendOrigin::Detached(compose) => Some(compose.as_ref()),
+                SendOrigin::Window(_) | SendOrigin::Unsubscribe(_) => None,
+            });
+        self.sidebar.held_sends = waiting
+            .chain(leaving)
+            .filter_map(|compose| compose.from_account.as_ref())
+            .map(|account| account.id.clone())
+            .collect();
+    }
+
+    /// A message entered or left the outbox: recount it, and reload it when
+    /// it is on screen.
     fn refresh_outbox(&mut self) -> Task<Message> {
+        self.sync_held_sends();
         if self.current_view_is_outbox() {
             self.reload_after_server_change()
         } else {
@@ -295,11 +318,14 @@ impl ReadyApp {
         if self.delayed_sends.is_empty() {
             self.status_bar.clear_pending_send();
         }
-        self.dispatch_send(
+        let dispatched = self.dispatch_send(
             SendOrigin::Detached(delayed.compose),
             delayed.send_id,
             delayed.request,
-        )
+        );
+        // Now being sent, or back in its compose when it could not be.
+        self.sync_held_sends();
+        dispatched
     }
 
     /// Cancel the most recent message still in its undo delay and reopen it.

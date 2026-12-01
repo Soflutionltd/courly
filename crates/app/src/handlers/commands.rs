@@ -722,6 +722,7 @@ impl ReadyApp {
                     self.status_bar
                         .show_confirmation(t!("main.action.lost_on_restart").into_owned());
                 } else if let Some(origin) = self.in_flight_sends.remove(&plan_id) {
+                    self.sync_held_sends();
                     // Compose-send whose ack never arrived. The local
                     // Err path of the send_email future already fired
                     // SendCompleted with a failure outcome and the
