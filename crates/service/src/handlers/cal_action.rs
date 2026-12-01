@@ -115,6 +115,7 @@ fn serialize_ops(plan: CalendarActionPlan) -> Result<Vec<PlanOpInsert>, ServiceE
             ordinal: ordinal_u32,
             thread_id: event_id_for_op,
             operation_blob: blob,
+            message_ids: None,
         });
     }
     Ok(out)

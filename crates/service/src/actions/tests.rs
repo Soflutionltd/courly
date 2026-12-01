@@ -34,6 +34,7 @@ pub(crate) fn make_test_ctx() -> (ActionContext, tempfile::TempDir) {
         search,
         encryption_key: [0u8; 32],
         suppress_pending_enqueue: false,
+        only_messages: None,
         in_flight: Arc::new(Mutex::new(HashSet::new())),
     };
     (ctx, tmp)
@@ -399,6 +400,124 @@ async fn a_conversation_deleted_from_the_inbox_keeps_the_replies_sent() {
     assert!(!has_thread_folder(&ctx, "acc1", "t1", "INBOX"));
     assert!(has_thread_folder(&ctx, "acc1", "t1", "TRASH"));
     assert!(has_thread_folder(&ctx, "acc1", "t1", "SENT"));
+}
+
+/// Two mails sent one after the other in one conversation, as a list of
+/// Sent showing one row per message lists them: `s1` then `s2`, both
+/// unread so that flags can be seen to change on one only.
+fn insert_two_sent_mails(ctx: &ActionContext, account_id: &str, thread_id: &str) {
+    with_test_conn(ctx, |conn| {
+        conn.execute(
+            "INSERT OR IGNORE INTO folders (account_id, id, name, is_undeletable) \
+             VALUES (?1, 'SENT', 'Sent', 1)",
+            params![account_id],
+        )
+        .expect("insert sent folder");
+        for (id, date) in [("s1", 1), ("s2", 2)] {
+            conn.execute(
+                "INSERT INTO messages (id, account_id, thread_id, date, is_read) \
+                 VALUES (?1, ?2, ?3, ?4, 0)",
+                params![id, account_id, thread_id, date],
+            )
+            .expect("insert sent mail");
+            conn.execute(
+                "INSERT INTO message_folders (account_id, message_id, folder_id) \
+                 VALUES (?1, ?2, 'SENT')",
+                params![account_id, id],
+            )
+            .expect("insert sent mail folder");
+        }
+    });
+    insert_thread_folder(ctx, account_id, thread_id, "SENT");
+}
+
+fn message_folders(ctx: &ActionContext, account_id: &str, message_id: &str) -> Vec<String> {
+    with_test_conn(ctx, |conn| {
+        let mut stmt = conn
+            .prepare(
+                "SELECT folder_id FROM message_folders \
+                 WHERE account_id = ?1 AND message_id = ?2 ORDER BY folder_id",
+            )
+            .expect("prepare");
+        stmt.query_map(params![account_id, message_id], |row| {
+            row.get::<_, String>(0)
+        })
+        .expect("query")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("rows")
+    })
+}
+
+fn message_is_read(ctx: &ActionContext, account_id: &str, message_id: &str) -> bool {
+    with_test_conn(ctx, |conn| {
+        conn.query_row(
+            "SELECT is_read FROM messages WHERE account_id = ?1 AND id = ?2",
+            params![account_id, message_id],
+            |row| row.get::<_, bool>(0),
+        )
+        .expect("query")
+    })
+}
+
+#[tokio::test]
+async fn deleting_one_of_two_sent_mails_leaves_the_other_in_sent() {
+    use super::dispatch_target::resolve_move_targets;
+    use super::operation::MailOperation;
+    use crate::conduit::ConduitProviderKind;
+    use common::typed_ids::FolderId;
+
+    let (ctx, _tmp) = make_test_ctx();
+    insert_test_account(&ctx, "acc1");
+    insert_test_thread(&ctx, "acc1", "t1");
+    insert_two_sent_mails(&ctx, "acc1", "t1");
+    let ctx = ActionContext {
+        only_messages: Some(vec!["s1".to_owned()].into()),
+        ..ctx
+    };
+    let delete = MailOperation::MoveToFolder {
+        dest: FolderId::from("TRASH"),
+        source: Some(FolderId::from("SENT")),
+    };
+
+    // The provider is asked to move the first mail alone.
+    let targets = resolve_move_targets(&ctx, "acc1", "t1", ConduitProviderKind::Graph, &delete)
+        .await
+        .expect("targets");
+    assert_eq!(target_ids(targets), ["s1"]);
+
+    // Locally, the first mail goes to the trash and the second stays in
+    // Sent: the conversation is in both folders.
+    let changed = super::some_messages::write(&ctx, &delete, "acc1", "t1", &["s1".to_owned()])
+        .await
+        .expect("write");
+    assert!(changed);
+    assert_eq!(message_folders(&ctx, "acc1", "s1"), ["TRASH"]);
+    assert_eq!(message_folders(&ctx, "acc1", "s2"), ["SENT"]);
+    assert!(has_thread_folder(&ctx, "acc1", "t1", "SENT"));
+    assert!(has_thread_folder(&ctx, "acc1", "t1", "TRASH"));
+
+    // Marking it read marks it alone; the conversation stays unread.
+    let read = MailOperation::SetRead { to: true };
+    super::some_messages::write(&ctx, &read, "acc1", "t1", &["s1".to_owned()])
+        .await
+        .expect("mark read");
+    assert!(message_is_read(&ctx, "acc1", "s1"));
+    assert!(!message_is_read(&ctx, "acc1", "s2"));
+
+    // Deleting it for good takes it alone; the conversation stays.
+    super::some_messages::write(
+        &ctx,
+        &MailOperation::PermanentDelete,
+        "acc1",
+        "t1",
+        &["s1".to_owned()],
+    )
+    .await
+    .expect("delete for good");
+    assert!(message_folders(&ctx, "acc1", "s1").is_empty());
+    assert_eq!(message_folders(&ctx, "acc1", "s2"), ["SENT"]);
+    ctx.verify_thread_exists("acc1", "t1")
+        .expect("the conversation keeps its other mail");
 }
 
 /// What a sync pass touching the thread does to its folders.

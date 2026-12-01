@@ -81,6 +81,7 @@ pub(crate) fn build_plan(
                 account_id: account_id.to_string(),
                 thread_id: thread_id.clone(),
                 operation: operation.clone(),
+                message_ids: None,
             });
             next_id += 1;
         }

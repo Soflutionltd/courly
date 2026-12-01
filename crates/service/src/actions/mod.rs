@@ -29,6 +29,7 @@ mod permanent_delete;
 mod pin;
 mod send;
 mod snooze;
+mod some_messages;
 mod spam;
 mod star;
 #[cfg(test)]

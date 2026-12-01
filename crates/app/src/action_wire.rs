@@ -46,6 +46,7 @@ pub fn to_wire_plan(plan_id: PlanId, plan: &ActionExecutionPlan) -> ActionWirePl
             account_id: account_id.clone(),
             thread_id: thread_id.clone(),
             operation: to_wire_op(op),
+            message_ids: None,
         })
         .collect();
     ActionWirePlan {
