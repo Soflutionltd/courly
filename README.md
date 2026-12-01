@@ -1,248 +1,248 @@
 <p align="center">
-  <img src="assets/readme/banner.svg" alt="Courly: mail, calendar and contacts in one fast, native app" width="100%">
+  <img src="assets/readme/banner.svg" alt="Courly: mail, calendar and contacts in one desktop app" width="100%">
 </p>
 
 <p align="center">
   <a href="https://github.com/Soflutionltd/courly/releases/latest/download/Courly.dmg"><img src="assets/readme/download-macos.svg" alt="Download Courly for Mac" height="56"></a>
-  &nbsp;
-  <img src="assets/readme/coming-soon.svg" alt="Windows and Linux: coming soon" height="56">
 </p>
 
 <p align="center">
   <a href="https://github.com/Soflutionltd/courly/releases/latest"><img src="https://img.shields.io/github/v/release/Soflutionltd/courly?color=16B3B0&label=version" alt="Latest version"></a>
   <img src="https://img.shields.io/badge/macOS-13%2B%20%C2%B7%20Apple%20silicon%20%26%20Intel-22C97A?logo=apple&logoColor=white" alt="macOS 13 or later, Apple silicon and Intel">
   <img src="https://img.shields.io/badge/written%20in-Rust-0E8F8C?logo=rust&logoColor=white" alt="Written in Rust">
-  <img src="https://img.shields.io/badge/no%20Electron-no%20web%20view-16B3B0" alt="No Electron, no web view">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm%20Shield%201.0.0-16B3B0" alt="License: PolyForm Shield 1.0.0"></a>
-  <img src="https://img.shields.io/badge/languages-English%20%C2%B7%20Fran%C3%A7ais-22C97A" alt="English and French">
 </p>
 
 <p align="center">
-  <img src="assets/readme/screenshot-inbox.jpg" alt="Courly: every account in one sidebar, the message list and a conversation side by side" width="100%">
+  <img src="assets/readme/screenshot-inbox.jpg" alt="Courly with the built-in demo data: accounts in a sidebar, the message list and a conversation" width="100%">
 </p>
 
 ---
 
-**Courly** is a desktop email client that brings Gmail, Outlook and Exchange, iCloud and any IMAP or JMAP mailbox into one window, with the calendar and the address book right beside your mail. It is written in Rust and draws every pixel itself on the GPU, so it opens in an instant, scrolls smoothly through tens of thousands of messages, and keeps your mail on your own computer.
+**Courly** is a desktop client for mail, calendar and contacts on macOS, written in Rust. It is a fork of [Ratatoskr](https://github.com/folknor/ratatoskr) by folknor, published by Soflution.
 
-## Download
+**Status: early, pre-1.0 (0.2.x).** Signed builds for macOS are published on GitHub Releases, often several a day. Microsoft 365 and Outlook.com accounts are the path the maintainer uses. IMAP and JMAP are implemented and covered by automated tests against scripted servers. Several things this project used to announce are not usable yet: sign-in with a Google account, CalDAV calendars, scheduled send and cloud attachments ([What it does](#what-it-does)). The project has one maintainer and has not been audited by a third party.
 
-| Your computer | Status |
-| --- | --- |
-| **Mac**, Apple silicon or Intel, macOS 13 or later | [**Download Courly.dmg**](https://github.com/Soflutionltd/courly/releases/latest/download/Courly.dmg) |
-| Windows | Coming soon |
-| Linux | Coming soon |
+## Is it for you?
 
-One download serves every Mac: the same app runs natively on Apple silicon and on Intel processors.
+- **Yes, if** you use a Mac, your mail is on Microsoft 365 or Outlook.com (or on an IMAP or JMAP server, and you are ready to report what breaks), and you accept software that changes every week.
+- **Probably not, if** your main mailbox is a Google account. The public source contains no Google OAuth client ID, so the Google sign-in of the add-account screen has nothing to sign in with ([details](#accounts-and-protocols)).
+- **Probably not, if** you need Exchange on your own servers (EWS or ActiveSync), CalDAV calendars, PGP or S/MIME, or a client that has been through a security audit.
+- **Not on Windows or Linux.** No build is published for them. The code is compiled there in CI, but nothing is tested there, and notifications, printing, updates, translation and the system address book only exist on macOS.
 
-## A look around
+Systems: macOS 13 or later, Apple silicon or Intel. Interface in English and French.
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="assets/readme/screenshot-search.jpg" alt="Search suggesting people and messages as you type" width="100%">
-      <p align="center"><b>Search as you type</b><br>People and messages are suggested from the first letters, across every mailbox.</p>
-    </td>
-    <td width="50%" valign="top">
-      <img src="assets/readme/screenshot-compose.jpg" alt="Writing a message with the rich text editor" width="100%">
-      <p align="center"><b>Write without leaving the window</b><br>A rich text editor with signatures, attachments and read receipts.</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="assets/readme/screenshot-calendar.jpg" alt="The month view of the calendar with colored calendars" width="100%">
-      <p align="center"><b>Calendar beside your mail</b><br>Every calendar of every account, by day, week or month.</p>
-    </td>
-    <td width="50%" valign="top">
-      <img src="assets/readme/screenshot-dark.jpg" alt="Courly in its dark theme" width="100%">
-      <p align="center"><b>Dark when you want it</b><br>Light, dark or following the system.</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="assets/readme/screenshot-themes.jpg" alt="The appearance settings with the built-in themes" width="100%">
-      <p align="center"><b>Make it yours</b><br>Built-in themes, text size, density, and what the sidebar shows.</p>
-    </td>
-    <td width="50%" valign="top">
-    </td>
-  </tr>
-</table>
+## Before you install
 
-All screenshots show the built-in demo data: no real mailbox.
-
-## Why Courly
-
-<table>
-  <tr>
-    <td width="33%" valign="top">
-      <h3>⚡ Native and fast</h3>
-      No web view and no Electron. The interface is drawn by the GPU through <a href="https://iced.rs">iced</a> and wgpu, and the search index answers as you type.
-    </td>
-    <td width="33%" valign="top">
-      <h3>📬 Every account, one inbox</h3>
-      Gmail, Microsoft 365 and Exchange, iCloud, Fastmail, and any IMAP or JMAP server, side by side or merged in a single unified view.
-    </td>
-    <td width="33%" valign="top">
-      <h3>🔒 Your mail stays yours</h3>
-      Everything is stored on your Mac. Passwords and tokens are encrypted, remote images and tracking pixels are blocked, and there is no Courly server.
-    </td>
-  </tr>
-</table>
-
-## Features
-
-**Mail**
-- One sidebar for every account, with a unified inbox, favorites and pinned searches
-- Conversation threading that follows replies across folders and accounts
-- Chat view: your exchange with one person, shown as a timeline of messages like a messaging app
-- Categories with their color, kept separate for each mailbox, applied from a menu under the toolbar button
-- A photo you pick for a contact shows wherever that person appears
-- Drag messages onto any folder, or move them from the toolbar and the right-click menu
-- Instant full-text search, including inside attachments, with people and messages suggested as you type
-- Smart folders driven by a query language (dates, senders, labels, flags, attachments)
-- Scheduled send, snooze, flags, pins and Gmail labels
-- Command palette for every action, with keyboard shortcuts throughout
-
-**Writing**
-- Rich text editor with signatures
-- Recipient autocomplete from every address you have ever written to
-- Attachment compression for images, PDFs and Office documents before sending
-- Cloud attachments through OneDrive and Google Drive
-
-**Calendar and contacts**
-- Month, week and day views, with invitations answered right from the message
-- Google Calendar, CalDAV and JMAP calendars
-- CardDAV address books, and contact import from CSV, Excel and vCard files
-
-**Privacy and security**
-- Local-first storage in SQLite, with compressed message stores
-- Credentials encrypted with AES-256-GCM
-- HTML sanitizing, remote image blocking, tracking pixel and tracking link removal
-- Brand logos (BIMI) shown only for known senders whose mail passes DMARC; the logo itself is published by the domain and not certified by a third party
-
-**Everyday comfort**
-- Light, dark or automatic theme
-- English and French interface
-- Signed, notarized builds that update themselves
-
-## How Courly is built
-
-Courly is made of four parts. The application itself lives in this repository; the protocol engine and the rendering engine live in their own repositories so they can evolve and be tested on their own.
-
-```mermaid
-flowchart TB
-    subgraph APP["Courly app (this repository)"]
-        UI["Interface<br/>iced views, rich text editor,<br/>HTML mail renderer, command palette"]
-        SVC["Service<br/>sync, actions, notifications,<br/>calendar, smart folders"]
-        STORE["Storage and search<br/>SQLite, message stores,<br/>tantivy full-text index"]
-        UI <--> SVC
-        SVC <--> STORE
-        UI -. read-only .-> STORE
-    end
-
-    subgraph CONDUIT["conduit: protocol engine"]
-        GOOGLE["Gmail API<br/>Google Calendar"]
-        GRAPH["Microsoft Graph<br/>Outlook, Exchange"]
-        IMAP["IMAP + SMTP"]
-        JMAP["JMAP"]
-        DAV["CalDAV<br/>CardDAV"]
-    end
-
-    subgraph RENDER["Rendering engine"]
-        ICED["iced fork<br/>widgets, windows, input"]
-        SLUG["sluggrs<br/>GPU text rendering"]
-        ICED --> SLUG
-    end
-
-    SVC --> GOOGLE & GRAPH & IMAP & JMAP & DAV
-    UI --> ICED
-    GOOGLE & GRAPH & IMAP & JMAP & DAV --> CLOUD(("Your mail<br/>providers"))
-```
-
-The interface never writes to the database. Every change goes through the service, which applies it locally first, so the app answers at once, and then sends it to the provider in the background.
-
-### What the code is made of
-
-Measured on the Rust sources (non-blank lines) of each repository:
-
-```mermaid
-pie showData
-    title Rust code by part (lines)
-    "Protocol engine (conduit)" : 355534
-    "Service, sync and actions" : 97966
-    "Interface" : 93557
-    "Rendering engine (iced + sluggrs)" : 99607
-    "Storage and search" : 38579
-    "HTML engine (Blitz, vendored)" : 26188
-```
-
-| Repository | What it does | Size |
-| --- | --- | --- |
-| [**courly**](https://github.com/Soflutionltd/courly) | The app: 32 crates for the interface, service, storage, search and calendar, plus `crates/conduit`, the Gmail, Microsoft Graph, IMAP, SMTP, JMAP, CalDAV and CardDAV clients in 12 crates | 586,000 lines |
-| [**iced**](https://github.com/Soflutionltd/iced) | Fork of the iced GUI toolkit used by Courly | 90,000 lines |
-| [**sluggrs**](https://github.com/Soflutionltd/sluggrs) | GPU text rendering for iced | 10,000 lines |
-
-### Main building blocks
-
-| Area | Crates | Built on |
-| --- | --- | --- |
-| Interface | `app`, `rte`, `mail-html`, `cmdk`, `iced-drop` | iced, wgpu, Blitz |
-| Service | `service`, `sync`, `core`, `calendar`, `smart-folder`, `ai` | Tokio |
-| Storage | `db`, `db-read`, `stores`, `seen` | SQLite (rusqlite), zlib (flate2) |
-| Search | `search` | tantivy |
-| Attachments | `squeeze`, `import` | mozjpeg, oxipng, lopdf |
-| Security | `crypto-key`, `common` | AES-256-GCM, ammonia |
+- **License.** Source-available, not open source: [PolyForm Shield 1.0.0](LICENSE). You may read, build, use and modify the code, including inside a company. You may not use it to provide a product that competes with Courly. See [License and attribution](#license-and-attribution).
+- **Origin of the code.** Courly was forked from Ratatoskr on 29 October 2026. Its protocol engine (`crates/conduit`) comes from [bifrost](https://github.com/folknor/bifrost) by the same author, which itself descends from `jmap-client` (Stalwart Labs), `lettre` and `daaki-imap`. The rendering uses a fork of [iced](https://github.com/iced-rs/iced) and of [sluggrs](https://github.com/folknor/sluggrs). How much of the code was written after the fork has not been measured. The public git history of this repository starts on 20 November 2026 with one commit that holds the whole tree.
+- **Signed binary.** Releases are built by `scripts/release-macos.sh`. It signs the app with the Developer ID certificate of Soflution (team `TB8CC687M3`), submits it to Apple for notarization, and stops if Gatekeeper does not accept the result. To check a download yourself: `spctl --assess --type open --context context:primary-signature -v Courly.dmg`.
+- **Updates.** While it runs, Courly asks GitHub for `latest.json` every 3 minutes. A new version is downloaded from this repository's releases only, and its minisign signature is checked against a public key built into the app. Courly asks before installing. "Install updates automatically" is off by default.
+- **What keeps running.** Closing the window hides Courly and it keeps receiving mail; Quit stops it. This is a setting ("Receive mail with the window closed", on by default). Courly installs no login item and no background service of its own. It starts one child process (the sync service) and, for translation, a helper. Both end with the app.
+- **Permissions.** macOS asks for access to Contacts, so that the people of your address book appear in search and suggestions.
+- **An agent server you can switch on.** Courly contains a local [MCP](https://modelcontextprotocol.io) server that lets an AI agent on the same computer read and file your mail. It is off by default ([Your data](#your-data)).
 
 ## Install
 
-1. Click **Download for Mac** at the top of this page.
-2. Open `Courly.dmg`.
-3. Double-click **Courly** in the window that opens: it installs itself in your **Applications** folder and starts. Dragging it onto Applications works too.
+1. Download [`Courly.dmg`](https://github.com/Soflutionltd/courly/releases/latest/download/Courly.dmg) from the latest release.
+2. Open it and double-click **Courly**. It copies itself to your **Applications** folder and starts. Dragging it onto Applications works too.
 
-Courly is signed and notarized by Apple. It checks for new versions on its own and offers to install them.
+One download serves Apple silicon and Intel Macs.
 
-**Requirements:** a Mac with Apple silicon or an Intel processor, and macOS 13 Ventura or later. Builds for Windows and Linux are coming.
+To look around without connecting a mailbox, build from source with the demo data ([Build from source](#build-from-source)).
+
+## What it does
+
+### Accounts and protocols
+
+"Mock-tested" means covered by automated tests against scripted servers. No automated test runs against a live provider.
+
+| Account | Sign-in | Mail | Calendar | Contacts |
+| --- | --- | --- | --- | --- |
+| **Microsoft 365, Outlook.com, Exchange Online** (Microsoft Graph) | Microsoft sign-in in your browser, with an app registration owned by Soflution. Your organisation may require an administrator to approve it. | Sync, send, move, archive, delete, read and flag state, categories, folders. | Read, create, edit, delete, answer invitations. | Read, create, edit, delete. |
+| **IMAP + SMTP** (any server; preset for iCloud) | Password. iCloud needs an app-specific password. | Mock-tested: sync with IDLE, send through SMTP, move, flags, keywords, folders. | Not available. | CardDAV only, see below. |
+| **JMAP** (Fastmail and others) | Password or app password. | Mock-tested: sync with push over WebSocket, send, move, flags, keywords, folders. | When the server offers JMAP calendars. | When the server offers JMAP contacts. |
+| **Gmail API** | **Not usable as published.** The source holds no Google OAuth client ID, and the sign-in asks for Gmail scopes only. | Implemented and mock-tested, but not reachable without a sign-in. | Not usable: the calendar scope is not requested. | Not usable: the contacts scope is not requested. |
+| **CalDAV** | | | **Not usable yet.** The client exists, but no account created from the interface is routed to it. | |
+| **CardDAV** | Only on an IMAP account, through the "CalDAV" fields of its settings. | | | Partly. The password typed there is stored unencrypted. |
+| **Exchange on your own servers** (EWS, ActiveSync) | Not supported. | | | |
+
+A Gmail mailbox may be reachable as a plain IMAP account with a Google app password, through manual setup. This was not tested for this page.
+
+Microsoft mailboxes are polled, every 2 seconds by default (adjustable from 2 to 300 seconds). IMAP uses IDLE and JMAP uses push.
+
+### Features
+
+| Feature | Status |
+| --- | --- |
+| Several accounts in one sidebar, unified inbox, favorites, pinned searches | Works |
+| Conversation threading, chat-style view of the exchange with one person | Works |
+| Full-text search, with people and messages suggested as you type | Works on the mail stored on your Mac. A message not yet synced is not found. |
+| Search inside attachments | Partly. Only attachments already downloaded, and only PDF, DOCX, XLSX, PPTX, plain text and HTML. No OCR of images. |
+| Smart folders with a query language, command palette, keyboard shortcuts | Works |
+| Snooze, pins, flags | Works. Snooze is local: other mail clients do not see it. |
+| Labels and categories | Applying them works. Creating one on the server is implemented for Gmail labels only. |
+| Rich text editor, signatures, recipient suggestions, attachments | Works |
+| Drafts | Local only. A draft written in Courly is not saved to the server's Drafts folder, so it does not appear on your other devices. |
+| Read receipts | Asking for one works. Courly does not send one back unless you change its policy. |
+| Month, week and day calendar views, invitations answered from the message | Works on Microsoft and JMAP accounts. The invitation must belong to a synced calendar. |
+| Contact import from CSV, Excel (`.xlsx`) and vCard files | Works |
+| Translation of a message | Works on macOS, on the device, through Apple's translation framework |
+| Unsubscribe from the reading pane, phishing warnings, sender logos | Works |
+| Light and dark themes, text size, density | Works |
+| Scheduled send | Not available. The service side exists; the compose window has no way to set a time. |
+| Cloud attachments (OneDrive, Google Drive) | Not available. The compose window does not offer them, and the sign-in does not ask for the file scopes. |
+| Compressing attachments before sending | Not available. Courly can compress its local copies of received attachments, not what you send. |
+| Automatic replies, server-side rules | Not available in the interface, except "block sender" on Microsoft accounts. |
+| PGP, S/MIME | Not implemented |
+
+Speed has not been benchmarked, so this page makes no claim about it. The interface is drawn with [iced](https://iced.rs) and wgpu, and HTML mail is rendered by [Blitz](https://github.com/DioxusLabs/blitz), not by a browser engine. Printing is the exception: it goes through the system's WebKit.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/readme/screenshot-search.jpg" alt="Search suggesting people and messages" width="100%">
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/readme/screenshot-compose.jpg" alt="The compose pane with the rich text editor" width="100%">
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/readme/screenshot-calendar.jpg" alt="The month view of the calendar" width="100%">
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/readme/screenshot-dark.jpg" alt="The dark theme" width="100%">
+    </td>
+  </tr>
+</table>
+
+All screenshots show the built-in demo data, not a real mailbox. The Gmail account they show is part of that demo data.
+
+## Your data
+
+### What is stored, and where
+
+Everything is in `~/Library/Application Support/com.soflution.mail/`:
+
+| What | Where | Protection |
+| --- | --- | --- |
+| Accounts, message headers, contacts, calendar events, settings | `courly.db` (SQLite) | Not encrypted |
+| Message bodies, inline images, attachments | `bodies.db`, `inline_images.db`, `attachment_packs/` | Compressed, not encrypted |
+| Search index | `search_index/` | Not encrypted |
+| OAuth tokens, IMAP, SMTP and JMAP passwords | `courly.db` | Encrypted with AES-256-GCM |
+| The key for those credentials | `courly.key`, in the same folder, readable by your user only | A file, not the macOS Keychain |
+| The CalDAV / CardDAV password | `courly.db` | **Not encrypted** |
+| The token of the agent server, if you switch it on | macOS login Keychain, service `com.soflution.mail.mcp` | Keychain |
+
+The encryption key sits next to the database. It protects the credentials if the database file alone is copied. It does not protect them from a program running as your user, or from someone who can read your home folder. The mail itself is stored unencrypted: turn on FileVault.
+
+### What leaves your computer
+
+The desktop app has no Courly server, no account to create with Soflution, no telemetry and no crash reporting. Mail travels between your Mac and your mail providers. Apart from that, the app makes these connections:
+
+| When | To | What is sent |
+| --- | --- | --- |
+| Every 3 minutes while running | `github.com` | A request for the update manifest. No identifier. |
+| Adding an account | Your mail domain | DNS lookups, then requests to `autoconfig.<your domain>` and `<your domain>/.well-known/...` that carry your email address. |
+| Signing in to Microsoft | `login.microsoftonline.com` | The OAuth sign-in, in your browser. Courly listens on `127.0.0.1:17248` for the answer. |
+| Sender logos (on by default, can be switched off in Settings) | DNS, and the website of the sender's domain | A request for the domain's BIMI record and site icons. Only for senders you have known for 30 days or who are contacts, and whose mail passes DMARC. That website sees your IP address. |
+| Domain expiry alert (on by default, can be switched off in Settings) | `data.iana.org`, then the registry of your domain | Once a day, the domain name of your own addresses. Skipped for mailbox providers such as gmail.com. |
+| You allow remote images in a message | The servers named in the message | Image requests. Remote images are blocked by default. Images recognised as tracking pixels are skipped even when you allow the rest. |
+| You click Unsubscribe | The mailing list's server | The unsubscribe request, or a message to the list. |
+| You click a link | Your browser | The link, with known tracking parameters removed. |
+| You print a message | The servers named in the message | The system's WebKit lays the page out with scripts off. Remote images are not blocked on this path. |
+
+### AI
+
+- **Agent server (MCP).** Off by default. Switched on in Settings, it listens on `127.0.0.1:47831` and requires a bearer token. An agent that holds the token can list accounts and folders, search and read every message and attachment, create drafts, move, flag and label messages, create folders, and save attachments to a folder. It has no tool to send mail. Whatever the agent reads goes to the model provider of that agent, outside Courly's control. An email can contain text written to mislead an agent: keep the agent's write tools on manual approval.
+- **AI provider settings.** The settings show a provider and API key section (OpenAI, Gemini, Anthropic, GitHub Copilot, a local server). In this version no feature of the app calls those providers.
+- **Translation** runs on the Mac. Nothing is sent.
+
+### The web client in `web/`
+
+The repository also holds an experimental browser client for Microsoft mailboxes. It is separate from the desktop app and works differently: it signs in through an account service that stores encrypted Microsoft tokens on a server. See [web/README.md](web/README.md).
+
+## Uninstall
+
+1. Quit Courly and move `/Applications/Courly.app` to the Trash.
+2. Delete the data: `rm -rf ~/Library/Application\ Support/com.soflution.mail ~/Library/Preferences/com.soflution.mail.plist`. This removes the local copy of your mail, the credentials and the key. Mail on your servers is untouched. Drafts written in Courly exist only there and are lost.
+3. If you switched the agent server on: `security delete-generic-password -s com.soflution.mail.mcp`.
+4. Withdraw the access you granted: remove "Courly" from the app permissions of your Microsoft account, and revoke any app password you created for IMAP or JMAP.
+5. Optional: `tccutil reset AddressBook com.soflution.mail` forgets the Contacts permission.
+
+## Known limits
+
+- **No third-party audit.** Nobody outside the project has reviewed the code or the releases. See [SECURITY.md](SECURITY.md).
+- **One maintainer, frequent releases.** Versions follow each other within hours. There is no stable channel and no changelog file: each [release](https://github.com/Soflutionltd/courly/releases) carries a short note.
+- **Google accounts** cannot sign in with the published source, as described above.
+- **Mail at rest is not encrypted** by Courly, and the credential key is a file beside the database.
+- **The CalDAV / CardDAV password is stored in clear** in the database.
+- **Drafts stay on this Mac.**
+- **Printing loads remote images** even when they are blocked in the reading pane.
+- **Tests.** CI runs clippy and the unit tests on macOS for each change. The end-to-end sync scenarios need a mock server that is not in this repository and do not run in CI. Nothing is tested automatically against live Microsoft, Google, IMAP or JMAP servers.
+- **Windows and Linux** are compiled in CI and nothing more.
+- **How this page was checked.** Its statements were compared with the source at version 0.2.21, mostly by reading the code, not by running each feature. If the code and this page disagree, please open an issue.
 
 ## Build from source
 
-Courly builds against its sibling repositories, which must sit next to it:
+Courly builds against two sibling repositories at fixed commits, the same ones CI uses (`.github/workflows/build.yml`):
 
 ```sh
 mkdir courly-workspace && cd courly-workspace
 git clone https://github.com/Soflutionltd/courly.git
-git clone --branch courly https://github.com/Soflutionltd/sluggrs.git
-git clone --branch sluggrs https://github.com/Soflutionltd/iced.git sluggrs/repos/iced
+git clone https://github.com/Soflutionltd/sluggrs.git
+git -C sluggrs checkout b51be5c7044c801182cafd702b831a9f3edf708c
+git clone https://github.com/Soflutionltd/iced.git sluggrs/repos/iced
+git -C sluggrs/repos/iced checkout 9b74a21dadb0359f32ee3f9e6143b960530476a3
 
 cd courly
 cargo +1.99.0 run -p runner --features dev-seed   # demo data, no account needed
-cargo +1.99.0 build --release -p runner           # optimised build
+cargo +1.99.0 build --release -p runner           # optimised build, binary `courly`
 ```
 
-You need [Rust](https://rustup.rs) 1.99 and, on macOS, the Xcode command line tools.
+You need [Rust](https://rustup.rs) 1.99.0 and, on macOS, the Xcode command line tools. A build you make yourself is not signed and has no translation helper.
+
+### Layout
+
+| Part | Crates | Built on |
+| --- | --- | --- |
+| Interface | `app`, `rte`, `mail-html`, `cmdk`, `iced-drop` | iced, wgpu, Blitz (vendored in `vendor/blitz-dom`) |
+| Service | `service`, `sync`, `core`, `calendar`, `smart-folder` | Tokio |
+| Storage and search | `db`, `db-read`, `stores`, `seen`, `search` | SQLite (rusqlite), zlib, tantivy |
+| Protocols | `crates/conduit`: Gmail API, Microsoft Graph, IMAP, SMTP, JMAP, CalDAV, CardDAV | A workspace of its own |
+| Attachments and import | `squeeze`, `import` | mozjpeg, oxipng, lopdf |
+
+The interface never writes to the database: changes go through the service process. Message actions are applied locally first and then sent to the provider. Folder and label changes go to the provider first.
+
+The files `AGENTS.md`, `CLAUDE.md`, `TODO.md`, `PRODUCT.md`, `DESIGN.md`, `UI.md`, `LLM.md` and the `docs/` and `reference/` folders are working notes, many inherited from Ratatoskr. They describe intentions and history, not the state of a release.
 
 ## Contributing
 
-Ideas, bug reports and pull requests are welcome: that is the whole point of publishing the code.
+Bug reports and pull requests are welcome.
 
-1. Open an issue to describe the bug or the change you have in mind.
+1. Open an issue to describe the bug or the change.
 2. Fork the repository and open a pull request.
-3. On your first pull request, a bot asks you to sign the [Contributor License Agreement](CLA.md) with a one-line comment. You keep the copyright to your work.
+3. On your first pull request, a bot asks you to sign the [Contributor License Agreement](CLA.md) with a one-line comment. You keep the copyright to your work, and you give Soflution the right to distribute it under any license, including a commercial one.
 
-Before sending, please run `cargo +1.99.0 clippy --workspace --all-targets` and `cargo +1.99.0 test --workspace`.
+Before sending, run `cargo +1.99.0 clippy --workspace --all-targets` and `cargo +1.99.0 test --workspace --lib`.
 
-## License
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
-Courly is **source-available** under the [PolyForm Shield License 1.0.0](LICENSE).
+## License and attribution
+
+Courly is **source-available** under the [PolyForm Shield License 1.0.0](LICENSE). It is not an open source license.
 
 | You may | You may not |
 | --- | --- |
-| Download, read and build the full source code | Publish or sell a product that competes with Courly, |
-| Use Courly for yourself or inside your company | free or paid, built from this code |
-| Modify it for your own use |  |
-| Contribute improvements back to this repository |  |
+| Read, build and run the source | Use the code to provide a product that competes with Courly, free or paid |
+| Use Courly for yourself or inside your organisation | |
+| Modify it, and distribute your changes under the same terms | |
 
-Parts of the code come from projects published under the Apache License 2.0 and remain available under that license; see [NOTICE](NOTICE). Third-party libraries keep their own licenses, listed inside the app.
+That table is a summary. The [license text](LICENSE) is what counts.
+
+Courly is derived from [Ratatoskr](https://github.com/folknor/ratatoskr), and its protocol engine from [bifrost](https://github.com/folknor/bifrost), both by folknor. The code as published upstream remains available under its original license (Apache 2.0 for Ratatoskr; Apache 2.0 or MIT for bifrost). Changes made by Soflution since the fork are under PolyForm Shield. [NOTICE](NOTICE) and [crates/conduit/NOTICE](crates/conduit/NOTICE) give the details and name the earlier projects bifrost builds on. Third-party libraries keep their own licenses, listed in `THIRD-PARTY-LICENSES.html` inside the app.
 
 <p align="center">
-  <sub>Made by <a href="https://github.com/Soflutionltd">Soflution</a></sub>
+  <sub>Published by <a href="https://github.com/Soflutionltd">Soflution</a></sub>
 </p>
