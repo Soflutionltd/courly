@@ -358,6 +358,11 @@ impl ReadyApp {
     }
 
     /// Put a compose back where it was, inline or in its own window.
+    ///
+    /// The message it holds was sent, then taken back or refused: it has
+    /// not reached the server and may be newer than any saved draft. It is
+    /// marked as changed, so that leaving it files it in Drafts; left
+    /// unmarked, opening another folder closed it and the message was gone.
     fn restore_compose(
         &mut self,
         mut compose: Box<ComposeState>,
@@ -365,6 +370,7 @@ impl ReadyApp {
     ) -> Task<Message> {
         compose.sending = false;
         compose.status = status;
+        compose.draft_dirty = true;
         if compose.inline && self.release_inline_compose() {
             let id = iced::window::Id::unique();
             self.pop_out_windows
