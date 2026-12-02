@@ -1411,7 +1411,7 @@ mod tests {
                 thread_id: "b".into(),
             })
         );
-        threads.update(ThreadListMessage::ConversationLoaded {
+        let _ = threads.update(ThreadListMessage::ConversationLoaded {
             account_id: "acc".into(),
             thread_id: "b".into(),
             messages: vec![message_row("b", "m2"), message_row("b", "m1")],
@@ -1430,8 +1430,8 @@ mod tests {
     fn a_conversation_that_cannot_be_read_folds_back() {
         let mut threads = ThreadList::new();
         threads.set_threads(list(&["a"]));
-        threads.update(ThreadListMessage::ToggleConversation(0));
-        threads.update(ThreadListMessage::ConversationLoaded {
+        let _ = threads.update(ThreadListMessage::ToggleConversation(0));
+        let _ = threads.update(ThreadListMessage::ConversationLoaded {
             account_id: "acc".into(),
             thread_id: "a".into(),
             messages: Vec::new(),
@@ -1443,7 +1443,7 @@ mod tests {
     fn clicking_an_unfolded_message_opens_its_conversation_on_it() {
         let mut threads = ThreadList::new();
         threads.set_threads(list(&["a", "b"]));
-        threads.update(ThreadListMessage::ToggleConversation(1));
+        let _ = threads.update(ThreadListMessage::ToggleConversation(1));
         let (_, event) = threads.update(ThreadListMessage::OpenConversationMessage {
             index: 1,
             message_id: "m1".into(),
@@ -1459,7 +1459,7 @@ mod tests {
         assert_eq!(threads.open_message.as_deref(), Some("m1"));
 
         // Choosing another row leaves the message behind.
-        threads.update(ThreadListMessage::SelectThread(0));
+        let _ = threads.update(ThreadListMessage::SelectThread(0));
         assert_eq!(threads.open_message, None);
     }
 
@@ -1467,8 +1467,8 @@ mod tests {
     fn a_conversation_stays_unfolded_while_its_row_is_listed() {
         let mut threads = ThreadList::new();
         threads.set_threads(list(&["a", "b"]));
-        threads.update(ThreadListMessage::ToggleConversation(0));
-        threads.update(ThreadListMessage::ToggleConversation(1));
+        let _ = threads.update(ThreadListMessage::ToggleConversation(0));
+        let _ = threads.update(ThreadListMessage::ToggleConversation(1));
         threads.set_threads(list(&["b", "c"]));
         assert_eq!(
             threads.unfolded_conversations(),
