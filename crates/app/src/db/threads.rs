@@ -212,6 +212,19 @@ impl Db {
         .await
     }
 
+    /// The attachments a reader sees on one message, as its card lists them.
+    pub async fn load_message_visible_attachments(
+        &self,
+        account_id: String,
+        message_id: String,
+    ) -> Result<Vec<ThreadAttachment>, String> {
+        self.with_read(move |conn| {
+            thread_detail::query_message_attachments(conn, &account_id, &message_id)
+        })
+        .await
+        .map(|rows| rows.into_iter().map(convert_attachment).collect())
+    }
+
     /// The messages of a conversation, newest first, each with a folder it
     /// is filed in: the rows unfolded under that conversation in the list.
     pub async fn load_conversation_messages(

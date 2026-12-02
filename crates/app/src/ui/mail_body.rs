@@ -485,6 +485,14 @@ impl HtmlBodyState {
             .as_ref()
     }
 
+    /// How many messages are quoted at the end of the rendered body, each
+    /// on a card of its own.
+    pub fn quote_count(&self) -> usize {
+        self.rendered
+            .as_ref()
+            .map_or(0, |body| body.cards.len().saturating_sub(1))
+    }
+
     /// The text of the `position`-th quoted message and of the older ones
     /// it quotes in turn, as shown: what answering it quotes when the
     /// mailbox no longer holds that message.

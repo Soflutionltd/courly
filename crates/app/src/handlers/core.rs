@@ -384,6 +384,7 @@ impl ReadyApp {
                 position,
                 action,
             } => self.handle_quote_action(message_index, position, action),
+            ReadingPaneEvent::LookUpQuotes(quotes) => self.look_up_quote_attachments(quotes),
             ReadingPaneEvent::EditContact { email } => {
                 // Open the contact editor in settings for this email.
                 // Find or create the contact, then open settings with editor.
@@ -867,6 +868,39 @@ impl ReadyApp {
             pop_out::compose::ComposeState::new_reply(&self.sidebar.accounts, &mode, &source);
 
         self.open_inline_compose(state, mode)
+    }
+
+    /// Look for the stored message each quote stands for, in the local
+    /// database only, and hand its attachments to the reading pane: the
+    /// quote's card shows them, as the message's own card would.
+    pub(crate) fn look_up_quote_attachments(
+        &self,
+        quotes: Vec<ui::reading_pane::QuoteLookUp>,
+    ) -> Task<Message> {
+        Task::batch(quotes.into_iter().map(|look_up| {
+            let db = Arc::clone(&self.db);
+            Task::perform(
+                async move {
+                    let found = find_quote_attachments(&db, &look_up).await;
+                    (look_up, found)
+                },
+                |(look_up, found)| match found {
+                    Ok(Some((message_id, attachments))) => {
+                        Message::ReadingPane(ReadingPaneMessage::QuoteOriginalFound {
+                            quoting_id: look_up.quoting_id,
+                            position: look_up.position,
+                            message_id,
+                            attachments,
+                        })
+                    }
+                    Ok(None) => Message::Noop,
+                    Err(error) => {
+                        log::warn!("Looking for a quoted message's attachments failed: {error}");
+                        Message::Noop
+                    }
+                },
+            )
+        }))
     }
 
     /// Read the messages of a conversation unfolded in the list, as rows
@@ -2395,22 +2429,14 @@ fn quoted_thread_message(
     }
 }
 
-/// The stored message a quote stands for, with the inline images of its
-/// conversation: written by the quoted sender, before the message quoting
-/// it, at the minute and on the day the quote header gives. `None` when the
-/// mailbox no longer holds it.
-async fn find_quoted_original(
+/// Where the stored message a quote stands for is: written by the quoted
+/// sender, before the message quoting it, at the minute and on the day the
+/// quote header gives. `None` when the mailbox no longer holds it. Read
+/// from the local database alone.
+async fn find_quoted_candidate(
     db: &db::Db,
-    body_store: &rtsk::body_store::BodyStoreReadState,
-    inline_images: Option<&store::inline_image_store::InlineImageStoreReadState>,
     quote: &ui::reading_pane::QuotedOriginal,
-) -> Result<
-    Option<(
-        db::ThreadMessage,
-        std::collections::HashMap<String, iced::widget::image::Handle>,
-    )>,
-    String,
-> {
+) -> Result<Option<rtsk::db::queries_extra::message_queries::QuotedCandidate>, String> {
     let Some(before) = quote.quoted_at else {
         return Ok(None);
     };
@@ -2428,10 +2454,48 @@ async fn find_quoted_original(
             )
         })
         .await?;
-    let Some(candidate) = candidates
+    Ok(candidates
         .into_iter()
-        .find(|candidate| ui::widgets::written_then(quote.date.as_deref(), Some(candidate.date)))
+        .find(|candidate| ui::widgets::written_then(quote.date.as_deref(), Some(candidate.date))))
+}
+
+/// The attachments of the stored message `look_up` stands for, with that
+/// message's id, as the quote's card shows them. Only a message of the
+/// conversation's own account counts: its attachments are fetched through
+/// that account. `None` when none is found or it carries none.
+async fn find_quote_attachments(
+    db: &db::Db,
+    look_up: &ui::reading_pane::QuoteLookUp,
+) -> Result<Option<(String, Vec<db::ThreadAttachment>)>, String> {
+    let Some(candidate) = find_quoted_candidate(db, &look_up.quote)
+        .await?
+        .filter(|candidate| candidate.account_id == look_up.quote.account_id)
     else {
+        return Ok(None);
+    };
+    let attachments = db
+        .load_message_visible_attachments(candidate.account_id, candidate.id.clone())
+        .await?;
+    Ok((!attachments.is_empty()).then_some((candidate.id, attachments)))
+}
+
+/// The stored message a quote stands for, with the inline images of its
+/// conversation: written by the quoted sender, before the message quoting
+/// it, at the minute and on the day the quote header gives. `None` when the
+/// mailbox no longer holds it.
+async fn find_quoted_original(
+    db: &db::Db,
+    body_store: &rtsk::body_store::BodyStoreReadState,
+    inline_images: Option<&store::inline_image_store::InlineImageStoreReadState>,
+    quote: &ui::reading_pane::QuotedOriginal,
+) -> Result<
+    Option<(
+        db::ThreadMessage,
+        std::collections::HashMap<String, iced::widget::image::Handle>,
+    )>,
+    String,
+> {
+    let Some(candidate) = find_quoted_candidate(db, quote).await? else {
         return Ok(None);
     };
     let detail = db::threads::load_thread_detail(

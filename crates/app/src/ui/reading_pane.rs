@@ -41,6 +41,14 @@ pub enum ReadingPaneMessage {
     Forward(usize),
     /// Act on the message quoted at a position of the message at an index.
     ActOnQuote(usize, usize, widgets::QuoteAction),
+    /// The stored message a quote stands for was found, with the
+    /// attachments its card shows: the quote's card shows them too.
+    QuoteOriginalFound {
+        quoting_id: String,
+        position: usize,
+        message_id: String,
+        attachments: Vec<ThreadAttachment>,
+    },
     /// Open the inline contact editor popover for the given email address.
     EditContact(String),
     /// Create a calendar event from this message (calendar button).
@@ -185,6 +193,17 @@ pub struct QuotedOriginal {
     pub quoted_at: Option<i64>,
 }
 
+/// A quote of the open conversation to look for in the mailbox, for the
+/// attachments of the stored message it stands for.
+#[derive(Debug, Clone)]
+pub struct QuoteLookUp {
+    /// The message quoting it.
+    pub quoting_id: String,
+    /// Its position among that message's quotes.
+    pub position: usize,
+    pub quote: QuotedOriginal,
+}
+
 /// The mailbox searched for a quoted message the reader acts on.
 #[derive(Debug, Clone)]
 pub struct QuoteLookup {
@@ -214,6 +233,10 @@ pub enum ReadingPaneEvent {
     ForwardMessage {
         message_index: usize,
     },
+    /// Quotes of the open conversation that its messages do not hold: the
+    /// app looks for the stored message each stands for, to show its
+    /// attachments on the quote's card.
+    LookUpQuotes(Vec<QuoteLookUp>),
     /// User clicked a button on the card of a message quoted at `position`
     /// of message `message_index`.
     ActOnQuote {
@@ -329,6 +352,16 @@ const PREFETCH_DELAY: std::time::Duration = std::time::Duration::from_millis(500
 pub struct ReadingPane {
     pub thread_messages: Vec<ThreadMessage>,
     pub thread_attachments: Vec<ThreadAttachment>,
+    /// The attachments of messages quoted at the end of the conversation's
+    /// messages but stored outside it, found in the mailbox. Kept apart: a
+    /// reload of the conversation replaces `thread_attachments` alone.
+    quote_attachments: Vec<ThreadAttachment>,
+    /// The stored message each quote stands for, by the id of the message
+    /// quoting it and the quote's position in it.
+    quote_originals: HashMap<(String, usize), String>,
+    /// The quotes already looked for in the mailbox, found or not, by the
+    /// same key: each is looked for once.
+    quotes_looked_up: std::collections::HashSet<(String, usize)>,
     pub thread_labels: Vec<ResolvedLabel>,
     /// Index of the currently focused message (for keyboard navigation).
     pub focused_message: Option<usize>,
@@ -449,6 +482,56 @@ enum AttachmentAction {
 }
 
 impl ReadingPane {
+    /// Every attachment the open conversation shows: its messages' own,
+    /// then those of the stored messages its quotes stand for.
+    fn attachments(&self) -> impl Iterator<Item = &ThreadAttachment> {
+        self.thread_attachments
+            .iter()
+            .chain(self.quote_attachments.iter())
+    }
+
+    /// Forget the stored messages found for the quotes of the conversation
+    /// that was open.
+    fn forget_quote_originals(&mut self) {
+        self.quote_attachments.clear();
+        self.quote_originals.clear();
+        self.quotes_looked_up.clear();
+    }
+
+    /// The quotes of message `index` not yet looked for in the mailbox, now
+    /// that its body is drawn and their headers read: those the
+    /// conversation does not hold. Each is marked looked for.
+    fn quotes_to_look_up(&mut self, index: usize) -> Vec<QuoteLookUp> {
+        let Some(quoting) = self.thread_messages.get(index) else {
+            return Vec::new();
+        };
+        let quoting_id = quoting.id.clone();
+        let count = self
+            .html_bodies
+            .get(index)
+            .map_or(0, super::mail_body::HtmlBodyState::quote_count);
+        let mut wanted = Vec::new();
+        for position in 0..count {
+            let key = (quoting_id.clone(), position);
+            if self.quotes_looked_up.contains(&key) {
+                continue;
+            }
+            let Some(quote) = self
+                .quoted_original(index, position)
+                .filter(|quote| quote.message.is_none())
+            else {
+                continue;
+            };
+            self.quotes_looked_up.insert(key);
+            wanted.push(QuoteLookUp {
+                quoting_id: quoting_id.clone(),
+                position,
+                quote,
+            });
+        }
+        wanted
+    }
+
     /// Resolve an attachment id to a `ReadingPaneEvent`. Returns
     /// `None` if there's no current thread (nothing's loaded) or the
     /// id is unknown (defensive - the UI should only emit ids that
@@ -459,10 +542,7 @@ impl ReadingPane {
         action: AttachmentAction,
     ) -> Option<ReadingPaneEvent> {
         let thread = self.current_thread.as_ref()?;
-        let row = self
-            .thread_attachments
-            .iter()
-            .find(|a| a.id == attachment_id)?;
+        let row = self.attachments().find(|a| a.id == attachment_id)?;
         let item = crate::handlers::attachments::AttachmentRef {
             account_id: thread.account_id.clone(),
             message_id: row.message_id.clone(),
@@ -491,8 +571,7 @@ impl ReadingPane {
     fn build_save_all_event(&self, message_id: &str) -> Option<ReadingPaneEvent> {
         let thread = self.current_thread.as_ref()?;
         let items: Vec<_> = self
-            .thread_attachments
-            .iter()
+            .attachments()
             .filter(|attachment| attachment.message_id == message_id)
             .map(|attachment| crate::handlers::attachments::AttachmentRef {
                 account_id: thread.account_id.clone(),
@@ -899,6 +978,9 @@ impl ReadingPane {
         Self {
             thread_messages: Vec::new(),
             thread_attachments: Vec::new(),
+            quote_attachments: Vec::new(),
+            quote_originals: HashMap::new(),
+            quotes_looked_up: std::collections::HashSet::new(),
             thread_labels: Vec::new(),
             focused_message: None,
             date_display: DateDisplay::RelativeOffset,
@@ -947,6 +1029,7 @@ impl ReadingPane {
         });
         self.thread_messages.clear();
         self.thread_attachments.clear();
+        self.forget_quote_originals();
         self.thread_labels.clear();
         self.focused_message = None;
         self.match_target = None;
@@ -1052,6 +1135,15 @@ impl ReadingPane {
             })
             .collect();
         self.suspect_link = None;
+        // Another conversation: the originals of the last one's quotes go.
+        if self
+            .thread_messages
+            .first()
+            .map(|message| &message.thread_id)
+            != detail.messages.first().map(|message| &message.thread_id)
+        {
+            self.forget_quote_originals();
+        }
         self.thread_messages = detail.messages;
         self.thread_attachments = detail.attachments;
         self.attachment_menu = None;
@@ -1501,11 +1593,37 @@ impl Component for ReadingPane {
                     .match_target
                     .as_ref()
                     .is_some_and(|target| target.moved_by(index));
+                // The quotes' headers are read now: those the conversation
+                // does not hold are looked for in the mailbox.
+                let quotes = self.quotes_to_look_up(index);
+                let event = (!quotes.is_empty()).then_some(ReadingPaneEvent::LookUpQuotes(quotes));
                 if follows {
-                    (Task::batch([render, self.scroll_to_match()]), None)
+                    (Task::batch([render, self.scroll_to_match()]), event)
                 } else {
-                    (render, None)
+                    (render, event)
                 }
+            }
+            ReadingPaneMessage::QuoteOriginalFound {
+                quoting_id,
+                position,
+                message_id,
+                attachments,
+            } => {
+                // Found for a conversation that is no longer open: dropped.
+                let still_open = self
+                    .thread_messages
+                    .iter()
+                    .any(|message| message.id == quoting_id);
+                if still_open {
+                    for attachment in attachments {
+                        if !self.attachments().any(|known| known.id == attachment.id) {
+                            self.quote_attachments.push(attachment);
+                        }
+                    }
+                    self.quote_originals
+                        .insert((quoting_id, position), message_id);
+                }
+                (Task::none(), None)
             }
             ReadingPaneMessage::HtmlBodyPreviewed {
                 index,
@@ -2072,7 +2190,7 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
                 ReadingPaneMessage::ShowRemoteImages(i),
             )
         });
-        let quoted_senders = html_body
+        let quoted_senders: Vec<Option<widgets::QuotedSender>> = html_body
             .as_ref()
             .map(|cards| {
                 cards
@@ -2140,6 +2258,15 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
                 pane.translate_menu.as_deref() == Some(msg.id.as_str()),
             )
         });
+        // A quote of a message stored outside the conversation shows the
+        // attachments that message carries, as its own card would.
+        let quoted_attachments = (0..quoted_senders.len())
+            .map(|position| {
+                pane.quote_originals
+                    .get(&(msg.id.clone(), position))
+                    .and_then(|original| message_attachments(pane, original))
+            })
+            .collect();
         let card = widgets::expanded_message_card(
             msg,
             i,
@@ -2153,6 +2280,7 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
             message_attachments(pane, &msg.id),
             html_body,
             quoted_senders,
+            quoted_attachments,
             msg.body_html
                 .as_ref()
                 .and(pane.html_bodies.get(i))
@@ -2194,8 +2322,7 @@ fn message_attachments<'a>(
     let mut chips = row![].spacing(SPACE_XS).align_y(Alignment::Center);
     let mut count = 0_usize;
     for attachment in pane
-        .thread_attachments
-        .iter()
+        .attachments()
         .filter(|attachment| attachment.message_id == message_id)
     {
         count += 1;

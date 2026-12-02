@@ -659,6 +659,8 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     attachments: Option<Element<'a, M>>,
     html_body: Option<crate::ui::mail_body::BodyCards<'a, M>>,
     quoted_senders: Vec<Option<QuotedSender>>,
+    // The attachments of each quoted message, by its position, when known.
+    quoted_attachments: Vec<Option<Element<'a, M>>>,
     body_tone: Option<(bool, M)>,
     translate: Option<TranslateButton<M>>,
     on_link: impl Fn(String) -> M + 'a,
@@ -879,8 +881,10 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     let shown = quotes_shown(&quoted_senders, quoted.len());
     let mut cards = column![card].spacing(SPACE_XS);
     let mut senders = quoted_senders.into_iter();
+    let mut quoted_attachments = quoted_attachments.into_iter();
     for (position, quoted_message) in quoted.into_iter().enumerate().take(shown) {
         let sender = senders.next().flatten();
+        let attachments = quoted_attachments.next().flatten();
         let actions = sender.is_some().then(|| QuoteActions {
             reply: on_quote_action(index, position, QuoteAction::Reply),
             reply_all: on_quote_action(index, position, QuoteAction::ReplyAll),
@@ -891,7 +895,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
         });
         cards = cards.push(quoted_message_card(
             sender,
-            None,
+            attachments,
             quoted_message.body,
             body_class,
             Some(on_recipients(index, Some(position))),
@@ -979,8 +983,18 @@ pub fn quoted_message_card<'a, M: Clone + 'a>(
     let body = container(container(body).padding(PAD_HTML_BODY))
         .width(Length::Fill)
         .style(body_class.style());
+    // A quoted message the reader wrote has the green outline of their own
+    // messages, as it would on its own card.
+    let frame = if sender.as_ref().is_some_and(|sender| sender.own) {
+        theme::ContainerClass::OwnMessageCard
+    } else {
+        theme::ContainerClass::MessageCard
+    };
     let header = sender.map(|sender| quoted_header(sender, on_recipients, actions));
-    message_card_frame(column![header, attachments, body].spacing(SPACE_XS).into())
+    framed_card(
+        column![header, attachments, body].spacing(SPACE_XS).into(),
+        frame,
+    )
 }
 
 /// What a button of a quoted message's card does to that message.
@@ -1036,6 +1050,9 @@ pub struct QuotedSender {
     pub copies: Option<String>,
     /// Its place in the conversation, when the conversation holds it.
     pub message: Option<usize>,
+    /// The reader wrote it: its card has the green outline of the reader's
+    /// own messages.
+    pub own: bool,
 }
 
 impl QuotedSender {
@@ -1052,6 +1069,7 @@ impl QuotedSender {
             recipients: header.to.clone(),
             copies: header.cc.clone(),
             message: None,
+            own: false,
         }
     }
 }
@@ -1108,18 +1126,21 @@ pub fn quoted_sender(
             recipients: message.to_addresses.clone(),
             copies: message.cc_addresses.clone(),
             message: Some(place),
+            own: message.is_own_message,
         },
         None => {
             let mut sender = QuotedSender::from_header(header);
             // The quote is not the next message down, but its writer may
             // have written another message of the conversation: that one
-            // gives the address the quote leaves out.
+            // gives the address the quote leaves out, and says whether the
+            // reader wrote it.
+            let writer = messages
+                .iter()
+                .find(|message| wrote_the_quote(message, header));
             if sender.address.is_none() {
-                sender.address = messages
-                    .iter()
-                    .find(|message| wrote_the_quote(message, header))
-                    .and_then(|message| message.from_address.clone());
+                sender.address = writer.and_then(|message| message.from_address.clone());
             }
+            sender.own = writer.is_some_and(|message| message.is_own_message);
             sender
         }
     }
@@ -1548,6 +1569,7 @@ mod tests {
             recipients: None,
             copies: None,
             message,
+            own: false,
         })
     }
 
