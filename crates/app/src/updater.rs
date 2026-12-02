@@ -207,6 +207,9 @@ pub enum UpdaterMessage {
     Checked(Result<Option<UpdateInfo>, String>),
     Install,
     Later,
+    /// The box of the offer: updates install by themselves from now on
+    /// (`true`), or are offered first.
+    SetAutomatic(bool),
     Event(InstallEvent),
     Retry,
     Quit,

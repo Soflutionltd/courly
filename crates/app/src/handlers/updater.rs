@@ -49,10 +49,28 @@ impl ReadyApp {
                 self.start_update_install(true)
             }
             UpdaterMessage::Later => {
+                // With updates installing by themselves, "later" is when
+                // nobody is using the computer: it downloads in the
+                // background now and waits for that moment.
+                if self.settings.auto_update && matches!(self.updater.phase, Phase::Available(_)) {
+                    self.updater.attempts = 0;
+                    self.updater.silent = true;
+                    return self.start_update_install(false);
+                }
                 if let Phase::Available(info) | Phase::Failed { info, .. } = &self.updater.phase {
                     self.updater.dismissed_version = Some(info.version.clone());
                     self.updater.postponed = Some(info.clone());
                     self.updater.phase = Phase::Idle;
+                }
+                Task::none()
+            }
+            UpdaterMessage::SetAutomatic(automatic) => {
+                // The same choice as Settings, Updates: kept with the
+                // preferences, which are stored after this message.
+                self.settings.auto_update = automatic;
+                self.settings.committed_preferences.auto_update = automatic;
+                if let Some(prefs) = self.settings.editing_preferences.as_mut() {
+                    prefs.auto_update = automatic;
                 }
                 Task::none()
             }
@@ -211,16 +229,15 @@ impl ReadyApp {
     }
 
     /// Whether Courly may restart itself into the downloaded update now:
-    /// nobody has touched the computer for a while, and nothing would be
-    /// cut short, no message being written and no message being sent.
+    /// nobody has touched the computer for a while, and no message is being
+    /// sent. A message being written does not hold it back: quitting saves
+    /// it as a draft and the next launch opens it again as it was.
     fn can_restart_unattended(&self) -> bool {
         if !matches!(self.updater.phase, Phase::Ready { .. }) || !self.settings.auto_update {
             return false;
         }
         let away = updater::time_since_input().is_some_and(|idle| idle >= updater::UNATTENDED_IDLE);
-        away && !self.composer_is_open()
-            && self.in_flight_sends.is_empty()
-            && self.delayed_sends.is_empty()
+        away && self.in_flight_sends.is_empty() && self.delayed_sends.is_empty()
     }
 
     /// Install the update waiting in the background as the app quits, so

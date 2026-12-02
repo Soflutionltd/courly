@@ -44,7 +44,7 @@ impl ReadyApp {
         // sending the lists back to their top and taking the keyboard from
         // the message being written each time the card came or went.
         let mut layers = stack![window];
-        if let Some(banner) = ui::update_banner::view(&self.updater) {
+        if let Some(banner) = ui::update_banner::view(&self.updater, self.settings.auto_update) {
             layers = layers.push(banner.map(Message::Updater));
         }
         layers.into()
