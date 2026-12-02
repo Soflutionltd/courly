@@ -862,14 +862,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     }
     card_content = card_content.push(body);
 
-    // A message the reader wrote is told apart from the ones received, as
-    // in a chat.
-    let frame = if msg.is_own_message {
-        theme::ContainerClass::OwnMessageCard
-    } else {
-        theme::ContainerClass::MessageCard
-    };
-    let card = framed_card(card_content.into(), frame);
+    let card = message_card_frame(card_content.into());
     if quoted.is_empty() {
         return card;
     }
@@ -953,16 +946,10 @@ fn recipients_row<'a, M: Clone + 'a>(
 
 /// The outline and padding every message of a conversation is shown in.
 pub fn message_card_frame<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
-    framed_card(content, theme::ContainerClass::MessageCard)
-}
-
-/// The frame of a message card in `class`: the message card, or the tinted
-/// one of a message the reader wrote.
-fn framed_card<'a, M: 'a>(content: Element<'a, M>, class: theme::ContainerClass) -> Element<'a, M> {
     container(content)
         .padding(PAD_CARD)
         .width(Length::Fill)
-        .style(class.style())
+        .style(theme::ContainerClass::MessageCard.style())
         .into()
 }
 
@@ -983,18 +970,8 @@ pub fn quoted_message_card<'a, M: Clone + 'a>(
     let body = container(container(body).padding(PAD_HTML_BODY))
         .width(Length::Fill)
         .style(body_class.style());
-    // A quoted message the reader wrote has the green outline of their own
-    // messages, as it would on its own card.
-    let frame = if sender.as_ref().is_some_and(|sender| sender.own) {
-        theme::ContainerClass::OwnMessageCard
-    } else {
-        theme::ContainerClass::MessageCard
-    };
     let header = sender.map(|sender| quoted_header(sender, on_recipients, actions));
-    framed_card(
-        column![header, attachments, body].spacing(SPACE_XS).into(),
-        frame,
-    )
+    message_card_frame(column![header, attachments, body].spacing(SPACE_XS).into())
 }
 
 /// What a button of a quoted message's card does to that message.
@@ -1050,9 +1027,6 @@ pub struct QuotedSender {
     pub copies: Option<String>,
     /// Its place in the conversation, when the conversation holds it.
     pub message: Option<usize>,
-    /// The reader wrote it: its card has the green outline of the reader's
-    /// own messages.
-    pub own: bool,
 }
 
 impl QuotedSender {
@@ -1069,7 +1043,6 @@ impl QuotedSender {
             recipients: header.to.clone(),
             copies: header.cc.clone(),
             message: None,
-            own: false,
         }
     }
 }
@@ -1126,21 +1099,18 @@ pub fn quoted_sender(
             recipients: message.to_addresses.clone(),
             copies: message.cc_addresses.clone(),
             message: Some(place),
-            own: message.is_own_message,
         },
         None => {
             let mut sender = QuotedSender::from_header(header);
             // The quote is not the next message down, but its writer may
             // have written another message of the conversation: that one
-            // gives the address the quote leaves out, and says whether the
-            // reader wrote it.
-            let writer = messages
-                .iter()
-                .find(|message| wrote_the_quote(message, header));
+            // gives the address the quote leaves out.
             if sender.address.is_none() {
-                sender.address = writer.and_then(|message| message.from_address.clone());
+                sender.address = messages
+                    .iter()
+                    .find(|message| wrote_the_quote(message, header))
+                    .and_then(|message| message.from_address.clone());
             }
-            sender.own = writer.is_some_and(|message| message.is_own_message);
             sender
         }
     }
@@ -1569,7 +1539,6 @@ mod tests {
             recipients: None,
             copies: None,
             message,
-            own: false,
         })
     }
 

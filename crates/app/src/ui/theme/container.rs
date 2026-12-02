@@ -28,10 +28,6 @@ pub enum ContainerClass {
     Badge,
     /// Message card with rounded border.
     MessageCard,
-    /// The card of a message the reader wrote: the message card with a
-    /// green outline, so a conversation reads like a chat. Courly's own
-    /// display: nothing of it reaches the recipients.
-    OwnMessageCard,
     /// Covers a message while files are dragged over it, as Outlook does:
     /// the theme's blue, the label and paperclip in its text colour.
     FileDropTarget,
@@ -135,7 +131,6 @@ impl ContainerClass {
             Self::Elevated => style_elevated_container,
             Self::Badge => style_badge_container,
             Self::MessageCard => style_message_card_container,
-            Self::OwnMessageCard => style_own_message_card_container,
             Self::FileDropTarget => style_file_drop_target_container,
             Self::EmailBody => style_email_body_container,
             Self::EmailBodyOriginal => style_email_body_original_container,
@@ -388,20 +383,6 @@ fn style_message_card_container(theme: &Theme) -> container::Style {
         },
         ..Default::default()
     }
-}
-
-/// The outline of a card of the reader's own message: a little wider than
-/// the grey one of a received message, so its green reads at a glance.
-const OWN_MESSAGE_BORDER_WIDTH: f32 = 1.5;
-
-/// The card of a message the reader wrote: the same fill as any message,
-/// so an email with its own backgrounds still reads on one sheet, and a
-/// green outline in place of the grey one.
-fn style_own_message_card_container(theme: &Theme) -> container::Style {
-    let mut style = style_message_card_container(theme);
-    style.border.color = theme.palette().success.base.color;
-    style.border.width = OWN_MESSAGE_BORDER_WIDTH;
-    style
 }
 
 /// How much of the message shows through the drop target: enough to keep
