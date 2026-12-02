@@ -69,23 +69,29 @@ pub(super) fn smart_folders(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
         })
         .collect();
 
-    let section: Element<'_, SidebarMessage> = mouse_area(widgets::collapsible_section(
+    // The section's own menu, listing what it hides, opens from its title
+    // alone and right under it: a right-click on a row is that row's.
+    let menu_open = sidebar.row_menu == Some(RowMenuAnchor::Section(SidebarSection::SmartFolders));
+    let hidden: Vec<(HiddenItem, String)> = smart()
+        .map(|f| (HiddenItem::SmartFolder(f.id.clone()), f.name.clone()))
+        .filter(|(item, _)| !sidebar.hidden_sections.shows_item(item))
+        .collect();
+    widgets::collapsible_section_with_header(
         t!("main.sidebar.smart_folders"),
         sidebar.smart_folders_expanded,
         SidebarMessage::ToggleSmartFoldersSection,
+        move |header| {
+            let header: Element<'_, SidebarMessage> = mouse_area(header)
+                .on_right_press(SidebarMessage::OpenSectionMenu(
+                    SidebarSection::SmartFolders,
+                ))
+                .into();
+            if menu_open {
+                with_item_menu(header, hidden_items_menu(hidden))
+            } else {
+                header
+            }
+        },
         children,
-    ))
-    .on_right_press(SidebarMessage::OpenSectionMenu(
-        SidebarSection::SmartFolders,
-    ))
-    .into();
-    if sidebar.row_menu == Some(RowMenuAnchor::Section(SidebarSection::SmartFolders)) {
-        let hidden = smart()
-            .map(|f| (HiddenItem::SmartFolder(f.id.clone()), f.name.clone()))
-            .filter(|(item, _)| !sidebar.hidden_sections.shows_item(item))
-            .collect();
-        with_item_menu(section, hidden_items_menu(hidden))
-    } else {
-        section
-    }
+    )
 }

@@ -86,22 +86,28 @@ pub(super) fn labels_section(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
         })
         .collect();
 
-    let section: Element<'_, SidebarMessage> = mouse_area(widgets::collapsible_section(
+    // The section's own menu, listing what it hides, opens from its title
+    // alone and right under it: a right-click on a row is that row's.
+    let menu_open = sidebar.row_menu == Some(RowMenuAnchor::Section(SidebarSection::Labels));
+    let hidden: Vec<(HiddenItem, String)> = label_groups
+        .iter()
+        .map(|folder| (HiddenItem::Label(folder.id.clone()), folder.name.clone()))
+        .filter(|(item, _)| !sidebar.hidden_sections.shows_item(item))
+        .collect();
+    widgets::collapsible_section_with_header(
         t!("main.sidebar.labels"),
         sidebar.labels_expanded,
         SidebarMessage::ToggleLabelsSection,
+        move |header| {
+            let header: Element<'_, SidebarMessage> = mouse_area(header)
+                .on_right_press(SidebarMessage::OpenSectionMenu(SidebarSection::Labels))
+                .into();
+            if menu_open {
+                with_item_menu(header, hidden_items_menu(hidden))
+            } else {
+                header
+            }
+        },
         children,
-    ))
-    .on_right_press(SidebarMessage::OpenSectionMenu(SidebarSection::Labels))
-    .into();
-    if sidebar.row_menu == Some(RowMenuAnchor::Section(SidebarSection::Labels)) {
-        let hidden = label_groups
-            .iter()
-            .map(|folder| (HiddenItem::Label(folder.id.clone()), folder.name.clone()))
-            .filter(|(item, _)| !sidebar.hidden_sections.shows_item(item))
-            .collect();
-        with_item_menu(section, hidden_items_menu(hidden))
-    } else {
-        section
-    }
+    )
 }

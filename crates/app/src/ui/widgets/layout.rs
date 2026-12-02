@@ -52,13 +52,26 @@ pub fn collapsible_section<'a, M: Clone + 'a>(
     on_toggle: M,
     children: Vec<Element<'a, M>>,
 ) -> Element<'a, M> {
+    collapsible_section_with_header(title, expanded, on_toggle, |header| header, children)
+}
+
+/// A collapsible section whose header row goes through `header` first: a
+/// section can give its title its own right-click menu, anchored to the
+/// title rather than to the whole section.
+pub fn collapsible_section_with_header<'a, M: Clone + 'a>(
+    title: impl text::IntoFragment<'a>,
+    expanded: bool,
+    on_toggle: M,
+    header: impl FnOnce(Element<'a, M>) -> Element<'a, M>,
+    children: Vec<Element<'a, M>>,
+) -> Element<'a, M> {
     let chevron = if expanded {
         icon::chevron_down()
     } else {
         icon::chevron_right()
     };
 
-    let header = button(
+    let header_row = button(
         row![
             container(
                 text(title)
@@ -81,7 +94,7 @@ pub fn collapsible_section<'a, M: Clone + 'a>(
     .style(theme::ButtonClass::Action.style())
     .width(Length::Fill);
 
-    let mut col = column![header].spacing(SPACE_XXS);
+    let mut col = column![header(header_row.into())].spacing(SPACE_XXS);
 
     if expanded {
         for child in children {
