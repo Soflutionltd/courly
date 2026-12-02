@@ -1237,7 +1237,7 @@ mod tests {
         let table = |address_style: &str| {
             render_html(&format!(
                 r#"<table><tr><td style="width:96pt">+33</td></tr>
-                <tr><td style="font-size:10pt;{address_style}">Chemin notre dame de la serra, 20260 CALVI</td></tr></table>"#
+                <tr><td style="font-size:10pt;{address_style}">Chemin du grand exemple fictif, 00000 CITE</td></tr></table>"#
             ))
         };
         let later = table("width:225pt");

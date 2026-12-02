@@ -14,16 +14,16 @@ fn people_db() -> rusqlite::Connection {
             account_id TEXT, source TEXT, server_id TEXT, email TEXT, corpus TEXT);
         CREATE TABLE device_contact_claims (server_id TEXT, email TEXT);
         INSERT INTO contacts VALUES
-            ('florian.koenig@noacontemporary.com', 'Florian Paul Koenig', NULL, NULL, NULL,
+            ('florian.keller@neocontemporary.example', 'Florian Paul Keller', NULL, NULL, NULL,
              'graph'),
-            ('florian@other.example', 'Florian Christ', NULL, 'Atelier', 10, 'user');
+            ('florian@other.example', 'Florian Chevalier', NULL, 'Atelier', 10, 'user');
         INSERT INTO contact_claims VALUES
-            ('acct', 'graph', 'g1', 'florian.koenig@noacontemporary.com', 'main');
+            ('acct', 'graph', 'g1', 'florian.keller@neocontemporary.example', 'main');
         INSERT INTO device_contact_claims VALUES
-            ('mac1', 'florian.koenig@noacontemporary.com');
+            ('mac1', 'florian.keller@neocontemporary.example');
         INSERT INTO seen_addresses VALUES
-            ('florent.villain@maif.fr', NULL, 500),
-            ('Florian.Koenig@noacontemporary.com', 'Florian K', 900);
+            ('florent.vasseur@assurance.example', NULL, 500),
+            ('Florian.Keller@neocontemporary.example', 'Florian K', 900);
         ",
     )
     .expect("fixtures");
@@ -43,7 +43,7 @@ fn every_word_must_match_the_name_the_address_or_the_company() {
     let conn = people_db();
     assert_eq!(
         emails(&conn, "florian contemporary"),
-        ["florian.koenig@noacontemporary.com"]
+        ["florian.keller@neocontemporary.example"]
     );
     assert_eq!(emails(&conn, "florian atelier"), ["florian@other.example"]);
 }
@@ -55,8 +55,8 @@ fn people_are_listed_by_name_and_each_address_appears_once() {
         emails(&conn, "flor"),
         [
             "florian@other.example",
-            "florian.koenig@noacontemporary.com",
-            "florent.villain@maif.fr",
+            "florian.keller@neocontemporary.example",
+            "florent.vasseur@assurance.example",
         ]
     );
 }
@@ -81,7 +81,7 @@ fn a_suggestion_names_every_address_book_holding_the_person() {
                 }
             ),
             (
-                "florian.koenig@noacontemporary.com".to_owned(),
+                "florian.keller@neocontemporary.example".to_owned(),
                 ContactOrigins {
                     apple: true,
                     microsoft: true,
@@ -89,7 +89,7 @@ fn a_suggestion_names_every_address_book_holding_the_person() {
                 }
             ),
             (
-                "florent.villain@maif.fr".to_owned(),
+                "florent.vasseur@assurance.example".to_owned(),
                 ContactOrigins::default()
             ),
         ]
@@ -103,8 +103,8 @@ fn a_name_starting_with_the_typed_letters_comes_before_one_only_holding_them() {
         "
         INSERT INTO contacts VALUES
             ('jo@example.com', 'Jonathan Example', NULL, NULL, 900, 'macos'),
-            ('print@example.com', 'Imprimerie Signature', NULL, NULL, 800, 'macos'),
-            ('jf@dream-international.example', 'Jean Example', NULL, NULL, 700, 'macos');
+            ('print@example.com', 'Imprimerie Alternative', NULL, NULL, 800, 'macos'),
+            ('jm@north-international.example', 'Jean Example', NULL, NULL, 700, 'macos');
         INSERT INTO seen_addresses VALUES
             ('nathalie.example@example.org', 'Nathalie Example', 100),
             ('contact@example.net', 'Service Natation', 50),
@@ -122,7 +122,7 @@ fn a_name_starting_with_the_typed_letters_comes_before_one_only_holding_them() {
             // The letters only sit inside a word: by name, Imprimerie,
             // Jean, Jonathan.
             "print@example.com",
-            "jf@dream-international.example",
+            "jm@north-international.example",
             "jo@example.com",
         ]
     );
@@ -133,11 +133,11 @@ fn people_named_julie() -> rusqlite::Connection {
     conn.execute_batch(
         "
         INSERT INTO contacts VALUES
-            ('debhora@example.com', 'Debhora Saint Julien', NULL, NULL, 900, 'macos'),
-            ('julie.rolet@example.com', 'Julie Rolet', NULL, NULL, 100, 'macos');
+            ('solange@example.com', 'Solange Saint Julien', NULL, NULL, 900, 'macos'),
+            ('julie.rivoire@example.com', 'Julie Rivoire', NULL, NULL, 100, 'macos');
         INSERT INTO seen_addresses VALUES
-            ('j.reibell@example.org', 'Julie Reibell', 500),
-            ('roletjulie@example.net', 'Julie Rolet (via Docs)', 400),
+            ('j.renard@example.org', 'Julie Renard', 500),
+            ('rivoirejulie@example.net', 'Julie Rivoire (via Docs)', 400),
             ('martin@example.net', 'Julie Martin', 300);
         ",
     )
@@ -151,13 +151,13 @@ fn a_name_starting_with_what_was_typed_comes_before_one_holding_it_further_on() 
     assert_eq!(
         emails(&conn, "julie"),
         [
-            // Every Julie, by name: Martin, Reibell, Rolet, Rolet (via Docs).
+            // Every Julie, by name: Martin, Renard, Rivoire, Rivoire (via Docs).
             "martin@example.net",
-            "j.reibell@example.org",
-            "julie.rolet@example.com",
-            "roletjulie@example.net",
+            "j.renard@example.org",
+            "julie.rivoire@example.com",
+            "rivoirejulie@example.net",
             // "Julien" starts with the letters, but it is not her first name.
-            "debhora@example.com",
+            "solange@example.com",
         ]
     );
 }
@@ -169,12 +169,12 @@ fn a_letter_typed_after_a_first_name_is_the_start_of_another_word() {
     assert_eq!(
         emails(&conn, "julie r"),
         [
-            "j.reibell@example.org",
-            "julie.rolet@example.com",
-            "roletjulie@example.net",
+            "j.renard@example.org",
+            "julie.rivoire@example.com",
+            "rivoirejulie@example.net",
         ]
     );
-    assert_eq!(emails(&conn, "julie re"), ["j.reibell@example.org"]);
+    assert_eq!(emails(&conn, "julie re"), ["j.renard@example.org"]);
 }
 
 #[test]

@@ -1190,7 +1190,7 @@ const SENDER_FIELD_BOOST: f32 = 4.0;
 const RECIPIENT_FIELD_BOOST: f32 = 2.0;
 const SUBJECT_FIELD_BOOST: f32 = 2.0;
 /// Extra weight when the typed words, in order, start the sender's (or a
-/// recipient's) name: "philippe de r" puts Philippe de Richaud's mail first.
+/// recipient's) name: "philippe de r" puts Philippe de Rosay's mail first.
 const SENDER_NAME_BONUS: f32 = 10.0;
 const RECIPIENT_NAME_BONUS: f32 = 3.0;
 
@@ -1455,31 +1455,31 @@ mod tests {
         let mails = [
             (
                 "mention",
-                "Perrotin",
-                "Antoine <antoine@pinelli.fr>",
-                "PREVIEW // JEAN-PHILIPPE DELHOMME",
-                "Cher Antoine, j'ai le plaisir de partager avec vous, regards",
+                "Galerie Arcade",
+                "Camille <camille@example.com>",
+                "PREVIEW // JEAN-PHILIPPE DELCOURT",
+                "Cher Camille, j'ai le plaisir de partager avec vous, regards",
             ),
             (
                 "unrelated",
-                "Graziella Mattei",
-                "Antoine <antoine@pinelli.fr>",
-                "Offre d'acquisition de la société",
-                "Chère Maître Rolet, je vous prie de bien vouloir",
+                "Giselle Marchand",
+                "Camille <camille@example.com>",
+                "Compte rendu de la réunion",
+                "Chère Maître Rivoire, je vous prie de bien vouloir",
             ),
             (
                 "to-philippe",
-                "Antoine Pinelli",
-                "Philippe de Richaud <lbd@orange.fr>",
+                "Camille Arnaud",
+                "Philippe de Rosay <pdr@example.org>",
                 "Devis",
                 "Bonjour Philippe, merci pour ton retour",
             ),
             (
                 "from-philippe",
-                "Philippe de Richaud",
-                "Antoine <antoine@pinelli.fr>",
+                "Philippe de Rosay",
+                "Camille <camille@example.com>",
                 "Fwd:",
-                "Bonjour Antoine, je te prie de trouver ci-joint le devis",
+                "Bonjour Camille, je te prie de trouver ci-joint le devis",
             ),
         ];
         for (message_id, from_name, to, subject, body) in mails {

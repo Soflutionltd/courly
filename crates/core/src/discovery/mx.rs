@@ -152,7 +152,7 @@ mod tests {
 
     #[test]
     fn microsoft_365_mx_offers_only_graph() {
-        let found = protocols("pinelli-fr.mail.protection.outlook.com");
+        let found = protocols("example-fr.mail.protection.outlook.com");
         assert_eq!(found.len(), 1);
         assert!(matches!(found[0], Protocol::MicrosoftGraph));
     }

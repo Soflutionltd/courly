@@ -355,9 +355,9 @@ mod tests {
 
     fn source<'a>(html: Option<&'a str>, text: Option<&'a str>) -> ReplySource<'a> {
         ReplySource {
-            from_name: Some("PayByPhone"),
-            from_address: Some("noreply@paybyphone.com"),
-            to_addresses: Some("antoine@pinelli.fr"),
+            from_name: Some("Parking Example"),
+            from_address: Some("noreply@parking.example"),
+            to_addresses: Some("camille@example.com"),
             subject: Some("Votre recu"),
             date: Some(1_793_624_400_000),
             body_html: html,
@@ -377,7 +377,7 @@ mod tests {
         assert!(
             quote
                 .html
-                .contains("PayByPhone &lt;noreply@paybyphone.com&gt;")
+                .contains("Parking Example &lt;noreply@parking.example&gt;")
         );
         assert!(
             quote
@@ -424,21 +424,21 @@ mod tests {
 
     #[test]
     fn signature_sits_between_text_and_quote() {
-        let signature = HtmlBlock::signature("<p>Antoine</p><img src=\"https://x/logo.png\">");
+        let signature = HtmlBlock::signature("<p>Camille</p><img src=\"https://x/logo.png\">");
         let quote = HtmlBlock::quote(&source(Some("<p>Hi</p>"), None));
         let (html, text) =
             outgoing_body("<p>Reply</p>", "Reply", signature.as_ref(), quote.as_ref());
         let reply = html.find("Reply").expect("reply");
-        let sig = html.find("Antoine").expect("signature");
+        let sig = html.find("Camille").expect("signature");
         let rule = html.find("<hr").expect("rule");
         assert!(reply < sig && sig < rule);
         assert!(!html.contains("appendonsend") && !html.contains(SIGNATURE_MARKER));
-        assert!(text.starts_with("Reply\n\n\nAntoine"));
+        assert!(text.starts_with("Reply\n\n\nCamille"));
     }
 
     #[test]
     fn what_was_written_is_sent_in_the_mail_font_and_the_quote_keeps_its_own() {
-        let signature = HtmlBlock::signature("<p>Antoine</p>");
+        let signature = HtmlBlock::signature("<p>Camille</p>");
         let quote = HtmlBlock::quote(&source(Some("<p>Hi</p>"), None));
         let (html, _) = outgoing_body("<p>Reply</p>", "Reply", signature.as_ref(), quote.as_ref());
         let wrapper = "<div style=\"font-family:Arial, Helvetica, sans-serif;font-size:13px\">";
@@ -446,7 +446,7 @@ mod tests {
         let wrapper_end = html
             .find("</div><br>")
             .expect("the wrapper closes before the quote");
-        let sig = html.find("Antoine").expect("signature");
+        let sig = html.find("Camille").expect("signature");
         let rule = html.find("<hr").expect("rule");
         assert!(sig < wrapper_end && wrapper_end < rule);
     }
@@ -459,21 +459,21 @@ mod tests {
 
     #[test]
     fn draft_round_trip_restores_every_part() {
-        let signature = HtmlBlock::signature("<p>Antoine</p>");
+        let signature = HtmlBlock::signature("<p>Camille</p>");
         let quote = HtmlBlock::quote(&source(Some("<p>Hi</p>"), None));
         let saved = draft_html("<p>Reply</p>", signature.as_ref(), quote.as_ref());
         let parts = split_draft_html(&saved);
         assert_eq!(parts.editor_html, "<p>Reply</p>");
-        assert_eq!(parts.signature.expect("signature").html, "<p>Antoine</p>");
+        assert_eq!(parts.signature.expect("signature").html, "<p>Camille</p>");
         assert_eq!(parts.quote.expect("quote").html, quote.expect("quote").html);
     }
 
     #[test]
     fn draft_saved_before_the_rename_still_splits() {
-        let saved = format!("<p>Reply</p>{LEGACY_SIGNATURE_MARKER}<p>Antoine</p>");
+        let saved = format!("<p>Reply</p>{LEGACY_SIGNATURE_MARKER}<p>Camille</p>");
         let parts = split_draft_html(&saved);
         assert_eq!(parts.editor_html, "<p>Reply</p>");
-        assert_eq!(parts.signature.expect("signature").html, "<p>Antoine</p>");
+        assert_eq!(parts.signature.expect("signature").html, "<p>Camille</p>");
     }
 
     #[test]

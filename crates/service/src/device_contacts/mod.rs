@@ -228,12 +228,12 @@ mod tests {
     #[test]
     fn each_address_is_one_row_named_after_the_person_or_the_company() {
         let mut company = person("c2", "", "", &["hello@gallery.example"]);
-        company.organization = "NOA Contemporary".to_owned();
+        company.organization = "Neo Contemporary".to_owned();
         let rows = rows_for(&[
             person(
                 "c1",
                 "Florian",
-                "Koenig",
+                "Keller",
                 &[" Florian@Gallery.example ", "f@home.example"],
             ),
             company,
@@ -245,9 +245,9 @@ mod tests {
         assert_eq!(
             names,
             [
-                ("florian@gallery.example", Some("Florian Koenig")),
-                ("f@home.example", Some("Florian Koenig")),
-                ("hello@gallery.example", Some("NOA Contemporary")),
+                ("florian@gallery.example", Some("Florian Keller")),
+                ("f@home.example", Some("Florian Keller")),
+                ("hello@gallery.example", Some("Neo Contemporary")),
             ]
         );
     }

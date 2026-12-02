@@ -924,8 +924,8 @@ mod tests {
     #[test]
     fn display_names_keep_quoted_commas() {
         assert_eq!(
-            display_names(Some(r#""Pinelli, Antoine" <a@b.fr>, <c@d.fr>; e@f.fr"#)),
-            vec!["Pinelli, Antoine", "c@d.fr", "e@f.fr"]
+            display_names(Some(r#""Arnaud, Camille" <a@b.fr>, <c@d.fr>; e@f.fr"#)),
+            vec!["Arnaud, Camille", "c@d.fr", "e@f.fr"]
         );
         assert!(display_names(None).is_empty());
     }
