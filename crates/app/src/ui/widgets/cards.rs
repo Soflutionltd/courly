@@ -721,7 +721,14 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     }
     card_content = card_content.push(body);
 
-    let card = message_card_frame(card_content.into());
+    // A message the reader wrote is told apart from the ones received, as
+    // in a chat.
+    let frame = if msg.is_own_message {
+        theme::ContainerClass::OwnMessageCard
+    } else {
+        theme::ContainerClass::MessageCard
+    };
+    let card = framed_card(card_content.into(), frame);
     if quoted.is_empty() {
         return card;
     }
@@ -800,10 +807,16 @@ fn recipients_row<'a, M: Clone + 'a>(
 
 /// The outline and padding every message of a conversation is shown in.
 pub fn message_card_frame<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
+    framed_card(content, theme::ContainerClass::MessageCard)
+}
+
+/// The frame of a message card in `class`: the message card, or the tinted
+/// one of a message the reader wrote.
+fn framed_card<'a, M: 'a>(content: Element<'a, M>, class: theme::ContainerClass) -> Element<'a, M> {
     container(content)
         .padding(PAD_CARD)
         .width(Length::Fill)
-        .style(theme::ContainerClass::MessageCard.style())
+        .style(class.style())
         .into()
 }
 
