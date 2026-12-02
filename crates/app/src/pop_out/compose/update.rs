@@ -650,6 +650,16 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                 state.attachments.remove(idx);
             }
         }
+        ComposeMessage::FileHover(hovering) => {
+            state.file_hover = hovering;
+        }
+        ComposeMessage::FileDropped { file, limit } => {
+            state.file_hover = false;
+            state.rejected_file = accept_dropped_file(&mut state.attachments, file, limit);
+        }
+        ComposeMessage::DismissRejectedFile => {
+            state.rejected_file = None;
+        }
         ComposeMessage::SignatureResolved {
             signature_id,
             signature_html,
@@ -703,5 +713,97 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             || !state.bcc.tokens.is_empty())
     {
         state.recipients_error = None;
+    }
+}
+
+/// Attach a dropped file when the message can still carry it: `limit`
+/// bytes once encoded, every attachment counted. Otherwise, or when it
+/// could not be read, the reason it was left out, to show the reader.
+fn accept_dropped_file(
+    attachments: &mut Vec<super::ComposeAttachment>,
+    file: super::DroppedFile,
+    limit: usize,
+) -> Option<String> {
+    use super::DroppedFile;
+    use super::types::{encoded_size, megabytes};
+    let limit_label = megabytes(limit);
+    match file {
+        DroppedFile::Read(attachment) => {
+            let carried: usize = attachments.iter().map(|attached| attached.data.len()).sum();
+            let total = encoded_size(carried + attachment.data.len());
+            if total > limit {
+                return Some(
+                    t!(
+                        "compose.drop_too_large",
+                        name = attachment.name,
+                        size = megabytes(attachment.data.len()),
+                        limit = limit_label
+                    )
+                    .into_owned(),
+                );
+            }
+            attachments.push(attachment);
+            None
+        }
+        DroppedFile::TooLarge { name, size } => Some(
+            t!(
+                "compose.drop_too_large",
+                name = name,
+                size = megabytes(usize::try_from(size).unwrap_or(usize::MAX)),
+                limit = limit_label
+            )
+            .into_owned(),
+        ),
+        DroppedFile::Unreadable { name, error } => {
+            Some(t!("compose.drop_unreadable", name = name, error = error).into_owned())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::accept_dropped_file;
+    use crate::pop_out::compose::{ComposeAttachment, DroppedFile};
+
+    const MB: usize = 1024 * 1024;
+
+    fn file(name: &str, bytes: usize) -> DroppedFile {
+        DroppedFile::Read(ComposeAttachment {
+            name: name.to_owned(),
+            mime_type: "application/pdf".to_owned(),
+            data: Arc::new(vec![0; bytes]),
+        })
+    }
+
+    #[test]
+    fn a_dropped_file_is_attached_while_the_message_can_carry_it() {
+        let mut attachments = Vec::new();
+        assert_eq!(
+            accept_dropped_file(&mut attachments, file("a.pdf", 10 * MB), 35 * MB),
+            None
+        );
+        assert_eq!(attachments.len(), 1);
+        // 10 + 20 MB is 40 MB once encoded: over the 35 MB of the account.
+        let refused = accept_dropped_file(&mut attachments, file("b.pdf", 20 * MB), 35 * MB);
+        assert!(refused.is_some_and(|why| why.contains("b.pdf")));
+        assert_eq!(attachments.len(), 1);
+    }
+
+    #[test]
+    fn a_file_too_large_or_unreadable_is_left_out_with_its_reason() {
+        let mut attachments = Vec::new();
+        let too_large = DroppedFile::TooLarge {
+            name: "film.mov".to_owned(),
+            size: 900 * MB as u64,
+        };
+        assert!(accept_dropped_file(&mut attachments, too_large, 25 * MB).is_some());
+        let unreadable = DroppedFile::Unreadable {
+            name: "Folder".to_owned(),
+            error: "is a directory".to_owned(),
+        };
+        assert!(accept_dropped_file(&mut attachments, unreadable, 25 * MB).is_some());
+        assert!(attachments.is_empty());
     }
 }

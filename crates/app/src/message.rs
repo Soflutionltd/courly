@@ -579,6 +579,10 @@ pub enum Message {
 
     /// A window of the app came to the front.
     WindowFocused(iced::window::Id),
+    /// Files are dragged over a window (`true`), or left it.
+    FilesHovering(iced::window::Id, bool),
+    /// A file was dropped on a window.
+    FileDropped(iced::window::Id, std::path::PathBuf),
     /// A click in the macOS menu bar, with the item id.
     MenuBar(String),
 

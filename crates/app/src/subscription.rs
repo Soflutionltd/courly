@@ -21,6 +21,17 @@ impl ReadyApp {
                 iced::Event::Window(iced::window::Event::Focused) => {
                     Some(Message::WindowFocused(id))
                 }
+                // Files dragged from the Finder over a window, dropped on
+                // it, or taken away.
+                iced::Event::Window(iced::window::Event::FileHovered(_)) => {
+                    Some(Message::FilesHovering(id, true))
+                }
+                iced::Event::Window(iced::window::Event::FilesHoveredLeft) => {
+                    Some(Message::FilesHovering(id, false))
+                }
+                iced::Event::Window(iced::window::Event::FileDropped(path)) => {
+                    Some(Message::FileDropped(id, path))
+                }
                 _ => None,
             }),
             iced::time::every(updater::CHECK_INTERVAL)

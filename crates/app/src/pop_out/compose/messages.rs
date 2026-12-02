@@ -6,7 +6,7 @@ use crate::ui::emoji_picker::EmojiCategory;
 use crate::ui::token_input::{TokenId, TokenInputMessage};
 
 use super::quote::ComposePreview;
-use super::types::{AccountInfo, ComposeAttachment, GroupSaveSuccess, RecipientField};
+use super::types::{AccountInfo, ComposeAttachment, DroppedFile, GroupSaveSuccess, RecipientField};
 
 /// How the compose window was opened.
 #[derive(Debug, Clone)]
@@ -123,6 +123,16 @@ pub enum ComposeMessage {
     FilesSelected(Vec<ComposeAttachment>),
     /// Remove an attachment by index.
     RemoveAttachment(usize),
+    /// Files are dragged over the message (`true`), or left it.
+    FileHover(bool),
+    /// A file dropped on the message was read. `limit` is what the sending
+    /// account's provider takes in one message, in bytes once encoded.
+    FileDropped {
+        file: DroppedFile,
+        limit: usize,
+    },
+    /// The OK of the message saying a dropped file was not attached.
+    DismissRejectedFile,
     // ── Context menu ──
     /// Show the token context menu at a given position.
     ShowTokenContextMenu {

@@ -1276,6 +1276,8 @@ impl ReadyApp {
                 self.pending_calendar_reload = None;
                 self.reload_calendar_events()
             }
+            Message::FilesHovering(id, hovering) => self.handle_files_hovering(id, hovering),
+            Message::FileDropped(id, path) => self.handle_file_dropped(id, path),
             Message::WindowFocused(id) => {
                 self.focused_window = id;
                 if matches!(

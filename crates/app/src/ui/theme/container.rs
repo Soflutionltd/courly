@@ -32,6 +32,9 @@ pub enum ContainerClass {
     /// green outline, so a conversation reads like a chat. Courly's own
     /// display: nothing of it reaches the recipients.
     OwnMessageCard,
+    /// Covers a message while files are dragged over it, as Outlook does:
+    /// the theme's blue, the label and paperclip in its text colour.
+    FileDropTarget,
     /// Email body inset - always white for rendering fidelity.
     EmailBody,
     /// An email shown as sent, on white, while the theme is dark.
@@ -133,6 +136,7 @@ impl ContainerClass {
             Self::Badge => style_badge_container,
             Self::MessageCard => style_message_card_container,
             Self::OwnMessageCard => style_own_message_card_container,
+            Self::FileDropTarget => style_file_drop_target_container,
             Self::EmailBody => style_email_body_container,
             Self::EmailBodyOriginal => style_email_body_original_container,
             Self::AttachmentCard => style_attachment_card_container,
@@ -398,6 +402,24 @@ fn style_own_message_card_container(theme: &Theme) -> container::Style {
     style.border.color = theme.palette().success.base.color;
     style.border.width = OWN_MESSAGE_BORDER_WIDTH;
     style
+}
+
+/// How much of the message shows through the drop target: enough to keep
+/// the reader's place, little enough for the label to read.
+const FILE_DROP_TARGET_ALPHA: f32 = 0.9;
+
+fn style_file_drop_target_container(theme: &Theme) -> container::Style {
+    let primary = theme.palette().primary.base;
+    container::Style {
+        background: Some(primary.color.scale_alpha(FILE_DROP_TARGET_ALPHA).into()),
+        text_color: Some(primary.text),
+        border: iced::Border {
+            color: primary.color,
+            width: 2.0,
+            radius: RADIUS_LG.into(),
+        },
+        ..Default::default()
+    }
 }
 
 fn style_email_body_container(theme: &Theme) -> container::Style {

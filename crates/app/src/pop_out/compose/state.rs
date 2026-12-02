@@ -93,6 +93,11 @@ pub struct ComposeState {
 
     // Attachments
     pub attachments: Vec<ComposeAttachment>,
+    /// Files are dragged over the message: it is covered by the drop
+    /// target that attaches them.
+    pub file_hover: bool,
+    /// Why a dropped file was not attached, shown until dismissed.
+    pub rejected_file: Option<String>,
 
     // Context menu
     pub context_menu: Option<TokenContextMenuState>,
@@ -192,6 +197,8 @@ impl ComposeState {
             recipients_error: None,
             discard_confirm_open: false,
             autocomplete: AutocompleteState::new(),
+            file_hover: false,
+            rejected_file: None,
             context_menu: None,
             drag: None,
             drop_target: None,
@@ -308,6 +315,8 @@ impl ComposeState {
             recipients_error: None,
             discard_confirm_open: false,
             autocomplete: AutocompleteState::new(),
+            file_hover: false,
+            rejected_file: None,
             context_menu: None,
             drag: None,
             drop_target: None,

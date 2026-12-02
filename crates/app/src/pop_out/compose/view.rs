@@ -78,7 +78,35 @@ pub fn view_compose_window<'a>(
         base.into()
     };
 
-    if state.discard_confirm_open {
+    // Files dragged over the message cover it with the drop target, as in
+    // Outlook: dropped anywhere on it, they are attached.
+    let with_context_menu: Element<'a, Message> = if state.file_hover {
+        iced::widget::stack![with_context_menu, file_drop_target()].into()
+    } else {
+        with_context_menu
+    };
+
+    if let Some(reason) = state.rejected_file.as_deref() {
+        let noop = Message::PopOut(window_id, PopOutMessage::Compose(ComposeMessage::Noop));
+        let ok = Message::PopOut(
+            window_id,
+            PopOutMessage::Compose(ComposeMessage::DismissRejectedFile),
+        );
+        crate::ui::modal_overlay::modal_overlay(
+            with_context_menu,
+            crate::ui::dialog::alert_dialog(
+                t!("compose.drop_rejected_title"),
+                reason,
+                vec![crate::ui::dialog::DialogAction::default_action(
+                    t!("compose.drop_ok"),
+                    ok,
+                )],
+                None,
+            ),
+            crate::ui::modal_overlay::ModalSurface::Modal,
+            noop,
+        )
+    } else if state.discard_confirm_open {
         let noop = Message::PopOut(window_id, PopOutMessage::Compose(ComposeMessage::Noop));
         crate::ui::modal_overlay::modal_overlay(
             with_context_menu,
@@ -105,6 +133,25 @@ pub fn view_compose_window<'a>(
     } else {
         with_context_menu
     }
+}
+
+/// What covers the message while files are dragged over it: the theme's
+/// blue, a paperclip and "Attach a file" in its middle.
+fn file_drop_target<'a>() -> Element<'a, Message> {
+    container(
+        column![
+            icon::paperclip().size(ICON_HERO),
+            text(t!("compose.drop_to_attach")).size(TEXT_HEADING),
+        ]
+        .spacing(SPACE_SM)
+        .align_x(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .align_x(Alignment::Center)
+    .align_y(Alignment::Center)
+    .style(theme::ContainerClass::FileDropTarget.style())
+    .into()
 }
 
 fn compose_header<'a>(
