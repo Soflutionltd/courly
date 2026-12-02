@@ -152,6 +152,17 @@ panic = "unwind"
 [profile.release.package."*"]
 opt-level = 3
 
+# Builds installed on a developer's own Mac to try a change, never shipped:
+# release optimisation, but thin LTO, parallel codegen and incremental
+# compilation, so a rebuild after a small change takes a fraction of the
+# fat-LTO link. Built with `cargo build --profile local -p runner`, the
+# binary lands in target/local/courly.
+[profile.local]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+incremental = true
+
 [profile.dev]
 opt-level = 0
 debug = 1
