@@ -125,8 +125,22 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             state.autocomplete.highlighted = None;
             state.discard_confirm_open = !state.discard_confirm_open;
         }
+        ComposeMessage::AutocompleteOfferForget(idx) => {
+            // A group has no address to forget.
+            let person = state
+                .autocomplete
+                .results
+                .get(idx)
+                .is_some_and(|entry| !entry.is_group);
+            state.autocomplete.forget_offer = person.then_some(idx);
+        }
+        ComposeMessage::AutocompleteForget(_) => {
+            // Handled by the pop-out handler: the hidden addresses are the
+            // app's, shared with search.
+        }
         ComposeMessage::AutocompleteResults(generation, Ok(results)) => {
             if state.autocomplete.search_generation.is_current(generation) {
+                state.autocomplete.forget_offer = None;
                 state.autocomplete.results = results;
                 state.autocomplete.highlighted = if state.autocomplete.results.is_empty() {
                     None
@@ -164,6 +178,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                 target.text.clear();
                 state.autocomplete.results.clear();
                 state.autocomplete.highlighted = None;
+                state.autocomplete.forget_offer = None;
                 state.autocomplete.query.clear();
             }
         }
@@ -185,6 +200,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         ComposeMessage::AutocompleteDismiss => {
             state.autocomplete.results.clear();
             state.autocomplete.highlighted = None;
+            state.autocomplete.forget_offer = None;
         }
         ComposeMessage::ShowTokenContextMenu {
             field,

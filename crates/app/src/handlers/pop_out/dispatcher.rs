@@ -160,6 +160,28 @@ impl ReadyApp {
                 };
                 self.handle_compose_from_account_changed(window_id, msg)
             }
+            // Forget a suggested address: it leaves the suggestions here at
+            // once, and the app's hidden addresses, shared with search.
+            (
+                PopOutWindow::Compose(state),
+                PopOutMessage::Compose(ComposeMessage::AutocompleteForget(idx)),
+            ) => {
+                let idx = *idx;
+                let autocomplete = &mut state.autocomplete;
+                autocomplete.forget_offer = None;
+                let Some(email) = autocomplete
+                    .results
+                    .get(idx)
+                    .filter(|entry| !entry.is_group)
+                    .map(|entry| entry.email.clone())
+                else {
+                    return Task::none();
+                };
+                autocomplete.results.remove(idx);
+                autocomplete.highlighted = (!autocomplete.results.is_empty())
+                    .then(|| idx.min(autocomplete.results.len() - 1));
+                self.hide_address(&email)
+            }
             // Compose attach files - launch async file picker
             (PopOutWindow::Compose(_), PopOutMessage::Compose(ComposeMessage::AttachFiles)) => {
                 handle_compose_attach_files(window_id)

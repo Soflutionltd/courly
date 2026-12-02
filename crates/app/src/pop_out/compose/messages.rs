@@ -65,6 +65,10 @@ pub enum ComposeMessage {
     ),
     /// User selected an autocomplete suggestion.
     AutocompleteSelect(usize),
+    /// Right-click on a suggestion: offer, under it, to forget its address.
+    AutocompleteOfferForget(usize),
+    /// Stop suggesting the address of this suggestion, here and in search.
+    AutocompleteForget(usize),
     /// User navigated the autocomplete list (up/down).
     AutocompleteNavigate(i32),
     /// Dismiss the autocomplete dropdown.

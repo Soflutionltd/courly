@@ -375,7 +375,37 @@ pub(super) fn autocomplete_dropdown<'a>(
             .padding(PAD_INPUT)
             .style(row_style);
 
-        items = items.push(container(row_btn).width(Length::Fill));
+        // A right-click offers, right under the suggestion, to stop
+        // suggesting its address, as the search bar does.
+        items = items.push(
+            iced::widget::mouse_area(container(row_btn).width(Length::Fill)).on_right_press(
+                Message::PopOut(
+                    window_id,
+                    PopOutMessage::Compose(ComposeMessage::AutocompleteOfferForget(idx)),
+                ),
+            ),
+        );
+        if state.autocomplete.forget_offer == Some(idx) {
+            items = items.push(
+                button(
+                    row![
+                        icon::eye_off().size(ICON_SM).style(text::secondary),
+                        text(t!("compose.forget_address"))
+                            .size(TEXT_SM)
+                            .style(text::base),
+                    ]
+                    .spacing(SPACE_XS)
+                    .align_y(Alignment::Center),
+                )
+                .on_press(Message::PopOut(
+                    window_id,
+                    PopOutMessage::Compose(ComposeMessage::AutocompleteForget(idx)),
+                ))
+                .width(Length::Fill)
+                .padding(PAD_INPUT)
+                .style(theme::ButtonClass::Dropdown { selected: false }.style()),
+            );
+        }
     }
 
     container(scrollable(items).height(Length::Shrink))

@@ -106,6 +106,9 @@ pub struct AutocompleteState {
     pub search_generation: rtsk::generation::GenerationCounter<rtsk::generation::Autocomplete>,
     /// Which recipient field is currently active.
     pub active_field: RecipientField,
+    /// The suggestion right-clicked, showing under it the item that stops
+    /// suggesting its address.
+    pub forget_offer: Option<usize>,
 }
 
 impl AutocompleteState {
@@ -116,6 +119,7 @@ impl AutocompleteState {
             highlighted: None,
             search_generation: rtsk::generation::GenerationCounter::new(),
             active_field: RecipientField::To,
+            forget_offer: None,
         }
     }
 }
