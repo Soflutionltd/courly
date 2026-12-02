@@ -170,14 +170,15 @@ pub(crate) fn chain(source: &str, target: &str) -> Result<Vec<PathBuf>, Missing>
             folders.push(folder);
             continue;
         }
-        if is_unreleased(from, to) {
-            return Err(Missing::Unsupported);
-        }
         let language = if from == PIVOT { to } else { from };
-        if is_installed(language) {
-            to_fetch.push((from.to_owned(), to.to_owned()));
-        } else {
+        // A language whose download failed may have left a mark: it is
+        // to be downloaded again, not reported as without models.
+        if !is_installed(language) {
             missing.push(language.to_owned());
+        } else if is_unreleased(from, to) {
+            return Err(Missing::Unsupported);
+        } else {
+            to_fetch.push((from.to_owned(), to.to_owned()));
         }
     }
     if !missing.is_empty() {
