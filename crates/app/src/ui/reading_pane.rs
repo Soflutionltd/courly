@@ -563,12 +563,8 @@ impl ReadingPane {
     }
 
     /// Ask which language the message at `index` is written in, once its
-    /// text is on screen. Own messages, and machines without a translator,
-    /// are not asked about.
+    /// text is on screen. Own messages are not asked about.
     fn detect_language(&mut self, index: usize) -> Task<ReadingPaneMessage> {
-        if !crate::translate::is_available() {
-            return Task::none();
-        }
         let Some(msg) = self.thread_messages.get(index) else {
             return Task::none();
         };

@@ -100,7 +100,7 @@ pub(crate) async fn translate_new_mail(
     body_store: rtsk::body_store::BodyStoreReadState,
     mut mails: Vec<(String, String)>,
 ) {
-    if !crate::translate::is_available() || mails.is_empty() {
+    if mails.is_empty() {
         return;
     }
     mails.truncate(AHEAD_LIMIT);

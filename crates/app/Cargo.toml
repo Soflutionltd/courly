@@ -52,6 +52,9 @@ blake3 = "1"
 flate2 = { version = "1", features = ["zlib-rs"], default-features = false }
 # Recognizes the language of a mail, see `translate.rs`.
 whatlang = "0.18"
+# Lingojet, our translation engine (MPL 2.0). Pinned to a commit: the
+# translations it gives are checked against this exact version.
+lingojet = { git = "https://github.com/Soflutionltd/lingojet", rev = "8f698b55f75c7277097312bd42b3276129168715", features = ["threads", "icu-segmenter"] }
 # qoi: rendered mail bodies are kept packed in it, see `ui/mail_body.rs`.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "ico", "gif", "qoi"] }
 resvg = { version = "0.45", default-features = false }

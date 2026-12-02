@@ -12,8 +12,8 @@
 # Bump `version` in the workspace Cargo.toml and push that commit first:
 # the script refuses to publish a dirty tree or an existing tag.
 #
-# Needs: gh (write access to the repo), cargo-about, cmake, create-dmg and
-# rsvg-convert (brew install cmake create-dmg librsvg), both Rust targets
+# Needs: gh (write access to the repo), cargo-about, create-dmg and
+# rsvg-convert (brew install create-dmg librsvg), both Rust targets
 # (rustup target add x86_64-apple-darwin), the Developer ID certificate in
 # the login keychain, the App Store Connect API key used for notarization,
 # and the updater signing key (backup in 1Password, vault Soflution).
@@ -83,23 +83,6 @@ for arch in arm64 x86_64; do
     die "the universal binary lacks the $arch architecture"
 done
 
-echo "==> Building the translation helper"
-# Bergamot, the translation engine of Firefox, runs in this helper beside
-# the executable (crates/app/src/translate.rs); the app downloads its
-# models on demand.
-HELPER="$APP/Contents/MacOS/courly-bergamot"
-HELPER_SLICES=()
-for arch in arm64 x86_64; do
-  scripts/build-bergamot.sh "$arch" "${OUT}/courly-bergamot-${arch}"
-  HELPER_SLICES+=("${OUT}/courly-bergamot-${arch}")
-done
-lipo -create "${HELPER_SLICES[@]}" -output "$HELPER"
-rm -f "${HELPER_SLICES[@]}"
-for arch in arm64 x86_64; do
-  lipo "$HELPER" -verify_arch "$arch" ||
-    die "the translation helper lacks the $arch architecture"
-done
-
 echo "==> Bundling"
 ICONSET="${OUT}/AppIcon.iconset"
 mkdir -p "$ICONSET"
@@ -113,8 +96,6 @@ rm -rf "$ICONSET"
 cp LICENSE NOTICE "$APP/Contents/Resources/"
 cp -R assets/macos/fr.lproj "$APP/Contents/Resources/"
 cp LICENSES/Apache-2.0.txt "$APP/Contents/Resources/LICENSE-APACHE"
-# The translator is built from Bergamot, under the Mozilla Public License.
-cp target/bergamot/src/LICENSE "$APP/Contents/Resources/LICENSE-MPL"
 cargo about generate --manifest-path crates/runner/Cargo.toml --locked about.hbs \
   -o "$APP/Contents/Resources/THIRD-PARTY-LICENSES.html"
 mkdir -p "$APP/Contents/Resources/fonts"
@@ -156,8 +137,6 @@ cat >"$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 echo "==> Signing with ${SIGN_IDENTITY}"
-# Nested code is signed first: the signature of the app seals it.
-codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$HELPER"
 codesign --force --options runtime --timestamp \
   --entitlements assets/macos/Courly.entitlements --sign "$SIGN_IDENTITY" "$APP"
 codesign --verify --strict --verbose=2 "$APP"

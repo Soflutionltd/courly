@@ -1,6 +1,6 @@
 //! The translation models, downloaded on demand.
 //!
-//! Courly translates with Bergamot, the engine of Firefox, on the models
+//! Courly translates with Lingojet, on the models
 //! Mozilla releases for it (MPL 2.0). A model goes one way between English
 //! and another language; a language is downloaded with its models both
 //! ways, and any two languages are translated through English. Nothing

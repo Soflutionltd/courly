@@ -348,6 +348,7 @@ dependencies = [
  "jiff 0.2.46",
  "label-colors",
  "libc",
+ "lingojet",
  "linkify",
  "log",
  "mail-html",
@@ -4523,6 +4524,16 @@ name = "linebender_resource_handle"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4a5ff6bcca6c4867b1c4fd4ef63e4db7436ef363e0ad7531d1558856bae64f4"
+
+[[package]]
+name = "lingojet"
+version = "0.1.0"
+source = "git+https://github.com/Soflutionltd/lingojet?rev=8f698b55f75c7277097312bd42b3276129168715#8f698b55f75c7277097312bd42b3276129168715"
+dependencies = [
+ "cc",
+ "icu_segmenter",
+ "memmap2",
+]
 
 [[package]]
 name = "linkify"

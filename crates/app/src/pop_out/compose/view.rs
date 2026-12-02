@@ -567,10 +567,7 @@ fn formatting_toolbar<'a>(
         bar.table,
         bar.clear,
     ];
-    // Only where this Mac has the translator.
-    if crate::translate::is_available() {
-        tools.push(translate_tool(window_id, state));
-    }
+    tools.push(translate_tool(window_id, state));
 
     container(crate::ui::widgets::toolbar(
         tools,

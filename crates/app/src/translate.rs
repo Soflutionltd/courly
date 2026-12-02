@@ -1,28 +1,24 @@
-//! Translation of a mail on the device, with Bergamot, the engine of
-//! Firefox, run by the helper shipped beside the executable
-//! (`bergamot/courly-bergamot.cpp`) on the models the reader downloaded
+//! Translation of a mail on the device, with Lingojet, our Rust
+//! translation engine (MPL 2.0), on the models the reader downloaded
 //! (`translation_models.rs`).
 //!
-//! Nothing is sent anywhere. Where the helper is missing (a build without
-//! it) no translation is offered at all.
+//! Nothing is sent anywhere. The sentences of a mail are translated
+//! together, spread over the cores of the machine.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError, mpsc};
 
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::{mpsc, oneshot};
+use lingojet::engine::Engine;
+use lingojet::segment::{CONTEXT_WINDOW, IcuSegmenter, Segmenter, Span, reassemble};
 
 use crate::translation_models::{self, Missing, PIVOT};
 
-const HELPER_NAME: &str = "courly-bergamot";
+/// Models kept loaded at once: a language both ways, and a pivot.
+const LOADED_MODELS: usize = 4;
 
-/// A whole mail is translated in well under a second; past this the
-/// helper is stuck and the reader gets an error instead of an endless wait.
-const HELPER_TIMEOUT: Duration = Duration::from_secs(90);
+/// Cores a translation is spread over. Past the performance cores of a
+/// current Mac, more threads only wait on each other.
+const MAX_THREADS: usize = 8;
 
 /// How much of a mail the language is recognized from.
 const DETECTION_SAMPLE_CHARS: usize = 2000;
@@ -47,17 +43,6 @@ pub enum Detection {
     /// Nothing to offer: already in the reader's language, not recognized,
     /// or no model for it.
     Nothing,
-}
-
-/// The helper, when this build ships one.
-fn helper_path() -> Option<PathBuf> {
-    let path = std::env::current_exe().ok()?.parent()?.join(HELPER_NAME);
-    path.is_file().then_some(path)
-}
-
-/// Whether mails can be translated on this machine at all.
-pub(crate) fn is_available() -> bool {
-    helper_path().is_some()
 }
 
 /// The language mails are translated into: the reader's, the first
@@ -360,224 +345,199 @@ async fn translate_segments(
     ask(&chain, segments).await
 }
 
-/// Answers awaited from the helper, by request id.
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Vec<String>, String>>>>>;
-
-/// The helper, started once and kept running: a model stays loaded
-/// between translations.
-struct Resident {
-    /// Requests, written to the helper in order by one task.
-    requests: mpsc::UnboundedSender<Vec<u8>>,
-    pending: Pending,
-    /// False once the helper stopped: the next request starts another.
-    alive: Arc<AtomicBool>,
+/// A translation asked of the translator thread.
+struct Job {
+    chain: Vec<PathBuf>,
+    segments: Vec<String>,
+    reply: tokio::sync::oneshot::Sender<Result<Vec<String>, String>>,
 }
 
-static RESIDENT: Mutex<Option<Resident>> = Mutex::new(None);
-static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
+/// The translator thread, started on the first translation. It owns the
+/// loaded models (an engine cannot be shared between threads) and
+/// translates one request at a time: each already spreads over the cores,
+/// and two at once would only slow each other.
+static TRANSLATOR: Mutex<Option<mpsc::Sender<Job>>> = Mutex::new(None);
 
-/// The running helper's input and its table of awaited answers, starting
-/// it when it is not running.
-fn resident() -> Result<(mpsc::UnboundedSender<Vec<u8>>, Pending), String> {
-    let mut slot = RESIDENT
-        .lock()
-        .map_err(|_| "the translator is unusable".to_string())?;
-    if let Some(resident) = slot
-        .as_ref()
-        .filter(|resident| resident.alive.load(Ordering::Acquire))
-    {
-        return Ok((resident.requests.clone(), Arc::clone(&resident.pending)));
+fn translator() -> Result<mpsc::Sender<Job>, String> {
+    let mut slot = TRANSLATOR.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(jobs) = slot.as_ref() {
+        return Ok(jobs.clone());
     }
-    let resident = start_resident()?;
-    let handles = (resident.requests.clone(), Arc::clone(&resident.pending));
-    *slot = Some(resident);
-    Ok(handles)
-}
-
-fn start_resident() -> Result<Resident, String> {
-    let helper = helper_path().ok_or_else(|| "no translator on this machine".to_string())?;
-    let mut child = tokio::process::Command::new(helper)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
+    let (jobs, inbox) = mpsc::channel::<Job>();
+    std::thread::Builder::new()
+        .name("translator".to_owned())
+        .spawn(move || serve(&inbox))
         .map_err(|error| format!("the translator did not start: {error}"))?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| "the translator has no input".to_string())?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "the translator has no output".to_string())?;
-    let pending: Pending = Arc::default();
-    let alive = Arc::new(AtomicBool::new(true));
-    let (requests, mut to_write) = mpsc::unbounded_channel::<Vec<u8>>();
+    *slot = Some(jobs.clone());
+    Ok(jobs)
+}
 
-    let writer_alive = Arc::clone(&alive);
-    tokio::spawn(async move {
-        while let Some(request) = to_write.recv().await {
-            if stdin.write_all(&request).await.is_err() || stdin.flush().await.is_err() {
-                writer_alive.store(false, Ordering::Release);
-                break;
+/// The translator thread: requests in order, models kept loaded.
+fn serve(inbox: &mpsc::Receiver<Job>) {
+    let mut engines: Vec<(PathBuf, Engine)> = Vec::new();
+    for job in inbox {
+        // Given up meanwhile: the reader left the message.
+        if job.reply.is_closed() {
+            continue;
+        }
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_chain(&mut engines, &job.chain, job.segments)
+        }))
+        .unwrap_or_else(|_| {
+            // An engine that failed halfway is not trusted again.
+            engines.clear();
+            Err("the translator failed on this text".to_string())
+        });
+        let _ = job.reply.send(result);
+    }
+}
+
+/// The files of the model in `folder`, as its `config.yml` lists them:
+/// the model, then the source and target vocabularies.
+fn model_files(folder: &Path) -> Result<[PathBuf; 3], String> {
+    let config = std::fs::read_to_string(folder.join("config.yml"))
+        .map_err(|error| format!("no model in {}: {error}", folder.display()))?;
+    let mut section = "";
+    let mut model = None;
+    let mut vocabs = Vec::new();
+    for line in config.lines() {
+        if let Some(item) = line.trim_start().strip_prefix("- ") {
+            match section {
+                "models" if model.is_none() => model = Some(folder.join(item.trim())),
+                "vocabs" => vocabs.push(folder.join(item.trim())),
+                _ => {}
             }
+        } else if let Some(name) = line.strip_suffix(':') {
+            section = name.trim();
+        } else if !line.starts_with(' ') {
+            section = "";
         }
-    });
-
-    let reader_pending = Arc::clone(&pending);
-    let reader_alive = Arc::clone(&alive);
-    tokio::spawn(async move {
-        let mut answers = BufReader::new(stdout);
-        loop {
-            match read_answer(&mut answers).await {
-                Ok(Some((id, answer))) => {
-                    let waiting = reader_pending
-                        .lock()
-                        .ok()
-                        .and_then(|mut pending| pending.remove(&id));
-                    if let Some(waiting) = waiting {
-                        // The request may have been given up meanwhile.
-                        let _ = waiting.send(answer);
-                    }
-                }
-                Ok(None) => break,
-                Err(error) => {
-                    log::warn!("the translator stopped making sense: {error}");
-                    break;
-                }
-            }
-        }
-        // The helper stopped: whoever still waits gets an error at once,
-        // by the dropped senders.
-        reader_alive.store(false, Ordering::Release);
-        if let Ok(mut pending) = reader_pending.lock() {
-            pending.clear();
-        }
-        if let Err(error) = child.kill().await {
-            log::warn!("the translator could not be stopped: {error}");
-        }
-    });
-
-    Ok(Resident {
-        requests,
-        pending,
-        alive,
-    })
-}
-
-/// A string of the helper's framing: its length in bytes on a line, then
-/// exactly that many bytes.
-fn frame(out: &mut Vec<u8>, text: &str) {
-    out.extend_from_slice(format!("{}\n", text.len()).as_bytes());
-    out.extend_from_slice(text.as_bytes());
-}
-
-fn request_bytes(id: u64, models: &[PathBuf], segments: &[String]) -> Vec<u8> {
-    let mut out = format!("translate {id} {} {}\n", models.len(), segments.len()).into_bytes();
-    for model in models {
-        frame(&mut out, &model.to_string_lossy());
     }
-    for segment in segments {
-        frame(&mut out, segment);
-    }
-    out
-}
-
-async fn read_string<R: AsyncBufReadExt + Unpin>(reader: &mut R) -> Result<String, String> {
-    let mut line = String::new();
-    reader
-        .read_line(&mut line)
-        .await
-        .map_err(|error| error.to_string())?;
-    let length: usize = line
-        .trim()
-        .parse()
-        .map_err(|_| format!("a string framed wrongly: {line:?}"))?;
-    let mut bytes = vec![0; length];
-    reader
-        .read_exact(&mut bytes)
-        .await
-        .map_err(|error| error.to_string())?;
-    String::from_utf8(bytes).map_err(|_| "text that is not UTF-8".to_string())
-}
-
-/// The next answer of the helper and the request it answers, `None` once
-/// its output closed.
-async fn read_answer<R: AsyncBufReadExt + Unpin>(
-    reader: &mut R,
-) -> Result<Option<(u64, Result<Vec<String>, String>)>, String> {
-    let mut header = String::new();
-    let read = reader
-        .read_line(&mut header)
-        .await
-        .map_err(|error| error.to_string())?;
-    if read == 0 {
-        return Ok(None);
-    }
-    let unreadable = || format!("an unreadable line: {header:?}");
-    let fields: Vec<&str> = header.split_whitespace().collect();
-    let id = fields
-        .get(1)
-        .and_then(|id| id.parse::<u64>().ok())
-        .ok_or_else(unreadable)?;
-    match fields.first().copied() {
-        Some("ok") => {
-            let count: usize = fields
-                .get(2)
-                .and_then(|count| count.parse().ok())
-                .ok_or_else(unreadable)?;
-            let mut segments = Vec::with_capacity(count);
-            for _ in 0..count {
-                segments.push(read_string(reader).await?);
-            }
-            Ok(Some((id, Ok(segments))))
-        }
-        Some("error") => Ok(Some((id, Err(read_string(reader).await?)))),
-        _ => Err(unreadable()),
+    match (model, vocabs.as_slice()) {
+        (Some(model), [source, target]) => Ok([model, source.clone(), target.clone()]),
+        _ => Err(format!("an unreadable model in {}", folder.display())),
     }
 }
 
-/// Forgets a request whose answer is no longer awaited: the reader left
-/// the message before it was translated.
-struct ForgetOnDrop {
-    id: u64,
-    pending: Pending,
-}
-
-impl Drop for ForgetOnDrop {
-    fn drop(&mut self) {
-        if let Ok(mut pending) = self.pending.lock() {
-            pending.remove(&self.id);
+/// The engine for the model in `folder`, loaded once and kept among
+/// `engines`, the most recently used last.
+fn engine<'a>(
+    engines: &'a mut Vec<(PathBuf, Engine)>,
+    folder: &Path,
+) -> Result<&'a Engine, String> {
+    if let Some(position) = engines.iter().position(|(known, _)| known == folder) {
+        let entry = engines.remove(position);
+        engines.push(entry);
+    } else {
+        let loaded = load_engine(folder)?;
+        if engines.len() >= LOADED_MODELS {
+            engines.remove(0);
         }
+        engines.push((folder.to_path_buf(), loaded));
     }
+    engines
+        .last()
+        .map(|(_, engine)| engine)
+        .ok_or_else(|| "no model loaded".to_string())
 }
 
-/// Have the resident helper translate `segments` through the models of
+fn load_engine(folder: &Path) -> Result<Engine, String> {
+    let [model, source_vocab, target_vocab] = model_files(folder)?;
+    let threads = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .min(MAX_THREADS);
+    // The lexical shortlist Bergamot uses is left out on purpose: shared
+    // by a batch of sentences, it makes the engine pick wrong words.
+    Ok(Engine::load_mmapped(&model, &source_vocab, &target_vocab)
+        .map_err(|error| format!("{}: {error}", folder.display()))?
+        .with_threads(threads))
+}
+
+/// `texts` translated by `engine`, each cut into sentences that are all
+/// translated together, then put back with the spacing of the original.
+fn translate_texts(engine: &Engine, texts: &[String]) -> Result<Vec<String>, String> {
+    let segmenter = IcuSegmenter::new();
+    let spans: Vec<Vec<Span>> = texts.iter().map(|text| segmenter.sentences(text)).collect();
+    let sentences: Vec<&str> = texts
+        .iter()
+        .zip(&spans)
+        .flat_map(|(text, spans)| spans.iter().map(move |span| span.of(text)))
+        .collect();
+    // A sentence too long for the model at once (rare) is cut to fit;
+    // every other one goes in the batch.
+    let fits: Vec<bool> = sentences
+        .iter()
+        .map(|sentence| engine.src_ids(sentence).len() <= CONTEXT_WINDOW)
+        .collect();
+    let batch: Vec<&str> = sentences
+        .iter()
+        .zip(&fits)
+        .filter_map(|(sentence, fits)| fits.then_some(*sentence))
+        .collect();
+    let batched = if batch.is_empty() {
+        Vec::new()
+    } else {
+        engine.translate_batch(&batch)
+    };
+    if batched.len() != batch.len() {
+        return Err("the translator returned another number of sentences".to_string());
+    }
+    let mut batched = batched.into_iter();
+    let mut translated = Vec::with_capacity(sentences.len());
+    for (sentence, fits) in sentences.iter().zip(&fits) {
+        translated.push(match (fits, batched.next()) {
+            (true, Some(sentence)) => sentence,
+            (true, None) => return Err("a sentence was not translated".to_string()),
+            (false, _) => engine.translate_long(sentence),
+        });
+    }
+    let mut translated = translated.into_iter();
+    Ok(texts
+        .iter()
+        .zip(&spans)
+        .map(|(text, spans)| {
+            let pieces: Vec<String> = translated.by_ref().take(spans.len()).collect();
+            reassemble(text, spans, &pieces)
+        })
+        .collect())
+}
+
+/// `segments` translated through the models of `chain`, one after the
+/// other: through English when neither language is English.
+fn run_chain(
+    engines: &mut Vec<(PathBuf, Engine)>,
+    chain: &[PathBuf],
+    segments: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let mut texts = segments;
+    for folder in chain {
+        texts = translate_texts(engine(engines, folder)?, &texts)?;
+    }
+    Ok(texts)
+}
+
+/// Have the translator thread translate `segments` through the models of
 /// `chain`.
 async fn ask(chain: &[PathBuf], segments: Vec<String>) -> Result<Vec<String>, String> {
     if segments.is_empty() {
         return Ok(Vec::new());
     }
-    let (requests, pending) = resident()?;
-    let id = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
-    let (answer_to, answer) = oneshot::channel();
-    pending
-        .lock()
-        .map_err(|_| "the translator is unusable".to_string())?
-        .insert(id, answer_to);
-    let _forget = ForgetOnDrop {
-        id,
-        pending: Arc::clone(&pending),
+    let count = segments.len();
+    let (reply, answer) = tokio::sync::oneshot::channel();
+    let job = Job {
+        chain: chain.to_vec(),
+        segments,
+        reply,
     };
-    requests
-        .send(request_bytes(id, chain, &segments))
-        .map_err(|_| "the translator stopped".to_string())?;
-    let translated = tokio::time::timeout(HELPER_TIMEOUT, answer)
+    if translator()?.send(job).is_err() {
+        // The thread is gone: the next translation starts another.
+        *TRANSLATOR.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        return Err("the translator stopped".to_string());
+    }
+    let translated = answer
         .await
-        .map_err(|_| "the translator did not answer in time".to_string())?
         .map_err(|_| "the translator stopped".to_string())??;
-    if translated.len() != segments.len() {
+    if translated.len() != count {
         return Err("the translator returned another number of sentences".to_string());
     }
     Ok(translated)
@@ -616,36 +576,44 @@ mod tests {
         assert_eq!(recognize("ok"), None);
     }
 
-    #[tokio::test]
-    async fn answers_of_the_helper_are_read_by_their_framing() {
-        let bytes = b"ok 7 2\n7\nBonjour0\nerror 8\n13\nno model in x".to_vec();
-        let mut reader = BufReader::new(&bytes[..]);
-        let (id, answer) = read_answer(&mut reader)
-            .await
-            .expect("a readable answer")
-            .expect("an answer");
-        assert_eq!(id, 7);
-        assert_eq!(answer, Ok(vec!["Bonjour".to_owned(), String::new()]));
-        let (id, answer) = read_answer(&mut reader)
-            .await
-            .expect("a readable answer")
-            .expect("an answer");
-        assert_eq!(id, 8);
-        assert_eq!(answer, Err("no model in x".to_owned()));
-        assert_eq!(
-            read_answer(&mut reader)
-                .await
-                .expect("the end of the answers"),
-            None
-        );
+    #[test]
+    fn the_files_of_a_model_are_read_from_its_settings() {
+        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/translation-config-test/zh-en");
+        std::fs::create_dir_all(&folder).expect("a test folder");
+        std::fs::write(
+            folder.join("config.yml"),
+            "models:\n  - model.zhen.intgemm8.bin\nvocabs:\n  - srcvocab.zhen.spm\n  - trgvocab.zhen.spm\nshortlist:\n  - lex.zhen.bin\n  - false\nbeam-size: 1\n",
+        )
+        .expect("a test config");
+        let [model, source, target] = model_files(&folder).expect("the files of a model");
+        assert_eq!(model, folder.join("model.zhen.intgemm8.bin"));
+        assert_eq!(source, folder.join("srcvocab.zhen.spm"));
+        assert_eq!(target, folder.join("trgvocab.zhen.spm"));
+        assert!(model_files(&folder.join("missing")).is_err());
     }
 
-    #[test]
-    fn a_request_frames_its_strings_by_length_in_bytes() {
-        let bytes = request_bytes(3, &[PathBuf::from("/m/fr-en")], &["Été\nici".to_owned()]);
-        assert_eq!(
-            String::from_utf8(bytes).expect("a request in UTF-8"),
-            "translate 3 1 1\n8\n/m/fr-en9\nÉté\nici"
-        );
+    /// Translates with the model a test downloaded into `target/`
+    /// (`translation_models::tests::french_downloads_from_mozilla`).
+    #[tokio::test]
+    #[ignore = "needs the French models downloaded by another ignored test"]
+    async fn sentences_and_their_spacing_come_back_in_order() {
+        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/translation-download-test/translation-models/en-fr");
+        let translated = ask(
+            &[folder],
+            vec![
+                "Thanks for your message. I had a look at the contract.".to_owned(),
+                "   ".to_owned(),
+                "\nBest regards, ".to_owned(),
+            ],
+        )
+        .await
+        .expect("a translation");
+        // Two sentences, each translated, kept in order with their space.
+        assert!(translated[0].starts_with("Merci pour "));
+        assert!(translated[0].ends_with(". J'ai regardé le contrat."));
+        assert_eq!(translated[1], "   ");
+        assert!(translated[2].starts_with('\n') && translated[2].ends_with(' '));
     }
 }
