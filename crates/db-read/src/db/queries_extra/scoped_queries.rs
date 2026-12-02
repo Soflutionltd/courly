@@ -266,7 +266,8 @@ pub struct FolderMessageRow {
 }
 
 /// The messages filed in `folder_id` for the accounts in `scope`, one row
-/// each, newest first. A row carries its
+/// each, newest first, with pinned conversations on top in the inbox as
+/// `get_threads_scoped` orders them. A row carries its
 /// conversation's id and state (pinned, muted, snoozed) with the message's
 /// own subject, preview, date, sender, recipients, read and flag state and
 /// attachments, and counts one message.
@@ -297,7 +298,7 @@ pub fn get_folder_messages_scoped(
          JOIN threads t ON t.account_id = m.account_id AND t.id = m.thread_id
          WHERE {scope_clause} AND mf.folder_id = ?{folder_idx}
            AND t.namespace_kind IS NULL AND t.is_chat_thread = 0
-         ORDER BY m.date DESC, m.id DESC
+         ORDER BY (t.is_pinned = 1 AND mf.folder_id = 'INBOX') DESC, m.date DESC, m.id DESC
          LIMIT ?{limit_idx}"
     );
     let mut all_params: Vec<Box<dyn rusqlite::types::ToSql>> = scope_params;
