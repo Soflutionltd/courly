@@ -4529,7 +4529,7 @@ checksum = "d4a5ff6bcca6c4867b1c4fd4ef63e4db7436ef363e0ad7531d1558856bae64f4"
 [[package]]
 name = "lingojet"
 version = "0.1.0"
-source = "git+https://github.com/Soflutionltd/lingojet?rev=b8b26aac80e17a534fb3d37e61ac6452fbf24166#b8b26aac80e17a534fb3d37e61ac6452fbf24166"
+source = "git+https://github.com/Soflutionltd/lingojet?rev=9e33196f2b5948e325fd900cc89b0a8f64bd270f#9e33196f2b5948e325fd900cc89b0a8f64bd270f"
 dependencies = [
  "cc",
  "icu_segmenter",
