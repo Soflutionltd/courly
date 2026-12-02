@@ -73,7 +73,10 @@ pub(crate) fn should_notify(prefs: &PreferencesState, row: &NewMailRow) -> bool 
         let address = address.trim().to_lowercase();
         prefs.vip_senders.contains(&address)
     });
-    from_vip || prefs.notify_categories.contains(&row.bundle)
+    // A verification code is awaited right now, usually in another app:
+    // its banner and copy button get through whatever category it was
+    // sorted into, most often one left quiet.
+    from_vip || prefs.notify_categories.contains(&row.bundle) || code_of(row).is_some()
 }
 
 /// Identifier of a banner that opens `thread_id` of `account_id` on click.
@@ -224,6 +227,23 @@ mod tests {
 
         prefs.notifications_enabled = false;
         assert!(!should_notify(&prefs, &row("5", "boss@x.io", "Primary")));
+    }
+
+    #[test]
+    fn a_verification_code_notifies_from_a_quiet_category() {
+        let mut prefs = Settings::default().committed_preferences;
+        let mut code_mail = row("1", "no-reply@service.example", "Updates");
+        code_mail.subject = Some("Your verification code".into());
+        code_mail.snippet = Some("Your code is 482913".into());
+        assert!(!should_notify(
+            &prefs,
+            &row("2", "news@service.example", "Updates")
+        ));
+        assert!(should_notify(&prefs, &code_mail));
+
+        // Notifications turned off still mean no banner at all.
+        prefs.notifications_enabled = false;
+        assert!(!should_notify(&prefs, &code_mail));
     }
 
     #[test]
