@@ -261,13 +261,20 @@ async fn registry() -> Result<Registry, String> {
         .map_err(|error| format!("the list of models is unreadable: {error}"))
 }
 
+/// Release statuses taken, best first. Some pairs (English to Russian and
+/// Korean, Japanese, Korean and Chinese to English) have no plain release,
+/// only a desktop one and a lighter Android one: the Android one is a
+/// quarter smaller and scores the same on Mozilla's own measures.
+const RELEASES: [&str; 3] = ["Release", "Release Android", "Release Desktop"];
+
 /// The model Mozilla releases from `source` to `target`, if any.
 fn released<'a>(registry: &'a Registry, source: &str, target: &str) -> Option<&'a RegistryModel> {
-    registry
-        .models
-        .get(&format!("{source}-{target}"))?
-        .iter()
-        .find(|m| m.release_status.as_deref() == Some("Release"))
+    let models = registry.models.get(&format!("{source}-{target}"))?;
+    RELEASES.iter().find_map(|status| {
+        models
+            .iter()
+            .find(|m| m.release_status.as_deref() == Some(*status))
+    })
 }
 
 async fn mark_unreleased(root: &Path, source: &str, target: &str) -> Result<(), String> {
@@ -521,11 +528,23 @@ mod tests {
             ]}}"#,
         )
         .expect("a registry with an unreleased model");
-        let released = registry.models["fr-en"]
-            .iter()
-            .filter(|m| m.release_status.as_deref() == Some("Release"))
-            .count();
-        assert_eq!(released, 1);
+        let model = released(&registry, "fr", "en").expect("the released model");
+        assert_eq!(model.release_status.as_deref(), Some("Release"));
+    }
+
+    #[test]
+    fn the_android_release_is_taken_when_there_is_no_plain_one() {
+        let registry: Registry = serde_json::from_str(
+            r#"{"baseUrl": "https://example.com", "models": {"zh-en": [
+                {"releaseStatus": "Release Desktop", "files": {}},
+                {"releaseStatus": "Release Android", "files": {}},
+                {"releaseStatus": null, "files": {}}
+            ]}}"#,
+        )
+        .expect("a registry with two partial releases");
+        let model = released(&registry, "zh", "en").expect("a released model");
+        assert_eq!(model.release_status.as_deref(), Some("Release Android"));
+        assert!(released(&registry, "en", "zh").is_none());
     }
 
     /// Downloads German from Mozilla for real, into `target/`: one way
