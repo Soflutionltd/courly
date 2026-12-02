@@ -531,7 +531,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     on_create_event: impl Fn(usize) -> M,
     on_note_commitment: impl Fn(usize) -> M,
     on_recipients: impl Fn(usize, Option<usize>) -> M,
-    on_answer_quote: impl Fn(usize, usize, QuoteAnswer) -> M,
+    on_quote_action: impl Fn(usize, usize, QuoteAction) -> M,
 ) -> Element<'a, M> {
     let sender_name = sender_or_unknown(msg.from_name.as_deref(), msg.from_address.as_deref());
     let sender_email_str = msg.from_address.as_deref().unwrap_or("");
@@ -742,10 +742,13 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     let mut senders = quoted_senders.into_iter();
     for (position, quoted_message) in quoted.into_iter().enumerate().take(shown) {
         let sender = senders.next().flatten();
-        let answers = sender.is_some().then(|| QuoteAnswers {
-            reply: on_answer_quote(index, position, QuoteAnswer::Reply),
-            reply_all: on_answer_quote(index, position, QuoteAnswer::ReplyAll),
-            forward: on_answer_quote(index, position, QuoteAnswer::Forward),
+        let actions = sender.is_some().then(|| QuoteActions {
+            reply: on_quote_action(index, position, QuoteAction::Reply),
+            reply_all: on_quote_action(index, position, QuoteAction::ReplyAll),
+            forward: on_quote_action(index, position, QuoteAction::Forward),
+            create_event: on_quote_action(index, position, QuoteAction::CreateEvent),
+            note_commitment: on_quote_action(index, position, QuoteAction::NoteCommitment),
+            pop_out: on_quote_action(index, position, QuoteAction::PopOut),
         });
         cards = cards.push(quoted_message_card(
             sender,
@@ -753,7 +756,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
             quoted_message.body,
             body_class,
             Some(on_recipients(index, Some(position))),
-            answers,
+            actions,
         ));
     }
     cards.into()
@@ -824,36 +827,45 @@ fn framed_card<'a, M: 'a>(content: Element<'a, M>, class: theme::ContainerClass)
 /// body on the page colour `body_class` paints. With `on_recipients` the
 /// line naming its recipients opens their full list. `attachments` are the
 /// files that message carried, shown under its header as on a message.
-/// With `answers` its header carries the reply, reply-all and forward
-/// buttons next to the date, as a message of the conversation does.
+/// With `actions` its header carries, next to the date, the same buttons as
+/// a message of the conversation.
 pub fn quoted_message_card<'a, M: Clone + 'a>(
     sender: Option<QuotedSender>,
     attachments: Option<Element<'a, M>>,
     body: Element<'a, M>,
     body_class: theme::ContainerClass,
     on_recipients: Option<M>,
-    answers: Option<QuoteAnswers<M>>,
+    actions: Option<QuoteActions<M>>,
 ) -> Element<'a, M> {
     let body = container(container(body).padding(PAD_HTML_BODY))
         .width(Length::Fill)
         .style(body_class.style());
-    let header = sender.map(|sender| quoted_header(sender, on_recipients, answers));
+    let header = sender.map(|sender| quoted_header(sender, on_recipients, actions));
     message_card_frame(column![header, attachments, body].spacing(SPACE_XS).into())
 }
 
-/// How a quoted message is answered.
+/// What a button of a quoted message's card does to that message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QuoteAnswer {
+pub enum QuoteAction {
     Reply,
     ReplyAll,
     Forward,
+    /// Create a calendar event from it.
+    CreateEvent,
+    /// Write a commitment down from it.
+    NoteCommitment,
+    /// Open it in a window of its own.
+    PopOut,
 }
 
-/// What each answer button of a quoted message's card sends.
-pub struct QuoteAnswers<M> {
+/// What each button of a quoted message's card sends.
+pub struct QuoteActions<M> {
     pub reply: M,
     pub reply_all: M,
     pub forward: M,
+    pub create_event: M,
+    pub note_commitment: M,
+    pub pop_out: M,
 }
 
 /// The arrow that stands for the reply or forward marks of a subject, which
@@ -1034,21 +1046,29 @@ fn same_name(left: &str, right: &str) -> bool {
 }
 
 /// The header of a quoted message's card: the same lines as a message of
-/// the conversation, with the buttons that answer it when `answers` is
-/// given. The conversation does not hold that message: answering it looks
-/// for it in the mailbox, and answers the quote itself when it is gone.
+/// the conversation, with the same buttons when `actions` is given, laid
+/// out as on that message's card. The conversation does not hold that
+/// message: a button looks for it in the mailbox, and acts on the quote
+/// itself when it is gone.
 fn quoted_header<'a, M: Clone + 'a>(
     sender: QuotedSender,
     on_recipients: Option<M>,
-    answers: Option<QuoteAnswers<M>>,
+    actions: Option<QuoteActions<M>>,
 ) -> Element<'a, M> {
-    let actions = answers.map(|answers| {
+    let actions = actions.map(|actions| {
         row![
-            header_icon_button(icon::reply(), answers.reply),
-            header_icon_button(icon::reply_all(), answers.reply_all),
-            header_icon_button(icon::forward(), answers.forward),
+            row![
+                header_icon_button(icon::reply(), actions.reply),
+                header_icon_button(icon::reply_all(), actions.reply_all),
+                header_icon_button(icon::forward(), actions.forward),
+                header_icon_button(icon::calendar(), actions.create_event),
+                header_icon_button(icon::check(), actions.note_commitment),
+            ]
+            .spacing(SPACE_XXXS)
+            .align_y(Alignment::Center),
+            header_icon_button(icon::external_link(), actions.pop_out),
         ]
-        .spacing(SPACE_XXXS)
+        .spacing(SPACE_XS)
         .align_y(Alignment::Center)
     });
     let avatar = sender_avatar(&sender.name, sender.address.as_deref(), AVATAR_MESSAGE_CARD);

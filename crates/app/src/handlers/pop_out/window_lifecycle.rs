@@ -23,11 +23,21 @@ impl ReadyApp {
         else {
             return Task::none();
         };
+        self.open_message_view_for(&msg, true)
+    }
 
+    /// Open a message view pop-out on `msg`. With `stored` its body and
+    /// attachments are loaded from the stores; a message rebuilt from a
+    /// quote the mailbox no longer holds shows the text it carries.
+    pub(crate) fn open_message_view_for(
+        &mut self,
+        msg: &crate::db::ThreadMessage,
+        stored: bool,
+    ) -> Task<Message> {
         let generation = self.next_pop_out_generation();
         let source_selection = Some(self.sidebar.selection.clone());
         let state = MessageViewState::from_thread_message(
-            &msg,
+            msg,
             generation,
             source_selection,
             self.settings.default_rendering_mode,
@@ -48,6 +58,9 @@ impl ReadyApp {
         self.pop_out_windows
             .insert(window_id, PopOutWindow::MessageView(Box::new(state)));
 
+        if !stored {
+            return open_task.discard();
+        }
         self.dispatch_message_view_loads(window_id, generation, account_id, message_id, open_task)
     }
 

@@ -364,11 +364,11 @@ impl ReadyApp {
                     original_subject: self.current_subject(),
                 },
             ),
-            ReadingPaneEvent::AnswerQuote {
+            ReadingPaneEvent::ActOnQuote {
                 message_index,
                 position,
-                answer,
-            } => self.handle_answer_quote(message_index, position, answer),
+                action,
+            } => self.handle_quote_action(message_index, position, action),
             ReadingPaneEvent::EditContact { email } => {
                 // Open the contact editor in settings for this email.
                 // Find or create the contact, then open settings with editor.
@@ -517,10 +517,21 @@ impl ReadyApp {
 
     /// Create a calendar event pre-filled from the given email message.
     pub(crate) fn create_event_from_email(&mut self, message_index: usize) -> Task<Message> {
-        use crate::ui::calendar::{CalendarEventData, CalendarWorkflow, EditorSession};
+        let Some(msg) = self
+            .reading_pane
+            .thread_messages
+            .get(message_index)
+            .cloned()
+        else {
+            return Task::none();
+        };
+        self.create_event_from_message(&msg)
+    }
 
-        let msg = self.reading_pane.thread_messages.get(message_index);
-        let Some(msg) = msg else { return Task::none() };
+    /// Open the calendar editor on a new event drawn from `msg`: its
+    /// subject, its summary and its account.
+    pub(crate) fn create_event_from_message(&mut self, msg: &db::ThreadMessage) -> Task<Message> {
+        use crate::ui::calendar::{CalendarEventData, CalendarWorkflow, EditorSession};
 
         let title = msg.subject.clone().unwrap_or_default();
         let description = msg.snippet.clone().unwrap_or_default();
@@ -843,28 +854,47 @@ impl ReadyApp {
         self.open_inline_compose(state, mode)
     }
 
-    /// Answer a message quoted at the end of another, the way Outlook
-    /// answers a message of the conversation: the stored message is looked
+    /// Act on a message quoted at the end of another as on a message of the
+    /// conversation, the way Outlook does: the stored message is looked
     /// for in every folder of every account, by its sender and the date the
-    /// quote gives, and answered when found. A message the mailbox no
-    /// longer holds is answered from the quote itself.
-    pub(crate) fn handle_answer_quote(
+    /// quote gives, and acted on when found. A message the mailbox no
+    /// longer holds is rebuilt from the quote itself.
+    pub(crate) fn handle_quote_action(
         &mut self,
         message_index: usize,
         position: usize,
-        answer: crate::ui::widgets::QuoteAnswer,
+        action: crate::ui::widgets::QuoteAction,
     ) -> Task<Message> {
+        use crate::ui::widgets::QuoteAction;
         let Some(quote) = self.reading_pane.quoted_original(message_index, position) else {
             return Task::none();
         };
         if let Some(place) = quote.message {
-            let mode = quote_answer_mode(answer, self.current_subject());
-            return self.handle_reading_pane_compose(place, mode);
+            return match quote_answer_mode(action, self.current_subject()) {
+                Some(mode) => self.handle_reading_pane_compose(place, mode),
+                None => match action {
+                    QuoteAction::CreateEvent => self.create_event_from_email(place),
+                    QuoteAction::PopOut => self.open_message_view_window(place),
+                    _ => {
+                        let subject = self
+                            .reading_pane
+                            .thread_messages
+                            .get(place)
+                            .and_then(|message| message.subject.clone())
+                            .unwrap_or_else(|| self.current_subject());
+                        self.note_commitment(
+                            place,
+                            &subject,
+                            ui::commitment_dialog::Direction::Owed,
+                        )
+                    }
+                },
+            };
         }
         let Some(body_store) = self.body_store.clone() else {
-            return self.answer_quoted_original(crate::ui::reading_pane::QuoteLookup {
+            return self.act_on_quoted_original(crate::ui::reading_pane::QuoteLookup {
                 quote,
-                answer,
+                action,
                 found: None,
             });
         };
@@ -884,7 +914,7 @@ impl ReadyApp {
                     };
                 crate::ui::reading_pane::QuoteLookup {
                     quote,
-                    answer,
+                    action,
                     found,
                 }
             },
@@ -892,21 +922,39 @@ impl ReadyApp {
         )
     }
 
-    /// Open the answer to a quoted message: to the stored message when the
-    /// mailbox held it, otherwise to the quote, with the recipients its
-    /// header names and its text quoted under the answer.
-    pub(crate) fn answer_quoted_original(
+    /// Carry out a button of a quoted message's card: on the stored message
+    /// when the mailbox held it, otherwise on the quote. An answer to the
+    /// quote goes to the recipients its header names, with its text quoted
+    /// under it; the other actions take the quote as a message of its own.
+    pub(crate) fn act_on_quoted_original(
         &mut self,
         lookup: crate::ui::reading_pane::QuoteLookup,
     ) -> Task<Message> {
+        use crate::ui::widgets::QuoteAction;
+        let subject = lookup
+            .found
+            .as_ref()
+            .and_then(|(message, _)| message.subject.clone())
+            .unwrap_or_else(|| self.current_subject());
+        let Some(mode) = quote_answer_mode(lookup.action, subject.clone()) else {
+            let stored = lookup.found.is_some();
+            let message = match lookup.found {
+                Some((message, _)) => message,
+                None => quoted_thread_message(&lookup.quote, &subject),
+            };
+            return match lookup.action {
+                QuoteAction::CreateEvent => self.create_event_from_message(&message),
+                QuoteAction::PopOut => self.open_message_view_for(&message, stored),
+                _ => self.note_commitment_on(
+                    &message,
+                    &subject,
+                    ui::commitment_dialog::Direction::Owed,
+                ),
+            };
+        };
         if let Some((message, images)) = lookup.found {
             // The answer carries the subject of the message it answers,
             // which may have changed along the conversation.
-            let subject = message
-                .subject
-                .clone()
-                .unwrap_or_else(|| self.current_subject());
-            let mode = quote_answer_mode(lookup.answer, subject);
             let images = crate::ui::mail_body::inline_image_bytes(&images);
             let source = pop_out::compose::ReplySource::from_thread_message(
                 &message,
@@ -918,8 +966,6 @@ impl ReadyApp {
             return self.open_inline_compose(state, mode);
         }
         let quote = &lookup.quote;
-        let subject = self.current_subject();
-        let mode = quote_answer_mode(lookup.answer, subject.clone());
         let source = pop_out::compose::ReplySource {
             from_name: quote.name.as_deref(),
             from_address: quote.address.as_deref(),
@@ -2189,13 +2235,53 @@ fn managed_account(account: &db::Account) -> ui::settings::ManagedAccount {
     }
 }
 
-/// The compose mode of an answer to a quoted message, on `original_subject`.
-fn quote_answer_mode(answer: ui::widgets::QuoteAnswer, original_subject: String) -> ComposeMode {
-    use ui::widgets::QuoteAnswer;
-    match answer {
-        QuoteAnswer::Reply => ComposeMode::Reply { original_subject },
-        QuoteAnswer::ReplyAll => ComposeMode::ReplyAll { original_subject },
-        QuoteAnswer::Forward => ComposeMode::Forward { original_subject },
+/// The compose mode of an answer to a quoted message, on `original_subject`:
+/// `None` for an action that writes no mail.
+fn quote_answer_mode(
+    action: ui::widgets::QuoteAction,
+    original_subject: String,
+) -> Option<ComposeMode> {
+    use ui::widgets::QuoteAction;
+    match action {
+        QuoteAction::Reply => Some(ComposeMode::Reply { original_subject }),
+        QuoteAction::ReplyAll => Some(ComposeMode::ReplyAll { original_subject }),
+        QuoteAction::Forward => Some(ComposeMode::Forward { original_subject }),
+        QuoteAction::CreateEvent | QuoteAction::NoteCommitment | QuoteAction::PopOut => None,
+    }
+}
+
+/// A quoted message the mailbox no longer holds, rebuilt from its quote as
+/// a message of the conversation: who wrote it, to whom, on `subject`, with
+/// its text. It has no id, being stored nowhere.
+fn quoted_thread_message(
+    quote: &ui::reading_pane::QuotedOriginal,
+    subject: &str,
+) -> db::ThreadMessage {
+    db::ThreadMessage {
+        id: String::new(),
+        thread_id: String::new(),
+        account_id: quote.account_id.clone(),
+        from_name: quote.name.clone(),
+        from_address: quote.address.clone(),
+        to_addresses: quote.to.clone(),
+        cc_addresses: quote.cc.clone(),
+        date: None,
+        subject: Some(subject.to_owned()),
+        message_id_header: None,
+        snippet: quote.text.clone(),
+        body_html: None,
+        body_text: quote.text.clone(),
+        is_read: true,
+        is_starred: false,
+        is_replied: false,
+        is_forwarded: false,
+        has_meeting_invite: false,
+        meeting_invite_method: None,
+        meeting_invite_uid: None,
+        list_unsubscribe: None,
+        list_unsubscribe_post: None,
+        auth_results: None,
+        is_own_message: false,
     }
 }
 
