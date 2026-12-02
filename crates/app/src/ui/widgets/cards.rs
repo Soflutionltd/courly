@@ -13,7 +13,7 @@ use crate::ui::label_paint::LabelPaint;
 use crate::ui::layout::{
     AVATAR_MESSAGE_CARD, Density, ICON_SM, ICON_XS, PAD_BADGE, PAD_BODY, PAD_CARD, PAD_HTML_BODY,
     PAD_ICON_BTN, PAD_REMOTE_BANNER, SPACE_SM, SPACE_XS, SPACE_XXS, SPACE_XXXS, TEXT_LG, TEXT_MD,
-    TEXT_SM, TEXT_XS, UNREAD_DOT_GAP, UNREAD_DOT_SIZE,
+    TEXT_SM, TEXT_XS, THREAD_GROUP_CHEVRON_SLOT, UNREAD_DOT_GAP, UNREAD_DOT_SIZE,
 };
 use crate::ui::theme::{self, RowActionTone};
 
@@ -109,10 +109,22 @@ pub struct ThreadCardMarks<'b> {
     pub density: Density,
 }
 
+/// The arrow at the left of a row of a list showing conversations, as in
+/// Outlook. Every row keeps its place so the rows stay aligned; only a
+/// conversation of several messages has the arrow.
+pub enum ConversationFold<M> {
+    /// A conversation of one message: the place stays empty.
+    Single,
+    /// A conversation of several messages: the arrow unfolds them under the
+    /// row, or folds them back when `open`.
+    Toggle { open: bool, on_press: M },
+}
+
 pub fn thread_card<'a, M: Clone + 'a>(
     thread: &'a Thread,
     index: usize,
     selected: bool,
+    fold: Option<ConversationFold<M>>,
     marks: ThreadCardMarks<'_>,
     (on_press, on_release, on_exit): (
         impl Fn(usize) -> M,
@@ -160,21 +172,7 @@ pub fn thread_card<'a, M: Clone + 'a>(
     });
     let snippet = thread.snippet.as_deref().unwrap_or("");
 
-    let date_str = thread
-        .last_message_at
-        .and_then(|ts| {
-            local_dt(ts).map(|dt| {
-                let diff = jiff::Timestamp::now().duration_since(dt.timestamp());
-                if diff.as_hours() < 24 {
-                    crate::i18n::time_of_day(&dt)
-                } else if diff.as_hours() < 24 * 7 {
-                    crate::i18n::weekday_short(dt.weekday().to_monday_zero_offset().unsigned_abs())
-                } else {
-                    short_date(&dt)
-                }
-            })
-        })
-        .unwrap_or_default();
+    let date_str = list_date(thread.last_message_at);
 
     // Unread reads as in Outlook: a blue dot, the sender and subject in
     // bold, the subject and time in the accent color.
@@ -394,8 +392,33 @@ pub fn thread_card<'a, M: Clone + 'a>(
             .into()
     };
 
+    let fold_slot: Option<Element<'a, M>> = fold.map(|fold| {
+        let slot = container(match fold {
+            ConversationFold::Single => Element::from(Space::new()),
+            ConversationFold::Toggle { open, on_press } => {
+                let chevron = if open {
+                    icon::chevron_down()
+                } else {
+                    icon::chevron_right()
+                };
+                button(
+                    chevron
+                        .size(ICON_XS)
+                        .style(theme::TextClass::Tertiary.style()),
+                )
+                .on_press(on_press)
+                .padding(0)
+                .style(theme::ButtonClass::Ghost.style())
+                .into()
+            }
+        })
+        .width(THREAD_GROUP_CHEVRON_SLOT)
+        .align_x(Alignment::Center);
+        slot.into()
+    });
+
     let content = row![
-        row![unread_dot, avatar]
+        row![fold_slot, unread_dot, avatar]
             .spacing(UNREAD_DOT_GAP)
             .align_y(Alignment::Center),
         text_content
@@ -430,6 +453,122 @@ pub fn thread_card<'a, M: Clone + 'a>(
         )
         .width(Length::Fill)
         .into()
+}
+
+/// The date of a row of the mail list: the time today, the day this week,
+/// the date before.
+fn list_date(millis: Option<i64>) -> String {
+    millis
+        .and_then(|ts| {
+            local_dt(ts).map(|dt| {
+                let diff = jiff::Timestamp::now().duration_since(dt.timestamp());
+                if diff.as_hours() < 24 {
+                    crate::i18n::time_of_day(&dt)
+                } else if diff.as_hours() < 24 * 7 {
+                    crate::i18n::weekday_short(dt.weekday().to_monday_zero_offset().unsigned_abs())
+                } else {
+                    short_date(&dt)
+                }
+            })
+        })
+        .unwrap_or_default()
+}
+
+/// One message of a conversation, unfolded under the conversation's row as
+/// in Outlook: smaller, its text aligned with the row's, its sender and
+/// date, the start of its text and, when it is filed in another folder than
+/// the one open, that folder. `message` is a row standing for that message.
+pub fn conversation_message_row<'a, M: Clone + 'a>(
+    message: &'a Thread,
+    selected: bool,
+    density: Density,
+    on_press: M,
+) -> Element<'a, M> {
+    let sender = sender_or_unknown(
+        message.from_name.as_deref(),
+        message.from_address.as_deref(),
+    );
+    let emphasis_font = if message.is_read {
+        font::text()
+    } else {
+        font::text_bold()
+    };
+    let folder = message.folder_name.as_deref().map(|folder| {
+        container(
+            text(folder)
+                .size(TEXT_XS)
+                .style(theme::TextClass::Tertiary.style())
+                .wrapping(text::Wrapping::None),
+        )
+        .padding(PAD_BADGE)
+        .style(theme::ContainerClass::KeyBadge.style())
+    });
+    let top_row = row![
+        container(
+            text(sender.into_owned())
+                .size(TEXT_SM)
+                .font(emphasis_font)
+                .style(text::base)
+                .wrapping(text::Wrapping::None),
+        )
+        .width(Length::Fill)
+        .clip(true),
+        container(
+            text(list_date(message.last_message_at))
+                .size(TEXT_XS)
+                .style(theme::TextClass::Tertiary.style()),
+        ),
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center);
+    let snippet_row = row![
+        container(
+            text(message.snippet.clone().unwrap_or_default())
+                .size(TEXT_SM)
+                .style(text::secondary)
+                .wrapping(text::Wrapping::None),
+        )
+        .width(Length::Fill)
+        .clip(true),
+        folder,
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center);
+
+    // The text starts where the conversation row's text does: after the
+    // arrow, the unread dot and the avatar.
+    let indent = THREAD_GROUP_CHEVRON_SLOT
+        + UNREAD_DOT_GAP
+        + UNREAD_DOT_SIZE
+        + UNREAD_DOT_GAP
+        + density.thread_card_avatar()
+        + SPACE_SM;
+    let card_padding = density.thread_card_padding();
+    button(
+        container(
+            column![top_row, snippet_row]
+                .spacing(SPACE_XXXS)
+                .width(Length::Fill),
+        )
+        .padding(iced::Padding {
+            left: UNREAD_DOT_GAP + indent,
+            top: SPACE_XXS,
+            bottom: SPACE_XXS,
+            ..card_padding
+        })
+        .width(Length::Fill),
+    )
+    .on_press(on_press)
+    .padding(0)
+    .style(
+        theme::ButtonClass::ThreadCard {
+            selected,
+            starred: false,
+        }
+        .style(),
+    )
+    .width(Length::Fill)
+    .into()
 }
 
 /// One of the pin, delete and flag buttons kept visible on every row.

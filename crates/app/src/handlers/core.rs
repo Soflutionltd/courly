@@ -219,6 +219,21 @@ impl ReadyApp {
                 self.start_thread_drag(idx);
                 Task::none()
             }
+            ThreadListEvent::LoadConversation {
+                account_id,
+                thread_id,
+            } => self.load_conversation_rows(account_id, thread_id),
+            ThreadListEvent::ConversationMessageOpened { index, message_id } => {
+                // The conversation opens scrolled to that message, as a
+                // search result found through it does.
+                if let Some(thread) = self.thread_list.threads.get_mut(index) {
+                    thread.match_message_id = Some(message_id);
+                }
+                Task::batch([
+                    self.handle_select_thread(index),
+                    self.schedule_window_save(),
+                ])
+            }
             ThreadListEvent::PressedRowLeft => {
                 self.begin_thread_drag();
                 Task::none()
@@ -852,6 +867,63 @@ impl ReadyApp {
             pop_out::compose::ComposeState::new_reply(&self.sidebar.accounts, &mode, &source);
 
         self.open_inline_compose(state, mode)
+    }
+
+    /// Read the messages of a conversation unfolded in the list, as rows
+    /// each standing for one message. A row names the folder its message is
+    /// filed in when it is not the folder open, as Outlook does for a reply
+    /// in Sent. A conversation that cannot be read folds back.
+    pub(crate) fn load_conversation_rows(
+        &self,
+        account_id: String,
+        thread_id: String,
+    ) -> Task<Message> {
+        let Some(parent) = self
+            .thread_list
+            .threads
+            .iter()
+            .find(|thread| thread.account_id == account_id && thread.id == thread_id)
+            .cloned()
+        else {
+            return Task::none();
+        };
+        let open_folder = self.sidebar.selection.folder_id_for_thread_query();
+        let db = Arc::clone(&self.db);
+        let (read_account, read_thread) = (account_id.clone(), thread_id.clone());
+        Task::perform(
+            async move {
+                db.load_conversation_messages(read_account, read_thread)
+                    .await
+            },
+            move |result| {
+                let messages = match result {
+                    Ok(messages) => messages
+                        .into_iter()
+                        .map(|message| conversation_row(&parent, message, open_folder.as_deref()))
+                        .collect(),
+                    Err(error) => {
+                        log::warn!("Reading an unfolded conversation failed: {error}");
+                        Vec::new()
+                    }
+                };
+                Message::ThreadList(ThreadListMessage::ConversationLoaded {
+                    account_id,
+                    thread_id,
+                    messages,
+                })
+            },
+        )
+    }
+
+    /// Read again every conversation unfolded in the list, after the list
+    /// itself was read: a new message shows under its conversation.
+    pub(crate) fn reload_unfolded_conversations(&self) -> Task<Message> {
+        Task::batch(
+            self.thread_list
+                .unfolded_conversations()
+                .into_iter()
+                .map(|(account_id, thread_id)| self.load_conversation_rows(account_id, thread_id)),
+        )
     }
 
     /// Act on a message quoted at the end of another as on a message of the
@@ -2232,6 +2304,44 @@ fn managed_account(account: &db::Account) -> ui::settings::ManagedAccount {
             account.token_expires_at,
             account.is_active,
         ),
+    }
+}
+
+/// The row of one message of conversation `parent`, unfolded under it: the
+/// conversation's row, with that message's sender, text, date and state.
+/// Its folder is named when it is not `open_folder`, the folder the list
+/// shows; the canonical system folders take the app's own names, in the
+/// interface's language.
+fn conversation_row(
+    parent: &db::Thread,
+    message: rtsk::db::queries_extra::message_queries::ConversationMessage,
+    open_folder: Option<&str>,
+) -> db::Thread {
+    let folder_name = message
+        .folder
+        .filter(|(folder_id, _)| Some(folder_id.as_str()) != open_folder)
+        .map(|(folder_id, name)| match folder_id.as_str() {
+            "INBOX" => t!("main.folder.inbox").into_owned(),
+            "SENT" => t!("main.folder.sent").into_owned(),
+            "DRAFT" => t!("main.folder.drafts").into_owned(),
+            "archive" => t!("main.folder.archive").into_owned(),
+            "TRASH" => t!("main.folder.trash").into_owned(),
+            "SPAM" => t!("main.folder.spam").into_owned(),
+            _ => name,
+        });
+    db::Thread {
+        message_id: Some(message.id),
+        from_name: message.from_name,
+        from_address: message.from_address,
+        to_addresses: message.to_addresses,
+        subject: message.subject,
+        snippet: message.snippet,
+        last_message_at: Some(message.date),
+        is_read: message.is_read,
+        folder_name,
+        message_count: 1,
+        match_message_id: None,
+        ..parent.clone()
     }
 }
 

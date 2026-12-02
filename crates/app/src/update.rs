@@ -121,6 +121,7 @@ impl ReadyApp {
                     self.resume_after_list_loaded(false),
                     self.open_first_draft_if_none(),
                     self.schedule_window_save(),
+                    self.reload_unfolded_conversations(),
                 ])
             }
             // The logos are read from memory when the rows are drawn: the

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use iced::widget::{Space, button, column, container, row, scrollable, text, text_input};
 use iced::{Element, Length, Task};
@@ -145,6 +145,21 @@ pub enum ThreadListMessage {
     CloseRowMenu,
     /// Fold or unfold the rows under a date header.
     ToggleDateGroup(DateGroup),
+    /// The arrow of a conversation's row: unfold its messages under it, or
+    /// fold them back.
+    ToggleConversation(usize),
+    /// The messages of an unfolded conversation were read, as rows each
+    /// standing for one message.
+    ConversationLoaded {
+        account_id: String,
+        thread_id: String,
+        messages: Vec<Thread>,
+    },
+    /// A message unfolded under the conversation at `index` was clicked.
+    OpenConversationMessage {
+        index: usize,
+        message_id: String,
+    },
     /// Dismiss the typeahead dropdown.
     TypeaheadDismiss,
 }
@@ -200,6 +215,17 @@ pub enum ThreadListEvent {
     RowPressed(usize),
     /// The pointer left the pressed row: the press became a drag.
     PressedRowLeft,
+    /// A conversation was unfolded: the app reads its messages.
+    LoadConversation {
+        account_id: String,
+        thread_id: String,
+    },
+    /// A message unfolded under the conversation at `index` was clicked:
+    /// the conversation opens on that message.
+    ConversationMessageOpened {
+        index: usize,
+        message_id: String,
+    },
 }
 
 // ── Thread list mode ───────────────────────────────────
@@ -269,6 +295,11 @@ pub struct ThreadList {
     pressed: Option<usize>,
     /// The list was replaced since its senders were last handed out.
     senders_unseen: bool,
+    /// Conversations unfolded under their row, by account id and thread
+    /// id, with their messages once read: empty while they are read.
+    unfolded: HashMap<(String, String), Vec<Thread>>,
+    /// The unfolded message open in the reading pane, by message id.
+    open_message: Option<String>,
 }
 
 impl ThreadList {
@@ -296,6 +327,8 @@ impl ThreadList {
             row_menu: None,
             pressed: None,
             senders_unseen: false,
+            unfolded: HashMap::new(),
+            open_message: None,
         }
     }
 
@@ -453,6 +486,32 @@ impl ThreadList {
             (Some(index), Some(menu)) => menu.index = index,
             _ => self.row_menu = None,
         }
+        // A conversation stays unfolded while its row is in the list.
+        let threads = &self.threads;
+        let mode = &self.mode;
+        self.unfolded.retain(|(account_id, thread_id), _| {
+            threads.iter().any(|thread| {
+                Self::folds(mode, thread)
+                    && thread.account_id == *account_id
+                    && thread.id == *thread_id
+            })
+        });
+        if self.unfolded.is_empty() {
+            self.open_message = None;
+        }
+    }
+
+    /// Whether `thread`'s row has the arrow's place: a row of a folder that
+    /// shows conversations. A search result or a row standing for one
+    /// message has none.
+    fn folds(mode: &ThreadListMode, thread: &Thread) -> bool {
+        *mode == ThreadListMode::Scope && thread.message_id.is_none() && !thread.is_local_draft
+    }
+
+    /// The conversations unfolded in the list, as `(account id, thread
+    /// id)`: read again after the list is, so their messages stay current.
+    pub fn unfolded_conversations(&self) -> Vec<(String, String)> {
+        self.unfolded.keys().cloned().collect()
     }
 
     /// Replace the list, leaving out the threads that actions took out of
@@ -659,6 +718,7 @@ impl ThreadList {
 
     fn select_only(&mut self, idx: usize) -> Option<ThreadListEvent> {
         self.clear_multi_select();
+        self.open_message = None;
         self.selected_thread = Some(idx);
         self.last_selected_anchor = Some(idx);
         Some(ThreadListEvent::ThreadSelected(idx))
@@ -716,6 +776,7 @@ impl Component for ThreadList {
                     // Selecting the row already selected changes nothing, but
                     // the click still means "show me this conversation".
                     if self.selected_thread == Some(idx) && self.selected_threads.is_empty() {
+                        self.open_message = None;
                         return (Task::none(), Some(ThreadListEvent::SelectedRowClicked(idx)));
                     }
                     return self.update(ThreadListMessage::SelectThread(idx));
@@ -734,6 +795,7 @@ impl Component for ThreadList {
                 let had_multi_select = !self.selected_threads.is_empty();
                 // Plain click: clear multi-select, select single.
                 self.clear_multi_select();
+                self.open_message = None;
                 self.selected_thread = Some(idx);
                 self.last_selected_anchor = Some(idx);
                 if had_multi_select {
@@ -955,6 +1017,53 @@ impl Component for ThreadList {
                 let event = self.toggle_date_group(group);
                 (Task::none(), event)
             }
+            ThreadListMessage::ToggleConversation(idx) => {
+                let Some(thread) = self.threads.get(idx) else {
+                    return (Task::none(), None);
+                };
+                let key = (thread.account_id.clone(), thread.id.clone());
+                if self.unfolded.remove(&key).is_some() {
+                    return (Task::none(), None);
+                }
+                self.unfolded.insert(key.clone(), Vec::new());
+                let (account_id, thread_id) = key;
+                (
+                    Task::none(),
+                    Some(ThreadListEvent::LoadConversation {
+                        account_id,
+                        thread_id,
+                    }),
+                )
+            }
+            ThreadListMessage::ConversationLoaded {
+                account_id,
+                thread_id,
+                messages,
+            } => {
+                let key = (account_id, thread_id);
+                if messages.is_empty() {
+                    // Nothing could be read: the arrow folds back rather
+                    // than showing an empty conversation.
+                    self.unfolded.remove(&key);
+                } else if let Some(rows) = self.unfolded.get_mut(&key) {
+                    // Folded back while it was read, it stays folded.
+                    *rows = messages;
+                }
+                (Task::none(), None)
+            }
+            ThreadListMessage::OpenConversationMessage { index, message_id } => {
+                if index >= self.threads.len() {
+                    return (Task::none(), None);
+                }
+                self.clear_multi_select();
+                self.selected_thread = Some(index);
+                self.last_selected_anchor = Some(index);
+                self.open_message = Some(message_id.clone());
+                (
+                    Task::none(),
+                    Some(ThreadListEvent::ConversationMessageOpened { index, message_id }),
+                )
+            }
         }
     }
 
@@ -1138,10 +1247,29 @@ fn thread_list_body(state: &ThreadList) -> Element<'_, ThreadListMessage> {
         if is_folded(i) {
             continue;
         }
+        // In a folder showing conversations, as in Outlook, a conversation
+        // of several messages has an arrow that unfolds them under its row.
+        let key = (thread.account_id.clone(), thread.id.clone());
+        let unfolded = state.unfolded.get(&key);
+        let fold = (!state.in_drafts && ThreadList::folds(&state.mode, thread)).then(|| {
+            if thread.message_count > 1 {
+                widgets::ConversationFold::Toggle {
+                    open: unfolded.is_some(),
+                    on_press: ThreadListMessage::ToggleConversation(i),
+                }
+            } else {
+                widgets::ConversationFold::Single
+            }
+        });
+        // The row of a conversation one of whose unfolded messages is open
+        // is not highlighted: that message's row is.
+        let row_selected =
+            state.is_selected(i) && !(unfolded.is_some() && state.open_message.is_some());
         let card = widgets::thread_card(
             thread,
             i,
-            state.is_selected(i),
+            row_selected,
+            fold,
             widgets::ThreadCardMarks {
                 label_paints: &thread.label_paints,
                 highlight_terms: &highlight_terms,
@@ -1168,6 +1296,22 @@ fn thread_list_body(state: &ThreadList) -> Element<'_, ThreadListMessage> {
                 .on_dismiss(ThreadListMessage::CloseRowMenu);
         }
         list = list.push(row_el);
+        for message in unfolded.into_iter().flatten() {
+            let Some(message_id) = message.message_id.clone() else {
+                continue;
+            };
+            let selected =
+                state.is_selected(i) && state.open_message.as_deref() == Some(message_id.as_str());
+            list = list.push(widgets::conversation_message_row(
+                message,
+                selected,
+                state.density,
+                ThreadListMessage::OpenConversationMessage {
+                    index: i,
+                    message_id,
+                },
+            ));
+        }
     }
     scrollable(list)
         .id(THREAD_LIST_SCROLL_ID)
@@ -1246,6 +1390,94 @@ mod tests {
 
     fn list(ids: &[&str]) -> Vec<Thread> {
         ids.iter().map(|id| thread("acc", id)).collect()
+    }
+
+    fn message_row(thread_id: &str, message_id: &str) -> Thread {
+        Thread {
+            message_id: Some(message_id.to_owned()),
+            ..thread("acc", thread_id)
+        }
+    }
+
+    #[test]
+    fn the_arrow_unfolds_a_conversation_and_folds_it_back() {
+        let mut threads = ThreadList::new();
+        threads.set_threads(list(&["a", "b"]));
+        let (_, event) = threads.update(ThreadListMessage::ToggleConversation(1));
+        assert_eq!(
+            event,
+            Some(ThreadListEvent::LoadConversation {
+                account_id: "acc".into(),
+                thread_id: "b".into(),
+            })
+        );
+        threads.update(ThreadListMessage::ConversationLoaded {
+            account_id: "acc".into(),
+            thread_id: "b".into(),
+            messages: vec![message_row("b", "m2"), message_row("b", "m1")],
+        });
+        assert_eq!(
+            threads.unfolded_conversations(),
+            [("acc".into(), "b".into())]
+        );
+
+        let (_, event) = threads.update(ThreadListMessage::ToggleConversation(1));
+        assert_eq!(event, None);
+        assert!(threads.unfolded_conversations().is_empty());
+    }
+
+    #[test]
+    fn a_conversation_that_cannot_be_read_folds_back() {
+        let mut threads = ThreadList::new();
+        threads.set_threads(list(&["a"]));
+        threads.update(ThreadListMessage::ToggleConversation(0));
+        threads.update(ThreadListMessage::ConversationLoaded {
+            account_id: "acc".into(),
+            thread_id: "a".into(),
+            messages: Vec::new(),
+        });
+        assert!(threads.unfolded_conversations().is_empty());
+    }
+
+    #[test]
+    fn clicking_an_unfolded_message_opens_its_conversation_on_it() {
+        let mut threads = ThreadList::new();
+        threads.set_threads(list(&["a", "b"]));
+        threads.update(ThreadListMessage::ToggleConversation(1));
+        let (_, event) = threads.update(ThreadListMessage::OpenConversationMessage {
+            index: 1,
+            message_id: "m1".into(),
+        });
+        assert_eq!(
+            event,
+            Some(ThreadListEvent::ConversationMessageOpened {
+                index: 1,
+                message_id: "m1".into(),
+            })
+        );
+        assert_eq!(threads.selected_thread, Some(1));
+        assert_eq!(threads.open_message.as_deref(), Some("m1"));
+
+        // Choosing another row leaves the message behind.
+        threads.update(ThreadListMessage::SelectThread(0));
+        assert_eq!(threads.open_message, None);
+    }
+
+    #[test]
+    fn a_conversation_stays_unfolded_while_its_row_is_listed() {
+        let mut threads = ThreadList::new();
+        threads.set_threads(list(&["a", "b"]));
+        threads.update(ThreadListMessage::ToggleConversation(0));
+        threads.update(ThreadListMessage::ToggleConversation(1));
+        threads.set_threads(list(&["b", "c"]));
+        assert_eq!(
+            threads.unfolded_conversations(),
+            [("acc".into(), "b".into())]
+        );
+
+        // A list of one row per message has no conversation to unfold.
+        threads.set_threads(vec![message_row("b", "m1")]);
+        assert!(threads.unfolded_conversations().is_empty());
     }
 
     #[test]

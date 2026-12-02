@@ -212,6 +212,19 @@ impl Db {
         .await
     }
 
+    /// The messages of a conversation, newest first, each with a folder it
+    /// is filed in: the rows unfolded under that conversation in the list.
+    pub async fn load_conversation_messages(
+        &self,
+        account_id: String,
+        thread_id: String,
+    ) -> Result<Vec<message_queries::ConversationMessage>, String> {
+        self.with_read(move |conn| {
+            message_queries::conversation_messages(conn, &account_id, &thread_id)
+        })
+        .await
+    }
+
     /// Load attachments for a single message (used by pop-out windows).
     pub async fn load_message_attachments(
         &self,
