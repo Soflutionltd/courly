@@ -39,6 +39,8 @@ pub enum ReadingPaneMessage {
     ReplyAll(usize),
     /// Forward the message at the given index.
     Forward(usize),
+    /// Answer the message quoted at a position of the message at an index.
+    AnswerQuote(usize, usize, widgets::QuoteAnswer),
     /// Open the inline contact editor popover for the given email address.
     EditContact(String),
     /// Create a calendar event from this message (calendar button).
@@ -162,6 +164,37 @@ enum Translation {
     ShownInto(String, String),
 }
 
+/// A message quoted at the end of another, as its card shows it: who wrote
+/// it and when, to find it in the mailbox, and its text, to answer the
+/// quote itself when the mailbox no longer holds it.
+#[derive(Debug, Clone, Default)]
+pub struct QuotedOriginal {
+    /// Its place in the conversation, when the conversation holds it.
+    pub message: Option<usize>,
+    pub name: Option<String>,
+    pub address: Option<String>,
+    /// The date as the quote header writes it.
+    pub date: Option<String>,
+    pub to: Option<String>,
+    pub cc: Option<String>,
+    /// It and the older messages it quotes, as text.
+    pub text: Option<String>,
+    /// The account of the message quoting it.
+    pub account_id: String,
+    /// When the message quoting it was written, Unix milliseconds.
+    pub quoted_at: Option<i64>,
+}
+
+/// The mailbox searched for a quoted message the reader answers.
+#[derive(Debug, Clone)]
+pub struct QuoteLookup {
+    pub quote: QuotedOriginal,
+    pub answer: widgets::QuoteAnswer,
+    /// The stored message, with the inline images of its conversation by
+    /// content id, when the mailbox still holds it.
+    pub found: Option<(ThreadMessage, HashMap<String, iced::widget::image::Handle>)>,
+}
+
 /// Events the reading pane emits upward to the App.
 #[derive(Debug, Clone)]
 pub enum ReadingPaneEvent {
@@ -180,6 +213,13 @@ pub enum ReadingPaneEvent {
     /// User clicked Forward on a specific message.
     ForwardMessage {
         message_index: usize,
+    },
+    /// User clicked Reply, Reply All or Forward on the card of a message
+    /// quoted at `position` of message `message_index`.
+    AnswerQuote {
+        message_index: usize,
+        position: usize,
+        answer: widgets::QuoteAnswer,
     },
     /// User clicked a sender/recipient to edit their contact info.
     EditContact {
@@ -482,6 +522,32 @@ impl ReadingPane {
     /// The inline images of the open conversation, by content id.
     pub fn inline_images(&self) -> &HashMap<String, mail_html::Bytes> {
         &self.inline_image_bytes
+    }
+
+    /// The message quoted at `position` of the message at `index`, as its
+    /// card shows it: what answering it needs.
+    pub fn quoted_original(&self, index: usize, position: usize) -> Option<QuotedOriginal> {
+        let quoting = self.thread_messages.get(index)?;
+        let state = self.html_bodies.get(index)?;
+        let header = state.quote_header(position)?;
+        let sender = widgets::quoted_sender(
+            &self.thread_messages,
+            index,
+            position,
+            header,
+            self.date_display,
+        );
+        Some(QuotedOriginal {
+            message: sender.message,
+            name: header.name.clone(),
+            address: sender.address,
+            date: header.date.clone(),
+            to: header.to.clone(),
+            cc: header.cc.clone(),
+            text: state.quote_text(position),
+            account_id: quoting.account_id.clone(),
+            quoted_at: quoting.date,
+        })
     }
 
     /// Who the message at `index` was sent and copied to, or the message it
@@ -1234,6 +1300,14 @@ impl Component for ReadingPane {
                 Task::none(),
                 Some(ReadingPaneEvent::ForwardMessage {
                     message_index: index,
+                }),
+            ),
+            ReadingPaneMessage::AnswerQuote(index, position, answer) => (
+                Task::none(),
+                Some(ReadingPaneEvent::AnswerQuote {
+                    message_index: index,
+                    position,
+                    answer,
                 }),
             ),
             ReadingPaneMessage::ShowRecipients(index, quoted) => {
@@ -2094,6 +2168,7 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
             ReadingPaneMessage::CreateEventFromEmail,
             ReadingPaneMessage::NoteCommitment,
             ReadingPaneMessage::ShowRecipients,
+            ReadingPaneMessage::AnswerQuote,
         );
         // The card carries an id so the view can scroll to this message.
         msg_col = msg_col.push(container(card).id(message_card_id(i)));

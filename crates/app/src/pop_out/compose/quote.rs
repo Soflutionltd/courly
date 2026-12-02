@@ -24,6 +24,9 @@ pub struct ReplySource<'a> {
     pub subject: Option<&'a str>,
     /// Unix milliseconds.
     pub date: Option<i64>,
+    /// The date as a quote header wrote it, for a message answered from
+    /// that quote: the mailbox no longer holds it, its moment is unknown.
+    pub quoted_date: Option<&'a str>,
     pub body_html: Option<&'a str>,
     pub body_text: Option<&'a str>,
     pub snippet: Option<&'a str>,
@@ -49,6 +52,7 @@ impl<'a> ReplySource<'a> {
             cc_addresses: message.cc_addresses.as_deref(),
             subject: message.subject.as_deref(),
             date: message.date,
+            quoted_date: None,
             body_html: message.body_html.as_deref(),
             body_text: message.body_text.as_deref(),
             snippet: message.snippet.as_deref(),
@@ -273,7 +277,11 @@ fn header_fields(source: &ReplySource<'_>) -> Vec<(String, String)> {
         (None, None) => String::new(),
     };
     fields.push((labels.from, from));
-    if let Some(date) = source.date.and_then(crate::i18n::format_quote_date) {
+    if let Some(date) = source
+        .date
+        .and_then(crate::i18n::format_quote_date)
+        .or_else(|| source.quoted_date.map(str::to_string))
+    {
         fields.push((labels.sent, date));
     }
     if let Some(to) = source.to_addresses.filter(|s| !s.trim().is_empty()) {

@@ -769,6 +769,7 @@ fn quote_cards<'a>(
         quoted.message,
         page,
         None,
+        None,
     ));
     for earlier in quoted.quoted {
         cards = cards.push(widgets::quoted_message_card(
@@ -776,6 +777,7 @@ fn quote_cards<'a>(
             None,
             earlier.body,
             page,
+            None,
             None,
         ));
     }

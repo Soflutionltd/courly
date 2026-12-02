@@ -485,6 +485,18 @@ impl HtmlBodyState {
             .as_ref()
     }
 
+    /// The text of the `position`-th quoted message and of the older ones
+    /// it quotes in turn, as shown: what answering it quotes when the
+    /// mailbox no longer holds that message.
+    pub fn quote_text(&self, position: usize) -> Option<String> {
+        let body = self.rendered.as_ref()?;
+        let start = body.cards.get(position + 1)?.lines.start;
+        let lines = body.text.get(start..)?;
+        Selection::all(lines)
+            .map(|all| all.text(lines))
+            .filter(|text| !text.trim().is_empty())
+    }
+
     /// A fresh state that shows the email as sent when `original` is set.
     pub fn with_original(original: bool) -> Self {
         Self {

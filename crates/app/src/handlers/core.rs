@@ -364,6 +364,11 @@ impl ReadyApp {
                     original_subject: self.current_subject(),
                 },
             ),
+            ReadingPaneEvent::AnswerQuote {
+                message_index,
+                position,
+                answer,
+            } => self.handle_answer_quote(message_index, position, answer),
             ReadingPaneEvent::EditContact { email } => {
                 // Open the contact editor in settings for this email.
                 // Find or create the contact, then open settings with editor.
@@ -835,6 +840,99 @@ impl ReadyApp {
         let state =
             pop_out::compose::ComposeState::new_reply(&self.sidebar.accounts, &mode, &source);
 
+        self.open_inline_compose(state, mode)
+    }
+
+    /// Answer a message quoted at the end of another, the way Outlook
+    /// answers a message of the conversation: the stored message is looked
+    /// for in every folder of every account, by its sender and the date the
+    /// quote gives, and answered when found. A message the mailbox no
+    /// longer holds is answered from the quote itself.
+    pub(crate) fn handle_answer_quote(
+        &mut self,
+        message_index: usize,
+        position: usize,
+        answer: crate::ui::widgets::QuoteAnswer,
+    ) -> Task<Message> {
+        let Some(quote) = self.reading_pane.quoted_original(message_index, position) else {
+            return Task::none();
+        };
+        if let Some(place) = quote.message {
+            let mode = quote_answer_mode(answer, self.current_subject());
+            return self.handle_reading_pane_compose(place, mode);
+        }
+        let Some(body_store) = self.body_store.clone() else {
+            return self.answer_quoted_original(crate::ui::reading_pane::QuoteLookup {
+                quote,
+                answer,
+                found: None,
+            });
+        };
+        let db = Arc::clone(&self.db);
+        let inline_images = self.inline_image_store.clone();
+        Task::perform(
+            async move {
+                let found =
+                    match find_quoted_original(&db, &body_store, inline_images.as_ref(), &quote)
+                        .await
+                    {
+                        Ok(found) => found,
+                        Err(error) => {
+                            log::warn!("Looking for a quoted message failed: {error}");
+                            None
+                        }
+                    };
+                crate::ui::reading_pane::QuoteLookup {
+                    quote,
+                    answer,
+                    found,
+                }
+            },
+            |lookup| Message::QuotedOriginalLooked(Box::new(lookup)),
+        )
+    }
+
+    /// Open the answer to a quoted message: to the stored message when the
+    /// mailbox held it, otherwise to the quote, with the recipients its
+    /// header names and its text quoted under the answer.
+    pub(crate) fn answer_quoted_original(
+        &mut self,
+        lookup: crate::ui::reading_pane::QuoteLookup,
+    ) -> Task<Message> {
+        if let Some((message, images)) = lookup.found {
+            // The answer carries the subject of the message it answers,
+            // which may have changed along the conversation.
+            let subject = message
+                .subject
+                .clone()
+                .unwrap_or_else(|| self.current_subject());
+            let mode = quote_answer_mode(lookup.answer, subject);
+            let images = crate::ui::mail_body::inline_image_bytes(&images);
+            let source = pop_out::compose::ReplySource::from_thread_message(
+                &message,
+                Some(&message.thread_id),
+            )
+            .with_inline_images(&images);
+            let state =
+                pop_out::compose::ComposeState::new_reply(&self.sidebar.accounts, &mode, &source);
+            return self.open_inline_compose(state, mode);
+        }
+        let quote = &lookup.quote;
+        let subject = self.current_subject();
+        let mode = quote_answer_mode(lookup.answer, subject.clone());
+        let source = pop_out::compose::ReplySource {
+            from_name: quote.name.as_deref(),
+            from_address: quote.address.as_deref(),
+            to_addresses: quote.to.as_deref(),
+            cc_addresses: quote.cc.as_deref(),
+            subject: Some(subject.as_str()),
+            quoted_date: quote.date.as_deref(),
+            body_text: quote.text.as_deref(),
+            account_id: Some(quote.account_id.as_str()),
+            ..pop_out::compose::ReplySource::default()
+        };
+        let state =
+            pop_out::compose::ComposeState::new_reply(&self.sidebar.accounts, &mode, &source);
         self.open_inline_compose(state, mode)
     }
 
@@ -2089,4 +2187,68 @@ fn managed_account(account: &db::Account) -> ui::settings::ManagedAccount {
             account.is_active,
         ),
     }
+}
+
+/// The compose mode of an answer to a quoted message, on `original_subject`.
+fn quote_answer_mode(answer: ui::widgets::QuoteAnswer, original_subject: String) -> ComposeMode {
+    use ui::widgets::QuoteAnswer;
+    match answer {
+        QuoteAnswer::Reply => ComposeMode::Reply { original_subject },
+        QuoteAnswer::ReplyAll => ComposeMode::ReplyAll { original_subject },
+        QuoteAnswer::Forward => ComposeMode::Forward { original_subject },
+    }
+}
+
+/// The stored message a quote stands for, with the inline images of its
+/// conversation: written by the quoted sender, before the message quoting
+/// it, at the minute and on the day the quote header gives. `None` when the
+/// mailbox no longer holds it.
+async fn find_quoted_original(
+    db: &db::Db,
+    body_store: &rtsk::body_store::BodyStoreReadState,
+    inline_images: Option<&store::inline_image_store::InlineImageStoreReadState>,
+    quote: &ui::reading_pane::QuotedOriginal,
+) -> Result<
+    Option<(
+        db::ThreadMessage,
+        std::collections::HashMap<String, iced::widget::image::Handle>,
+    )>,
+    String,
+> {
+    let Some(before) = quote.quoted_at else {
+        return Ok(None);
+    };
+    let account_id = quote.account_id.clone();
+    let address = quote.address.clone();
+    let name = quote.name.clone();
+    let candidates = db
+        .with_read(move |conn| {
+            rtsk::db::queries_extra::message_queries::quoted_message_candidates(
+                conn,
+                &account_id,
+                address.as_deref(),
+                name.as_deref(),
+                before,
+            )
+        })
+        .await?;
+    let Some(candidate) = candidates
+        .into_iter()
+        .find(|candidate| ui::widgets::written_then(quote.date.as_deref(), Some(candidate.date)))
+    else {
+        return Ok(None);
+    };
+    let detail = db::threads::load_thread_detail(
+        db,
+        body_store,
+        inline_images,
+        candidate.account_id,
+        candidate.thread_id,
+    )
+    .await?;
+    Ok(detail
+        .messages
+        .into_iter()
+        .find(|message| message.id == candidate.id)
+        .map(|message| (message, detail.inline_images)))
 }

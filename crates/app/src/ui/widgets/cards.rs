@@ -531,6 +531,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     on_create_event: impl Fn(usize) -> M,
     on_note_commitment: impl Fn(usize) -> M,
     on_recipients: impl Fn(usize, Option<usize>) -> M,
+    on_answer_quote: impl Fn(usize, usize, QuoteAnswer) -> M,
 ) -> Element<'a, M> {
     let sender_name = sender_or_unknown(msg.from_name.as_deref(), msg.from_address.as_deref());
     let sender_email_str = msg.from_address.as_deref().unwrap_or("");
@@ -734,12 +735,18 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     let mut senders = quoted_senders.into_iter();
     for (position, quoted_message) in quoted.into_iter().enumerate().take(shown) {
         let sender = senders.next().flatten();
+        let answers = sender.is_some().then(|| QuoteAnswers {
+            reply: on_answer_quote(index, position, QuoteAnswer::Reply),
+            reply_all: on_answer_quote(index, position, QuoteAnswer::ReplyAll),
+            forward: on_answer_quote(index, position, QuoteAnswer::Forward),
+        });
         cards = cards.push(quoted_message_card(
             sender,
             None,
             quoted_message.body,
             body_class,
             Some(on_recipients(index, Some(position))),
+            answers,
         ));
     }
     cards.into()
@@ -804,18 +811,36 @@ pub fn message_card_frame<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> 
 /// body on the page colour `body_class` paints. With `on_recipients` the
 /// line naming its recipients opens their full list. `attachments` are the
 /// files that message carried, shown under its header as on a message.
+/// With `answers` its header carries the reply, reply-all and forward
+/// buttons next to the date, as a message of the conversation does.
 pub fn quoted_message_card<'a, M: Clone + 'a>(
     sender: Option<QuotedSender>,
     attachments: Option<Element<'a, M>>,
     body: Element<'a, M>,
     body_class: theme::ContainerClass,
     on_recipients: Option<M>,
+    answers: Option<QuoteAnswers<M>>,
 ) -> Element<'a, M> {
     let body = container(container(body).padding(PAD_HTML_BODY))
         .width(Length::Fill)
         .style(body_class.style());
-    let header = sender.map(|sender| quoted_header(sender, on_recipients));
+    let header = sender.map(|sender| quoted_header(sender, on_recipients, answers));
     message_card_frame(column![header, attachments, body].spacing(SPACE_XS).into())
+}
+
+/// How a quoted message is answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuoteAnswer {
+    Reply,
+    ReplyAll,
+    Forward,
+}
+
+/// What each answer button of a quoted message's card sends.
+pub struct QuoteAnswers<M> {
+    pub reply: M,
+    pub reply_all: M,
+    pub forward: M,
 }
 
 /// The arrow that stands for the reply or forward marks of a subject, which
@@ -957,10 +982,11 @@ fn wrote_the_quote(message: &ThreadMessage, header: &mail_html::QuoteHeader) -> 
 
 /// Whether the date a quote header writes, in whatever language and order,
 /// can be the moment `millis` of a stored message: it gives the same minute
-/// of the hour, and the day of the month or one next to it. The hour is
-/// left out, since the header was written in its writer's time zone, which
-/// also moves the day by one at most.
-fn written_then(header_date: Option<&str>, millis: Option<i64>) -> bool {
+/// of the hour, and the day of the month or one next to it, in the year it
+/// writes when it writes one. The hour is left out, since the header was
+/// written in its writer's time zone, which also moves the day by one at
+/// most.
+pub fn written_then(header_date: Option<&str>, millis: Option<i64>) -> bool {
     let (Some(header_date), Some(when)) = (header_date, millis.and_then(local_dt)) else {
         return false;
     };
@@ -971,9 +997,17 @@ fn written_then(header_date: Option<&str>, millis: Option<i64>) -> bool {
         .split(|c: char| !c.is_ascii_digit())
         .filter_map(|digits| digits.parse().ok())
         .collect();
+    let years: Vec<i64> = numbers
+        .iter()
+        .copied()
+        .filter(|number| (1970..=2200).contains(number))
+        .collect();
     [-1, 0, 1].into_iter().any(|shift| {
         when.checked_add(jiff::Span::new().days(shift))
-            .is_ok_and(|day| numbers.contains(&i64::from(day.day())))
+            .is_ok_and(|day| {
+                numbers.contains(&i64::from(day.day()))
+                    && (years.is_empty() || years.contains(&i64::from(day.year())))
+            })
     })
 }
 
@@ -987,12 +1021,23 @@ fn same_name(left: &str, right: &str) -> bool {
 }
 
 /// The header of a quoted message's card: the same lines as a message of
-/// the conversation. It has no button to answer it: the conversation does
-/// not hold that message, there is nothing to answer.
+/// the conversation, with the buttons that answer it when `answers` is
+/// given. The conversation does not hold that message: answering it looks
+/// for it in the mailbox, and answers the quote itself when it is gone.
 fn quoted_header<'a, M: Clone + 'a>(
     sender: QuotedSender,
     on_recipients: Option<M>,
+    answers: Option<QuoteAnswers<M>>,
 ) -> Element<'a, M> {
+    let actions = answers.map(|answers| {
+        row![
+            header_icon_button(icon::reply(), answers.reply),
+            header_icon_button(icon::reply_all(), answers.reply_all),
+            header_icon_button(icon::forward(), answers.forward),
+        ]
+        .spacing(SPACE_XXXS)
+        .align_y(Alignment::Center)
+    });
     let avatar = sender_avatar(&sender.name, sender.address.as_deref(), AVATAR_MESSAGE_CARD);
     let date = sender.date.map(|date| {
         container(
@@ -1020,6 +1065,7 @@ fn quoted_header<'a, M: Clone + 'a>(
                     .style(text::base),
                 Space::new().width(Length::Fill),
                 date,
+                actions,
             ]
             .align_y(Alignment::Center)
             .spacing(SPACE_XS),
@@ -1553,5 +1599,30 @@ mod tests {
     fn local_dt_reads_stored_milliseconds() {
         let dt = local_dt(1_793_308_640_000).expect("stored message timestamp renders");
         assert_eq!(dt.year(), 2026);
+    }
+
+    #[test]
+    fn a_quote_dated_another_year_is_not_the_stored_message() {
+        let millis = 1_793_308_640_000;
+        let when = local_dt(millis).expect("stored message timestamp renders");
+        let header = |year: i16| {
+            format!(
+                "on {} of the month {year} at {:02}:{:02}",
+                when.day(),
+                when.hour(),
+                when.minute()
+            )
+        };
+        assert!(super::written_then(
+            Some(&header(when.year())),
+            Some(millis)
+        ));
+        assert!(!super::written_then(
+            Some(&header(when.year() - 1)),
+            Some(millis)
+        ));
+        // A header without a year still matches on the day and the minute.
+        let no_year = format!("{} at {:02}:{:02}", when.day(), when.hour(), when.minute());
+        assert!(super::written_then(Some(&no_year), Some(millis)));
     }
 }

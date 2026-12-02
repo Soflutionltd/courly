@@ -470,6 +470,8 @@ pub enum Message {
         GenerationToken<ThreadDetail>,
         Result<db::AppThreadDetail, String>,
     ),
+    /// The mailbox was searched for a quoted message the reader answers.
+    QuotedOriginalLooked(Box<crate::ui::reading_pane::QuoteLookup>),
     /// The service answered a reading-pane invite response.
     MeetingInviteResponded {
         message_id: String,

@@ -1032,6 +1032,8 @@ impl ReadyApp {
                 result,
             ),
 
+            Message::QuotedOriginalLooked(lookup) => self.answer_quoted_original(*lookup),
+
             // Thread detail via core (replaces separate messages/attachments loads)
             Message::ThreadDetailLoaded(g, _) if !self.thread_generation.is_current(g) => {
                 Task::none()

@@ -379,6 +379,7 @@ impl ReadyApp {
             cc_addresses: mv.cc_addresses.as_deref(),
             subject: mv.subject.as_deref(),
             date: mv.date,
+            quoted_date: None,
             body_html: mv.body_html.as_deref(),
             body_text: mv.body_text.as_deref(),
             snippet: mv.snippet.as_deref(),
