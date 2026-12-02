@@ -93,6 +93,7 @@ impl ReadyApp {
             }
             SidebarEvent::LayoutChanged(json) => self.persist_sidebar_layout(json),
             SidebarEvent::Folder(command) => self.handle_folder_command(command),
+            SidebarEvent::HiddenChanged(hidden) => self.apply_sidebar_hidden(hidden),
         }
     }
 
@@ -124,6 +125,34 @@ impl ReadyApp {
             },
         );
         Task::batch([reload, persist])
+    }
+
+    /// What the folder column hides changed, in the settings or from a
+    /// right-click menu: both keep it, and it is stored.
+    pub(crate) fn apply_sidebar_hidden(
+        &mut self,
+        hidden: crate::sidebar_sections::HiddenSections,
+    ) -> Task<Message> {
+        let stored = hidden.to_setting();
+        self.sidebar.hidden_sections = hidden.clone();
+        self.settings.sidebar_hidden = hidden;
+        let Some(client) = self.service_client.as_ref().cloned() else {
+            log::warn!("settings.set: no ServiceClient yet; sidebar parts not persisted");
+            return Task::none();
+        };
+        Task::perform(
+            async move {
+                client
+                    .set_settings(vec![service_api::SettingValue::SidebarHidden(stored)])
+                    .await
+            },
+            |result| {
+                if let Err(e) = result {
+                    log::warn!("settings.set sidebar_hidden failed: {e}");
+                }
+                Message::Noop
+            },
+        )
     }
 
     fn persist_sidebar_layout(&self, json: String) -> Task<Message> {
@@ -1277,27 +1306,7 @@ impl ReadyApp {
             SettingsEvent::MessageGroupingChanged(grouping) => {
                 self.apply_message_grouping(grouping)
             }
-            SettingsEvent::SidebarSectionsChanged(hidden) => {
-                let stored = hidden.to_setting();
-                self.sidebar.hidden_sections = hidden;
-                let Some(client) = self.service_client.as_ref().cloned() else {
-                    log::warn!("settings.set: no ServiceClient yet; sidebar parts not persisted");
-                    return Task::none();
-                };
-                Task::perform(
-                    async move {
-                        client
-                            .set_settings(vec![service_api::SettingValue::SidebarHidden(stored)])
-                            .await
-                    },
-                    |result| {
-                        if let Err(e) = result {
-                            log::warn!("settings.set sidebar_hidden failed: {e}");
-                        }
-                        Message::Noop
-                    },
-                )
-            }
+            SettingsEvent::SidebarSectionsChanged(hidden) => self.apply_sidebar_hidden(hidden),
             SettingsEvent::SaveLabel {
                 account_ids,
                 label_id,

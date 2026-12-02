@@ -1,14 +1,18 @@
 use iced::Element;
-use iced::widget::mouse_area;
+use iced::widget::{column, mouse_area};
 use rust_i18n::t;
 
+use crate::icon;
+use crate::sidebar_sections::{HiddenItem, SidebarSection};
 use crate::ui::label_paint::LabelPaint;
+use crate::ui::layout::SPACE_XXS;
 use crate::ui::widgets;
 use rtsk::db::queries_extra::navigation::{FolderKind, NavigationFolder};
 use types::{LabelGroupId, SidebarSelection};
 
+use super::nav::{hidden_items_menu, menu_item, with_item_menu};
 use super::search_here::build_search_here_prefix;
-use super::{Sidebar, SidebarMessage};
+use super::{RowMenuAnchor, Sidebar, SidebarMessage};
 
 /// LABELS section: explicit user-created label groups.
 pub(super) fn labels_section(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
@@ -23,13 +27,17 @@ pub(super) fn labels_section(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
         .filter(|f| matches!(f.folder_kind, FolderKind::LabelGroup))
         .collect();
 
+    // A label the reader hid stays out of the section; its right-click menu
+    // searches it or hides it, the section's shows it again.
     let children: Vec<Element<'_, SidebarMessage>> = label_groups
-        .into_iter()
+        .iter()
         .filter_map(|folder| {
             let group_id = folder.id.parse::<i64>().ok()?;
-            Some((folder, LabelGroupId::from(group_id)))
+            Some((*folder, LabelGroupId::from(group_id)))
         })
-        .map(|(folder, group_id)| {
+        .map(|(folder, group_id)| (folder, group_id, HiddenItem::Label(folder.id.clone())))
+        .filter(|(_, _, item)| sidebar.hidden_sections.shows_item(item))
+        .map(|(folder, group_id, item)| {
             let is_active = sidebar.active_pinned_search.is_none()
                 && matches!(
                     &sidebar.selection,
@@ -43,26 +51,57 @@ pub(super) fn labels_section(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
             .flatten()
             .map(LabelPaint::from_hex)
             .unwrap_or_else(|| LabelPaint::hashed_from_name(&folder.name));
-            let item = widgets::label_nav_item(
+            let row: Element<'_, SidebarMessage> = mouse_area(widgets::label_nav_item(
                 &folder.name,
                 &folder.id,
                 paint,
                 is_active,
                 folder.unread_count(),
                 SidebarMessage::Select(SidebarSelection::LabelGroup(group_id)),
-            );
-            let query_prefix =
-                build_search_here_prefix(&folder.name, sidebar, &sidebar.selected_scope);
-            mouse_area(item)
-                .on_right_press(SidebarMessage::SearchHere(query_prefix))
-                .into()
+            ))
+            .on_right_press(SidebarMessage::OpenItemMenu(item.clone()))
+            .into();
+            if sidebar.row_menu == Some(RowMenuAnchor::Item(item.clone())) {
+                let query_prefix =
+                    build_search_here_prefix(&folder.name, sidebar, &sidebar.selected_scope);
+                with_item_menu(
+                    row,
+                    column![
+                        menu_item(
+                            icon::search(),
+                            t!("main.sidebar.search_here"),
+                            SidebarMessage::SearchHere(query_prefix),
+                        ),
+                        menu_item(
+                            icon::eye_off(),
+                            t!("main.sidebar.hide_item"),
+                            SidebarMessage::SetItemShown(item, false),
+                        ),
+                    ]
+                    .spacing(SPACE_XXS),
+                )
+            } else {
+                row
+            }
         })
         .collect();
 
-    widgets::collapsible_section(
+    let section: Element<'_, SidebarMessage> = mouse_area(widgets::collapsible_section(
         t!("main.sidebar.labels"),
         sidebar.labels_expanded,
         SidebarMessage::ToggleLabelsSection,
         children,
-    )
+    ))
+    .on_right_press(SidebarMessage::OpenSectionMenu(SidebarSection::Labels))
+    .into();
+    if sidebar.row_menu == Some(RowMenuAnchor::Section(SidebarSection::Labels)) {
+        let hidden = label_groups
+            .iter()
+            .map(|folder| (HiddenItem::Label(folder.id.clone()), folder.name.clone()))
+            .filter(|(item, _)| !sidebar.hidden_sections.shows_item(item))
+            .collect();
+        with_item_menu(section, hidden_items_menu(hidden))
+    } else {
+        section
+    }
 }

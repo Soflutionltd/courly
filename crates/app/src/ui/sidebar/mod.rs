@@ -96,6 +96,13 @@ pub enum SidebarMessage {
     OpenAccountMenu(String),
     /// Right-click anywhere else in the sidebar, at this window position.
     OpenBackgroundMenu(iced::Point),
+    /// Right-click on a smart folder or a label.
+    OpenItemMenu(crate::sidebar_sections::HiddenItem),
+    /// Right-click on the Smart Folders or Labels section, outside its rows.
+    OpenSectionMenu(crate::sidebar_sections::SidebarSection),
+    /// Hide a smart folder or a label from its section (`false`), or show
+    /// it there again.
+    SetItemShown(crate::sidebar_sections::HiddenItem, bool),
     CloseRowMenu,
     AddSeparatorBelow(ViewScope, usize),
     RemoveSeparator(ViewScope, u32),
@@ -258,6 +265,9 @@ pub enum SidebarEvent {
     /// Account sections were dragged into a new order: `(id, sort_order)`.
     AccountsReordered(Vec<(String, i64)>),
     Folder(FolderCommand),
+    /// What the column hides changed from a right-click menu: the App keeps
+    /// it with the settings and stores it.
+    HiddenChanged(crate::sidebar_sections::HiddenSections),
 }
 
 // ── State ──────────────────────────────────────────────
@@ -384,6 +394,10 @@ pub enum RowMenuAnchor {
     Account(String),
     /// Empty space or a non-folder row, at the clicked window position.
     Background(iced::Point),
+    /// A smart folder or a label.
+    Item(crate::sidebar_sections::HiddenItem),
+    /// The Smart Folders or Labels section, which lists what it hides.
+    Section(crate::sidebar_sections::SidebarSection),
 }
 
 impl Sidebar {
@@ -828,6 +842,24 @@ impl Component for Sidebar {
                 self.drag = None;
                 self.row_menu = Some(RowMenuAnchor::Background(point));
                 (Task::none(), None)
+            }
+            SidebarMessage::OpenItemMenu(item) => {
+                self.drag = None;
+                self.row_menu = Some(RowMenuAnchor::Item(item));
+                (Task::none(), None)
+            }
+            SidebarMessage::OpenSectionMenu(section) => {
+                self.drag = None;
+                self.row_menu = Some(RowMenuAnchor::Section(section));
+                (Task::none(), None)
+            }
+            SidebarMessage::SetItemShown(item, shown) => {
+                self.row_menu = None;
+                self.hidden_sections.set_item_shown(&item, shown);
+                (
+                    Task::none(),
+                    Some(SidebarEvent::HiddenChanged(self.hidden_sections.clone())),
+                )
             }
             SidebarMessage::CloseRowMenu => {
                 self.row_menu = None;
@@ -1379,6 +1411,31 @@ mod tests {
             Some(SidebarEvent::Folder(FolderCommand::Delete { ref folder_id, .. }))
                 if folder_id == "g-hotel"
         ));
+    }
+
+    #[test]
+    fn a_label_hidden_from_its_menu_is_shown_again_from_its_section() {
+        use crate::sidebar_sections::{HiddenItem, SidebarSection};
+        let mut sidebar = sidebar();
+        let label = HiddenItem::Label("7".into());
+        let _ = sidebar.update(SidebarMessage::OpenItemMenu(label.clone()));
+        assert_eq!(sidebar.row_menu, Some(RowMenuAnchor::Item(label.clone())));
+
+        let (_, event) = sidebar.update(SidebarMessage::SetItemShown(label.clone(), false));
+        assert!(sidebar.row_menu.is_none());
+        assert!(!sidebar.hidden_sections.shows_item(&label));
+        assert!(matches!(
+            event,
+            Some(SidebarEvent::HiddenChanged(ref hidden)) if !hidden.shows_item(&label)
+        ));
+
+        let _ = sidebar.update(SidebarMessage::OpenSectionMenu(SidebarSection::Labels));
+        assert_eq!(
+            sidebar.row_menu,
+            Some(RowMenuAnchor::Section(SidebarSection::Labels))
+        );
+        let _ = sidebar.update(SidebarMessage::SetItemShown(label.clone(), true));
+        assert!(sidebar.hidden_sections.shows_item(&label));
     }
 
     #[test]

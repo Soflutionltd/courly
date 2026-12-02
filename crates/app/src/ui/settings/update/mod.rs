@@ -521,6 +521,15 @@ impl Component for Settings {
                     )),
                 );
             }
+            SettingsMessage::ToggleSidebarItem(item, shown) => {
+                self.sidebar_hidden.set_item_shown(&item, shown);
+                return (
+                    Task::none(),
+                    Some(SettingsEvent::SidebarSectionsChanged(
+                        self.sidebar_hidden.clone(),
+                    )),
+                );
+            }
             SettingsMessage::ToggleConversations(conversations) => {
                 self.message_grouping.set_everywhere(conversations);
                 return (

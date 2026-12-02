@@ -413,6 +413,10 @@ pub struct Settings {
     pub compose_request_read_receipt: bool,
     /// Parts of the folder column taken out of it. Applied as it changes.
     pub sidebar_hidden: crate::sidebar_sections::HiddenSections,
+    /// The smart folders and labels of the folder column, with their names,
+    /// copied by the App whenever the column's folders are read: each can
+    /// be hidden or shown here.
+    pub sidebar_items: Vec<(crate::sidebar_sections::HiddenItem, String)>,
     /// Where the list shows conversations, and where one row per message.
     /// Applied as it changes.
     pub message_grouping: crate::message_grouping::MessageGrouping,
@@ -811,6 +815,7 @@ impl Default for Settings {
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
             sidebar_hidden: crate::sidebar_sections::HiddenSections::default(),
+            sidebar_items: Vec::new(),
             message_grouping: crate::message_grouping::MessageGrouping::default(),
             undo_delay: "5".into(),
             mark_as_read: "After 2 Seconds".into(),

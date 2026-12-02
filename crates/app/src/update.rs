@@ -43,6 +43,9 @@ impl ReadyApp {
             }
             Message::NavigationLoaded(g, _) if !self.nav_generation.is_current(g) => Task::none(),
             Message::NavigationLoaded(_, Ok(nav_state)) => {
+                // The settings list the column's smart folders and labels,
+                // each to hide or show.
+                self.settings.sidebar_items = sidebar_items(&nav_state);
                 self.sidebar.nav_state = Some(nav_state);
                 // The list is named after its folder, read from the
                 // navigation: a folder opened before it loaded (the one a
@@ -1320,4 +1323,25 @@ impl ReadyApp {
             }
         }
     }
+}
+
+/// The smart folders and labels of the folder column, by name, in its
+/// order: what the settings let the reader hide or show one by one.
+fn sidebar_items(
+    nav_state: &rtsk::db::queries_extra::navigation::NavigationState,
+) -> Vec<(crate::sidebar_sections::HiddenItem, String)> {
+    use crate::sidebar_sections::HiddenItem;
+    use rtsk::db::queries_extra::navigation::FolderKind;
+    nav_state
+        .folders
+        .iter()
+        .filter_map(|folder| {
+            let item = match folder.folder_kind {
+                FolderKind::SmartFolder => HiddenItem::SmartFolder(folder.id.clone()),
+                FolderKind::LabelGroup => HiddenItem::Label(folder.id.clone()),
+                _ => return None,
+            };
+            Some((item, folder.name.clone()))
+        })
+        .collect()
 }

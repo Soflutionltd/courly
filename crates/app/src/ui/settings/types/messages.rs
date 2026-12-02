@@ -36,6 +36,8 @@ pub enum SettingsMessage {
     ToggleComposeRequestReadReceipt(bool),
     /// Show or hide a part of the folder column.
     ToggleSidebarSection(crate::sidebar_sections::SidebarSection, bool),
+    /// Show a smart folder or a label in the folder column, or hide it.
+    ToggleSidebarItem(crate::sidebar_sections::HiddenItem, bool),
     /// Show every folder as conversations, or one row per message.
     ToggleConversations(bool),
     MailCheckIntervalChanged(String),
