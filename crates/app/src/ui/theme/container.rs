@@ -29,7 +29,7 @@ pub enum ContainerClass {
     /// Message card with rounded border.
     MessageCard,
     /// The card of a message the reader wrote: the message card with a
-    /// light green tint, so a conversation reads like a chat. Courly's own
+    /// green outline, so a conversation reads like a chat. Courly's own
     /// display: nothing of it reaches the recipients.
     OwnMessageCard,
     /// Email body inset - always white for rendering fidelity.
@@ -386,23 +386,17 @@ fn style_message_card_container(theme: &Theme) -> container::Style {
     }
 }
 
-/// How much of the theme's green a card of the reader's own message takes:
-/// enough to tell it apart at a glance, little enough to leave the text and
-/// the white email body around it untouched.
-const OWN_MESSAGE_TINT_LIGHT: f32 = 0.10;
-const OWN_MESSAGE_TINT_DARK: f32 = 0.16;
+/// The outline of a card of the reader's own message: a little wider than
+/// the grey one of a received message, so its green reads at a glance.
+const OWN_MESSAGE_BORDER_WIDTH: f32 = 1.5;
 
+/// The card of a message the reader wrote: the same fill as any message,
+/// so an email with its own backgrounds still reads on one sheet, and a
+/// green outline in place of the grey one.
 fn style_own_message_card_container(theme: &Theme) -> container::Style {
     let mut style = style_message_card_container(theme);
-    let p = theme.palette();
-    let tint = if theme_is_light(theme) {
-        OWN_MESSAGE_TINT_LIGHT
-    } else {
-        OWN_MESSAGE_TINT_DARK
-    };
-    if let Some(iced::Background::Color(background)) = style.background {
-        style.background = Some(mix(background, p.success.base.color, tint).into());
-    }
+    style.border.color = theme.palette().success.base.color;
+    style.border.width = OWN_MESSAGE_BORDER_WIDTH;
     style
 }
 
