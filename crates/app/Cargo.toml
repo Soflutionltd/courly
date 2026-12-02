@@ -54,7 +54,7 @@ flate2 = { version = "1", features = ["zlib-rs"], default-features = false }
 whatlang = "0.18"
 # Lingojet, our translation engine (MPL 2.0). Pinned to a commit: the
 # translations it gives are checked against this exact version.
-lingojet = { git = "https://github.com/Soflutionltd/lingojet", rev = "ef3ad59b7f1cb37951a732be88685451801cfef3", features = ["threads", "icu-segmenter"] }
+lingojet = { git = "https://github.com/Soflutionltd/lingojet", rev = "19c32c352488347fb8073b79782bbca7ca107576", features = ["threads", "icu-segmenter"] }
 # qoi: rendered mail bodies are kept packed in it, see `ui/mail_body.rs`.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "ico", "gif", "qoi"] }
 resvg = { version = "0.45", default-features = false }
