@@ -153,7 +153,8 @@ pub(crate) async fn detect(text: String) -> Detection {
         return Detection::Nothing;
     };
     match translation_models::chain(&source, &target_language()) {
-        Ok(_) => Detection::Ready(language(&source)),
+        // A way not downloaded yet is fetched when the reader asks.
+        Ok(_) | Err(Missing::Fetch(_)) => Detection::Ready(language(&source)),
         Err(Missing::Download(_)) => Detection::NeedsDownload(language(&source)),
         Err(Missing::Unsupported) => Detection::Nothing,
     }
@@ -275,6 +276,19 @@ pub(crate) fn writing_language_name(code: &str) -> String {
     translation_models::language_name(code)
 }
 
+/// Whether translating `html` into `target` first downloads a model: the
+/// first time the reader translates what they write into a language,
+/// downloaded until then only to read it.
+pub(crate) fn writing_needs_download(html: &str, target: &str) -> bool {
+    let segments = rtsk::translate_html::text_segments(html);
+    recognize(&segments.join("\n")).is_some_and(|source| {
+        matches!(
+            translation_models::chain(&source, target),
+            Err(Missing::Fetch(_))
+        )
+    })
+}
+
 /// Why the text being written was not translated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WritingTranslationError {
@@ -307,7 +321,7 @@ pub(crate) async fn translate_into(
         return Err(WritingTranslationError::AlreadyInTarget);
     }
     match translation_models::chain(&source, &target) {
-        Ok(_) => {}
+        Ok(_) | Err(Missing::Fetch(_)) => {}
         Err(Missing::Download(_)) => return Err(WritingTranslationError::NeedsDownload),
         Err(Missing::Unsupported) => {
             return Err(WritingTranslationError::Failed(format!(
@@ -338,8 +352,18 @@ async fn translate_segments(
     target: &str,
     segments: Vec<String>,
 ) -> Result<Vec<String>, String> {
-    let chain = translation_models::chain(source, target).map_err(|missing| match missing {
+    let chain = match translation_models::chain(source, target) {
+        // The languages are downloaded, not yet these ways: the first
+        // translation of what the reader writes, most often.
+        Err(Missing::Fetch(ways)) => {
+            translation_models::fetch_ways(ways).await?;
+            translation_models::chain(source, target)
+        }
+        chain => chain,
+    }
+    .map_err(|missing| match missing {
         Missing::Download(languages) => format!("to download first: {}", languages.join(", ")),
+        Missing::Fetch(ways) => format!("still missing after download: {ways:?}"),
         Missing::Unsupported => format!("no model from {source} to {target}"),
     })?;
     ask(&chain, segments).await
@@ -374,6 +398,7 @@ fn translator() -> Result<mpsc::Sender<Job>, String> {
 
 /// The translator thread: requests in order, models kept loaded.
 fn serve(inbox: &mpsc::Receiver<Job>) {
+    translation_models::remove_shortlists();
     let mut engines: Vec<(PathBuf, Engine)> = Vec::new();
     for job in inbox {
         // Given up meanwhile: the reader left the message.

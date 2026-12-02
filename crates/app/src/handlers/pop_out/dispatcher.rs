@@ -491,13 +491,13 @@ impl ReadyApp {
                     selection_only,
                     selection: state.body.selection,
                 });
-                state.status = Some(
-                    t!(
-                        "compose.translate.running",
-                        language = crate::translate::writing_language_name(&target)
-                    )
-                    .into_owned(),
-                );
+                let language = crate::translate::writing_language_name(&target);
+                let status = if crate::translate::writing_needs_download(&source_html, &target) {
+                    t!("compose.translate.downloading", language = language)
+                } else {
+                    t!("compose.translate.running", language = language)
+                };
+                state.status = Some(status.into_owned());
                 Task::perform(
                     crate::translate::translate_into(source_html, target),
                     move |result| {
