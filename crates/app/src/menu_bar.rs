@@ -44,6 +44,9 @@ pub(crate) enum MenuAction {
     Format(Format),
     AllAccounts,
     Account(usize),
+    /// Group the messages of every folder into conversations, or list one
+    /// message per row, as Outlook's View > Show as Conversations.
+    ShowConversations,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -399,6 +402,12 @@ fn build(profiles: &[ProfileRow]) -> (Menu, Vec<Entry>) {
     ] {
         b.item(&go, A::Command(command), &tr(key), None);
     }
+    separator(&view);
+    b.check(
+        &view,
+        A::ShowConversations,
+        &tr("main.sidebar.show_conversations"),
+    );
     separator(&view);
     let theme = submenu(&view, &tr("main.menu_bar.theme"));
     b.check(&theme, A::Theme("Light"), &tr("main.menu_bar.theme_light"));
@@ -887,6 +896,9 @@ impl ReadyApp {
                     self.sidebar.selected_scope == ViewScope::Account(account.id.clone())
                 });
             }
+            MenuAction::ShowConversations => {
+                state.checked = self.settings.message_grouping.conversations_everywhere();
+            }
             MenuAction::Settings(_)
             | MenuAction::CheckForUpdates
             | MenuAction::ImportContacts
@@ -961,6 +973,12 @@ impl ReadyApp {
             }
             MenuAction::Account(index) => {
                 self.update(Message::Sidebar(SidebarMessage::SelectAccount(index)))
+            }
+            MenuAction::ShowConversations => {
+                // The same choice as Settings > General: every folder at once.
+                let mut grouping = self.settings.message_grouping.clone();
+                grouping.set_everywhere(!grouping.conversations_everywhere());
+                self.apply_message_grouping(grouping)
             }
         }
     }
