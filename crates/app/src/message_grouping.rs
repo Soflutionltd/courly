@@ -2,31 +2,23 @@
 //! or shows one row per message, kept in the `message_grouping` setting.
 //!
 //! As in Outlook, the choice is made for every folder at once, and a folder
-//! can be set apart from it. Sent is set apart until the reader decides
-//! otherwise: what one sent is read one message at a time, each mail its
-//! own row, not folded into the conversation it answered.
+//! can be set apart from it. By default, as Outlook with "Show as
+//! Conversations" off, every folder shows one row per message: a mail
+//! received is read on its own, the replies to it stay in Sent.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// Where the list shows conversations, and where one row per message.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Where the list shows conversations, and where one row per message. The
+/// default, everything off, lists one row per message in every folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageGrouping {
     /// The choice for every folder not listed in `folders`.
     conversations: bool,
     /// Folders set apart, by folder id, with their own choice.
     #[serde(default)]
     folders: BTreeMap<String, bool>,
-}
-
-impl Default for MessageGrouping {
-    fn default() -> Self {
-        Self {
-            conversations: true,
-            folders: BTreeMap::from([("SENT".to_owned(), false)]),
-        }
-    }
 }
 
 impl MessageGrouping {
@@ -86,11 +78,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn by_default_sent_lists_messages_and_the_rest_conversations() {
+    fn by_default_every_folder_lists_one_message_per_row() {
         let grouping = MessageGrouping::parse(None);
         assert!(!grouping.shows_conversations("SENT"));
-        assert!(grouping.shows_conversations("INBOX"));
-        assert!(grouping.conversations_everywhere());
+        assert!(!grouping.shows_conversations("INBOX"));
+        assert!(!grouping.conversations_everywhere());
     }
 
     #[test]
