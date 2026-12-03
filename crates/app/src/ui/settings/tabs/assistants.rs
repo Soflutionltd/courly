@@ -179,6 +179,7 @@ fn capability_label(capability: AgentCapability) -> &'static str {
         AgentCapability::Organize => t!("settings.assistants.cap_organize"),
         AgentCapability::Folders => t!("settings.assistants.cap_folders"),
         AgentCapability::SaveFiles => t!("settings.assistants.cap_save_files"),
+        AgentCapability::Automate => t!("settings.assistants.cap_automate"),
     })
 }
 
@@ -190,6 +191,7 @@ fn capability_description(capability: AgentCapability) -> &'static str {
         AgentCapability::Organize => t!("settings.assistants.cap_organize_description"),
         AgentCapability::Folders => t!("settings.assistants.cap_folders_description"),
         AgentCapability::SaveFiles => t!("settings.assistants.cap_save_files_description"),
+        AgentCapability::Automate => t!("settings.assistants.cap_automate_description"),
     })
 }
 
@@ -221,6 +223,11 @@ fn tool_label(tool: &str) -> Cow<'static, str> {
         "set_flags" => t!("settings.assistants.tool_set_flags"),
         "set_labels" => t!("settings.assistants.tool_set_labels"),
         "create_folder" => t!("settings.assistants.tool_create_folder"),
+        "list_rules" => t!("settings.assistants.tool_list_rules"),
+        "create_rule" => t!("settings.assistants.tool_create_rule"),
+        "delete_rule" => t!("settings.assistants.tool_delete_rule"),
+        "get_auto_reply" => t!("settings.assistants.tool_get_auto_reply"),
+        "set_auto_reply" => t!("settings.assistants.tool_set_auto_reply"),
         "list_templates" => t!("settings.assistants.tool_list_templates"),
         "get_approval" => t!("settings.assistants.tool_get_approval"),
         other => Cow::Owned(other.to_string()),
@@ -309,6 +316,12 @@ fn approval_sentence(approval: &AgentApprovalRow) -> String {
             t!("settings.assistants.do_send_reply_all", target = target)
         }
         ("send_reply", _) => t!("settings.assistants.do_send_reply", target = target),
+        ("create_rule", _) => t!("settings.assistants.do_create_rule", target = target),
+        ("delete_rule", _) => t!("settings.assistants.do_delete_rule", target = target),
+        ("set_auto_reply", Some("on")) => {
+            t!("settings.assistants.do_auto_reply_on", target = target)
+        }
+        ("set_auto_reply", _) => t!("settings.assistants.do_auto_reply_off"),
         (tool, _) => tool_label(tool),
     }
     .into_owned()

@@ -33,7 +33,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 type Agent = rmcp::service::RunningService<rmcp::RoleClient, ClientConfig>;
 
 const AGENT_NAME: &str = "courly-test-agent";
-const TOOL_COUNT: usize = 20;
+const TOOL_COUNT: usize = 25;
 
 fn failed(message: impl Into<String>) -> Box<dyn std::error::Error> {
     std::io::Error::other(message.into()).into()
@@ -769,6 +769,7 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
         .rights()
         .ok_or_else(|| failed("a preset has rights"))?;
     may_send.send = AgentGrant::Allow;
+    may_send.automate = AgentGrant::Allow;
     let custom: AgentAck = harness
         .request(RequestParams::Agent {
             params: AgentParams::SetPolicy {
@@ -840,6 +841,91 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
     )
     .await?;
     assert_eq!(sending["result"]["status"], "sending");
+
+    // ── Automations: rules and the automatic reply always ask ─
+    let no_rules = ok(&agent, "list_rules", json!({ "account_id": account })).await?;
+    called.push("list_rules");
+    let rules_before = no_rules["rules"]
+        .as_array()
+        .ok_or_else(|| failed(format!("no rule list in {no_rules}")))?
+        .len();
+    let held_rule = ok(
+        &agent,
+        "create_rule",
+        json!({
+            "account_id": account,
+            "name": "Agent newsletters",
+            "conditions": [{ "field": "from", "values": ["news@example.org"] }],
+            "actions": [{ "type": "mark_read" }],
+        }),
+    )
+    .await?;
+    called.push("create_rule");
+    assert_eq!(
+        held_rule["status"], "approval_required",
+        "a rule waits for the user even where automating is allowed"
+    );
+    let (bad_rule, _) = call(
+        &agent,
+        "create_rule",
+        json!({
+            "account_id": account,
+            "name": "Everything",
+            "conditions": [],
+            "actions": [{ "type": "trash" }],
+        }),
+    )
+    .await?;
+    assert!(
+        bad_rule,
+        "a rule without a condition is refused before it waits"
+    );
+    let rule_approval = held_rule["approval_id"]
+        .as_i64()
+        .ok_or_else(|| failed(format!("no approval_id in {held_rule}")))?;
+    let made: AgentAck = harness
+        .request(RequestParams::Agent {
+            params: AgentParams::Decide {
+                approval_id: rule_approval,
+                approve: true,
+            },
+        })
+        .await?;
+    assert_eq!(made.decided, Some(ApprovalStatus::Done));
+    let with_rule = ok(&agent, "list_rules", json!({ "account_id": account })).await?;
+    let rules = with_rule["rules"]
+        .as_array()
+        .ok_or_else(|| failed(format!("no rule list in {with_rule}")))?;
+    assert_eq!(rules.len(), rules_before + 1);
+    let new_rule = rules
+        .iter()
+        .find(|rule| rule["name"] == "Agent newsletters")
+        .ok_or_else(|| failed(format!("the approved rule is missing from {with_rule}")))?;
+    assert_eq!(new_rule["criteria"]["conditions"][0]["field"], "from");
+    let deleted = ok(
+        &agent,
+        "delete_rule",
+        json!({ "account_id": account, "rule_id": text(new_rule, "rule_id")? }),
+    )
+    .await?;
+    called.push("delete_rule");
+    assert_eq!(deleted["status"], "deleted");
+    assert_eq!(
+        harness.count("SELECT COUNT(*) FROM filter_rules WHERE name = 'Agent newsletters'")?,
+        0
+    );
+    // The demo account has no server: reading its automatic reply fails
+    // cleanly, and changing it waits for the user before anything is sent.
+    let (_, _) = call(&agent, "get_auto_reply", json!({ "account_id": account })).await?;
+    called.push("get_auto_reply");
+    let held_reply = ok(
+        &agent,
+        "set_auto_reply",
+        json!({ "account_id": account, "enabled": true, "body": "Away until Monday." }),
+    )
+    .await?;
+    called.push("set_auto_reply");
+    assert_eq!(held_reply["status"], "approval_required");
 
     let back: AgentAck = harness.request(set_level(AgentLevel::Organize)?).await?;
     assert_eq!(back.policies[0].level, AgentLevel::Organize);
@@ -987,13 +1073,14 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
             "SELECT COUNT(*) FROM agent_actions WHERE outcome = '{outcome}'"
         ))
     };
-    // send_reply only ever waited, and create_folder may fail offline.
-    assert!(logged("ok")? >= i64::try_from(TOOL_COUNT)? - 2);
+    // send_reply and set_auto_reply only ever waited, and create_folder and
+    // get_auto_reply may fail offline.
+    assert!(logged("ok")? >= i64::try_from(TOOL_COUNT)? - 4);
     assert_eq!(logged("rate_limited")?, 1);
     assert_eq!(
         logged("pending")?,
-        5,
-        "two filing calls and three sends waited for approval"
+        7,
+        "two filing calls, three sends, a rule and an automatic reply waited for approval"
     );
     assert_eq!(
         logged("forbidden")?,

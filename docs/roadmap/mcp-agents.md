@@ -2,8 +2,13 @@
 
 Statut : phase 1 réalisée (serveur local, 17 outils, limites, journal, interrupteur dans
 Réglages > IA), décrite dans `reference/architecture.md` § « Local MCP server ». Phase 2 :
-droits par compte, file de validation et envoi (`send_draft`, `send_reply`) réalisés ;
-règles, désabonnement, réponse d'absence, agenda et skills à faire. Phase 3 à faire.
+droits par compte, file de validation, envoi (`send_draft`, `send_reply`), règles
+(`list_rules`, `create_rule`, `delete_rule`) et réponse d'absence (`get_auto_reply`,
+`set_auto_reply`) réalisés ; désabonnement, agenda et skills à faire. Phase 3 à faire.
+Écart des règles : ce sont les règles de Courly (table `filter_rules`, appliquées par le
+moteur de tri à l'arrivée du courrier, comme dans Réglages > Règles), pas les règles du
+serveur. Créer une règle et changer la réponse d'absence attendent toujours l'accord de
+l'utilisateur, même quand le droit « Automatiser » est autorisé.
 Écart de l'envoi : la liste noire facultative est remplacée par une règle plus stricte,
 toujours active : un destinataire à qui le compte n'a jamais écrit et qui n'est pas dans
 les contacts attend toujours l'accord de l'utilisateur, comme une rafale de plus de 10

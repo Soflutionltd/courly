@@ -28,6 +28,7 @@ const PLAIN_KEYS: &[&str] = &[
     "message_id",
     "attachment_id",
     "draft_id",
+    "rule_id",
     "folder_id",
     "dest_folder_id",
     "parent_id",

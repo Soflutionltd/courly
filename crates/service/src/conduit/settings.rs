@@ -61,7 +61,6 @@ impl AccountSettingsSurface {
             .map_err(AccountSettingsError::Engine)
     }
 
-    #[allow(dead_code)] // pinned vacation surface; B13 adds no UI caller
     pub(crate) async fn vacation_get(
         &self,
         account_id: &str,
@@ -79,7 +78,6 @@ impl AccountSettingsSurface {
             .map_err(AccountSettingsError::Engine)
     }
 
-    #[allow(dead_code)] // pinned vacation surface; B13 adds no UI caller
     pub(crate) async fn vacation_set(
         &self,
         account_id: &str,

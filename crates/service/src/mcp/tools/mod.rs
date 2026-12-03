@@ -7,6 +7,7 @@
 //! hand it to `handlers::dispatch`; none of them writes a mail table itself.
 
 mod attachments;
+mod automate;
 pub(super) mod drafts;
 mod mail;
 mod read;
@@ -159,6 +160,7 @@ pub(crate) fn check_args(name: &str, args: &Map<String, Value>) -> Result<(), To
         }
         "create_draft" | "draft_reply" | "draft_forward" => drafts::check_args(name, args),
         "send_draft" | "send_reply" => send::check_args(name, args),
+        "create_rule" | "delete_rule" | "set_auto_reply" => automate::check_args(name, args),
         "save_attachment" => attachments::check_save_args(args),
         _ => Ok(()),
     }
@@ -195,6 +197,11 @@ pub(crate) async fn run(
         "set_flags" => mail::set_flags(boot_state, args).await,
         "set_labels" => mail::set_labels(boot_state, args).await,
         "create_folder" => mail::create_folder(boot_state, args).await,
+        "list_rules" => automate::list_rules(boot_state, args, access).await,
+        "create_rule" => automate::create_rule(boot_state, args).await,
+        "delete_rule" => automate::delete_rule(boot_state, args).await,
+        "get_auto_reply" => automate::get_auto_reply(boot_state, args).await,
+        "set_auto_reply" => automate::set_auto_reply(boot_state, args).await,
         other => Err(ToolError::failed(format!(
             "Tool \"{other}\" is declared but has no implementation."
         ))),
@@ -280,6 +287,8 @@ pub(crate) async fn call(
     let account_id = args.get("account_id").and_then(Value::as_str);
     let mut hold_reason = None;
     let held = match access.gate(spec.capability, account_id) {
+        // Standing changes wait for the user whatever the grant says.
+        Gate::Run if spec.always_asks() => true,
         // Some sends wait for the user whatever the grant says.
         Gate::Run if spec.capability == AgentCapability::Send => {
             match send::must_hold(boot_state, spec.name, &args).await {

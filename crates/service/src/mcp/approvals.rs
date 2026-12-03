@@ -283,6 +283,103 @@ async fn describe(
                     ..Detail::default()
                 }
             }
+            "create_rule" => {
+                // The values the rule matches and where it files mail, so
+                // the user sees what it will catch before approving it.
+                let folders = agent::list_agent_folders(conn, Some(account))?;
+                let labels = agent::list_agent_labels(conn, Some(account))?;
+                let values: Vec<String> = ["conditions", "exceptions"]
+                    .iter()
+                    .filter_map(|key| args.get(*key).and_then(Value::as_array))
+                    .flatten()
+                    .map(|condition| {
+                        let field = condition
+                            .get("field")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let words: Vec<&str> = condition
+                            .get("values")
+                            .and_then(Value::as_array)
+                            .map(|values| values.iter().filter_map(Value::as_str).collect())
+                            .unwrap_or_default();
+                        if words.is_empty() {
+                            field.to_string()
+                        } else {
+                            format!("{field}: {}", words.join(", "))
+                        }
+                    })
+                    .collect();
+                let actions: Vec<String> = args
+                    .get("actions")
+                    .and_then(Value::as_array)
+                    .map(|actions| {
+                        actions
+                            .iter()
+                            .map(|action| {
+                                let kind = action
+                                    .get("type")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default();
+                                let folder = action.get("folder_id").and_then(Value::as_str);
+                                let label = action.get("label_id").and_then(Value::as_str);
+                                match (folder, label) {
+                                    (Some(id), _) => format!(
+                                        "{kind}: {}",
+                                        folders
+                                            .iter()
+                                            .find(|folder| folder.id == id)
+                                            .map_or(id, |folder| folder.name.as_str())
+                                    ),
+                                    (None, Some(id)) => format!(
+                                        "{kind}: {}",
+                                        labels
+                                            .iter()
+                                            .find(|label| label.id == id)
+                                            .map_or(id, |label| label.name.as_str())
+                                    ),
+                                    (None, None) => kind.to_string(),
+                                }
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Detail {
+                    target: text_arg(&args, "name"),
+                    items: shown(values.into_iter().chain(actions)),
+                    ..Detail::default()
+                }
+            }
+            "delete_rule" => {
+                let name = match text_arg(&args, "rule_id") {
+                    Some(id) => db::db::queries_extra::rules::list_rules(conn)?
+                        .into_iter()
+                        .find(|rule| rule.id == id && rule.account_id == account)
+                        .map(|rule| rule.name),
+                    None => None,
+                };
+                Detail {
+                    target: name,
+                    ..Detail::default()
+                }
+            }
+            "set_auto_reply" => {
+                let enabled = args
+                    .get("enabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let window: Vec<String> = ["starts_at", "ends_at"]
+                    .iter()
+                    .filter_map(|key| text_arg(&args, key))
+                    .collect();
+                Detail {
+                    target: text_arg(&args, "body")
+                        .filter(|_| enabled)
+                        .map(|body| clip(body.trim(), MAX_ITEM_CHARS)),
+                    items: shown(window),
+                    variant: Some(if enabled { "on" } else { "off" }.to_string()),
+                    ..Detail::default()
+                }
+            }
             "draft_reply" => Detail {
                 target: message_subject(
                     text_arg(&args, "message_id"),
