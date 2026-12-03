@@ -391,6 +391,47 @@ async fn describe(
                     ..Detail::default()
                 }
             }
+            "create_event" => {
+                let when: Vec<String> = ["start", "end"]
+                    .iter()
+                    .filter_map(|key| text_arg(&args, key))
+                    .collect();
+                Detail {
+                    target: text_arg(&args, "title"),
+                    items: shown(when),
+                    variant: args
+                        .get("all_day")
+                        .and_then(Value::as_bool)
+                        .filter(|all_day| *all_day)
+                        .map(|_| "all_day".to_string()),
+                    ..Detail::default()
+                }
+            }
+            "respond_to_invite" => {
+                // An instance of a recurring series answers for the series.
+                let event = match text_arg(&args, "event_id") {
+                    Some(id) => {
+                        let stored = id
+                            .split_once("__recur_")
+                            .map_or(id.as_str(), |(series, _)| series);
+                        db::db::queries_extra::calendars::get_calendar_event_sync(conn, stored)?
+                            .filter(|event| event.account_id == account)
+                    }
+                    None => None,
+                };
+                let organizer = event
+                    .as_ref()
+                    .and_then(|event| event.organizer_email.clone());
+                let comment = text_arg(&args, "comment")
+                    .map(|comment| clip(comment.trim(), MAX_ITEM_CHARS))
+                    .filter(|comment| !comment.is_empty());
+                Detail {
+                    target: event.and_then(|event| event.title.or(event.summary)),
+                    items: shown(organizer.into_iter().chain(comment)),
+                    variant: text_arg(&args, "response"),
+                    ..Detail::default()
+                }
+            }
             "draft_reply" => Detail {
                 target: message_subject(
                     text_arg(&args, "message_id"),

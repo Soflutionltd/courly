@@ -30,10 +30,13 @@ pub enum AgentCapability {
     /// Standing changes: mail rules, the automatic reply, leaving mailing
     /// lists.
     Automate,
+    /// Events added to the user's calendars and answers to invitations.
+    /// Reading the calendar is `Read`.
+    Calendar,
 }
 
 impl AgentCapability {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Read,
         Self::Draft,
         Self::Send,
@@ -41,6 +44,7 @@ impl AgentCapability {
         Self::Folders,
         Self::SaveFiles,
         Self::Automate,
+        Self::Calendar,
     ];
 }
 
@@ -85,14 +89,16 @@ impl AgentLevel {
     /// The grants of a preset; `None` for `Custom`.
     pub fn rights(self) -> Option<AgentRights> {
         use AgentGrant::{Allow, Ask, Deny};
-        // No preset sends or automates without asking: sending in the
-        // user's name and standing changes (rules, automatic reply, leaving
-        // a list) are allowed only by changing that grant by hand.
-        let (read, draft, send, organize, folders, save_files, automate) = match self {
-            Self::Off => (Deny, Deny, Deny, Deny, Deny, Deny, Deny),
-            Self::ReadOnly => (Allow, Deny, Deny, Deny, Deny, Deny, Deny),
-            Self::Drafts => (Allow, Allow, Ask, Ask, Ask, Ask, Ask),
-            Self::Organize => (Allow, Allow, Ask, Allow, Allow, Allow, Ask),
+        // No preset sends, automates or commits the user's time without
+        // asking: sending in the user's name, standing changes (rules,
+        // automatic reply, leaving a list) and the calendar (an answer
+        // reaches the organizer) are allowed only by changing that grant by
+        // hand.
+        let (read, draft, send, organize, folders, save_files, automate, calendar) = match self {
+            Self::Off => (Deny, Deny, Deny, Deny, Deny, Deny, Deny, Deny),
+            Self::ReadOnly => (Allow, Deny, Deny, Deny, Deny, Deny, Deny, Deny),
+            Self::Drafts => (Allow, Allow, Ask, Ask, Ask, Ask, Ask, Ask),
+            Self::Organize => (Allow, Allow, Ask, Allow, Allow, Allow, Ask, Ask),
             Self::Custom => return None,
         };
         Some(AgentRights {
@@ -103,6 +109,7 @@ impl AgentLevel {
             folders,
             save_files,
             automate,
+            calendar,
         })
     }
 
@@ -126,10 +133,12 @@ pub struct AgentRights {
     pub folders: AgentGrant,
     pub save_files: AgentGrant,
     pub automate: AgentGrant,
+    pub calendar: AgentGrant,
 }
 
-/// Grants as stored. Rows written before sending or automating existed
-/// have no `send` or `automate`: neither is ever `Allow` then. An account
+/// Grants as stored. Rows written before sending, automating or the
+/// calendar existed have no `send`, `automate` or `calendar`: none is ever
+/// `Allow` then. An account
 /// agents could draft on asks first, one they could not draft on refuses.
 #[derive(Deserialize)]
 struct StoredRights {
@@ -142,6 +151,8 @@ struct StoredRights {
     save_files: AgentGrant,
     #[serde(default)]
     automate: Option<AgentGrant>,
+    #[serde(default)]
+    calendar: Option<AgentGrant>,
 }
 
 impl From<StoredRights> for AgentRights {
@@ -152,6 +163,7 @@ impl From<StoredRights> for AgentRights {
         };
         let send = stored.send.unwrap_or(missing);
         let automate = stored.automate.unwrap_or(missing);
+        let calendar = stored.calendar.unwrap_or(missing);
         Self {
             read: stored.read,
             draft: stored.draft,
@@ -160,6 +172,7 @@ impl From<StoredRights> for AgentRights {
             folders: stored.folders,
             save_files: stored.save_files,
             automate,
+            calendar,
         }
     }
 }
@@ -182,6 +195,7 @@ impl AgentRights {
             folders: grant,
             save_files: grant,
             automate: grant,
+            calendar: grant,
         }
     }
 
@@ -194,6 +208,7 @@ impl AgentRights {
             AgentCapability::Folders => self.folders,
             AgentCapability::SaveFiles => self.save_files,
             AgentCapability::Automate => self.automate,
+            AgentCapability::Calendar => self.calendar,
         }
     }
 
@@ -206,6 +221,7 @@ impl AgentRights {
             AgentCapability::Folders => &mut self.folders,
             AgentCapability::SaveFiles => &mut self.save_files,
             AgentCapability::Automate => &mut self.automate,
+            AgentCapability::Calendar => &mut self.calendar,
         };
         *slot = grant;
     }
@@ -403,10 +419,11 @@ mod tests {
     }
 
     #[test]
-    fn no_preset_sends_or_automates_without_asking() {
+    fn no_preset_sends_automates_or_books_without_asking() {
         for level in AgentLevel::PRESETS {
             assert_ne!(rights_of(level).send, AgentGrant::Allow, "{level:?}");
             assert_ne!(rights_of(level).automate, AgentGrant::Allow, "{level:?}");
+            assert_ne!(rights_of(level).calendar, AgentGrant::Allow, "{level:?}");
         }
     }
 
@@ -419,6 +436,7 @@ mod tests {
         let rights: AgentRights = serde_json::from_value(organize).expect("old row");
         assert_eq!(rights.send, AgentGrant::Ask);
         assert_eq!(rights.automate, AgentGrant::Ask);
+        assert_eq!(rights.calendar, AgentGrant::Ask);
         assert_eq!(AgentLevel::of(&rights), AgentLevel::Organize);
         let read_only = serde_json::json!({
             "read": "allow", "draft": "deny", "organize": "deny",
@@ -427,6 +445,7 @@ mod tests {
         let rights: AgentRights = serde_json::from_value(read_only).expect("old row");
         assert_eq!(rights.send, AgentGrant::Deny);
         assert_eq!(rights.automate, AgentGrant::Deny);
+        assert_eq!(rights.calendar, AgentGrant::Deny);
         assert_eq!(AgentLevel::of(&rights), AgentLevel::ReadOnly);
     }
 }

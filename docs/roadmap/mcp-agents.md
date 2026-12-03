@@ -4,7 +4,14 @@ Statut : phase 1 réalisée (serveur local, 17 outils, limites, journal, interru
 Réglages > IA), décrite dans `reference/architecture.md` § « Local MCP server ». Phase 2 :
 droits par compte, file de validation, envoi (`send_draft`, `send_reply`), règles
 (`list_rules`, `create_rule`, `delete_rule`) et réponse d'absence (`get_auto_reply`,
-`set_auto_reply`) et désabonnement (`unsubscribe`, en un clic RFC 8058 ou par mail, jamais par la page web) et signature par défaut dans les brouillons et envois de l'IA réalisés ; agenda et skills à faire. Phase 3 à faire.
+`set_auto_reply`) et désabonnement (`unsubscribe`, en un clic RFC 8058 ou par mail, jamais par la page web) et signature par défaut dans les brouillons et envois de l'IA réalisés, ainsi que l'agenda
+(`list_calendars`, `list_events`, `get_event`, `find_free_time` en lecture ; `create_event`
+et `respond_to_invite` sous le droit « Agenda ») ; skills à faire. Phase 3 à faire.
+Écarts de l'agenda : `search_events` devient `list_events` (fenêtre de 92 jours au plus,
+filtre texte, invitations en attente) et `find_free_slot` devient `find_free_time`.
+`create_event` n'invite personne, donc ne prévient personne ; modifier ou supprimer un
+événement et inviter des participants ne sont pas proposés. Aucun préréglage n'autorise
+l'agenda sans accord.
 Écart des règles : ce sont les règles de Courly (table `filter_rules`, appliquées par le
 moteur de tri à l'arrivée du courrier, comme dans Réglages > Règles), pas les règles du
 serveur. Créer une règle et changer la réponse d'absence attendent toujours l'accord de
@@ -119,8 +126,9 @@ définitive, règle permanente, transfert externe).
 | `send_reply` | S | répond directement, même politique |
 | `list_rules` / `create_rule` / `delete_rule` | S | règles serveur (Graph `messageRules`, filtres Gmail), via `server_filters.rs` |
 | `unsubscribe` | S | désabonnement RFC 8058 en un clic |
-| `search_events` / `create_event` / `respond_to_invite` | É/S | agenda |
-| `find_free_slot` | L | créneaux libres |
+| `list_calendars` / `list_events` / `get_event` | L | agendas et événements, séries récurrentes dépliées |
+| `create_event` / `respond_to_invite` | É/S | ajout sans invité, réponse à une invitation |
+| `find_free_time` | L | créneaux libres |
 | `set_auto_reply` | S | réponse d'absence (voir `docs/auto-responses`) |
 
 ### Phase 3

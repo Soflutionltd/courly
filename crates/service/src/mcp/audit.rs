@@ -35,6 +35,9 @@ const PLAIN_KEYS: &[&str] = &[
     "action",
     "format",
     "approval_id",
+    "event_id",
+    "calendar_id",
+    "response",
 ];
 
 /// How a call ended, as stored in `agent_actions.outcome`.

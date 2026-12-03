@@ -33,7 +33,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 type Agent = rmcp::service::RunningService<rmcp::RoleClient, ClientConfig>;
 
 const AGENT_NAME: &str = "courly-test-agent";
-const TOOL_COUNT: usize = 26;
+const TOOL_COUNT: usize = 32;
 
 fn failed(message: impl Into<String>) -> Box<dyn std::error::Error> {
     std::io::Error::other(message.into()).into()
@@ -783,6 +783,7 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
         .ok_or_else(|| failed("a preset has rights"))?;
     may_send.send = AgentGrant::Allow;
     may_send.automate = AgentGrant::Allow;
+    may_send.calendar = AgentGrant::Allow;
     let custom: AgentAck = harness
         .request(RequestParams::Agent {
             params: AgentParams::SetPolicy {
@@ -950,8 +951,114 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
     called.push("unsubscribe");
     assert!(no_list, "a message without a list header is refused");
 
+    // ── Calendar: reading, adding an event, answering ───────
+    let calendars = ok(&agent, "list_calendars", json!({ "account_id": account })).await?;
+    called.push("list_calendars");
+    let calendar = calendars["calendars"]
+        .as_array()
+        .and_then(|all| {
+            all.iter()
+                .find(|calendar| calendar["can_add_events"] == true)
+        })
+        .ok_or_else(|| failed(format!("no editable calendar in {calendars}")))?
+        .clone();
+    let agenda = ok(
+        &agent,
+        "list_events",
+        json!({ "account_id": account, "end": "2099-01-01" }),
+    )
+    .await;
+    assert!(agenda.is_err(), "a window wider than 92 days is refused");
+    let agenda = ok(&agent, "list_events", json!({ "account_id": account })).await?;
+    called.push("list_events");
+    let first_event = agenda["events"]
+        .as_array()
+        .and_then(|events| events.first())
+        .ok_or_else(|| failed(format!("the demo week has no event: {agenda}")))?
+        .clone();
+    let event = ok(
+        &agent,
+        "get_event",
+        json!({ "account_id": account, "event_id": text(&first_event, "event_id")? }),
+    )
+    .await?;
+    called.push("get_event");
+    assert_eq!(event["title"], first_event["title"]);
+    let free = ok(
+        &agent,
+        "find_free_time",
+        json!({ "account_id": account, "duration_minutes": 30, "include_weekends": true }),
+    )
+    .await?;
+    called.push("find_free_time");
+    assert!(free["free"].is_array(), "{free}");
+    let added = ok(
+        &agent,
+        "create_event",
+        json!({
+            "account_id": account,
+            "calendar_id": text(&calendar, "calendar_id")?,
+            "title": "Agent focus time",
+            "start": "2030-01-07T09:00:00+01:00",
+            "end": "2030-01-07T10:00:00+01:00",
+        }),
+    )
+    .await?;
+    called.push("create_event");
+    assert_eq!(added["calendar_id"], calendar["calendar_id"]);
+    let mut stored = 0;
+    for _ in 0..50 {
+        stored = harness
+            .count("SELECT COUNT(*) FROM calendar_events WHERE summary = 'Agent focus time'")?;
+        if stored > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        stored, 1,
+        "the event was written locally first, as the editor does: {added}"
+    );
+    assert_eq!(
+        harness.count(
+            "SELECT COUNT(*) FROM calendar_attendees a JOIN calendar_events e \
+             ON e.id = a.event_id WHERE e.summary = 'Agent focus time'"
+        )?,
+        0,
+        "an assistant's event invites nobody"
+    );
+    let (own_event, own_answer) = call(
+        &agent,
+        "respond_to_invite",
+        json!({
+            "account_id": account,
+            "event_id": text(&first_event, "event_id")?,
+            "response": "decline",
+        }),
+    )
+    .await?;
+    called.push("respond_to_invite");
+    // The demo events are the account's own or never reached a server:
+    // either way there is nothing to answer, and nothing is sent.
+    assert!(own_event, "{own_answer}");
+
     let back: AgentAck = harness.request(set_level(AgentLevel::Organize)?).await?;
     assert_eq!(back.policies[0].level, AgentLevel::Organize);
+    let held_event = ok(
+        &agent,
+        "create_event",
+        json!({
+            "account_id": account,
+            "title": "Held event",
+            "start": "2030-01-08",
+            "all_day": true,
+        }),
+    )
+    .await?;
+    assert_eq!(
+        held_event["status"], "approval_required",
+        "no preset touches the calendar without asking"
+    );
 
     // ── Filing, through the action service ──────────────────
     let flagged = ok(
@@ -998,9 +1105,17 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
 
     // The plans went through the journal the app's clicks use.
     assert_eq!(
-        harness.count("SELECT COUNT(*) FROM action_jobs WHERE kind <> 'send'")?,
+        harness.count(
+            "SELECT COUNT(*) FROM action_jobs WHERE kind NOT IN ('send', 'calendar_plan')"
+        )?,
         jobs_before + 4,
         "one journaled plan per accepted filing call, the approved one included"
+    );
+    assert_eq!(
+        harness.count("SELECT COUNT(*) FROM action_jobs WHERE kind = 'calendar_plan'")?,
+        1,
+        "only the added event reached the calendar queue: the refused answer and the held \
+         event did not"
     );
     let mut applied = false;
     for _ in 0..50 {
@@ -1097,13 +1212,15 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
         ))
     };
     // send_reply and set_auto_reply only ever waited, unsubscribe found no
-    // list, and create_folder and get_auto_reply may fail offline.
-    assert!(logged("ok")? >= i64::try_from(TOOL_COUNT)? - 5);
+    // list, respond_to_invite met the account's own event, and create_folder
+    // and get_auto_reply may fail offline.
+    assert!(logged("ok")? >= i64::try_from(TOOL_COUNT)? - 6);
     assert_eq!(logged("rate_limited")?, 1);
     assert_eq!(
         logged("pending")?,
-        7,
-        "two filing calls, three sends, a rule and an automatic reply waited for approval"
+        8,
+        "two filing calls, three sends, a rule, an automatic reply and an event waited for \
+         approval"
     );
     assert_eq!(
         logged("forbidden")?,

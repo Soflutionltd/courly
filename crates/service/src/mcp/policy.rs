@@ -46,6 +46,7 @@ const NOTHING: AgentRights = AgentRights {
     folders: AgentGrant::Deny,
     save_files: AgentGrant::Deny,
     automate: AgentGrant::Deny,
+    calendar: AgentGrant::Deny,
 };
 
 /// Parse a stored grants document. A row exists only because the user

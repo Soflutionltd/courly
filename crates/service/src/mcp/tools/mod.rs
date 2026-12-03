@@ -8,6 +8,7 @@
 
 mod attachments;
 mod automate;
+mod calendar;
 pub(super) mod drafts;
 mod mail;
 mod read;
@@ -164,6 +165,7 @@ pub(crate) fn check_args(name: &str, args: &Map<String, Value>) -> Result<(), To
         "send_draft" | "send_reply" => send::check_args(name, args),
         "create_rule" | "delete_rule" | "set_auto_reply" => automate::check_args(name, args),
         "unsubscribe" => unsubscribe::check_args(args),
+        "create_event" | "respond_to_invite" => calendar::check_args(name, args),
         "save_attachment" => attachments::check_save_args(args),
         _ => Ok(()),
     }
@@ -206,6 +208,12 @@ pub(crate) async fn run(
         "get_auto_reply" => automate::get_auto_reply(boot_state, args).await,
         "set_auto_reply" => automate::set_auto_reply(boot_state, args).await,
         "unsubscribe" => unsubscribe::unsubscribe(boot_state, args).await,
+        "list_calendars" => calendar::list_calendars(boot_state, args, access).await,
+        "list_events" => calendar::list_events(boot_state, args, access).await,
+        "get_event" => calendar::get_event(boot_state, args).await,
+        "find_free_time" => calendar::find_free_time(boot_state, args, access).await,
+        "create_event" => calendar::create_event(boot_state, args).await,
+        "respond_to_invite" => calendar::respond_to_invite(boot_state, args).await,
         other => Err(ToolError::failed(format!(
             "Tool \"{other}\" is declared but has no implementation."
         ))),

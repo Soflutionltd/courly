@@ -180,6 +180,7 @@ fn capability_label(capability: AgentCapability) -> &'static str {
         AgentCapability::Folders => t!("settings.assistants.cap_folders"),
         AgentCapability::SaveFiles => t!("settings.assistants.cap_save_files"),
         AgentCapability::Automate => t!("settings.assistants.cap_automate"),
+        AgentCapability::Calendar => t!("settings.assistants.cap_calendar"),
     })
 }
 
@@ -192,6 +193,7 @@ fn capability_description(capability: AgentCapability) -> &'static str {
         AgentCapability::Folders => t!("settings.assistants.cap_folders_description"),
         AgentCapability::SaveFiles => t!("settings.assistants.cap_save_files_description"),
         AgentCapability::Automate => t!("settings.assistants.cap_automate_description"),
+        AgentCapability::Calendar => t!("settings.assistants.cap_calendar_description"),
     })
 }
 
@@ -229,6 +231,12 @@ fn tool_label(tool: &str) -> Cow<'static, str> {
         "get_auto_reply" => t!("settings.assistants.tool_get_auto_reply"),
         "set_auto_reply" => t!("settings.assistants.tool_set_auto_reply"),
         "unsubscribe" => t!("settings.assistants.tool_unsubscribe"),
+        "list_calendars" => t!("settings.assistants.tool_list_calendars"),
+        "list_events" => t!("settings.assistants.tool_list_events"),
+        "get_event" => t!("settings.assistants.tool_get_event"),
+        "find_free_time" => t!("settings.assistants.tool_find_free_time"),
+        "create_event" => t!("settings.assistants.tool_create_event"),
+        "respond_to_invite" => t!("settings.assistants.tool_respond_to_invite"),
         "list_templates" => t!("settings.assistants.tool_list_templates"),
         "get_approval" => t!("settings.assistants.tool_get_approval"),
         other => Cow::Owned(other.to_string()),
@@ -324,6 +332,14 @@ fn approval_sentence(approval: &AgentApprovalRow) -> String {
         }
         ("set_auto_reply", _) => t!("settings.assistants.do_auto_reply_off"),
         ("unsubscribe", _) => t!("settings.assistants.do_unsubscribe", target = target),
+        ("create_event", _) => t!("settings.assistants.do_create_event", target = target),
+        ("respond_to_invite", Some("accept")) => {
+            t!("settings.assistants.do_accept_invite", target = target)
+        }
+        ("respond_to_invite", Some("decline")) => {
+            t!("settings.assistants.do_decline_invite", target = target)
+        }
+        ("respond_to_invite", _) => t!("settings.assistants.do_tentative_invite", target = target),
         (tool, _) => tool_label(tool),
     }
     .into_owned()
