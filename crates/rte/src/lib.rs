@@ -18,6 +18,7 @@ pub mod document;
 pub mod html_parse;
 pub mod html_serialize;
 pub mod image;
+pub mod mail_html;
 pub mod normalize;
 pub mod operations;
 pub mod rules;
@@ -33,6 +34,7 @@ pub use document::{
     MAX_INDENT_LEVEL, RUN_SIZE_RANGE, Rgb, RunFormat, StyledRun, Table, TableCell, TableChange,
     TableRow, TextAlignment, clamp_run_size,
 };
+pub use document::MailFont;
 pub use normalize::normalize;
 pub use operations::{EditOp, PosMap};
 pub use rules::{EditAction, PendingFormat};

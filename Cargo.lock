@@ -7000,6 +7000,7 @@ dependencies = [
  "iced",
  "linkify",
  "markup5ever 0.40.0",
+ "mime_guess",
  "unicode-segmentation",
 ]
 
@@ -7588,6 +7589,7 @@ dependencies = [
  "quick-xml 0.42.0",
  "reqwest",
  "rmcp",
+ "rte",
  "rtsk",
  "rusqlite",
  "search",

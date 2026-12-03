@@ -14,13 +14,12 @@ use db::db::queries_extra::agent::{
     AgentDraft, agent_unknown_recipients, count_agent_sends_since, get_agent_draft,
     get_agent_message, list_agent_accounts,
 };
-use db::db::queries_extra::html_to_plain_text;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use service_api::{PlanId, RequestParams, SendAck, SendIntent, SendWireMessage, SendWireRequest};
 
-use super::drafts;
 use super::{ToolError, ToolResult, bare_addresses, parse_args, read, service_request};
+use super::{drafts, outgoing};
 use crate::boot::BootSharedState;
 use crate::mcp::limits::SENDS_PER_HOUR;
 
@@ -206,20 +205,34 @@ async fn send_saved_draft(
     let in_reply_to = answered
         .as_ref()
         .and_then(|message| message.message_id_header.clone());
-    let body_html = draft.body_html.clone().unwrap_or_default();
-    let body_text = html_to_plain_text(&body_html);
+    // Laid out as the Send button lays out a draft: the mail font, the
+    // signature apart from the text, its images as inline parts.
+    let send_id = PlanId::new_v7();
+    let body = outgoing::outgoing_body(
+        boot_state,
+        &send_id,
+        draft.body_html.as_deref().unwrap_or_default(),
+    )
+    .await?;
+    let from = match from_header(boot_state, &account_id).await {
+        Ok(from) => from,
+        Err(error) => {
+            outgoing::clear_staging(boot_state, &send_id).await;
+            return Err(error);
+        }
+    };
     let request = SendWireRequest {
-        send_id: PlanId::new_v7(),
+        send_id,
         from_account_id: account_id.clone(),
         message: SendWireMessage {
             draft_id: draft.id.clone(),
-            from: from_header(boot_state, &account_id).await?,
+            from,
             to: to.clone(),
             cc: cc.clone(),
             bcc,
             subject: draft.subject.clone(),
-            body_html,
-            body_text,
+            body_html: body.html,
+            body_text: body.text,
             references: in_reply_to.clone(),
             in_reply_to,
             thread_id: draft.thread_id.clone(),
@@ -232,17 +245,18 @@ async fn send_saved_draft(
             scheduled_at: None,
             request_read_receipt: false,
         },
-        attachments: Vec::new(),
+        attachments: body.attachments,
         scheduled_at: None,
     };
-    let ack: SendAck = service_request(
+    let sent: Result<SendAck, ToolError> = service_request(
         boot_state,
         RequestParams::ActionSend {
             request: Box::new(request),
         },
     )
-    .await?;
-    if !ack.journaled {
+    .await;
+    outgoing::clear_staging(boot_state, &send_id).await;
+    if !sent?.journaled {
         return Err(ToolError::failed("Courly did not queue the mail."));
     }
     Ok(json!({

@@ -12,6 +12,7 @@ pub(super) mod drafts;
 mod mail;
 mod read;
 mod send;
+mod outgoing;
 mod unsubscribe;
 
 use std::sync::Arc;

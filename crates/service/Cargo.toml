@@ -24,6 +24,9 @@ common = { path = "../common" }
 service-state = { path = "../service-state" }
 store = { path = "../stores" }
 types = { path = "../types" }
+# Mail HTML laid out as the compose window sends it (`rte::mail_html`),
+# without the editor widget.
+rte = { path = "../rte", default-features = false }
 # Phase 9 attachments roadmap: inline transparent compression at the
 # cache-write boundary (prefetch worker + attachment.fetch cache-miss
 # path). Squeeze is gated at runtime on the `compress_attachments`

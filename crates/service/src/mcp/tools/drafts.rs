@@ -12,6 +12,7 @@ use db::db::queries_extra::html_to_plain_text;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use super::outgoing;
 use super::{
     ToolError, ToolResult, bare_addresses, is_address, notify_mailbox_changed, parse_args, read,
     require_account,
@@ -121,7 +122,10 @@ struct Draft {
     cc: Vec<String>,
     bcc: Vec<String>,
     subject: String,
+    /// What the assistant wrote, as HTML.
     body_html: String,
+    /// The original of a forward, kept under the signature.
+    quote_html: Option<String>,
     reply_to_message_id: Option<String>,
     thread_id: Option<String>,
 }
@@ -132,6 +136,21 @@ async fn save(boot_state: &Arc<BootSharedState>, draft: Draft) -> ToolResult {
             "A draft takes at most {MAX_DRAFT_RECIPIENTS} recipients."
         )));
     }
+    // The draft opens with the signature the compose window would give it,
+    // so what the user sees in Drafts, and what is sent, is signed.
+    let signature = outgoing::default_signature(
+        boot_state,
+        &draft.account_id,
+        &draft.from_email,
+        draft.reply_to_message_id.is_some(),
+    )
+    .await?;
+    let body_html = outgoing::draft_body(
+        &draft.body_html,
+        signature.as_ref().map(|(_, html)| html.as_str()),
+        draft.quote_html.as_deref(),
+    );
+    let signed = signature.is_some();
     let draft_id = uuid::Uuid::new_v4().to_string();
     let params = SaveLocalDraftParams {
         id: draft_id.clone(),
@@ -140,11 +159,11 @@ async fn save(boot_state: &Arc<BootSharedState>, draft: Draft) -> ToolResult {
         cc_addresses: csv(&draft.cc),
         bcc_addresses: csv(&draft.bcc),
         subject: Some(draft.subject.clone()).filter(|subject| !subject.is_empty()),
-        body_html: Some(draft.body_html).filter(|html| !html.is_empty()),
+        body_html: Some(body_html).filter(|html| !html.is_empty()),
         reply_to_message_id: draft.reply_to_message_id,
         thread_id: draft.thread_id.clone(),
         from_email: Some(draft.from_email),
-        signature_id: None,
+        signature_id: signature.map(|(id, _)| id),
         remote_draft_id: None,
         attachments: None,
         signature_separator_index: None,
@@ -163,6 +182,7 @@ async fn save(boot_state: &Arc<BootSharedState>, draft: Draft) -> ToolResult {
         "to": draft.to,
         "cc": draft.cc,
         "subject": draft.subject,
+        "signed": signed,
         "status": "saved_as_draft_not_sent",
     }))
 }
@@ -214,6 +234,7 @@ pub(super) async fn create_draft(
             bcc: check_recipients("bcc", bcc)?,
             subject,
             body_html: text_to_html(&body),
+            quote_html: None,
             reply_to_message_id: None,
             thread_id: None,
         },
@@ -324,6 +345,7 @@ pub(super) async fn draft_reply(
             bcc: Vec::new(),
             subject: prefixed_subject("Re:", message.subject.as_deref()),
             body_html: text_to_html(&body),
+            quote_html: None,
             reply_to_message_id: Some(message.id),
             thread_id: Some(message.thread_id),
         },
@@ -417,11 +439,8 @@ pub(super) async fn draft_forward(
             cc: Vec::new(),
             bcc: Vec::new(),
             subject: prefixed_subject("Fwd:", message.subject.as_deref()),
-            body_html: format!(
-                "{}{}",
-                text_to_html(&body),
-                forwarded_block(&message, &original)
-            ),
+            body_html: text_to_html(&body),
+            quote_html: Some(forwarded_block(&message, &original)),
             reply_to_message_id: None,
             thread_id: None,
         },

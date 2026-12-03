@@ -706,6 +706,19 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
     .await?;
     called.push("create_draft");
     assert_eq!(draft["status"], "saved_as_draft_not_sent");
+    // Every demo account has a default signature: the draft opens with it,
+    // apart from the text, as one the compose window writes.
+    assert_eq!(draft["signed"], true);
+    let draft_id = text(&draft, "draft_id")?;
+    assert_eq!(
+        harness.count(&format!(
+            "SELECT COUNT(*) FROM local_drafts WHERE id = '{draft_id}' \
+             AND signature_id IS NOT NULL \
+             AND body_html LIKE '<p>Hello Ann,</p><p>Here are the numbers.</p><!--courly-signature-->%'"
+        ))?,
+        1,
+        "the draft carries the account's default signature after its text"
+    );
 
     let reply = ok(
         &agent,
