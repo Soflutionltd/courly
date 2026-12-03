@@ -1011,14 +1011,17 @@ fn font_menu<'a, M: Clone + 'a>(
             t!("compose.format.no_font_match").into_owned(),
         ));
     }
-    // Under a line: the writer's own fonts, then the ways to add more.
-    if !mine.is_empty() || install.is_some() {
+    // Under a line, the writer's own fonts; under another, the ways to add
+    // more.
+    if !mine.is_empty() {
         items.push(super::divider());
         items.push(section_label(t!("compose.format.fonts_mine").into_owned()));
         let preview = mine.len() <= FONT_PREVIEW_LIMIT;
         items.extend(mine.iter().map(|family| item(*family, preview)));
     }
     if let Some(install) = install {
+        items.push(super::divider());
+        items.push(section_label(t!("compose.format.fonts_add").into_owned()));
         items.push(action_item(
             icon::plus,
             t!("compose.format.install_font_file").into_owned(),
