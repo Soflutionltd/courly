@@ -627,17 +627,19 @@ fn formatting_toolbar<'a>(
 }
 
 /// The translate tool: what was written, or the selection, translated on
-/// this Mac into the language chosen in its menu. While a translation runs,
-/// the button waits.
+/// this Mac. A click translates into the language last picked; a right
+/// click opens the menu to pick another, as on a received mail. While a
+/// translation runs, the button waits.
 fn translate_tool<'a>(window_id: iced::window::Id, state: &'a ComposeState) -> Tool<'a, Message> {
     let compose = move |message| Message::PopOut(window_id, PopOutMessage::Compose(message));
     let toggle = compose(ComposeMessage::ToggleTranslateMenu);
     let tool = Tool::toggle(
         icon::globe,
         t!("compose.format.translate"),
-        toggle.clone(),
+        compose(ComposeMessage::Translate),
         state.translation.is_some(),
-    );
+    )
+    .on_right_press(toggle.clone());
     if !state.translate_menu_open {
         return tool;
     }

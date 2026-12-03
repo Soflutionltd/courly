@@ -161,6 +161,9 @@ pub struct ReadyApp {
         Option<(String, String, crate::handlers::row_menu::RowMessageAction)>,
     pub(crate) toolbar: crate::ui::toolbar::Toolbar,
     pub(crate) search_scope: crate::ui::search_scope::SearchScopeState,
+    /// The language a click on Translate puts what one writes into: the
+    /// last one picked in its menu, kept across launches.
+    pub(crate) compose_translate_language: Option<String>,
     pub(crate) palette: Palette,
     /// Undo entries, each with the intent that redoes it once undone.
     pub(crate) undo_stack:
@@ -574,6 +577,7 @@ impl ReadyApp {
             pending_row_action: None,
             toolbar: crate::ui::toolbar::Toolbar::default(),
             search_scope: crate::ui::search_scope::SearchScopeState::default(),
+            compose_translate_language: None,
             palette: Palette::new(CommandRegistry::new(), resolver),
             undo_stack: UndoStack::default(),
             search_state,

@@ -24,6 +24,65 @@ impl ReadyApp {
         window_id: iced::window::Id,
         pop_out_msg: PopOutMessage,
     ) -> Task<Message> {
+        // A click on Translate goes into the language last picked in its
+        // menu; picking one in the menu makes it that language.
+        let (pop_out_msg, remember) = match pop_out_msg {
+            PopOutMessage::Compose(ComposeMessage::Translate) => {
+                let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get(&window_id)
+                else {
+                    return Task::none();
+                };
+                let target = self
+                    .compose_translate_language
+                    .clone()
+                    .or_else(|| state.reply_language.clone())
+                    .unwrap_or_else(|| crate::translation_models::PIVOT.to_owned());
+                (
+                    PopOutMessage::Compose(ComposeMessage::TranslateTo(target)),
+                    Task::none(),
+                )
+            }
+            PopOutMessage::Compose(ComposeMessage::TranslateTo(target)) => {
+                let remember = self.remember_compose_translate_language(&target);
+                (
+                    PopOutMessage::Compose(ComposeMessage::TranslateTo(target)),
+                    remember,
+                )
+            }
+            other => (other, Task::none()),
+        };
+        let handled = self.route_pop_out_message(window_id, pop_out_msg);
+        Task::batch([remember, handled])
+    }
+
+    /// Make `code` the language a click on Translate writes into, kept
+    /// across launches.
+    fn remember_compose_translate_language(&mut self, code: &str) -> Task<Message> {
+        if self.compose_translate_language.as_deref() == Some(code) {
+            return Task::none();
+        }
+        self.compose_translate_language = Some(code.to_owned());
+        let Some(client) = self.service_client.as_ref().cloned() else {
+            log::warn!("settings.set: no ServiceClient yet; translate language not persisted");
+            return Task::none();
+        };
+        let value = service_api::SettingValue::ComposeTranslateLanguage(code.to_owned());
+        Task::perform(
+            async move { client.set_settings(vec![value]).await },
+            |result| {
+                if let Err(e) = result {
+                    log::warn!("settings.set compose_translate_language failed: {e}");
+                }
+                Message::Noop
+            },
+        )
+    }
+
+    fn route_pop_out_message(
+        &mut self,
+        window_id: iced::window::Id,
+        pop_out_msg: PopOutMessage,
+    ) -> Task<Message> {
         let db = Arc::clone(&self.db);
         // Phase 6a: clone the service_client up front so the
         // GroupSaveConfirm arm (which fires the contacts.group_save

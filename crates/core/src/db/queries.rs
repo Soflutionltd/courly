@@ -164,6 +164,8 @@ pub struct UiBootstrapSnapshot {
     /// Sections taken out of the folder column, as comma-separated keys.
     pub sidebar_hidden: Option<String>,
     pub message_grouping: Option<String>,
+    /// The language a click on Translate puts what one writes into.
+    pub compose_translate_language: Option<String>,
 }
 
 const SECURE_SETTING_KEYS: &[&str] = &[
@@ -380,6 +382,7 @@ pub fn get_ui_bootstrap_snapshot(
         hidden_addresses: get("hidden_addresses"),
         sidebar_hidden: get("sidebar_hidden"),
         message_grouping: get("message_grouping"),
+        compose_translate_language: get("compose_translate_language"),
     })
 }
 

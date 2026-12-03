@@ -1002,6 +1002,7 @@ mod tests {
             hidden_addresses: None,
             sidebar_hidden: None,
             message_grouping: None,
+            compose_translate_language: None,
         }
     }
 

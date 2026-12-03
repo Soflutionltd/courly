@@ -102,6 +102,9 @@ pub enum ComposeMessage {
     /// Translate the text being written, or its selection, into the
     /// language with this code.
     TranslateTo(String),
+    /// A click on Translate: into the language last picked in its menu,
+    /// else the one of the mail being answered, else English.
+    Translate,
     /// The translation asked for with this request number came back.
     TranslationDone {
         request: u64,

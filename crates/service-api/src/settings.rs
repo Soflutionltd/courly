@@ -112,6 +112,9 @@ pub enum SettingValue {
     /// Whether the mail list shows conversations or one row per message:
     /// the choice for every folder and the folders set apart, as JSON.
     MessageGrouping(String),
+    /// The language a click on Translate puts what one writes into, as
+    /// its model code ("en"); the last one picked in its menu.
+    ComposeTranslateLanguage(String),
 }
 
 impl SettingValue {
@@ -155,6 +158,7 @@ impl SettingValue {
             Self::DomainExpiryAlerts(_) => "domain_expiry_alerts",
             Self::AutoTranslate(_) => "auto_translate",
             Self::MessageGrouping(_) => "message_grouping",
+            Self::ComposeTranslateLanguage(_) => "compose_translate_language",
         }
     }
 
@@ -205,7 +209,8 @@ impl SettingValue {
             | Self::FavoriteContacts(s)
             | Self::HiddenAddresses(s)
             | Self::SidebarHidden(s)
-            | Self::MessageGrouping(s) => s.clone(),
+            | Self::MessageGrouping(s)
+            | Self::ComposeTranslateLanguage(s) => s.clone(),
         }
     }
 }
@@ -283,6 +288,7 @@ mod tests {
             SettingValue::NotificationVipSenders(String::new()),
             SettingValue::SenderLogos(true),
             SettingValue::AutoTranslate(true),
+            SettingValue::ComposeTranslateLanguage("en".to_string()),
         ];
         let mut keys: Vec<_> = values.iter().map(SettingValue::key).collect();
         keys.sort_unstable();

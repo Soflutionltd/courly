@@ -577,7 +577,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             state.reply_language_checked = true;
             state.reply_language = code;
         }
-        ComposeMessage::TranslateTo(_) => {
+        ComposeMessage::TranslateTo(_) | ComposeMessage::Translate => {
             // Started by the window's dispatcher, which runs the translator.
         }
         ComposeMessage::TranslationDone { request, result } => {

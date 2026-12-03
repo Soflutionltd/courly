@@ -2140,6 +2140,10 @@ impl ReadyApp {
             crate::ui::toolbar::ToolbarLayout::parse(ui_snap.toolbar_layout.as_deref());
         self.search_scope.choice =
             crate::ui::search_scope::SearchScopeChoice::parse(ui_snap.search_scope.as_deref());
+        self.compose_translate_language = ui_snap
+            .compose_translate_language
+            .clone()
+            .filter(|code| crate::translation_models::is_known(code));
         self.favorites = crate::favorites::Favorites::parse(ui_snap.favorite_contacts.as_deref());
         self.hidden_addresses =
             crate::hidden_addresses::HiddenAddresses::parse(ui_snap.hidden_addresses.as_deref());

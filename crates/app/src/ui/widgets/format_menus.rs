@@ -160,6 +160,18 @@ impl<'a, M: Clone + 'a> Tool<'a, M> {
         }
     }
 
+    /// Send `message` on a right click on the tool, in the bar and in the
+    /// "more" panel alike.
+    pub fn on_right_press(mut self, message: M) -> Self {
+        self.bar = iced::widget::mouse_area(self.bar)
+            .on_right_press(message.clone())
+            .into();
+        self.panel = iced::widget::mouse_area(self.panel)
+            .on_right_press(message)
+            .into();
+        self
+    }
+
     /// Show `content` as this tool's open menu, `width` wide (the width of
     /// what it hangs under by default). A click away sends `on_dismiss`.
     pub fn with_menu(mut self, content: Element<'a, M>, width: Option<f32>, on_dismiss: M) -> Self {
