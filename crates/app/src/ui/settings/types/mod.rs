@@ -411,6 +411,9 @@ pub struct Settings {
     // Composing
     pub compose_always_show_cc: bool,
     pub compose_request_read_receipt: bool,
+    /// The open menu of the writing font row. The font and size it shows
+    /// are the app-wide mail defaults, saved by the App as they change.
+    pub mail_font_bar: crate::ui::widgets::FormatBarState,
     /// Parts of the folder column taken out of it. Applied as it changes.
     pub sidebar_hidden: crate::sidebar_sections::HiddenSections,
     /// The smart folders and labels of the folder column, with their names,
@@ -814,6 +817,7 @@ impl Default for Settings {
             mail_check_interval: DEFAULT_MAIL_CHECK_INTERVAL.into(),
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
+            mail_font_bar: crate::ui::widgets::FormatBarState::default(),
             sidebar_hidden: crate::sidebar_sections::HiddenSections::default(),
             sidebar_items: Vec::new(),
             message_grouping: crate::message_grouping::MessageGrouping::default(),

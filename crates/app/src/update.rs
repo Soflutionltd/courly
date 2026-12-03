@@ -743,6 +743,24 @@ impl ReadyApp {
             Message::FocusSearch => self.update(Message::FocusSearchBar),
             Message::ShowHelp => self.open_settings(crate::ui::settings::Tab::Shortcuts),
             Message::ShowTranslator => self.open_settings(crate::ui::settings::Tab::Translator),
+            Message::InstallFonts => Task::perform(
+                crate::font_install::pick_and_install(),
+                Message::FontsInstalled,
+            ),
+            Message::FontsInstalled(result) => self.handle_fonts_installed(result),
+            Message::FontsLoaded(count) => {
+                crate::ui::widgets::forget_installed_font_families();
+                self.status_bar.show_confirmation(
+                    t!("compose.format.fonts_installed", count = count).into_owned(),
+                );
+                Task::none()
+            }
+            Message::OpenFontManager => {
+                if let Err(error) = crate::font_install::open_font_manager() {
+                    self.status_bar.show_confirmation(error);
+                }
+                Task::none()
+            }
             Message::SyncCurrentFolder => {
                 // Manual "sync now" bypasses staleness gates: explicit
                 // request fan-out for both email and calendar.

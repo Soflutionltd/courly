@@ -153,6 +153,16 @@ pub enum SettingsMessage {
     SignatureEditorToggleFormatMenu(crate::ui::widgets::FormatMenu),
     /// Text typed in the open formatting menu's field.
     SignatureEditorFormatQuery(String),
+    /// Open the writing font row's font or size menu, or close it.
+    MailFontToggleMenu(crate::ui::widgets::FormatMenu),
+    /// Text typed in that menu's field.
+    MailFontQuery(String),
+    /// A font or size picked in that row.
+    MailFontChanged(rte::FormatChange),
+    /// Pick font files to install, from the bottom of a font list.
+    InstallFonts,
+    /// Open the system's font manager, from the bottom of a font list.
+    OpenFontManager,
     SignatureEditorToggleDefault(bool),
     SignatureEditorToggleReplyDefault(bool),
     SignatureEditorSave,
@@ -316,6 +326,13 @@ pub enum SettingsEvent {
     /// The user asked for an update check from Settings > About.
     CheckForUpdates,
     OpenGithub,
+    /// Request the App to make this the font or size mail is written in,
+    /// and keep it.
+    MailFontChanged(rte::FormatChange),
+    /// Request the App to let the user pick font files to install.
+    InstallFonts,
+    /// Request the App to open the system's font manager.
+    OpenFontManager,
     /// Request the App to save a signature (insert or update) via core CRUD.
     SaveSignature(SignatureSaveRequest),
     /// Request the App to embed the images of a signature pasted as HTML,

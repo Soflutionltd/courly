@@ -84,6 +84,18 @@ impl Component for Settings {
             SettingsMessage::OpenGithub => {
                 return (Task::none(), Some(SettingsEvent::OpenGithub));
             }
+            SettingsMessage::MailFontChanged(change) => {
+                self.mail_font_bar.close();
+                return (Task::none(), Some(SettingsEvent::MailFontChanged(change)));
+            }
+            SettingsMessage::InstallFonts => {
+                self.close_font_menus();
+                return (Task::none(), Some(SettingsEvent::InstallFonts));
+            }
+            SettingsMessage::OpenFontManager => {
+                self.close_font_menus();
+                return (Task::none(), Some(SettingsEvent::OpenFontManager));
+            }
             SettingsMessage::AccountCardClicked(id) => {
                 self.open_account_editor(&id);
                 return (Task::none(), None);
@@ -567,6 +579,15 @@ impl Component for Settings {
 }
 
 impl Settings {
+    /// Close the font lists of the writing font row and of the signature
+    /// editor: an action at their bottom was picked.
+    fn close_font_menus(&mut self) {
+        self.mail_font_bar.close();
+        if let Some(ref mut editor) = self.signature_editor {
+            editor.format_bar.close();
+        }
+    }
+
     fn label_save_event(&mut self) -> Option<SettingsEvent> {
         let editor = self.editing_label.as_mut()?;
         if editor.pending {
@@ -1044,6 +1065,12 @@ impl Settings {
                 if let Some(ref mut editor) = self.signature_editor {
                     editor.format_bar.set_query(query);
                 }
+            }
+            SettingsMessage::MailFontToggleMenu(menu) => {
+                self.mail_font_bar.toggle(menu);
+            }
+            SettingsMessage::MailFontQuery(query) => {
+                self.mail_font_bar.set_query(query);
             }
             SettingsMessage::SignatureEditorPasteHtml(html) => {
                 if let Some(ref mut editor) = self.signature_editor {

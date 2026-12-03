@@ -114,6 +114,10 @@ pub enum ComposeMessage {
     /// Open the system settings where translation languages are
     /// downloaded.
     OpenTranslationLanguages,
+    /// Pick font files to install, from the bottom of the font list.
+    InstallFonts,
+    /// Open the system's font manager, from the bottom of the font list.
+    OpenFontManager,
     /// Toggle the emoji-picker overlay anchored at the toolbar button.
     ToggleEmojiPicker,
     /// Search-input change inside the emoji picker.

@@ -126,6 +126,10 @@ pub enum TemplatesMessage {
     ToggleFormatMenu(widgets::FormatMenu),
     /// Text typed in the open formatting menu's field.
     FormatQuery(String),
+    /// Pick font files to install, from the bottom of the font list.
+    InstallFonts,
+    /// Open the system's font manager, from the bottom of the font list.
+    OpenFontManager,
     Save,
     Saved(Result<String, String>),
     Cancel,
@@ -379,6 +383,10 @@ fn formatting_bar<'a>(editor: &'a Editor) -> Element<'a, TemplatesMessage> {
         TemplatesMessage::ToggleFormatMenu,
         TemplatesMessage::FormatQuery,
         edit,
+        Some(widgets::FontInstall {
+            from_file: TemplatesMessage::InstallFonts,
+            open_manager: TemplatesMessage::OpenFontManager,
+        }),
     );
     // The side panel is narrow: the last tools fold into the "more" panel
     // so the bar holds on one line.

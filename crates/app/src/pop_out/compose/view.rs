@@ -542,6 +542,10 @@ fn formatting_toolbar<'a>(
         |menu| compose(ComposeMessage::ToggleFormatMenu(menu)),
         move |query| compose(ComposeMessage::FormatQuery(query)),
         |action| compose(ComposeMessage::FormatEdit(action)),
+        Some(crate::ui::widgets::FontInstall {
+            from_file: compose(ComposeMessage::InstallFonts),
+            open_manager: compose(ComposeMessage::OpenFontManager),
+        }),
     );
     let tool = |glyph: fn() -> iced::widget::Text<'a>, label, message| {
         Tool::icon(glyph, label, compose(message))

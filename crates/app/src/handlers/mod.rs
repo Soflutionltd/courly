@@ -17,6 +17,7 @@ mod commitments;
 mod contacts;
 mod core;
 mod folders;
+mod fonts;
 mod keyboard;
 pub mod labels;
 mod move_menu;

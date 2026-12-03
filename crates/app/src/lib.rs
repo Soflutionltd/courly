@@ -42,6 +42,7 @@ mod domain_expiry;
 mod draft_wal;
 mod favorites;
 mod font;
+mod font_install;
 mod handlers;
 pub mod harness;
 mod helpers;

@@ -72,6 +72,9 @@
 //   SearchCompleted | SearchClear | SearchHistoryLoaded | SearchHere
 //   SaveAsSmartFolder | SmartFolderCreateAck | ShowHelp | ShowTranslator
 //
+// Fonts: dropped (no font list is shown before Ready):
+//   InstallFonts | FontsInstalled | FontsLoaded | OpenFontManager
+//
 // Pinned-search and snooze messages: dropped while Booting (the periodic
 // timers will fire again after Booting -> Ready):
 //   PinnedSearchesLoaded | SelectPinnedSearch | DismissPinnedSearch
@@ -343,6 +346,16 @@ pub enum Message {
     ShowHelp,
     /// Open the settings where translation languages are downloaded.
     ShowTranslator,
+    /// Pick font files and install them for the writer, from the bottom of
+    /// any font list.
+    InstallFonts,
+    /// The picked fonts were installed, or why one could not be.
+    FontsInstalled(Result<Vec<crate::font_install::InstalledFont>, String>),
+    /// The installed fonts were loaded into the app: the font lists are
+    /// read again.
+    FontsLoaded(usize),
+    /// Open the system's font manager.
+    OpenFontManager,
     SyncCurrentFolder,
     /// Periodic sync timer tick.
     SyncTick,

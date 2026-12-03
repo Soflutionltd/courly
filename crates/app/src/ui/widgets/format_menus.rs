@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use iced::widget::{
     Row, Text, button, column, container, row, scrollable, text, text_input, tooltip,
@@ -365,25 +365,50 @@ const FONT_PREVIEW_LIMIT: usize = 40;
 /// The icon fonts the app loads: glyphs, not text faces.
 const ICON_FONT_FAMILIES: [&str; 2] = ["lucide", "Iced-Icons"];
 
-/// Every font family installed on this machine, sorted by name. Read once:
-/// a font installed while the app runs shows after a restart.
-fn installed_font_families() -> &'static [FontFamily] {
-    static FAMILIES: OnceLock<Vec<FontFamily>> = OnceLock::new();
-    FAMILIES.get_or_init(|| {
-        let Ok(font_system) = iced::advanced::graphics::text::font_system().read() else {
-            return Vec::new();
-        };
-        let mut families: Vec<FontFamily> = font_system
-            .families()
-            // A leading dot marks a face the system keeps for itself.
-            .filter(|name| !name.starts_with('.'))
-            .filter(|name| !ICON_FONT_FAMILIES.contains(name))
-            .filter_map(FontFamily::new)
-            .collect();
-        families.sort_by_key(|family| family.name().to_lowercase());
-        families.dedup();
-        families
-    })
+/// The installed families as last read; `None` until the first menu opens,
+/// and again once fonts are installed from the app.
+static INSTALLED_FAMILIES: RwLock<Option<Arc<[FontFamily]>>> = RwLock::new(None);
+
+/// Every font family installed on this machine, sorted by name. Read when
+/// first needed, and again after [`forget_installed_font_families`]: a font
+/// installed through the system's font manager shows after a restart.
+fn installed_font_families() -> Arc<[FontFamily]> {
+    if let Some(families) = INSTALLED_FAMILIES
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+    {
+        return Arc::clone(families);
+    }
+    let families = read_installed_font_families();
+    *INSTALLED_FAMILIES
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&families));
+    families
+}
+
+/// Make the font menus read the installed families again: fonts were
+/// just loaded into the app.
+pub fn forget_installed_font_families() {
+    *INSTALLED_FAMILIES
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = None;
+}
+
+fn read_installed_font_families() -> Arc<[FontFamily]> {
+    let Ok(font_system) = iced::advanced::graphics::text::font_system().read() else {
+        return Arc::from([]);
+    };
+    let mut families: Vec<FontFamily> = font_system
+        .families()
+        // A leading dot marks a face the system keeps for itself.
+        .filter(|name| !name.starts_with('.'))
+        .filter(|name| !ICON_FONT_FAMILIES.contains(name))
+        .filter_map(FontFamily::new)
+        .collect();
+    families.sort_by_key(|family| family.name().to_lowercase());
+    families.dedup();
+    families.into()
 }
 
 /// The font and size mail text is written in where it sets none: shown in
@@ -484,13 +509,24 @@ impl CaretContext {
     }
 }
 
+/// The ways to install fonts offered at the bottom of a font list.
+#[derive(Debug, Clone)]
+pub struct FontInstall<M> {
+    /// Pick font files and install them.
+    pub from_file: M,
+    /// Open the system's font manager.
+    pub open_manager: M,
+}
+
 /// The formatting controls of a toolbar, for the caret `caret` describes.
+/// `install` adds the ways to install fonts under the font list.
 pub fn format_bar<'a, M: Clone + 'a>(
     state: &'a FormatBarState,
     caret: CaretContext,
     on_toggle: impl Fn(FormatMenu) -> M,
     on_query: impl Fn(String) -> M + 'a,
     on_edit: impl Fn(EditAction) -> M,
+    install: Option<FontInstall<M>>,
 ) -> FormatTools<'a, M> {
     let CaretContext {
         format: current,
@@ -507,7 +543,7 @@ pub fn format_bar<'a, M: Clone + 'a>(
     let shown_size = current.size.unwrap_or_else(|| automatic_size(block));
 
     let mut open_menu = match state.open {
-        Some(FormatMenu::Font) => Some(font_menu(query, shown_font, on_query, &set)),
+        Some(FormatMenu::Font) => Some(font_menu(query, shown_font, on_query, &set, install)),
         Some(FormatMenu::Size) => Some(size_menu(query, shown_size, on_query, &set)),
         Some(FormatMenu::Color) => Some(color_menu(
             &TEXT_COLORS,
@@ -630,6 +666,50 @@ pub fn format_bar<'a, M: Clone + 'a>(
             on_edit(EditAction::ClearFormatting),
         ),
     }
+}
+
+/// The font and size mail is written in, each with the same menu as in the
+/// formatting toolbar: for Settings. A pick sends `on_change`.
+pub fn mail_font_picker<'a, M: Clone + 'a>(
+    state: &'a FormatBarState,
+    on_toggle: impl Fn(FormatMenu) -> M,
+    on_query: impl Fn(String) -> M + Clone + 'a,
+    on_change: impl Fn(FormatChange) -> M,
+    install: Option<FontInstall<M>>,
+) -> Element<'a, M> {
+    let defaults = mail_font_defaults();
+    let query = state.query.as_str();
+    let open = |menu: FormatMenu| state.open == Some(menu);
+    let font = anchored(
+        trigger(
+            label_with_chevron(defaults.family.name().to_owned()),
+            on_toggle(FormatMenu::Font),
+        ),
+        open(FormatMenu::Font).then(|| {
+            font_menu(
+                query,
+                defaults.family,
+                on_query.clone(),
+                &on_change,
+                install,
+            )
+        }),
+        Some(SIDEBAR_MIN_WIDTH),
+        on_toggle(FormatMenu::Font),
+    );
+    let size = anchored(
+        trigger(
+            label_with_chevron(defaults.size.to_string()),
+            on_toggle(FormatMenu::Size),
+        ),
+        open(FormatMenu::Size).then(|| size_menu(query, defaults.size, on_query, &on_change)),
+        Some(SELECT_MIN_WIDTH),
+        on_toggle(FormatMenu::Size),
+    );
+    row![font, size]
+        .spacing(SPACE_XXS)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 /// The alignment control's icon: the alignment at the caret.
@@ -762,6 +842,31 @@ fn menu_item<'a, M: Clone + 'a>(
     .into()
 }
 
+/// A menu entry that does something rather than picks a value: its icon
+/// stands where the choices have their radio circle.
+fn action_item<'a, M: Clone + 'a>(
+    glyph: fn() -> Text<'a>,
+    label: String,
+    on_press: M,
+) -> Element<'a, M> {
+    button(
+        row![
+            glyph().size(ICON_SM).style(text::secondary),
+            container(text(label).size(TEXT_MD).style(text::base))
+                .width(Length::Fill)
+                .align_y(Alignment::Center),
+        ]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center),
+    )
+    .on_press(on_press)
+    .padding(PAD_NAV_ITEM)
+    .height(DROPDOWN_ITEM_HEIGHT)
+    .style(theme::ButtonClass::Dropdown { selected: false }.style())
+    .width(Length::Fill)
+    .into()
+}
+
 fn section_label<'a, M: 'a>(label: String) -> Element<'a, M> {
     container(
         text(label)
@@ -773,13 +878,15 @@ fn section_label<'a, M: 'a>(label: String) -> Element<'a, M> {
 }
 
 /// A search field, the families a reader is likely to have, then every
-/// other installed family. `current` is the family the text is in, the
-/// mail's default when it sets none: there is no "automatic" font.
+/// other installed family, then the ways to install more when `install`
+/// offers them. `current` is the family the text is in, the mail's default
+/// when it sets none: there is no "automatic" font.
 fn font_menu<'a, M: Clone + 'a>(
     query: &'a str,
     current: FontFamily,
     on_query: impl Fn(String) -> M + 'a,
     set: &impl Fn(FormatChange) -> M,
+    install: Option<FontInstall<M>>,
 ) -> Element<'a, M> {
     let installed = installed_font_families();
     let needle = query.trim().to_lowercase();
@@ -825,6 +932,28 @@ fn font_menu<'a, M: Clone + 'a>(
         items.push(section_label(
             t!("compose.format.no_font_match").into_owned(),
         ));
+    }
+    if let Some(install) = install {
+        items.push(section_label(
+            t!("compose.format.fonts_install").into_owned(),
+        ));
+        items.push(action_item(
+            icon::plus,
+            t!("compose.format.install_font_file").into_owned(),
+            install.from_file,
+        ));
+        if crate::font_install::HAS_FONT_MANAGER {
+            let label = if cfg!(target_os = "macos") {
+                t!("compose.format.open_font_book")
+            } else {
+                t!("compose.format.open_font_settings")
+            };
+            items.push(action_item(
+                icon::external_link,
+                label.into_owned(),
+                install.open_manager,
+            ));
+        }
     }
 
     let first_match = safe

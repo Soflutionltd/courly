@@ -591,6 +591,11 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         ComposeMessage::FormatQuery(query) => {
             state.format_bar.set_query(query);
         }
+        // The dispatcher installs or opens the font manager; the menu
+        // closes here.
+        ComposeMessage::InstallFonts | ComposeMessage::OpenFontManager => {
+            state.format_bar.close();
+        }
         ComposeMessage::FormatEdit(action) => {
             state.format_bar.close();
             state.body.perform(RteAction::Edit(action));

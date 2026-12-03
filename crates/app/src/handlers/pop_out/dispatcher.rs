@@ -608,6 +608,21 @@ impl ReadyApp {
                 );
                 Task::done(Message::ShowTranslator)
             }
+            // Fonts are installed for the whole app, from the main window.
+            (
+                PopOutWindow::Compose(state),
+                PopOutMessage::Compose(
+                    message @ (ComposeMessage::InstallFonts | ComposeMessage::OpenFontManager),
+                ),
+            ) => {
+                let app_message = if matches!(message, ComposeMessage::InstallFonts) {
+                    Message::InstallFonts
+                } else {
+                    Message::OpenFontManager
+                };
+                crate::pop_out::compose::update_compose(state, message.clone());
+                Task::done(app_message)
+            }
             // Translate the text being written, or its selection.
             (
                 PopOutWindow::Compose(state),
