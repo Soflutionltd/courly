@@ -10,7 +10,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use iced::widget::{
     Row, Text, button, column, container, row, scrollable, text, text_input, tooltip,
 };
-use iced::{Alignment, Color, Element, Font, Length};
+use iced::{Alignment, Color, Element, Font, Length, Task};
 use rust_i18n::t;
 
 use rte::{
@@ -73,7 +73,23 @@ impl FormatBarState {
     pub fn set_query(&mut self, query: String) {
         self.query = query;
     }
+
+    /// Put the caret in the field of the font or size menu just opened, so
+    /// typing searches at once. Nothing for the other menus, or when the
+    /// menu was closed.
+    pub fn focus_field<M: Send + 'static>(&self) -> Task<M> {
+        match self.open {
+            Some(FormatMenu::Font | FormatMenu::Size) => {
+                iced::widget::operation::focus(MENU_FIELD_ID)
+            }
+            _ => Task::none(),
+        }
+    }
 }
+
+/// The id of the field at the top of the open menu. One menu is open at a
+/// time, so they share it.
+const MENU_FIELD_ID: &str = "format-menu-field";
 
 /// The controls built by [`format_bar`], for the host to order among its
 /// own tools and hand to [`toolbar`].
@@ -392,10 +408,57 @@ fn installed_font_families() -> Arc<[FontFamily]> {
     families
 }
 
+/// The families of the writer's own fonts as last read; `None` until the
+/// first menu opens, and again once fonts are installed from the app.
+static USER_FAMILIES: RwLock<Option<Arc<[FontFamily]>>> = RwLock::new(None);
+
+/// The families the writer added: the fonts in their own fonts folder,
+/// installed from the app or through the system's font manager, sorted by
+/// name. Listed apart, under "My fonts".
+fn user_font_families() -> Arc<[FontFamily]> {
+    if let Some(families) = USER_FAMILIES
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+    {
+        return Arc::clone(families);
+    }
+    let families = read_user_font_families();
+    *USER_FAMILIES
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&families));
+    families
+}
+
+/// Read the family names of the font files in the writer's fonts folder.
+/// Only the names are parsed, not the glyphs.
+fn read_user_font_families() -> Arc<[FontFamily]> {
+    use iced::advanced::graphics::text::cosmic_text::fontdb;
+
+    let Some(folder) = crate::font_install::user_fonts_folder() else {
+        return Arc::from([]);
+    };
+    let mut database = fontdb::Database::new();
+    database.load_fonts_dir(folder);
+    let mut families: Vec<FontFamily> = database
+        .faces()
+        .filter_map(|face| face.families.first())
+        .map(|(name, _)| name.as_str())
+        .filter(|name| !name.starts_with('.'))
+        .filter_map(FontFamily::new)
+        .collect();
+    families.sort_by_key(|family| family.name().to_lowercase());
+    families.dedup();
+    families.into()
+}
+
 /// Make the font menus read the installed families again: fonts were
 /// just loaded into the app.
 pub fn forget_installed_font_families() {
     *INSTALLED_FAMILIES
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = None;
+    *USER_FAMILIES
         .write()
         .unwrap_or_else(PoisonError::into_inner) = None;
 }
@@ -810,6 +873,7 @@ fn menu_field<'a, M: Clone + 'a>(
     on_submit: Option<M>,
 ) -> Element<'a, M> {
     let mut field = text_input(placeholder, query)
+        .id(MENU_FIELD_ID)
         .on_input(on_query)
         .size(TEXT_MD)
         .padding(PAD_INPUT);
@@ -883,8 +947,8 @@ fn section_label<'a, M: 'a>(label: String) -> Element<'a, M> {
 }
 
 /// A search field, the families a reader is likely to have, then every
-/// other installed family, then the ways to install more when `install`
-/// offers them. `current` is the family the text is in, the mail's default
+/// other installed family, then under a line the writer's own fonts and
+/// the ways to install more when `install` offers them. `current` is the family the text is in, the mail's default
 /// when it sets none: there is no "automatic" font.
 fn font_menu<'a, M: Clone + 'a>(
     query: &'a str,
@@ -906,10 +970,19 @@ fn font_menu<'a, M: Clone + 'a>(
         .filter(|family| installed.is_empty() || installed.contains(family))
         .filter(|family| matches(family))
         .collect();
+    // The writer's own fonts are listed apart at the bottom, not among the
+    // system's.
+    let user = user_font_families();
+    let mine: Vec<FontFamily> = user
+        .iter()
+        .copied()
+        .filter(|family| installed.is_empty() || installed.contains(family))
+        .filter(|family| !is_safe(family) && matches(family))
+        .collect();
     let others: Vec<FontFamily> = installed
         .iter()
         .copied()
-        .filter(|family| !is_safe(family) && matches(family))
+        .filter(|family| !is_safe(family) && !mine.contains(family) && matches(family))
         .collect();
 
     let item = |family: FontFamily, preview: bool| {
@@ -921,7 +994,7 @@ fn font_menu<'a, M: Clone + 'a>(
         )
     };
 
-    let mut items = Vec::with_capacity(safe.len() + others.len() + 2);
+    let mut items = Vec::with_capacity(safe.len() + others.len() + mine.len() + 6);
     if !safe.is_empty() {
         items.push(section_label(
             t!("compose.format.fonts_common").into_owned(),
@@ -933,15 +1006,19 @@ fn font_menu<'a, M: Clone + 'a>(
         let preview = others.len() <= FONT_PREVIEW_LIMIT;
         items.extend(others.iter().map(|family| item(*family, preview)));
     }
-    if safe.is_empty() && others.is_empty() {
+    if safe.is_empty() && others.is_empty() && mine.is_empty() {
         items.push(section_label(
             t!("compose.format.no_font_match").into_owned(),
         ));
     }
+    // Under a line: the writer's own fonts, then the ways to add more.
+    if !mine.is_empty() || install.is_some() {
+        items.push(super::divider());
+        items.push(section_label(t!("compose.format.fonts_mine").into_owned()));
+        let preview = mine.len() <= FONT_PREVIEW_LIMIT;
+        items.extend(mine.iter().map(|family| item(*family, preview)));
+    }
     if let Some(install) = install {
-        items.push(section_label(
-            t!("compose.format.fonts_install").into_owned(),
-        ));
         items.push(action_item(
             icon::plus,
             t!("compose.format.install_font_file").into_owned(),
@@ -964,6 +1041,7 @@ fn font_menu<'a, M: Clone + 'a>(
     let first_match = safe
         .first()
         .or(others.first())
+        .or(mine.first())
         .filter(|_| !needle.is_empty())
         .map(|family| set(FormatChange::Font(Some(*family))));
     let field = menu_field(

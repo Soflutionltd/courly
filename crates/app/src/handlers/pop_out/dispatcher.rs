@@ -616,6 +616,18 @@ impl ReadyApp {
                 );
                 Task::done(Message::ShowTranslator)
             }
+            // The font or size menu opens with the caret in its search
+            // field.
+            (
+                PopOutWindow::Compose(state),
+                PopOutMessage::Compose(ComposeMessage::ToggleFormatMenu(menu)),
+            ) => {
+                crate::pop_out::compose::update_compose(
+                    state,
+                    ComposeMessage::ToggleFormatMenu(*menu),
+                );
+                state.format_bar.focus_field()
+            }
             // Fonts are installed for the whole app, from the main window.
             (
                 PopOutWindow::Compose(state),

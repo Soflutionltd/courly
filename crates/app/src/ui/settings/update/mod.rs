@@ -84,6 +84,19 @@ impl Component for Settings {
             SettingsMessage::OpenGithub => {
                 return (Task::none(), Some(SettingsEvent::OpenGithub));
             }
+            // The font or size menu opens with the caret in its search
+            // field.
+            SettingsMessage::SignatureEditorToggleFormatMenu(menu) => {
+                let Some(ref mut editor) = self.signature_editor else {
+                    return (Task::none(), None);
+                };
+                editor.format_bar.toggle(menu);
+                return (editor.format_bar.focus_field(), None);
+            }
+            SettingsMessage::MailFontToggleMenu(menu) => {
+                self.mail_font_bar.toggle(menu);
+                return (self.mail_font_bar.focus_field(), None);
+            }
             SettingsMessage::MailFontChanged(change) => {
                 self.mail_font_bar.close();
                 return (Task::none(), Some(SettingsEvent::MailFontChanged(change)));
@@ -1056,18 +1069,10 @@ impl Settings {
                     editor.dirty = true;
                 }
             }
-            SettingsMessage::SignatureEditorToggleFormatMenu(menu) => {
-                if let Some(ref mut editor) = self.signature_editor {
-                    editor.format_bar.toggle(menu);
-                }
-            }
             SettingsMessage::SignatureEditorFormatQuery(query) => {
                 if let Some(ref mut editor) = self.signature_editor {
                     editor.format_bar.set_query(query);
                 }
-            }
-            SettingsMessage::MailFontToggleMenu(menu) => {
-                self.mail_font_bar.toggle(menu);
             }
             SettingsMessage::MailFontQuery(query) => {
                 self.mail_font_bar.set_query(query);

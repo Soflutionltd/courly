@@ -140,7 +140,7 @@ async fn write_font(folder: &Path, name: &str, bytes: &[u8]) -> std::io::Result<
 
 /// Where fonts installed for this user alone go: no administrator rights
 /// needed.
-fn user_fonts_folder() -> Option<PathBuf> {
+pub(crate) fn user_fonts_folder() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
         dirs::home_dir().map(|home| home.join("Library").join("Fonts"))
     } else if cfg!(target_os = "windows") {

@@ -202,10 +202,11 @@ impl ReadyApp {
                 Task::none()
             }
             TemplatesMessage::ToggleFormatMenu(menu) => {
-                if let Some(editor) = templates.editor.as_mut() {
-                    editor.format_bar.toggle(menu);
-                }
-                Task::none()
+                let Some(editor) = templates.editor.as_mut() else {
+                    return Task::none();
+                };
+                editor.format_bar.toggle(menu);
+                editor.format_bar.focus_field()
             }
             TemplatesMessage::FormatQuery(query) => {
                 if let Some(editor) = templates.editor.as_mut() {
