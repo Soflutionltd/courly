@@ -386,18 +386,62 @@ fn installed_font_families() -> &'static [FontFamily] {
     })
 }
 
-/// The font mail text is written in when the writer picked none: Arial,
-/// which every reader has, so the mail looks the same in every mailbox. It
-/// is shown in the toolbar, drawn by the editors and sent with the mail.
-pub const MAIL_FONT: FontFamily = FontFamily::ARIAL;
+/// The font and size mail text is written in where it sets none: shown in
+/// the toolbar, drawn by the editors and sent with the mail. The writer
+/// picks them, in the toolbar or in Settings, and they are kept between
+/// runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MailFont {
+    pub family: FontFamily,
+    /// In CSS pixels.
+    pub size: u16,
+}
 
-/// The size of mail text when the writer picked none, in CSS pixels:
-/// Gmail's "Normal".
-pub const MAIL_FONT_SIZE: u16 = 13;
+impl MailFont {
+    /// Before the writer picks: Arial, which every reader has, so the mail
+    /// looks the same in every mailbox, at Gmail's "Normal" size.
+    pub const FALLBACK: Self = Self {
+        family: FontFamily::ARIAL,
+        size: 13,
+    };
 
-/// [`MAIL_FONT`] as the editors draw it.
+    /// The pair stored in the settings, each part falling back on its own
+    /// when missing or unreadable.
+    pub fn from_settings(family: Option<&str>, size: Option<&str>) -> Self {
+        Self {
+            family: family
+                .and_then(FontFamily::new)
+                .unwrap_or(Self::FALLBACK.family),
+            size: size
+                .and_then(|size| size.trim().parse::<u16>().ok())
+                .filter(|size| rte::RUN_SIZE_RANGE.contains(size))
+                .unwrap_or(Self::FALLBACK.size),
+        }
+    }
+}
+
+/// Read by every editor and by the mail being sent, which have no access to
+/// the app state; written only by [`set_mail_font_defaults`].
+static MAIL_FONT_DEFAULTS: std::sync::RwLock<MailFont> = std::sync::RwLock::new(MailFont::FALLBACK);
+
+/// The font and size mail text is in where it sets none.
+pub fn mail_font_defaults() -> MailFont {
+    *MAIL_FONT_DEFAULTS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Make `defaults` the font and size of what is written from now on.
+pub fn set_mail_font_defaults(defaults: MailFont) {
+    *MAIL_FONT_DEFAULTS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = defaults;
+    rte::widget::render::set_body_font_size(f32::from(defaults.size));
+}
+
+/// The default family as the editors draw it.
 pub fn mail_font() -> Font {
-    Font::new(MAIL_FONT.name())
+    Font::new(mail_font_defaults().family.name())
 }
 
 /// The size text takes when its format sets none.
@@ -406,7 +450,7 @@ fn automatic_size(block: Option<BlockKind>) -> u16 {
         Some(BlockKind::Heading(HeadingLevel::H1)) => 18,
         Some(BlockKind::Heading(HeadingLevel::H2)) => 16,
         Some(BlockKind::Heading(HeadingLevel::H3)) => 14,
-        _ => MAIL_FONT_SIZE,
+        _ => mail_font_defaults().size,
     }
 }
 
@@ -459,7 +503,7 @@ pub fn format_bar<'a, M: Clone + 'a>(
     let query = state.query.as_str();
     // The font and size the text at the caret is drawn and sent in: the
     // ones it sets, or the mail's defaults.
-    let shown_font = current.font.unwrap_or(MAIL_FONT);
+    let shown_font = current.font.unwrap_or(mail_font_defaults().family);
     let shown_size = current.size.unwrap_or_else(|| automatic_size(block));
 
     let mut open_menu = match state.open {

@@ -49,10 +49,66 @@ impl ReadyApp {
                     remember,
                 )
             }
+            // A font or size picked with nothing selected is for everything
+            // written from now on: it becomes the default, kept across
+            // launches. Picked for a selection, it changes that text alone.
+            PopOutMessage::Compose(ComposeMessage::FormatEdit(rte::EditAction::SetFormat(
+                change @ (rte::FormatChange::Font(Some(_)) | rte::FormatChange::Size(Some(_))),
+            ))) => {
+                let nothing_selected = matches!(
+                    self.pop_out_windows.get(&window_id),
+                    Some(PopOutWindow::Compose(state)) if state.body.selection.is_collapsed()
+                );
+                let remember = if nothing_selected {
+                    self.remember_mail_font(change)
+                } else {
+                    Task::none()
+                };
+                (
+                    PopOutMessage::Compose(ComposeMessage::FormatEdit(rte::EditAction::SetFormat(
+                        change,
+                    ))),
+                    remember,
+                )
+            }
             other => (other, Task::none()),
         };
         let handled = self.route_pop_out_message(window_id, pop_out_msg);
         Task::batch([remember, handled])
+    }
+
+    /// Make the font or size of `change` the default of what is written,
+    /// kept across launches.
+    pub(crate) fn remember_mail_font(&mut self, change: rte::FormatChange) -> Task<Message> {
+        let current = crate::ui::widgets::mail_font_defaults();
+        let (defaults, value) = match change {
+            rte::FormatChange::Font(Some(family)) => (
+                crate::ui::widgets::MailFont { family, ..current },
+                service_api::SettingValue::ComposeFontFamily(family.name().to_owned()),
+            ),
+            rte::FormatChange::Size(Some(size)) => (
+                crate::ui::widgets::MailFont { size, ..current },
+                service_api::SettingValue::ComposeFontSize(size.to_string()),
+            ),
+            _ => return Task::none(),
+        };
+        if defaults == current {
+            return Task::none();
+        }
+        crate::ui::widgets::set_mail_font_defaults(defaults);
+        let Some(client) = self.service_client.as_ref().cloned() else {
+            log::warn!("settings.set: no ServiceClient yet; mail font not persisted");
+            return Task::none();
+        };
+        Task::perform(
+            async move { client.set_settings(vec![value]).await },
+            |result| {
+                if let Err(e) = result {
+                    log::warn!("settings.set compose font failed: {e}");
+                }
+                Message::Noop
+            },
+        )
     }
 
     /// Make `code` the language a click on Translate writes into, kept

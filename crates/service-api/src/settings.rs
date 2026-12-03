@@ -115,6 +115,12 @@ pub enum SettingValue {
     /// The language a click on Translate puts what one writes into, as
     /// its model code ("en"); the last one picked in its menu.
     ComposeTranslateLanguage(String),
+    /// The font family what one writes is in when its text sets none
+    /// ("Arial").
+    ComposeFontFamily(String),
+    /// The size of what one writes when its text sets none, in CSS pixels
+    /// ("13").
+    ComposeFontSize(String),
 }
 
 impl SettingValue {
@@ -159,6 +165,8 @@ impl SettingValue {
             Self::AutoTranslate(_) => "auto_translate",
             Self::MessageGrouping(_) => "message_grouping",
             Self::ComposeTranslateLanguage(_) => "compose_translate_language",
+            Self::ComposeFontFamily(_) => "compose_font_family",
+            Self::ComposeFontSize(_) => "compose_font_size",
         }
     }
 
@@ -210,7 +218,9 @@ impl SettingValue {
             | Self::HiddenAddresses(s)
             | Self::SidebarHidden(s)
             | Self::MessageGrouping(s)
-            | Self::ComposeTranslateLanguage(s) => s.clone(),
+            | Self::ComposeTranslateLanguage(s)
+            | Self::ComposeFontFamily(s)
+            | Self::ComposeFontSize(s) => s.clone(),
         }
     }
 }
@@ -289,6 +299,8 @@ mod tests {
             SettingValue::SenderLogos(true),
             SettingValue::AutoTranslate(true),
             SettingValue::ComposeTranslateLanguage("en".to_string()),
+            SettingValue::ComposeFontFamily("Arial".to_string()),
+            SettingValue::ComposeFontSize("13".to_string()),
         ];
         let mut keys: Vec<_> = values.iter().map(SettingValue::key).collect();
         keys.sort_unstable();

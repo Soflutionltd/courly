@@ -1555,7 +1555,7 @@ impl<Message> RichTextEditor<'_, Message> {
             let lh = paragraph_line_height_px(paragraph);
             (para_origin_x + gp.x, para_origin_y + gp.y, lh)
         } else {
-            let lh = render::FONT_SIZE_BODY * render::LINE_HEIGHT_MULTIPLIER;
+            let lh = render::body_font_size() * render::LINE_HEIGHT_MULTIPLIER;
             (para_origin_x, para_origin_y, lh)
         };
 
@@ -1671,7 +1671,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for RichTextEditor<'_
                     let glyph_pos = grapheme_pixel_position(para, focus_pos.offset);
                     (glyph_pos.y, paragraph_line_height_px(para))
                 } else {
-                    (0.0, render::FONT_SIZE_BODY * render::LINE_HEIGHT_MULTIPLIER)
+                    (0.0, render::body_font_size() * render::LINE_HEIGHT_MULTIPLIER)
                 };
 
                 let cursor_y = placed.origin.y + entry.y_offset() + caret_y_in_block;

@@ -1003,6 +1003,8 @@ mod tests {
             sidebar_hidden: None,
             message_grouping: None,
             compose_translate_language: None,
+            compose_font_family: None,
+            compose_font_size: None,
         }
     }
 

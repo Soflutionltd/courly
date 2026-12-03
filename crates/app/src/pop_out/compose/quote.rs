@@ -205,10 +205,11 @@ pub fn outgoing_body(
     // What the writer wrote reads in the mail's font and size wherever its
     // text sets none, as the editor showed it; the quoted history keeps
     // the fonts it came with.
+    let defaults = crate::ui::widgets::mail_font_defaults();
     let mut html = format!(
         "<div style=\"font-family:{};font-size:{}px\">{html}</div>",
-        crate::ui::widgets::MAIL_FONT.css(),
-        crate::ui::widgets::MAIL_FONT_SIZE,
+        defaults.family.css(),
+        defaults.size,
     );
     if let Some(quote) = quote {
         html.push_str("<br>");

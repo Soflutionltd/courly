@@ -2144,7 +2144,11 @@ impl ReadyApp {
             .compose_translate_language
             .clone()
             .filter(|code| crate::translation_models::is_known(code));
-        self.favorites = crate::favorites::Favorites::parse(ui_snap.favorite_contacts.as_deref());
+        crate::ui::widgets::set_mail_font_defaults(crate::ui::widgets::MailFont::from_settings(
+            ui_snap.compose_font_family.as_deref(),
+            ui_snap.compose_font_size.as_deref(),
+        ));
+        self.favorites =crate::favorites::Favorites::parse(ui_snap.favorite_contacts.as_deref());
         self.hidden_addresses =
             crate::hidden_addresses::HiddenAddresses::parse(ui_snap.hidden_addresses.as_deref());
         self.settings.hidden_addresses = self.hidden_addresses.addresses().to_vec();

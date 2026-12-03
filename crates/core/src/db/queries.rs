@@ -166,6 +166,10 @@ pub struct UiBootstrapSnapshot {
     pub message_grouping: Option<String>,
     /// The language a click on Translate puts what one writes into.
     pub compose_translate_language: Option<String>,
+    /// The font family and size what one writes is in when its text sets
+    /// none.
+    pub compose_font_family: Option<String>,
+    pub compose_font_size: Option<String>,
 }
 
 const SECURE_SETTING_KEYS: &[&str] = &[
@@ -383,6 +387,8 @@ pub fn get_ui_bootstrap_snapshot(
         sidebar_hidden: get("sidebar_hidden"),
         message_grouping: get("message_grouping"),
         compose_translate_language: get("compose_translate_language"),
+        compose_font_family: get("compose_font_family"),
+        compose_font_size: get("compose_font_size"),
     })
 }
 
