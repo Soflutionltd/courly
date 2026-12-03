@@ -18,6 +18,11 @@
 //! | Claude Code | `claude mcp add-json --scope user`, else `~/.claude.json` |
 //! | Cursor | `~/.cursor/mcp.json`, `mcpServers.courly` |
 //! | Codex | `~/.codex/config.toml`, `[mcp_servers.courly]` |
+//!
+//! Being named in a configuration is not being loaded: an assistant reads
+//! its server list when it starts. Settings says "Connected" only once the
+//! assistant has started the bridge since Courly was added
+//! (`service_api::agent_links`), and offers to restart the desktop apps.
 
 use std::path::{Path, PathBuf};
 
@@ -63,9 +68,19 @@ impl AgentApp {
         }
     }
 
-    /// Whether a restart of the assistant is needed before it sees Courly.
-    pub fn needs_restart(self) -> bool {
-        matches!(self, Self::ClaudeDesktop | Self::Cursor | Self::Codex)
+    /// The macOS bundle of an assistant Courly can restart for the user:
+    /// the desktop apps. The command-line ones pick Courly up in their next
+    /// session.
+    fn bundle_id(self) -> Option<&'static str> {
+        match self {
+            Self::ClaudeDesktop => Some("com.anthropic.claudefordesktop"),
+            Self::Cursor => Some("com.todesktop.230313mzl4w4u92"),
+            Self::ClaudeCode | Self::Codex => None,
+        }
+    }
+
+    pub fn can_restart(self) -> bool {
+        cfg!(target_os = "macos") && self.bundle_id().is_some()
     }
 }
 
@@ -75,6 +90,10 @@ pub enum AgentLink {
     /// Nothing of the assistant on this machine.
     Missing,
     Available,
+    /// Named in its configuration, not loaded yet: it needs a restart or a
+    /// new session.
+    Added,
+    /// It started Courly since Courly was added.
     Connected,
 }
 
@@ -156,7 +175,14 @@ fn link_state(app: AgentApp) -> AgentLink {
             _ => json_has_server(&text),
         });
     if connected {
-        AgentLink::Connected
+        let loaded = crate::APP_DATA_DIR.get().is_some_and(|data_dir| {
+            service_api::agent_links::launched_since_added(data_dir, app.client_key())
+        });
+        if loaded {
+            AgentLink::Connected
+        } else {
+            AgentLink::Added
+        }
     } else if installed(app) {
         AgentLink::Available
     } else {
@@ -181,8 +207,18 @@ fn toml_has_server(text: &str) -> bool {
         })
 }
 
-/// Write Courly into `app`'s configuration. Blocking.
+/// Write Courly into `app`'s configuration, and remember when, so Settings
+/// waits for the assistant to load it. Blocking.
 pub fn connect(app: AgentApp) -> Result<(), String> {
+    write_config(app)?;
+    let data_dir = crate::APP_DATA_DIR
+        .get()
+        .ok_or("Courly's data folder is not known yet")?;
+    service_api::agent_links::mark_added(data_dir, app.client_key())
+        .map_err(|error| format!("{}: {error}", data_dir.display()))
+}
+
+fn write_config(app: AgentApp) -> Result<(), String> {
     let launch = launch_for(app)?;
     if app == AgentApp::ClaudeCode
         && let Some(cli) = claude_cli()
@@ -201,6 +237,58 @@ pub fn connect(app: AgentApp) -> Result<(), String> {
     }
     .map_err(|error| format!("{}: {error}", path.display()))?;
     write_with_backup(&path, existing.as_deref(), &merged)
+}
+
+/// Quit `app` the way its Quit menu does, wait for it to close, and open it
+/// again so it loads Courly. Its conversations in progress stop. Blocking.
+pub fn restart(app: AgentApp) -> Result<(), String> {
+    let bundle = app
+        .bundle_id()
+        .filter(|_| app.can_restart())
+        .ok_or_else(|| format!("{} cannot be restarted from Courly", app.name()))?;
+    let quit = std::process::Command::new("osascript")
+        .arg("-e")
+        .arg(format!("tell application id \"{bundle}\" to quit"))
+        .output()
+        .map_err(|e| format!("osascript: {e}"))?;
+    if !quit.status.success() {
+        return Err(format!(
+            "{} did not quit: {}",
+            app.name(),
+            String::from_utf8_lossy(&quit.stderr).trim()
+        ));
+    }
+    // An app asking to save something can hold its quit: give up after 30 s
+    // rather than open a second copy beside it.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while is_running(bundle)? {
+        if std::time::Instant::now() >= deadline {
+            return Err(format!("{} is still open", app.name()));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    let open = std::process::Command::new("open")
+        .args(["-b", bundle])
+        .output()
+        .map_err(|e| format!("open: {e}"))?;
+    if open.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} did not reopen: {}",
+            app.name(),
+            String::from_utf8_lossy(&open.stderr).trim()
+        ))
+    }
+}
+
+fn is_running(bundle: &str) -> Result<bool, String> {
+    let output = std::process::Command::new("osascript")
+        .arg("-e")
+        .arg(format!("application id \"{bundle}\" is running"))
+        .output()
+        .map_err(|e| format!("osascript: {e}"))?;
+    Ok(String::from_utf8_lossy(&output.stdout).trim() == "true")
 }
 
 /// `mcpServers.courly = { command, args }`, every other key kept.

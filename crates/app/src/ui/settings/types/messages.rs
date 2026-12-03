@@ -72,6 +72,9 @@ pub enum SettingsMessage {
     RegenerateAgentToken,
     /// The user clicked Connect next to an AI assistant.
     ConnectAgent(crate::agent_connect::AgentApp),
+    /// The user clicked Restart next to an assistant that has not loaded
+    /// Courly yet. The first click only asks for a second one.
+    RestartAgent(crate::agent_connect::AgentApp),
     /// Settings > Rules and its editor sheet.
     Rules(RulesMsg),
     Agents(AgentsMsg),
@@ -86,20 +89,6 @@ pub enum SettingsMessage {
     /// A download or removal of the language with this code ended.
     LanguageWorkDone(String, Result<(), String>),
     // AI
-    AiProviderChanged(String),
-    AiModelChanged(String),
-    ToggleAiEnabled(bool),
-    ToggleAiAutoCategorize(bool),
-    ToggleAiAutoSummarize(bool),
-    ToggleAiAutoDraft(bool),
-    ToggleAiWritingStyle(bool),
-    ToggleAiAutoArchiveUpdates(bool),
-    ToggleAiAutoArchivePromotions(bool),
-    ToggleAiAutoArchiveSocial(bool),
-    ToggleAiAutoArchiveNewsletters(bool),
-    AiApiKeyChanged(String),
-    OllamaUrlChanged(String),
-    OllamaModelChanged(String),
     // Editable list
     ListGripPress(String, usize), // grip pressed - start potential drag
     ListDragMove(String, Point),  // cursor moved while grip held
@@ -358,6 +347,8 @@ pub enum SettingsEvent {
     RegenerateAgentToken,
     /// Request the App to write Courly into an AI assistant's configuration.
     ConnectAgent(crate::agent_connect::AgentApp),
+    /// Request the App to quit and reopen an AI assistant so it loads Courly.
+    RestartAgent(crate::agent_connect::AgentApp),
     /// A `rules.call` for the Service; its answer comes back through
     /// `Settings::apply_rules_ack`.
     RulesCall(service_api::RulesParams),
@@ -485,8 +476,6 @@ pub enum SelectField {
     MarkAsRead,
     SignatureAccount,
     ContactAccount,
-    AiProvider,
-    AiModel,
     DateDisplay,
     EmailBodyBg,
     EmailZoom,

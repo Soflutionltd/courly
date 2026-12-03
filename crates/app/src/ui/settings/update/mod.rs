@@ -231,8 +231,21 @@ impl Component for Settings {
                 if self.connecting_agent.is_some() {
                     return (Task::none(), None);
                 }
+                self.restart_armed = None;
                 self.connecting_agent = Some(agent);
                 return (Task::none(), Some(SettingsEvent::ConnectAgent(agent)));
+            }
+            SettingsMessage::RestartAgent(agent) => {
+                if self.connecting_agent.is_some() {
+                    return (Task::none(), None);
+                }
+                if self.restart_armed != Some(agent) {
+                    self.restart_armed = Some(agent);
+                    return (Task::none(), None);
+                }
+                self.restart_armed = None;
+                self.connecting_agent = Some(agent);
+                return (Task::none(), Some(SettingsEvent::RestartAgent(agent)));
             }
             SettingsMessage::Rules(message) => {
                 return (Task::none(), self.update_rules(message));
@@ -963,30 +976,6 @@ impl Settings {
                 }
             }
             SettingsMessage::BlockedSendersLoaded(senders) => self.blocked_senders = senders,
-            SettingsMessage::AiProviderChanged(v) => {
-                self.ai_provider = v;
-                self.open_select = None;
-            }
-            SettingsMessage::AiModelChanged(v) => {
-                self.ai_model = v;
-                self.open_select = None;
-            }
-            SettingsMessage::ToggleAiEnabled(v) => self.ai_enabled = v,
-            SettingsMessage::ToggleAiAutoCategorize(v) => self.ai_auto_categorize = v,
-            SettingsMessage::ToggleAiAutoSummarize(v) => self.ai_auto_summarize = v,
-            SettingsMessage::ToggleAiAutoDraft(v) => self.ai_auto_draft = v,
-            SettingsMessage::ToggleAiWritingStyle(v) => self.ai_writing_style = v,
-            SettingsMessage::ToggleAiAutoArchiveUpdates(v) => self.ai_auto_archive_updates = v,
-            SettingsMessage::ToggleAiAutoArchivePromotions(v) => {
-                self.ai_auto_archive_promotions = v;
-            }
-            SettingsMessage::ToggleAiAutoArchiveSocial(v) => self.ai_auto_archive_social = v,
-            SettingsMessage::ToggleAiAutoArchiveNewsletters(v) => {
-                self.ai_auto_archive_newsletters = v;
-            }
-            SettingsMessage::AiApiKeyChanged(v) => self.ai_api_key.set_text(v),
-            SettingsMessage::OllamaUrlChanged(v) => self.ai_ollama_url.set_text(v),
-            SettingsMessage::OllamaModelChanged(v) => self.ai_ollama_model.set_text(v),
             SettingsMessage::ListGripPress(list_id, index) => {
                 self.drag_state = Some(DragState {
                     list_id,

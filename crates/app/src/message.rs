@@ -202,6 +202,8 @@ pub enum Message {
     AgentLinksLoaded(Vec<(crate::agent_connect::AgentApp, crate::agent_connect::AgentLink)>),
     /// Writing Courly into an assistant's configuration finished.
     AgentConnected(crate::agent_connect::AgentApp, Result<(), String>),
+    /// Quitting and reopening an assistant finished.
+    AgentRestarted(crate::agent_connect::AgentApp, Result<(), String>),
     /// The Service answered a `rules.call` from Settings > Rules.
     RulesAnswered(
         crate::ui::settings::RulesOp,

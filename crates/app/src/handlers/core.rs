@@ -1286,6 +1286,7 @@ impl ReadyApp {
             SettingsEvent::SetAgentServerEnabled(enabled) => self.set_agent_server_enabled(enabled),
             SettingsEvent::RegenerateAgentToken => self.regenerate_agent_token(),
             SettingsEvent::ConnectAgent(agent) => self.connect_agent(agent),
+            SettingsEvent::RestartAgent(agent) => self.restart_agent(agent),
             SettingsEvent::RulesCall(params) => self.rules_call(params),
             SettingsEvent::AgentCall(params) => self.agent_call(params),
             SettingsEvent::LeaveList {

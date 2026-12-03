@@ -11,6 +11,10 @@ use crate::agent_connect::{self, AgentApp};
 use crate::service_client::{ClientError, ServiceClient};
 use crate::{Message, ReadyApp};
 
+/// How long a reopened assistant gets to start its MCP servers before
+/// Settings reads whether it loaded Courly.
+const RELAUNCH_GRACE: std::time::Duration = std::time::Duration::from_secs(8);
+
 /// Read every assistant's configuration, off the UI thread.
 fn load_agent_links() -> Task<Message> {
     Task::perform(
@@ -52,6 +56,44 @@ impl ReadyApp {
         )
     }
 
+    /// Quit and reopen an assistant off the UI thread, then give it a few
+    /// seconds to start Courly before reading the links again.
+    pub(crate) fn restart_agent(&mut self, agent: AgentApp) -> Task<Message> {
+        Task::perform(
+            async move {
+                let result = tokio::task::spawn_blocking(move || agent_connect::restart(agent))
+                    .await
+                    .unwrap_or_else(|error| Err(error.to_string()));
+                if result.is_ok() {
+                    tokio::time::sleep(RELAUNCH_GRACE).await;
+                }
+                result
+            },
+            move |result| Message::AgentRestarted(agent, result),
+        )
+    }
+
+    pub(crate) fn handle_agent_restarted(
+        &mut self,
+        agent: AgentApp,
+        result: Result<(), String>,
+    ) -> Task<Message> {
+        self.settings.connecting_agent = None;
+        let note = match result {
+            Ok(()) => t!("settings.ai.restart_done", app = agent.name()),
+            Err(error) => {
+                log::warn!("restarting {} failed: {error}", agent.name());
+                t!(
+                    "settings.ai.restart_failed",
+                    app = agent.name(),
+                    error = error
+                )
+            }
+        };
+        self.status_bar.show_confirmation(note.into_owned());
+        load_agent_links()
+    }
+
     pub(crate) fn handle_agent_connected(
         &mut self,
         agent: AgentApp,
@@ -59,7 +101,7 @@ impl ReadyApp {
     ) -> Task<Message> {
         self.settings.connecting_agent = None;
         let note = match result {
-            Ok(()) if agent.needs_restart() => {
+            Ok(()) if agent.can_restart() => {
                 t!("settings.ai.connect_done_restart", app = agent.name())
             }
             Ok(()) => t!("settings.ai.connect_done", app = agent.name()),

@@ -138,9 +138,6 @@ pub enum FilterId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputField {
     VipEmail,
-    AiApiKey,
-    OllamaUrl,
-    OllamaModel,
     SignatureName,
     // Account editor
     AccountName,
@@ -408,8 +405,12 @@ pub struct Settings {
         crate::agent_connect::AgentApp,
         crate::agent_connect::AgentLink,
     )>,
-    /// The assistant whose configuration is being written right now.
+    /// The assistant whose configuration is being written, or which is
+    /// being restarted, right now.
     pub connecting_agent: Option<crate::agent_connect::AgentApp>,
+    /// The assistant whose Restart was clicked once: the next click on it
+    /// restarts it, since that stops its conversations in progress.
+    pub restart_armed: Option<crate::agent_connect::AgentApp>,
     /// Mailing lists of the last months, busiest first.
     pub subscriptions: Vec<Subscription>,
     /// Translation languages being downloaded or removed, by code.
@@ -450,21 +451,6 @@ pub struct Settings {
     pub notify_categories: Vec<String>,
     pub vip_email_input: UndoableText,
     pub vip_senders: Vec<String>,
-    // AI
-    pub ai_provider: String,
-    pub ai_api_key: UndoableText,
-    pub ai_model: String,
-    pub ai_ollama_url: UndoableText,
-    pub ai_ollama_model: UndoableText,
-    pub ai_enabled: bool,
-    pub ai_auto_categorize: bool,
-    pub ai_auto_summarize: bool,
-    pub ai_auto_draft: bool,
-    pub ai_writing_style: bool,
-    pub ai_auto_archive_updates: bool,
-    pub ai_auto_archive_promotions: bool,
-    pub ai_auto_archive_social: bool,
-    pub ai_auto_archive_newsletters: bool,
     // Filter focus tracking
     pub focused_filter: Option<FilterId>,
     // Sheet
@@ -830,6 +816,7 @@ impl Default for Settings {
             agent_server: None,
             agent_links: Vec::new(),
             connecting_agent: None,
+            restart_armed: None,
             subscriptions: Vec::new(),
             language_work: std::collections::HashMap::new(),
             language_error: None,
@@ -855,20 +842,6 @@ impl Default for Settings {
             notify_categories: vec!["Primary".into()],
             vip_email_input: UndoableText::new(),
             vip_senders: Vec::new(),
-            ai_provider: "Claude".into(),
-            ai_api_key: UndoableText::new(),
-            ai_model: "claude-sonnet-4-6".into(),
-            ai_ollama_url: UndoableText::with_initial("http://localhost:11434"),
-            ai_ollama_model: UndoableText::with_initial("llama3.2"),
-            ai_enabled: true,
-            ai_auto_categorize: true,
-            ai_auto_summarize: true,
-            ai_auto_draft: true,
-            ai_writing_style: true,
-            ai_auto_archive_updates: false,
-            ai_auto_archive_promotions: false,
-            ai_auto_archive_social: false,
-            ai_auto_archive_newsletters: false,
             focused_filter: None,
             active_sheet: None,
             sheet_anim: animation::Animation::new(false)

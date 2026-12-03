@@ -76,6 +76,12 @@ pub fn run_stdio_bridge() -> ! {
 }
 
 async fn bridge(args: BridgeArgs) -> i32 {
+    // Being started is the proof Settings waits for: the assistant loaded
+    // Courly. A marker that cannot be written only leaves Settings asking
+    // for a restart, so the bridge goes on.
+    if let Err(error) = service_api::agent_links::mark_launched(&args.app_data_dir, &args.client) {
+        eprintln!("courly: cannot record this launch for Settings: {error}");
+    }
     let http = match reqwest::Client::builder().no_proxy().build() {
         Ok(client) => client,
         Err(error) => {
