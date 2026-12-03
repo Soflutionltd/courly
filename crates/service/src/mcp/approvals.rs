@@ -1,0 +1,630 @@
+//! Calls an account's policy holds for the user's approval, and the
+//! `agent.call` operations Settings uses to manage the policy.
+//!
+//! A held call keeps the agent's arguments in `agent_approvals` until the
+//! user decides. Approving runs the tool exactly as the agent asked, through
+//! the same dispatcher as an allowed call, and records it in the action
+//! log; refusing or letting it expire drops the arguments. The agent learns
+//! the outcome with `get_approval`.
+//!
+//! The description shown to the user (subjects, folder and label names,
+//! recipients) is read here, once, when the call is held. It is for the
+//! user's eyes only and never reaches the action log.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use db::db::queries_extra::agent::{
+    self, AgentApprovalDbRow, AgentApprovalInsert, list_agent_accounts, list_agent_actions,
+    list_agent_approvals, list_agent_policies,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use service_api::{
+    AgentAck, AgentApprovalPending, AgentApprovalRow, AgentLevel, AgentLogRow, AgentPolicyRow,
+    AgentRights, ApprovalStatus, Notification, ServiceError,
+};
+
+use super::audit::{self, Outcome};
+use super::catalog;
+use super::policy::{self, parse_rights};
+use super::tools::{self, ToolError, ToolResult, parse_args, read, require_account};
+use crate::boot::BootSharedState;
+
+/// A call nobody decided on within this long expires.
+const EXPIRY_MS: i64 = 24 * 60 * 60 * 1000;
+/// Subjects, recipients or labels shown per held call.
+const MAX_ITEMS: usize = 5;
+const MAX_ITEM_CHARS: usize = 120;
+const MAX_ERROR_CHARS: usize = 300;
+/// Decided calls and log rows Settings shows.
+const DECIDED_SHOWN: u32 = 30;
+const LOG_SHOWN: u32 = 100;
+
+/// What the user is shown about a held call, stored as `detail`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Detail {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    account_email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<String>,
+    #[serde(default)]
+    items: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    variant: Option<String>,
+}
+
+fn now_ms() -> i64 {
+    jiff::Timestamp::now().as_millisecond()
+}
+
+fn clip(text: &str, max_chars: usize) -> String {
+    text.chars().take(max_chars).collect()
+}
+
+fn text_arg(args: &Map<String, Value>, key: &str) -> Option<String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .filter(|text| !text.trim().is_empty())
+}
+
+fn list_arg(args: &Map<String, Value>, key: &str) -> Vec<String> {
+    args.get(key)
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn count_of(items: &[String]) -> Option<u32> {
+    u32::try_from(items.len()).ok()
+}
+
+fn shown(items: impl IntoIterator<Item = String>) -> Vec<String> {
+    items
+        .into_iter()
+        .take(MAX_ITEMS)
+        .map(|item| clip(&item, MAX_ITEM_CHARS))
+        .collect()
+}
+
+/// `read`, `unstarred`... for each flag a `set_flags` call changes.
+fn flag_changes(args: &Map<String, Value>) -> Option<String> {
+    let changes: Vec<&str> = [
+        ("read", "read", "unread"),
+        ("starred", "starred", "unstarred"),
+        ("pinned", "pinned", "unpinned"),
+    ]
+    .into_iter()
+    .filter_map(|(key, on, off)| {
+        args.get(key)
+            .and_then(Value::as_bool)
+            .map(|value| if value { on } else { off })
+    })
+    .collect();
+    (!changes.is_empty()).then(|| changes.join(","))
+}
+
+/// Read what the user needs to recognize the call.
+async fn describe(
+    boot_state: &Arc<BootSharedState>,
+    tool: &str,
+    args: &Map<String, Value>,
+    account_id: Option<String>,
+) -> Result<Detail, ToolError> {
+    let Some(account_id) = account_id else {
+        return Ok(Detail::default());
+    };
+    let tool = tool.to_string();
+    let args = args.clone();
+    read(boot_state, move |conn| {
+        let account = account_id.as_str();
+        let thread_ids = list_arg(&args, "thread_ids");
+        let subjects = |ids: &[String]| {
+            let first: Vec<String> = ids.iter().take(MAX_ITEMS).cloned().collect();
+            agent::agent_thread_subjects(conn, account, &first)
+        };
+        let message_subject = |message_id: Option<String>, thread_id: Option<String>| {
+            let message = match (message_id, thread_id) {
+                (Some(id), _) => agent::get_agent_message(conn, account, &id)?,
+                (None, Some(thread)) => {
+                    agent::latest_agent_message_in_thread(conn, account, &thread)?
+                }
+                (None, None) => None,
+            };
+            Ok::<_, String>(message.and_then(|message| message.subject))
+        };
+        let detail = match tool.as_str() {
+            "move_messages" => {
+                let destination = text_arg(&args, "dest_folder_id");
+                let target = match destination {
+                    Some(folder_id) => Some(
+                        agent::list_agent_folders(conn, Some(account))?
+                            .into_iter()
+                            .find(|folder| folder.id == folder_id)
+                            .map_or(folder_id, |folder| folder.name),
+                    ),
+                    None => None,
+                };
+                Detail {
+                    count: count_of(&thread_ids),
+                    target,
+                    items: shown(subjects(&thread_ids)?),
+                    variant: text_arg(&args, "action"),
+                    ..Detail::default()
+                }
+            }
+            "set_flags" => Detail {
+                count: count_of(&thread_ids),
+                items: shown(subjects(&thread_ids)?),
+                variant: flag_changes(&args),
+                ..Detail::default()
+            },
+            "set_labels" => {
+                let labels = agent::list_agent_labels(conn, Some(account))?;
+                let name = |id: &String| {
+                    labels
+                        .iter()
+                        .find(|label| &label.id == id)
+                        .map_or_else(|| id.clone(), |label| label.name.clone())
+                };
+                let changes: Vec<String> = list_arg(&args, "add")
+                    .iter()
+                    .map(|id| format!("+{}", name(id)))
+                    .chain(
+                        list_arg(&args, "remove")
+                            .iter()
+                            .map(|id| format!("-{}", name(id))),
+                    )
+                    .collect();
+                Detail {
+                    count: count_of(&thread_ids),
+                    target: (!changes.is_empty()).then(|| changes.join(", ")),
+                    items: shown(subjects(&thread_ids)?),
+                    ..Detail::default()
+                }
+            }
+            "create_folder" => Detail {
+                target: text_arg(&args, "name"),
+                ..Detail::default()
+            },
+            "save_attachment" => {
+                let file = match text_arg(&args, "attachment_id") {
+                    Some(id) => agent::get_agent_attachment(conn, account, &id)?
+                        .and_then(|attachment| attachment.filename),
+                    None => None,
+                };
+                Detail {
+                    target: text_arg(&args, "directory"),
+                    items: shown(file),
+                    ..Detail::default()
+                }
+            }
+            "create_draft" => {
+                let recipients: Vec<String> = ["to", "cc", "bcc"]
+                    .iter()
+                    .flat_map(|key| list_arg(&args, key))
+                    .collect();
+                Detail {
+                    count: count_of(&recipients),
+                    target: text_arg(&args, "subject"),
+                    items: shown(recipients),
+                    ..Detail::default()
+                }
+            }
+            "draft_reply" => Detail {
+                target: message_subject(
+                    text_arg(&args, "message_id"),
+                    text_arg(&args, "thread_id"),
+                )?,
+                variant: args
+                    .get("reply_all")
+                    .and_then(Value::as_bool)
+                    .filter(|all| *all)
+                    .map(|_| "reply_all".to_string()),
+                ..Detail::default()
+            },
+            "draft_forward" => {
+                let recipients = list_arg(&args, "to");
+                Detail {
+                    count: count_of(&recipients),
+                    target: message_subject(text_arg(&args, "message_id"), None)?,
+                    items: shown(recipients),
+                    ..Detail::default()
+                }
+            }
+            _ => Detail::default(),
+        };
+        Ok(detail)
+    })
+    .await
+}
+
+/// Tell the app something waits, with the current count. Best effort: the
+/// app may be closed, and Settings reads the queue when it opens.
+async fn announce(boot_state: &Arc<BootSharedState>, client: &str, tool: &str) {
+    let Some(sender) = boot_state.notification_sender() else {
+        return;
+    };
+    let pending = match read(boot_state, agent::count_pending_agent_approvals).await {
+        Ok(count) => count,
+        Err(error) => {
+            log::warn!(
+                "agent approvals: cannot count waiting calls: {}",
+                error.message
+            );
+            return;
+        }
+    };
+    let notification = Notification::AgentApprovalPending(AgentApprovalPending {
+        pending,
+        client: client.to_string(),
+        tool: tool.to_string(),
+        service_generation: 0,
+    });
+    if sender.send(notification).await.is_err() {
+        log::debug!("agent approvals: outbound queue closed, waiting call not announced");
+    }
+}
+
+/// Hold a call for the user's approval and tell the agent how to follow it.
+pub(crate) async fn hold(
+    boot_state: &Arc<BootSharedState>,
+    tool: &str,
+    args: &Map<String, Value>,
+    client: &str,
+) -> ToolResult {
+    let account_id = text_arg(args, "account_id");
+    let account_email = match account_id.as_deref() {
+        Some(id) => Some(require_account(boot_state, id).await?),
+        None => None,
+    };
+    let mut detail = describe(boot_state, tool, args, account_id.clone()).await?;
+    detail.account_email = account_email;
+    let row = AgentApprovalInsert {
+        created_at_ms: now_ms(),
+        client: clip(client, 80),
+        tool: tool.to_string(),
+        account_id,
+        args_json: Value::Object(args.clone()).to_string(),
+        detail_json: serde_json::to_string(&detail)
+            .map_err(|error| ToolError::failed(format!("Could not record the call: {error}")))?,
+    };
+    let write_db = boot_state
+        .write_db_state()
+        .map_err(|error| ToolError::failed(error.to_string()))?;
+    let approval_id = write_db
+        .with_write(move |conn| agent::insert_agent_approval(conn, &row))
+        .await
+        .map_err(ToolError::failed)?;
+    announce(boot_state, client, tool).await;
+    Ok(json!({
+        "status": "approval_required",
+        "approval_id": approval_id,
+        "message": "The user's settings require approval for this action. It waits in Courly \
+                    (Settings > AI assistants) and runs once the user approves it. Tell the \
+                    user, then check it with get_approval; do not ask for it again.",
+    }))
+}
+
+fn status_of(stored: &str) -> ApprovalStatus {
+    match stored {
+        "pending" => ApprovalStatus::Pending,
+        "running" => ApprovalStatus::Running,
+        "done" => ApprovalStatus::Done,
+        "denied" => ApprovalStatus::Denied,
+        "expired" => ApprovalStatus::Expired,
+        _ => ApprovalStatus::Failed,
+    }
+}
+
+fn status_name(status: ApprovalStatus) -> &'static str {
+    match status {
+        ApprovalStatus::Pending => "pending",
+        ApprovalStatus::Running => "running",
+        ApprovalStatus::Done => "done",
+        ApprovalStatus::Failed => "failed",
+        ApprovalStatus::Denied => "denied",
+        ApprovalStatus::Expired => "expired",
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GetApprovalArgs {
+    approval_id: i64,
+}
+
+/// The `get_approval` tool.
+pub(crate) async fn get_approval(
+    boot_state: &Arc<BootSharedState>,
+    args: &Map<String, Value>,
+) -> ToolResult {
+    let GetApprovalArgs { approval_id } = parse_args(args)?;
+    expire(boot_state).await;
+    let row = read(boot_state, move |conn| {
+        agent::get_agent_approval(conn, approval_id)
+    })
+    .await?
+    .ok_or_else(|| ToolError::rejected(format!("Unknown approval_id {approval_id}.")))?;
+    Ok(json!({
+        "approval_id": row.id,
+        "tool": row.tool,
+        "status": status_name(status_of(&row.status)),
+        "decided_at": row.decided_at,
+        "error": row.error,
+    }))
+}
+
+/// Expire calls nobody decided on in time.
+async fn expire(boot_state: &Arc<BootSharedState>) {
+    let Ok(write_db) = boot_state.write_db_state() else {
+        return;
+    };
+    let cutoff = now_ms() - EXPIRY_MS;
+    if let Err(error) = write_db
+        .with_write(move |conn| agent::expire_agent_approvals(conn, cutoff))
+        .await
+    {
+        log::warn!("agent approvals: expiry failed: {error}");
+    }
+}
+
+/// At startup: a call left `running` by a Service that stopped mid-way is
+/// marked failed, never run a second time.
+pub(crate) async fn recover(boot_state: &Arc<BootSharedState>) {
+    let Ok(write_db) = boot_state.write_db_state() else {
+        return;
+    };
+    match write_db
+        .with_write(agent::fail_interrupted_agent_approvals)
+        .await
+    {
+        Ok(0) => {}
+        Ok(count) => log::warn!("agent approvals: {count} interrupted call(s) marked failed"),
+        Err(error) => log::warn!("agent approvals: recovery failed: {error}"),
+    }
+}
+
+fn approval_row(row: AgentApprovalDbRow) -> AgentApprovalRow {
+    let detail: Detail = serde_json::from_str(&row.detail_json).unwrap_or_default();
+    AgentApprovalRow {
+        id: row.id,
+        created_at: row.created_at,
+        client: row.client,
+        tool: row.tool,
+        account_email: detail.account_email,
+        count: detail.count,
+        target: detail.target,
+        items: detail.items,
+        variant: detail.variant,
+        status: status_of(&row.status),
+        decided_at: row.decided_at,
+        error: row.error,
+    }
+}
+
+fn internal(error: impl std::fmt::Display) -> ServiceError {
+    ServiceError::Internal(error.to_string())
+}
+
+/// Policies, approvals and the recent log, as `agent.call` answers.
+pub(crate) async fn overview(boot_state: &Arc<BootSharedState>) -> Result<AgentAck, ServiceError> {
+    expire(boot_state).await;
+    let write_db = boot_state.write_db_state()?;
+    write_db
+        .with_read(|conn| {
+            let stored: std::collections::HashMap<String, AgentRights> = list_agent_policies(conn)?
+                .into_iter()
+                .map(|(account_id, json)| (account_id, parse_rights(&json)))
+                .collect();
+            let policies = list_agent_accounts(conn)?
+                .into_iter()
+                .map(|account| {
+                    let rights = stored.get(&account.id).copied().unwrap_or_default();
+                    AgentPolicyRow {
+                        level: AgentLevel::of(&rights),
+                        rights,
+                        account_id: account.id,
+                        email: account.email,
+                    }
+                })
+                .collect();
+            let approvals = list_agent_approvals(conn, DECIDED_SHOWN)?
+                .into_iter()
+                .map(approval_row)
+                .collect();
+            let log = list_agent_actions(conn, LOG_SHOWN)?
+                .into_iter()
+                .map(|row| AgentLogRow {
+                    id: row.id,
+                    created_at: row.created_at,
+                    client: row.client,
+                    tool: row.tool,
+                    account_id: row.account_id,
+                    summary: row.summary,
+                    outcome: row.outcome,
+                    error: row.error,
+                    duration_ms: row.duration_ms,
+                })
+                .collect();
+            Ok(AgentAck {
+                policies,
+                approvals,
+                log,
+                decided: None,
+            })
+        })
+        .await
+        .map_err(internal)
+}
+
+/// Store an account's grants.
+pub(crate) async fn set_policy(
+    boot_state: &Arc<BootSharedState>,
+    account_id: String,
+    rights: AgentRights,
+) -> Result<(), ServiceError> {
+    let json = serde_json::to_string(&rights.normalized()).map_err(internal)?;
+    let write_db = boot_state.write_db_state()?;
+    write_db
+        .with_write(move |conn| {
+            let known = list_agent_accounts(&conn.as_read())?
+                .iter()
+                .any(|account| account.id == account_id);
+            if !known {
+                return Err(format!("unknown account {account_id}"));
+            }
+            agent::set_agent_policy(conn, &account_id, &json, now_ms())
+        })
+        .await
+        .map_err(|message| ServiceError::InvalidParams {
+            method: "agent.call".into(),
+            message,
+        })
+}
+
+/// Approve (carry it out now) or refuse a held call. Returns where it ends.
+pub(crate) async fn decide(
+    boot_state: &Arc<BootSharedState>,
+    approval_id: i64,
+    approve: bool,
+) -> Result<ApprovalStatus, ServiceError> {
+    expire(boot_state).await;
+    let write_db = boot_state.write_db_state()?;
+    if !approve {
+        let denied = write_db
+            .with_write(move |conn| agent::deny_agent_approval(conn, approval_id, now_ms()))
+            .await
+            .map_err(internal)?;
+        return current_status(
+            boot_state,
+            approval_id,
+            denied.then_some(ApprovalStatus::Denied),
+        )
+        .await;
+    }
+    let claim = write_db
+        .with_write(move |conn| agent::claim_agent_approval(conn, approval_id, now_ms()))
+        .await
+        .map_err(internal)?;
+    let Some(claim) = claim else {
+        // Already decided, expired, or decided from another window.
+        return current_status(boot_state, approval_id, None).await;
+    };
+
+    let started = Instant::now();
+    let args: Result<Map<String, Value>, String> = serde_json::from_str(&claim.args_json)
+        .map_err(|error| format!("stored arguments unreadable: {error}"));
+    let spec = catalog::find(&claim.tool);
+    let (outcome, error) = match (spec, args) {
+        (None, _) => (Outcome::Error, Some(format!("unknown tool {}", claim.tool))),
+        (_, Err(error)) => (Outcome::Error, Some(error)),
+        (Some(spec), Ok(args)) => {
+            let access = policy::load(boot_state).await.map_err(internal)?;
+            // Boxed: a write tool goes back through `handlers::dispatch`,
+            // which is what called this function.
+            let result = Box::pin(tools::run(boot_state, spec.name, &args, &access)).await;
+            let (outcome, error) = match result {
+                Ok(_) => (Outcome::Ok, None),
+                Err(error) => (error.outcome, Some(error.message.clone())),
+            };
+            audit::record(
+                boot_state,
+                audit::Entry {
+                    client: &claim.client,
+                    tool: spec.name,
+                    risk: spec.risk,
+                    args: &args,
+                    outcome,
+                    error: error.as_deref(),
+                    duration_ms: i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
+                },
+            )
+            .await;
+            (outcome, error)
+        }
+    };
+    let error = error.map(|text| clip(&text, MAX_ERROR_CHARS));
+    let stored_error = error.clone();
+    write_db
+        .with_write(move |conn| {
+            agent::finish_agent_approval(conn, approval_id, stored_error.as_deref())
+        })
+        .await
+        .map_err(internal)?;
+    Ok(if outcome == Outcome::Ok && error.is_none() {
+        ApprovalStatus::Done
+    } else {
+        ApprovalStatus::Failed
+    })
+}
+
+async fn current_status(
+    boot_state: &Arc<BootSharedState>,
+    approval_id: i64,
+    known: Option<ApprovalStatus>,
+) -> Result<ApprovalStatus, ServiceError> {
+    if let Some(status) = known {
+        return Ok(status);
+    }
+    let row = read(boot_state, move |conn| {
+        agent::get_agent_approval(conn, approval_id)
+    })
+    .await
+    .map_err(|error| ServiceError::Internal(error.message))?;
+    row.map(|row| status_of(&row.status))
+        .ok_or_else(|| ServiceError::InvalidParams {
+            method: "agent.call".into(),
+            message: format!("unknown approval {approval_id}"),
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flag_changes_name_each_flag_set() {
+        let args = json!({ "read": true, "starred": false, "account_id": "a" });
+        assert_eq!(
+            flag_changes(args.as_object().expect("object")).as_deref(),
+            Some("read,unstarred")
+        );
+        assert_eq!(flag_changes(&Map::new()), None);
+    }
+
+    #[test]
+    fn a_stored_status_round_trips_and_an_unknown_one_reads_as_failed() {
+        for status in [
+            ApprovalStatus::Pending,
+            ApprovalStatus::Running,
+            ApprovalStatus::Done,
+            ApprovalStatus::Failed,
+            ApprovalStatus::Denied,
+            ApprovalStatus::Expired,
+        ] {
+            assert_eq!(status_of(status_name(status)), status);
+        }
+        assert_eq!(status_of("garbage"), ApprovalStatus::Failed);
+    }
+
+    #[test]
+    fn long_items_are_cut_and_few_are_shown() {
+        let items = shown((0..20).map(|index| format!("{index}{}", "x".repeat(500))));
+        assert_eq!(items.len(), MAX_ITEMS);
+        assert!(
+            items
+                .iter()
+                .all(|item| item.chars().count() == MAX_ITEM_CHARS)
+        );
+    }
+}

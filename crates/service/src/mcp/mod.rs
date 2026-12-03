@@ -21,16 +21,21 @@
 //! | `catalog.rs` | tools: schemas, annotations, risk level |
 //! | `limits.rs` | rate limits and answer size bounds |
 //! | `audit.rs` | `agent_actions` log |
+//! | `policy.rs` | per-account grants, checked before every tool |
+//! | `approvals.rs` | calls held for the user's approval, `agent.call` |
 //! | `tools/` | one file per tool group |
 
+mod approvals;
 mod audit;
 mod catalog;
 mod limits;
+mod policy;
 mod server;
 mod stdio_bridge;
 mod token;
 mod tools;
 
+pub(crate) use approvals::{decide, overview, set_policy};
 pub use stdio_bridge::run_stdio_bridge;
 pub(crate) use tools::notify_mailbox_changed;
 
@@ -293,6 +298,7 @@ pub(crate) async fn start_if_enabled(boot_state: &Arc<BootSharedState>) {
         }
     };
     lock(&runtime.inner).port = stored.port;
+    approvals::recover(boot_state).await;
     if stored.enabled && !boot_state.shutdown_token().is_cancelled() {
         start_listener(boot_state, stored.port, false).await;
     }

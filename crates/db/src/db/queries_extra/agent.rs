@@ -553,6 +553,266 @@ pub fn get_agent_account_email(
     ))
 }
 
+/// Subjects of some conversations, in the order asked, for the user to
+/// recognize an action waiting for approval. Unknown ids are skipped.
+pub fn agent_thread_subjects(
+    conn: &ReadConn<'_>,
+    account_id: &str,
+    thread_ids: &[String],
+) -> Result<Vec<String>, String> {
+    let mut subjects = Vec::with_capacity(thread_ids.len());
+    for thread_id in thread_ids {
+        let subject = optional(conn.query_row(
+            "SELECT COALESCE(subject, '') FROM threads WHERE account_id = ?1 AND id = ?2",
+            params![account_id, thread_id],
+            |row| row.get::<_, String>(0),
+        ))?;
+        if let Some(subject) = subject {
+            subjects.push(subject);
+        }
+    }
+    Ok(subjects)
+}
+
+// ── Policy and approvals ────────────────────────────────────
+
+/// The stored grants of every account that has some, as the JSON document
+/// `service_api::AgentRights` serializes to. Accounts without a row get the
+/// default preset.
+pub fn list_agent_policies(conn: &ReadConn<'_>) -> Result<Vec<(String, String)>, String> {
+    let mut stmt = conn
+        .prepare("SELECT account_id, rights FROM agent_policies")
+        .map_err(|e| e.to_string())?;
+    stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+pub fn set_agent_policy(
+    conn: &WriteConn<'_>,
+    account_id: &str,
+    rights_json: &str,
+    now_ms: i64,
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO agent_policies (account_id, rights, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(account_id) DO UPDATE SET rights = excluded.rights,
+                                               updated_at = excluded.updated_at",
+        params![account_id, rights_json, now_ms],
+    )
+    .map_err(|e| format!("set agent policy: {e}"))?;
+    Ok(())
+}
+
+/// A call held for the user's approval.
+#[derive(Debug, Clone)]
+pub struct AgentApprovalInsert {
+    pub created_at_ms: i64,
+    pub client: String,
+    pub tool: String,
+    pub account_id: Option<String>,
+    /// The agent's arguments, kept until the call is decided.
+    pub args_json: String,
+    /// What the user is shown, as JSON.
+    pub detail_json: String,
+}
+
+/// A held call as stored. `args_json` is gone once it was decided.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentApprovalDbRow {
+    pub id: i64,
+    pub created_at: i64,
+    pub client: String,
+    pub tool: String,
+    pub account_id: Option<String>,
+    pub detail_json: String,
+    /// `pending`, `running`, `done`, `failed`, `denied` or `expired`.
+    pub status: String,
+    pub decided_at: Option<i64>,
+    pub error: Option<String>,
+}
+
+/// What it takes to carry an approved call out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentApprovalClaim {
+    pub client: String,
+    pub tool: String,
+    pub args_json: String,
+}
+
+pub fn insert_agent_approval(
+    conn: &WriteConn<'_>,
+    row: &AgentApprovalInsert,
+) -> Result<i64, String> {
+    conn.execute(
+        "INSERT INTO agent_approvals
+           (created_at, client, tool, account_id, args, detail, status)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending')",
+        params![
+            row.created_at_ms,
+            row.client,
+            row.tool,
+            row.account_id,
+            row.args_json,
+            row.detail_json,
+        ],
+    )
+    .map_err(|e| format!("insert agent approval: {e}"))?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Calls still waiting.
+pub fn count_pending_agent_approvals(conn: &ReadConn<'_>) -> Result<u32, String> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM agent_approvals WHERE status = 'pending'",
+        [],
+        |row| row.get::<_, u32>(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Mark calls nobody decided on since before `cutoff_ms` as expired and
+/// drop their arguments. Returns how many expired.
+pub fn expire_agent_approvals(conn: &WriteConn<'_>, cutoff_ms: i64) -> Result<usize, String> {
+    conn.execute(
+        "UPDATE agent_approvals SET status = 'expired', args = NULL, decided_at = ?2
+         WHERE status = 'pending' AND created_at < ?1",
+        params![cutoff_ms, cutoff_ms],
+    )
+    .map_err(|e| format!("expire agent approvals: {e}"))
+}
+
+/// Drop decided calls older than `cutoff_ms`. Waiting ones stay.
+pub fn prune_agent_approvals(conn: &WriteConn<'_>, cutoff_ms: i64) -> Result<usize, String> {
+    conn.execute(
+        "DELETE FROM agent_approvals WHERE status NOT IN ('pending', 'running')
+           AND created_at < ?1",
+        params![cutoff_ms],
+    )
+    .map_err(|e| format!("prune agent approvals: {e}"))
+}
+
+/// Move a waiting call to `running` and hand back what it needs. `None`
+/// when it is not waiting any more, so a double click never runs it twice.
+pub fn claim_agent_approval(
+    conn: &WriteConn<'_>,
+    id: i64,
+    now_ms: i64,
+) -> Result<Option<AgentApprovalClaim>, String> {
+    let changed = conn
+        .execute(
+            "UPDATE agent_approvals SET status = 'running', decided_at = ?2
+             WHERE id = ?1 AND status = 'pending' AND args IS NOT NULL",
+            params![id, now_ms],
+        )
+        .map_err(|e| format!("claim agent approval: {e}"))?;
+    if changed == 0 {
+        return Ok(None);
+    }
+    conn.query_row(
+        "SELECT client, tool, args FROM agent_approvals WHERE id = ?1",
+        params![id],
+        |row| {
+            Ok(AgentApprovalClaim {
+                client: row.get(0)?,
+                tool: row.get(1)?,
+                args_json: row.get(2)?,
+            })
+        },
+    )
+    .map(Some)
+    .map_err(|e| format!("read claimed approval: {e}"))
+}
+
+/// Refuse a waiting call. Returns whether it was waiting.
+pub fn deny_agent_approval(conn: &WriteConn<'_>, id: i64, now_ms: i64) -> Result<bool, String> {
+    conn.execute(
+        "UPDATE agent_approvals SET status = 'denied', args = NULL, decided_at = ?2
+         WHERE id = ?1 AND status = 'pending'",
+        params![id, now_ms],
+    )
+    .map(|changed| changed > 0)
+    .map_err(|e| format!("deny agent approval: {e}"))
+}
+
+/// Record how a claimed call ended and drop its arguments.
+pub fn finish_agent_approval(
+    conn: &WriteConn<'_>,
+    id: i64,
+    error: Option<&str>,
+) -> Result<(), String> {
+    let status = if error.is_some() { "failed" } else { "done" };
+    conn.execute(
+        "UPDATE agent_approvals SET status = ?2, args = NULL, error = ?3 WHERE id = ?1",
+        params![id, status, error],
+    )
+    .map_err(|e| format!("finish agent approval: {e}"))?;
+    Ok(())
+}
+
+/// A call left `running` by a Service that stopped mid-way. Its outcome is
+/// unknown, so it ends as failed rather than being run a second time.
+pub fn fail_interrupted_agent_approvals(conn: &WriteConn<'_>) -> Result<usize, String> {
+    conn.execute(
+        "UPDATE agent_approvals SET status = 'failed', args = NULL,
+                error = 'Courly stopped while carrying it out.'
+         WHERE status = 'running'",
+        [],
+    )
+    .map_err(|e| format!("fail interrupted agent approvals: {e}"))
+}
+
+fn approval_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentApprovalDbRow> {
+    Ok(AgentApprovalDbRow {
+        id: row.get("id")?,
+        created_at: row.get("created_at")?,
+        client: row.get("client")?,
+        tool: row.get("tool")?,
+        account_id: row.get("account_id")?,
+        detail_json: row.get("detail")?,
+        status: row.get("status")?,
+        decided_at: row.get("decided_at")?,
+        error: row.get("error")?,
+    })
+}
+
+const APPROVAL_COLUMNS: &str =
+    "id, created_at, client, tool, account_id, detail, status, decided_at, error";
+
+/// Waiting calls oldest first, then up to `decided_limit` decided ones,
+/// newest first.
+pub fn list_agent_approvals(
+    conn: &ReadConn<'_>,
+    decided_limit: u32,
+) -> Result<Vec<AgentApprovalDbRow>, String> {
+    let sql = format!(
+        "SELECT {APPROVAL_COLUMNS} FROM agent_approvals
+         WHERE status IN ('pending', 'running')
+            OR id IN (SELECT id FROM agent_approvals
+                      WHERE status NOT IN ('pending', 'running')
+                      ORDER BY id DESC LIMIT ?1)
+         ORDER BY status IN ('pending', 'running') DESC,
+                  CASE WHEN status IN ('pending', 'running') THEN id ELSE -id END"
+    );
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    stmt.query_map(params![decided_limit], approval_row)
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+pub fn get_agent_approval(
+    conn: &ReadConn<'_>,
+    id: i64,
+) -> Result<Option<AgentApprovalDbRow>, String> {
+    optional(conn.query_row(
+        &format!("SELECT {APPROVAL_COLUMNS} FROM agent_approvals WHERE id = ?1"),
+        params![id],
+        approval_row,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -639,6 +899,90 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].outcome, "rate_limited");
         assert_eq!(rows[0].client, "Cursor");
+    }
+
+    fn hold(write: &WriteConn<'_>, created_at_ms: i64) -> i64 {
+        insert_agent_approval(
+            write,
+            &AgentApprovalInsert {
+                created_at_ms,
+                client: "Cursor".into(),
+                tool: "move_messages".into(),
+                account_id: Some("a1".into()),
+                args_json: r#"{"account_id":"a1"}"#.into(),
+                detail_json: "{}".into(),
+            },
+        )
+        .expect("insert")
+    }
+
+    #[test]
+    fn an_approval_runs_once_and_its_arguments_go_when_decided() {
+        let conn = seeded();
+        let write = WriteConn::from_raw(&conn);
+        let first = hold(&write, 100);
+        let second = hold(&write, 200);
+        let stale = hold(&write, 1);
+        assert_eq!(expire_agent_approvals(&write, 50).expect("expire"), 1);
+
+        let claim = claim_agent_approval(&write, first, 300)
+            .expect("claim")
+            .expect("was waiting");
+        assert_eq!(claim.tool, "move_messages");
+        assert!(
+            claim_agent_approval(&write, first, 301)
+                .expect("claim again")
+                .is_none(),
+            "a second click does not run it twice"
+        );
+        finish_agent_approval(&write, first, None).expect("finish");
+        assert!(deny_agent_approval(&write, second, 400).expect("deny"));
+        assert!(!deny_agent_approval(&write, second, 401).expect("deny again"));
+
+        let read = ReadConn::from_raw(&conn);
+        assert_eq!(count_pending_agent_approvals(&read).expect("count"), 0);
+        let rows = list_agent_approvals(&read, 10).expect("list");
+        let statuses: Vec<(i64, &str)> = rows.iter().map(|r| (r.id, r.status.as_str())).collect();
+        assert_eq!(
+            statuses,
+            [(stale, "expired"), (second, "denied"), (first, "done")]
+        );
+        let args: Option<String> = conn
+            .query_row(
+                "SELECT args FROM agent_approvals WHERE id = ?1",
+                params![first],
+                |row| row.get(0),
+            )
+            .expect("args");
+        assert_eq!(args, None);
+    }
+
+    #[test]
+    fn waiting_approvals_come_first_and_policies_round_trip() {
+        let conn = seeded();
+        let write = WriteConn::from_raw(&conn);
+        let decided = hold(&write, 100);
+        assert!(deny_agent_approval(&write, decided, 150).expect("deny"));
+        let waiting = hold(&write, 200);
+        set_agent_policy(&write, "a1", r#"{"read":"allow"}"#, 1).expect("set");
+        set_agent_policy(&write, "a1", r#"{"read":"deny"}"#, 2).expect("replace");
+
+        let read = ReadConn::from_raw(&conn);
+        let ids: Vec<i64> = list_agent_approvals(&read, 10)
+            .expect("list")
+            .iter()
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(ids, [waiting, decided]);
+        assert_eq!(count_pending_agent_approvals(&read).expect("count"), 1);
+        assert_eq!(
+            list_agent_policies(&read).expect("policies"),
+            [("a1".to_string(), r#"{"read":"deny"}"#.to_string())]
+        );
+        assert_eq!(
+            agent_thread_subjects(&read, "a1", &["t2".into(), "nope".into()]).expect("subjects"),
+            ["Later"]
+        );
     }
 
     #[test]

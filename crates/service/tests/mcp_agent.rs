@@ -20,10 +20,11 @@ use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use service_api::{
-    BoundedLineReader, JsonRpcRequest, McpRegenerateTokenParams, McpServerState,
-    McpSetEnabledParams, McpStatusAck, McpStatusParams, ParsedServiceMessage, RequestParams,
-    ServiceResponse, ShutdownResponse, TestSeedCachedAttachmentAck, TestSeedCachedAttachmentParams,
-    parse_service_message, write_message,
+    AgentAck, AgentLevel, AgentParams, ApprovalStatus, BoundedLineReader, JsonRpcRequest,
+    McpRegenerateTokenParams, McpServerState, McpSetEnabledParams, McpStatusAck, McpStatusParams,
+    ParsedServiceMessage, RequestParams, ServiceResponse, ShutdownResponse,
+    TestSeedCachedAttachmentAck, TestSeedCachedAttachmentParams, parse_service_message,
+    write_message,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
 
@@ -31,7 +32,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 type Agent = rmcp::service::RunningService<rmcp::RoleClient, ClientConfig>;
 
 const AGENT_NAME: &str = "courly-test-agent";
-const TOOL_COUNT: usize = 17;
+const TOOL_COUNT: usize = 18;
 
 fn failed(message: impl Into<String>) -> Box<dyn std::error::Error> {
     std::io::Error::other(message.into()).into()
@@ -453,6 +454,139 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
     called.push("list_templates");
     assert!(templates["templates"].is_array());
 
+    // ── Policy: the default preset holds filing for approval ─
+    let held_move = ok(
+        &agent,
+        "move_messages",
+        json!({ "account_id": account, "thread_ids": [ordinary[1]], "action": "trash" }),
+    )
+    .await?;
+    assert_eq!(held_move["status"], "approval_required");
+    let held_move_id = held_move["approval_id"]
+        .as_i64()
+        .ok_or_else(|| failed(format!("no approval_id in {held_move}")))?;
+    let waiting = ok(
+        &agent,
+        "get_approval",
+        json!({ "approval_id": held_move_id }),
+    )
+    .await?;
+    called.push("get_approval");
+    assert_eq!(waiting["status"], "pending");
+    assert_eq!(waiting["tool"], "move_messages");
+    assert_eq!(
+        harness.count("SELECT COUNT(*) FROM action_jobs")?,
+        jobs_before,
+        "a held call plans nothing"
+    );
+
+    let refused: AgentAck = harness
+        .request(RequestParams::Agent {
+            params: AgentParams::Decide {
+                approval_id: held_move_id,
+                approve: false,
+            },
+        })
+        .await?;
+    assert_eq!(refused.decided, Some(ApprovalStatus::Denied));
+    let after_refusal = ok(
+        &agent,
+        "get_approval",
+        json!({ "approval_id": held_move_id }),
+    )
+    .await?;
+    assert_eq!(after_refusal["status"], "denied");
+    assert_eq!(
+        harness.count(
+            "SELECT COUNT(*) FROM agent_approvals WHERE args IS NOT NULL AND status <> 'pending'"
+        )?,
+        0,
+        "a decided call keeps no arguments"
+    );
+
+    let held_labels = ok(
+        &agent,
+        "set_labels",
+        json!({ "account_id": account, "thread_ids": [ordinary[1]], "add": [label] }),
+    )
+    .await?;
+    let held_labels_id = held_labels["approval_id"]
+        .as_i64()
+        .ok_or_else(|| failed(format!("no approval_id in {held_labels}")))?;
+    let approved: AgentAck = harness
+        .request(RequestParams::Agent {
+            params: AgentParams::Decide {
+                approval_id: held_labels_id,
+                approve: true,
+            },
+        })
+        .await?;
+    assert_eq!(approved.decided, Some(ApprovalStatus::Done));
+    assert_eq!(
+        harness.count("SELECT COUNT(*) FROM action_jobs")?,
+        jobs_before + 1,
+        "the approved call ran through the action service"
+    );
+    let twice: AgentAck = harness
+        .request(RequestParams::Agent {
+            params: AgentParams::Decide {
+                approval_id: held_labels_id,
+                approve: true,
+            },
+        })
+        .await?;
+    assert_eq!(
+        twice.decided,
+        Some(ApprovalStatus::Done),
+        "a second click reports the outcome and runs nothing"
+    );
+    assert_eq!(
+        harness.count("SELECT COUNT(*) FROM action_jobs")?,
+        jobs_before + 1
+    );
+
+    // ── Policy: an account switched off is hidden ───────────
+    let set_level = |level: AgentLevel| -> TestResult<RequestParams> {
+        Ok(RequestParams::Agent {
+            params: AgentParams::SetPolicy {
+                account_id: account.clone(),
+                rights: level
+                    .rights()
+                    .ok_or_else(|| failed("a preset has rights"))?,
+            },
+        })
+    };
+    let off: AgentAck = harness.request(set_level(AgentLevel::Off)?).await?;
+    assert_eq!(off.policies[0].level, AgentLevel::Off);
+    let (none_shared, none_message) = call(&agent, "list_accounts", json!({})).await?;
+    assert!(
+        none_shared,
+        "with every account hidden there is nothing to list"
+    );
+    assert!(
+        none_message
+            .to_string()
+            .contains("No mail account is shared"),
+        "{none_message}"
+    );
+    let (hidden_read, hidden_message) = call(
+        &agent,
+        "get_thread",
+        json!({ "account_id": account, "thread_id": ordinary[0] }),
+    )
+    .await?;
+    assert!(hidden_read);
+    assert!(
+        hidden_message.to_string().contains("not shared"),
+        "{hidden_message}"
+    );
+    let (nothing_shared, _) =
+        call(&agent, "search_messages", json!({ "query": "is:unread" })).await?;
+    assert!(nothing_shared, "no account left to search");
+
+    let organize: AgentAck = harness.request(set_level(AgentLevel::Organize)?).await?;
+    assert_eq!(organize.policies[0].level, AgentLevel::Organize);
+
     // ── Attachments ─────────────────────────────────────────
     // The demo attachments have no bytes behind them, so one is planted in
     // the attachment cache the way the Service harness does it.
@@ -634,8 +768,8 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
     // The plans went through the journal the app's clicks use.
     assert_eq!(
         harness.count("SELECT COUNT(*) FROM action_jobs")?,
-        jobs_before + 3,
-        "one journaled plan per accepted filing call"
+        jobs_before + 4,
+        "one journaled plan per accepted filing call, the approved one included"
     );
     let mut applied = false;
     for _ in 0..50 {
@@ -735,6 +869,12 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
     };
     assert!(logged("ok")? >= i64::try_from(TOOL_COUNT)? - 1);
     assert_eq!(logged("rate_limited")?, 1);
+    assert_eq!(logged("pending")?, 2, "two calls waited for approval");
+    assert_eq!(
+        logged("forbidden")?,
+        3,
+        "three calls reached only hidden accounts"
+    );
     assert!(logged("rejected")? >= 4);
     assert_eq!(
         harness.count("SELECT COUNT(*) FROM agent_actions WHERE client <> 'courly-test-agent'")?,

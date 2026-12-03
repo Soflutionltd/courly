@@ -213,6 +213,59 @@ static MIGRATIONS: &[Migration] = &[
               ) WITHOUT ROWID;
               CREATE INDEX idx_rule_evaluations_date ON rule_evaluations(message_date);",
     },
+    Migration {
+        version: 113,
+        description: "AI agent policy per account and actions awaiting approval",
+        // `agent_policies` holds the grants the user chose per account; an
+        // account without a row gets the default preset. `agent_approvals`
+        // queues the calls a policy holds for the user: `args` keeps the
+        // agent's arguments only until the call is decided, and `detail`
+        // describes it for the user (subjects, folder names), so neither
+        // column is ever copied to the action log. `agent_actions` is
+        // rebuilt to accept the two new outcomes, `forbidden` (the policy
+        // refused) and `pending` (held for approval).
+        sql: "CREATE TABLE agent_policies (
+                account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+                rights TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+              );
+              CREATE TABLE agent_approvals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at INTEGER NOT NULL,
+                client TEXT NOT NULL,
+                tool TEXT NOT NULL,
+                account_id TEXT,
+                args TEXT,
+                detail TEXT NOT NULL,
+                status TEXT NOT NULL CHECK (status IN
+                  ('pending', 'running', 'done', 'failed', 'denied', 'expired')),
+                decided_at INTEGER,
+                error TEXT
+              );
+              CREATE INDEX idx_agent_approvals_status ON agent_approvals(status, id);
+              CREATE TABLE agent_actions_v113 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at INTEGER NOT NULL,
+                client TEXT NOT NULL,
+                tool TEXT NOT NULL,
+                risk TEXT NOT NULL CHECK (risk IN ('read', 'write', 'sensitive')),
+                account_id TEXT,
+                summary TEXT NOT NULL,
+                outcome TEXT NOT NULL CHECK (outcome IN
+                  ('ok', 'error', 'rate_limited', 'rejected', 'forbidden', 'pending')),
+                error TEXT,
+                duration_ms INTEGER NOT NULL DEFAULT 0
+              );
+              INSERT INTO agent_actions_v113
+                (id, created_at, client, tool, risk, account_id, summary, outcome, error,
+                 duration_ms)
+                SELECT id, created_at, client, tool, risk, account_id, summary, outcome, error,
+                       duration_ms
+                FROM agent_actions;
+              DROP TABLE agent_actions;
+              ALTER TABLE agent_actions_v113 RENAME TO agent_actions;
+              CREATE INDEX idx_agent_actions_created ON agent_actions(created_at DESC);",
+    },
 ];
 
 /// Run all pending migrations. Called once at startup.

@@ -1,4 +1,5 @@
 use crate::action::{ActionCompleted, OperationOutcome, SyncProgress};
+use crate::agent::AgentApprovalPending;
 use crate::attachment::{EvictionCompleted, GcCompleted};
 use crate::boot::{BootPhaseKind, BootProgress};
 use crate::cal_action::{CalendarActionCompleted, CalendarOperationOutcome};
@@ -87,6 +88,9 @@ pub enum CoalesceKey {
     /// Phase 7-4: per-rebuild progress, keyed by `rebuild_id` so two
     /// concurrent rebuilds (rare) don't collapse onto each other.
     IndexRebuildProgress(String),
+    /// An agent's action waits for approval. No sub-key: the UI shows the
+    /// latest count, so a burst of requests collapses to one frame.
+    AgentApproval,
     /// Synthetic key used only by in-process queue tests in consumer crates.
     /// The queue's per-class enqueue logic is generic over `Classifiable`,
     /// and tests construct mock items with arbitrary string-keyed coalesce
@@ -237,6 +241,11 @@ pub enum Notification {
     /// `MustDeliver`: the UI's status-bar dismiss logic awaits this.
     #[serde(rename = "index.rebuild_completed")]
     IndexRebuildCompleted(IndexRebuildCompleted),
+    /// An AI agent asked for an action the account's policy holds for the
+    /// user's approval. `Coalesce` on one key: the UI only needs the
+    /// latest count to tell the user something is waiting.
+    #[serde(rename = "agent.approval_pending")]
+    AgentApprovalPending(AgentApprovalPending),
     /// Test-only variant. Lets the wire round-trip be exercised when no
     /// production payload happens to match a test's needs. Compiled out of
     /// release builds via `#[cfg(test)]`.
@@ -296,6 +305,9 @@ impl Notification {
                 key: CoalesceKey::IndexRebuildProgress(p.rebuild_id.clone()),
             },
             Self::IndexRebuildCompleted(_) => NotificationClass::MustDeliver,
+            Self::AgentApprovalPending(_) => NotificationClass::Coalesce {
+                key: CoalesceKey::AgentApproval,
+            },
             #[cfg(test)]
             Self::TestEcho { .. } => NotificationClass::Coalesce {
                 key: CoalesceKey::test("test.echo"),
@@ -327,6 +339,7 @@ impl Notification {
             Self::GcCompleted(_) => "gc.completed",
             Self::IndexRebuildProgress(_) => "index.rebuild_progress",
             Self::IndexRebuildCompleted(_) => "index.rebuild_completed",
+            Self::AgentApprovalPending(_) => "agent.approval_pending",
             #[cfg(test)]
             Self::TestEcho { .. } => "test.echo",
         }
@@ -383,6 +396,7 @@ impl Notification {
             Self::GcCompleted(completed) => Some(completed.generation()),
             Self::IndexRebuildProgress(progress) => Some(progress.generation()),
             Self::IndexRebuildCompleted(completed) => Some(completed.generation()),
+            Self::AgentApprovalPending(pending) => Some(pending.generation()),
             #[cfg(test)]
             Self::TestEcho { .. } => None,
         }
@@ -421,6 +435,7 @@ impl Notification {
             Self::GcCompleted(completed) => completed.set_generation(generation),
             Self::IndexRebuildProgress(progress) => progress.set_generation(generation),
             Self::IndexRebuildCompleted(completed) => completed.set_generation(generation),
+            Self::AgentApprovalPending(pending) => pending.set_generation(generation),
             #[cfg(test)]
             Self::TestEcho { .. } => {}
         }

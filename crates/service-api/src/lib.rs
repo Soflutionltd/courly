@@ -1,5 +1,6 @@
 mod account;
 mod action;
+mod agent;
 pub mod actions;
 mod attachment;
 mod boot;
@@ -45,6 +46,10 @@ pub use action::{
     RemoteFailure, SendAck, SendAttachmentSource, SendIntent, SendWireAttachment, SendWireMessage,
     SendWireRequest, SyncProgress, WireFolderId, WireJobStatus, WireLabelGroupId, WireLabelId,
     WireMailOperation,
+};
+pub use agent::{
+    AgentAck, AgentApprovalPending, AgentApprovalRow, AgentCapability, AgentGrant, AgentLevel,
+    AgentLogRow, AgentParams, AgentPolicyRow, AgentRights, ApprovalStatus,
 };
 pub use attachment::{
     AttachmentCacheSizeAck, AttachmentCacheSizeParams, AttachmentClearCacheAck,

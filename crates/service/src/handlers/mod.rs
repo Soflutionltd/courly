@@ -1,5 +1,6 @@
 mod account;
 mod account_verify;
+mod agent;
 mod action;
 mod action_mark_chat_read;
 mod action_mark_thread_read;
@@ -143,6 +144,7 @@ pub(crate) async fn dispatch(
         }
         RequestParams::SenderBlock { params } => sender::handle_block(&boot_state, params).await,
         RequestParams::Rules { params } => rules::handle_call(&boot_state, params).await,
+        RequestParams::Agent { params } => agent::handle_call(&boot_state, params).await,
         RequestParams::SenderUnblock { params } => {
             sender::handle_unblock(&boot_state, params).await
         }

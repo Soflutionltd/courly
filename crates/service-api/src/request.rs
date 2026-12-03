@@ -31,6 +31,7 @@ use crate::label::{
     LabelSaveParams,
 };
 use crate::mcp::{McpRegenerateTokenParams, McpSetEnabledParams, McpStatusParams};
+use crate::agent::AgentParams;
 use crate::rules::RulesParams;
 use crate::oauth::OauthExchangeCodeParams;
 use crate::pinned_search::{
@@ -1667,6 +1668,12 @@ pub enum RequestParams {
     Rules {
         params: RulesParams,
     },
+    /// What AI agents may do: per-account policy, approvals, action log.
+    /// Answers with the whole picture. 120 s timeout: an approval carries
+    /// the agent's action out, which can file a hundred conversations.
+    Agent {
+        params: AgentParams,
+    },
     /// Phase 7-4: read the ExtractRuntime's running status counters
     /// (queue depth + indexed/skipped/failed totals) for the
     /// status-bar polling.
@@ -1897,6 +1904,7 @@ impl RequestParams {
             Self::McpSetEnabled { .. } => "mcp.set_enabled",
             Self::McpRegenerateToken { .. } => "mcp.regenerate_token",
             Self::Rules { .. } => "rules.call",
+            Self::Agent { .. } => "agent.call",
             Self::ExtractStatus { .. } => "extract.status",
             Self::IndexRebuild { .. } => "index.rebuild",
             Self::TestPanic => "test.panic",
@@ -2072,7 +2080,9 @@ impl RequestParams {
             | Self::McpRegenerateToken { .. } => {
                 RequestTimeoutKind::Finite(Duration::from_secs(15))
             }
-            Self::Rules { .. } => RequestTimeoutKind::Finite(Duration::from_secs(120)),
+            Self::Rules { .. } | Self::Agent { .. } => {
+                RequestTimeoutKind::Finite(Duration::from_secs(120))
+            }
             // Phase 7-4: in-memory counter read; cheap.
             Self::ExtractStatus { .. } => RequestTimeoutKind::Finite(Duration::from_secs(5)),
             // Phase 7-4: handler spawns a tracked task and returns
@@ -2197,6 +2207,8 @@ impl RequestParams {
             | Self::McpRegenerateToken { .. }
             // A replayed "run now" or "create" would act or insert twice.
             | Self::Rules { .. }
+            // A replayed approval would carry the action out twice.
+            | Self::Agent { .. }
             | Self::PinnedSearchCreateOrUpdate { .. } => Idempotency::Mutating,
 
             Self::ActionMarkChatRead { .. }
@@ -2387,6 +2399,7 @@ impl RequestParams {
             Self::McpSetEnabled { params } => serde_json::json!({ "params": params }),
             Self::McpRegenerateToken { params } => serde_json::json!({ "params": params }),
             Self::Rules { params } => serde_json::json!({ "params": params }),
+            Self::Agent { params } => serde_json::json!({ "params": params }),
             Self::ExtractStatus { params } => serde_json::json!({ "params": params }),
             Self::IndexRebuild { params } => serde_json::json!({ "params": params }),
             Self::TestPanic => Value::Null,
@@ -3096,6 +3109,15 @@ impl RequestParams {
                 let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
                     .map_err(|e| format!("rules.call params: {e}"))?;
                 Ok(Self::Rules { params: p.params })
+            }
+            "agent.call" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: AgentParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("agent.call params: {e}"))?;
+                Ok(Self::Agent { params: p.params })
             }
             "extract.status" => {
                 #[derive(Deserialize)]

@@ -1,6 +1,7 @@
 //! Tool execution: one entry point, [`call`], that every `tools/call`
 //! request goes through. It finds the tool in the catalog, applies the rate
-//! limit, runs the tool, bounds the answer and records the call.
+//! limit, asks the account's policy, runs or holds the tool, bounds the
+//! answer and records the call.
 //!
 //! Tools that change mail build the `RequestParams` the app would send and
 //! hand it to `handlers::dispatch`; none of them writes a mail table itself.
@@ -18,9 +19,11 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use service_api::RequestParams;
 
+use super::approvals;
 use super::audit::{self, Outcome};
 use super::catalog::{self, Risk};
 use super::limits::{self, RetryAfter};
+use super::policy::{self, Access, Gate};
 use crate::boot::BootSharedState;
 
 /// Why a tool did not produce an answer.
@@ -144,19 +147,23 @@ pub(crate) async fn notify_mailbox_changed(boot_state: &Arc<BootSharedState>, ac
     }
 }
 
-async fn run(
+/// Run a tool the policy already let through. `access` hides the accounts
+/// agents may not read from the tools that read across accounts.
+pub(crate) async fn run(
     boot_state: &Arc<BootSharedState>,
     name: &str,
     args: &Map<String, Value>,
+    access: &Access,
 ) -> ToolResult {
     match name {
-        "list_accounts" => read::list_accounts(boot_state, args).await,
-        "list_folders" => read::list_folders(boot_state, args).await,
-        "search_messages" => read::search_messages(boot_state, args).await,
+        "list_accounts" => read::list_accounts(boot_state, args, access).await,
+        "list_folders" => read::list_folders(boot_state, args, access).await,
+        "search_messages" => read::search_messages(boot_state, args, access).await,
         "get_thread" => read::get_thread(boot_state, args).await,
         "get_message" => read::get_message(boot_state, args).await,
-        "new_messages_since" => read::new_messages_since(boot_state, args).await,
+        "new_messages_since" => read::new_messages_since(boot_state, args, access).await,
         "list_templates" => read::list_templates(boot_state, args).await,
+        "get_approval" => approvals::get_approval(boot_state, args).await,
         "list_attachments" => attachments::list_attachments(boot_state, args).await,
         "get_attachment_text" => attachments::get_attachment_text(boot_state, args).await,
         "save_attachment" => attachments::save_attachment(boot_state, args).await,
@@ -230,11 +237,58 @@ pub(crate) async fn call(
         return failure(&message);
     }
 
-    let (response, outcome, error) = match run(boot_state, spec.name, &args).await {
+    let access = match policy::load(boot_state).await {
+        Ok(access) => access,
+        Err(message) => {
+            audit::record(
+                boot_state,
+                audit::Entry {
+                    client,
+                    tool: spec.name,
+                    risk: spec.risk,
+                    args: &args,
+                    outcome: Outcome::Error,
+                    error: Some(&message),
+                    duration_ms: elapsed_ms(started),
+                },
+            )
+            .await;
+            return failure(&message);
+        }
+    };
+    let account_id = args.get("account_id").and_then(Value::as_str);
+    let held = match access.gate(spec.capability, account_id) {
+        Gate::Run => false,
+        Gate::Hold => true,
+        Gate::Forbidden(message) => {
+            audit::record(
+                boot_state,
+                audit::Entry {
+                    client,
+                    tool: spec.name,
+                    risk: spec.risk,
+                    args: &args,
+                    outcome: Outcome::Forbidden,
+                    error: None,
+                    duration_ms: elapsed_ms(started),
+                },
+            )
+            .await;
+            return failure(&message);
+        }
+    };
+
+    let result = if held {
+        approvals::hold(boot_state, spec.name, &args, client).await
+    } else {
+        run(boot_state, spec.name, &args, &access).await
+    };
+    let success = if held { Outcome::Pending } else { Outcome::Ok };
+    let (response, outcome, error) = match result {
         Ok(value) => match serde_json::to_string(&value) {
             Ok(text) if text.len() <= limits::MAX_RESPONSE_BYTES => (
                 CallToolResult::success(vec![ContentBlock::text(text)]),
-                Outcome::Ok,
+                success,
                 None,
             ),
             Ok(_) => {

@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 use super::{ToolError, ToolResult, parse_args, read, require_account};
 use crate::boot::BootSharedState;
 use crate::mcp::catalog::UNTRUSTED_NOTICE;
+use crate::mcp::policy::Access;
 use crate::mcp::limits::{
     self, MAX_THREAD_MESSAGES, THREAD_BODY_CHARS, body_chars, list_limit, slice_text,
 };
@@ -50,9 +51,11 @@ fn object(value: Value) -> Map<String, Value> {
 pub(super) async fn list_accounts(
     boot_state: &Arc<BootSharedState>,
     args: &Map<String, Value>,
+    access: &Access,
 ) -> ToolResult {
     let NoArgs {} = parse_args(args)?;
-    let accounts = read(boot_state, list_agent_accounts).await?;
+    let mut accounts = read(boot_state, list_agent_accounts).await?;
+    accounts.retain(|account| !access.is_hidden(&account.id));
     Ok(json!({ "accounts": accounts }))
 }
 
@@ -65,17 +68,20 @@ struct ListFoldersArgs {
 pub(super) async fn list_folders(
     boot_state: &Arc<BootSharedState>,
     args: &Map<String, Value>,
+    access: &Access,
 ) -> ToolResult {
     let ListFoldersArgs { account_id } = parse_args(args)?;
     if let Some(account_id) = account_id.as_deref() {
         require_account(boot_state, account_id).await?;
     }
-    let (folders, labels) = read(boot_state, move |conn| {
+    let (mut folders, mut labels) = read(boot_state, move |conn| {
         let folders = list_agent_folders(conn, account_id.as_deref())?;
         let labels = list_agent_labels(conn, account_id.as_deref())?;
         Ok((folders, labels))
     })
     .await?;
+    folders.retain(|folder| !access.is_hidden(&folder.account_id));
+    labels.retain(|label| !access.is_hidden(&label.account_id));
     Ok(json!({ "folders": folders, "labels": labels }))
 }
 
@@ -109,6 +115,7 @@ fn search_row(result: &UnifiedSearchResult) -> Value {
 pub(super) async fn search_messages(
     boot_state: &Arc<BootSharedState>,
     args: &Map<String, Value>,
+    access: &Access,
 ) -> ToolResult {
     let SearchArgs {
         query,
@@ -133,7 +140,12 @@ pub(super) async fn search_messages(
     // Without an index the pipeline answers from SQL alone and says so.
     let search_state = runtime.search_read(app_data_dir).ok();
     let body_read = runtime.body_read(app_data_dir).ok();
-    let scope = account_id.map_or(AccountScope::All, AccountScope::Single);
+    // An account hidden from agents never enters an all-accounts search.
+    let scope = match account_id {
+        Some(account_id) => AccountScope::Single(account_id),
+        None if access.hides_any() => AccountScope::Multiple(access.visible()),
+        None => AccountScope::All,
+    };
     let results = read(boot_state, move |conn| {
         search(
             &query,
@@ -145,10 +157,12 @@ pub(super) async fn search_messages(
         )
     })
     .await?;
-    let (rows, degraded) = match results {
+    let (mut rows, degraded) = match results {
         SearchResults::FullIndex(rows) => (rows, false),
         SearchResults::Degraded(rows) => (rows, true),
     };
+    // Backstop to the scope: a result from a hidden account never leaves.
+    rows.retain(|row| !access.is_hidden(&row.account_id));
     let total = rows.len();
     let offset = offset.unwrap_or(0);
     let limit = list_limit(limit) as usize;
@@ -395,6 +409,7 @@ struct NewMessagesArgs {
 pub(super) async fn new_messages_since(
     boot_state: &Arc<BootSharedState>,
     args: &Map<String, Value>,
+    access: &Access,
 ) -> ToolResult {
     let NewMessagesArgs {
         cursor,
@@ -440,8 +455,11 @@ pub(super) async fn new_messages_since(
         date: last.date,
         message_id: last.id.clone(),
     });
+    // The cursor moves past messages of hidden accounts without showing
+    // them, so a later call never meets them again.
     let rows: Vec<Value> = messages
         .iter()
+        .filter(|message| !access.is_hidden(&message.account_id))
         .map(|message| Value::Object(message_headers(message)))
         .collect();
     Ok(untrusted(object(json!({
