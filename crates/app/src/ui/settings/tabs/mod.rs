@@ -13,6 +13,7 @@ use crate::ui::widgets;
 
 mod accounts;
 mod ai;
+mod assistants;
 mod behavior;
 mod contacts;
 mod general;
@@ -34,6 +35,7 @@ pub(super) fn settings_view(state: &Settings) -> Element<'_, SettingsMessage> {
         Tab::Appearance => theme_panel::theme_tab(state),
         Tab::Notifications => behavior::notifications_tab(state),
         Tab::Ai => ai::ai_tab(state),
+        Tab::Assistants => assistants::assistants_tab(state),
         Tab::Translator => translator::translator_tab(state),
         Tab::Shortcuts => reference::shortcuts_tab(),
         Tab::Layout => general::layout_tab(state),

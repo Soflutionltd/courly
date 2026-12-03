@@ -1,0 +1,64 @@
+//! Settings > AI assistants: hand the tab's `agent.call` requests to the
+//! Service and its answers back to the Settings panel, and tell the user
+//! when an assistant waits for their approval.
+
+use iced::Task;
+use rust_i18n::t;
+use service_api::{AgentAck, AgentApprovalPending, AgentParams};
+
+use crate::ui::settings::AgentOp;
+use crate::{Message, ReadyApp};
+
+impl ReadyApp {
+    /// Policies, approvals and the recent log.
+    pub(crate) fn load_agents(&self) -> Task<Message> {
+        self.agent_call(AgentParams::Overview)
+    }
+
+    pub(crate) fn agent_call(&self, params: AgentParams) -> Task<Message> {
+        let op = AgentOp::of(&params);
+        let Some(client) = self.service_client.clone() else {
+            let error = t!("main.side_panel.templates.service_unavailable").into_owned();
+            return Task::done(Message::AgentsAnswered(op, Err(error)));
+        };
+        Task::perform(
+            async move { client.agent_call(params).await.map_err(|e| e.to_string()) },
+            move |result| Message::AgentsAnswered(op, result),
+        )
+    }
+
+    pub(crate) fn handle_agents_answered(
+        &mut self,
+        op: AgentOp,
+        result: Result<AgentAck, String>,
+    ) -> Task<Message> {
+        let failed_change = result.is_err() && op == AgentOp::SetPolicy;
+        if let Some(note) = self.settings.apply_agents_ack(op, result) {
+            self.status_bar.show_confirmation(note);
+        }
+        // The dropdown moved before the answer: read the stored state back.
+        if failed_change {
+            return self.load_agents();
+        }
+        Task::none()
+    }
+
+    /// An assistant asked for something the account's policy holds for
+    /// approval: say so in the status bar and refresh the list.
+    pub(crate) fn handle_agent_approval_pending(
+        &mut self,
+        pending: &AgentApprovalPending,
+    ) -> Task<Message> {
+        let note = if pending.pending > 1 {
+            t!(
+                "settings.assistants.pending_many",
+                app = pending.client,
+                count = pending.pending
+            )
+        } else {
+            t!("settings.assistants.pending_one", app = pending.client)
+        };
+        self.status_bar.show_confirmation(note.into_owned());
+        self.load_agents()
+    }
+}

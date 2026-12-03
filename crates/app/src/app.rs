@@ -974,7 +974,10 @@ impl BootingApp {
                     | service_api::Notification::EvictionCompleted(_)
                     | service_api::Notification::GcCompleted(_)
                     | service_api::Notification::IndexRebuildProgress(_)
-                    | service_api::Notification::IndexRebuildCompleted(_) => {
+                    | service_api::Notification::IndexRebuildCompleted(_)
+                    // The MCP server starts after boot.ready; a call held
+                    // before that is listed when Settings opens.
+                    | service_api::Notification::AgentApprovalPending(_) => {
                         log::debug!(
                             "BootingApp dropped action / sync / push / calendar / extract notification (no plans in flight pre-ready, push/calendar/extract start post-ready)"
                         );

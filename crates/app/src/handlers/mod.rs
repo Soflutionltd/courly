@@ -8,6 +8,7 @@
 
 mod accounts;
 mod agents;
+mod assistants;
 pub(crate) mod attachments;
 mod calendar;
 mod category_menu;

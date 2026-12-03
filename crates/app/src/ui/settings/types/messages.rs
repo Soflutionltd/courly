@@ -2,6 +2,7 @@ use iced::Point;
 
 use super::contacts::{ContactField, ImportContactField};
 use super::import_wizard::ImportResult;
+use super::agents::AgentsMsg;
 use super::rules::RulesMsg;
 use super::signatures::SignatureSaveRequest;
 use super::{FilterId, InputField, Tab};
@@ -73,6 +74,7 @@ pub enum SettingsMessage {
     ConnectAgent(crate::agent_connect::AgentApp),
     /// Settings > Rules and its editor sheet.
     Rules(RulesMsg),
+    Agents(AgentsMsg),
     // Subscriptions
     /// The user asked to leave the list whose latest message has this id.
     LeaveList(String),
@@ -359,6 +361,7 @@ pub enum SettingsEvent {
     /// A `rules.call` for the Service; its answer comes back through
     /// `Settings::apply_rules_ack`.
     RulesCall(service_api::RulesParams),
+    AgentCall(service_api::AgentParams),
     /// Request the App to leave a mailing list the way its latest message
     /// offers.
     LeaveList {

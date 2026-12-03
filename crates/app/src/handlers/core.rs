@@ -688,6 +688,7 @@ impl ReadyApp {
             self.load_agent_server_status(),
             self.load_subscriptions(),
             self.load_rules(),
+            self.load_agents(),
         ])
     }
 
@@ -1286,6 +1287,7 @@ impl ReadyApp {
             SettingsEvent::RegenerateAgentToken => self.regenerate_agent_token(),
             SettingsEvent::ConnectAgent(agent) => self.connect_agent(agent),
             SettingsEvent::RulesCall(params) => self.rules_call(params),
+            SettingsEvent::AgentCall(params) => self.agent_call(params),
             SettingsEvent::LeaveList {
                 message_id,
                 account_id,

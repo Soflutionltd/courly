@@ -80,9 +80,9 @@
 // reads the links again):
 //   AgentLinksLoaded | AgentConnected
 //
-// Mail rules: dropped (Settings is not shown before Ready, and opening
-// it lists them again):
-//   RulesAnswered
+// Mail rules and AI assistant policy: dropped (Settings is not shown
+// before Ready, and opening it reads them again):
+//   RulesAnswered | AgentsAnswered
 //
 // Pinned-search and snooze messages: dropped while Booting (the periodic
 // timers will fire again after Booting -> Ready):
@@ -206,6 +206,11 @@ pub enum Message {
     RulesAnswered(
         crate::ui::settings::RulesOp,
         Result<service_api::RulesAck, String>,
+    ),
+    /// The Service answered an `agent.call` from Settings > AI assistants.
+    AgentsAnswered(
+        crate::ui::settings::AgentOp,
+        Result<service_api::AgentAck, String>,
     ),
     /// The mailing lists of the last months were read for Settings.
     SubscriptionsLoaded(Result<Vec<crate::ui::settings::Subscription>, String>),

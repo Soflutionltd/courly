@@ -1560,6 +1560,15 @@ impl ServiceClient {
         self.request(RequestParams::Rules { params }).await
     }
 
+    /// Read or change what AI assistants may do via `agent.call`; the
+    /// answer carries policies, approvals and the recent log.
+    pub async fn agent_call(
+        &self,
+        params: service_api::AgentParams,
+    ) -> Result<service_api::AgentAck, ClientError> {
+        self.request(RequestParams::Agent { params }).await
+    }
+
     /// Remove `sender_address` from the account's blocked list via
     /// `sender.unblock`; returns whether it was blocked. Idempotent.
     pub async fn unblock_sender(

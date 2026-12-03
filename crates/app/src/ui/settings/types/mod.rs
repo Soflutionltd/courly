@@ -1,4 +1,5 @@
 pub mod accounts;
+pub mod agents;
 pub mod contacts;
 pub mod import_wizard;
 pub mod messages;
@@ -7,6 +8,7 @@ pub mod rules;
 pub mod signatures;
 
 pub use accounts::*;
+pub use agents::*;
 pub use contacts::*;
 pub use import_wizard::*;
 pub use messages::*;
@@ -36,6 +38,7 @@ pub enum Tab {
     Appearance,
     Notifications,
     Ai,
+    Assistants,
     Translator,
     Shortcuts,
     Layout,
@@ -59,6 +62,7 @@ impl Tab {
                 Tab::Appearance,
                 Tab::Notifications,
                 Tab::Ai,
+                Tab::Assistants,
                 Tab::Translator,
                 Tab::Shortcuts,
             ],
@@ -83,6 +87,7 @@ impl Tab {
             Tab::Appearance => t!("settings.tabs.appearance"),
             Tab::Notifications => t!("settings.tabs.notifications"),
             Tab::Ai => t!("settings.tabs.ai"),
+            Tab::Assistants => t!("settings.tabs.assistants"),
             Tab::Translator => t!("settings.tabs.translator"),
             Tab::Shortcuts => t!("settings.tabs.shortcuts"),
             Tab::Layout => t!("settings.tabs.layout"),
@@ -104,6 +109,7 @@ impl Tab {
             Tab::Appearance => icon::palette(),
             Tab::Notifications => icon::bell(),
             Tab::Ai => icon::sparkles(),
+            Tab::Assistants => icon::shield(),
             Tab::Translator => icon::globe(),
             Tab::Shortcuts => icon::zap(),
             Tab::Layout => icon::layout_template(),
@@ -480,6 +486,8 @@ pub struct Settings {
     pub rules: RulesState,
     /// Rule editor sheet state (Settings > Rules).
     pub rule_editor: Option<RuleEditorState>,
+    /// What AI assistants may do, as the Service last answered.
+    pub agents: AgentsState,
     // Accounts tab
     pub managed_accounts: Vec<ManagedAccount>,
     pub account_drag: Option<AccountDragState>,
@@ -871,6 +879,7 @@ impl Default for Settings {
             editing_label_group: None,
             rules: RulesState::default(),
             rule_editor: None,
+            agents: AgentsState::default(),
             managed_accounts: Vec::new(),
             account_drag: None,
             editing_account: None,

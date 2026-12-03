@@ -277,6 +277,7 @@ impl ReadyApp {
             }
             Message::AgentConnected(agent, result) => self.handle_agent_connected(agent, result),
             Message::RulesAnswered(op, result) => self.handle_rules_answered(op, result),
+            Message::AgentsAnswered(op, result) => self.handle_agents_answered(op, result),
             Message::SubscriptionsLoaded(result) => {
                 self.handle_subscriptions_loaded(result);
                 Task::none()
@@ -610,6 +611,9 @@ impl ReadyApp {
                             },
                             Message::SearchStateReady,
                         )
+                    }
+                    service_api::Notification::AgentApprovalPending(pending) => {
+                        self.handle_agent_approval_pending(&pending)
                     }
                 }
             }

@@ -12,6 +12,7 @@ mod accounts;
 mod contacts_groups;
 mod helpers;
 mod list_drag;
+mod agents;
 mod rules;
 mod signatures;
 mod undo_redo;
@@ -235,6 +236,9 @@ impl Component for Settings {
             }
             SettingsMessage::Rules(message) => {
                 return (Task::none(), self.update_rules(message));
+            }
+            SettingsMessage::Agents(message) => {
+                return (Task::none(), self.update_agents(message));
             }
             SettingsMessage::LeaveList(message_id) => {
                 use crate::unsubscribe::UnsubscribeStatus;
