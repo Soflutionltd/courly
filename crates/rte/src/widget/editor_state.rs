@@ -1598,6 +1598,60 @@ mod tests {
         assert_eq!(state.selection, selection);
     }
 
+    /// Once the text set in a font is gone, the caret sets none: it is in
+    /// the writer's default font, the one picked for what comes next.
+    #[test]
+    fn deleting_all_the_text_of_a_font_leaves_the_caret_in_the_default_font() {
+        let mut state =
+            EditorState::from_document(Document::from_blocks(vec![Block::paragraph("abc")]));
+        state.selection = DocSelection::range(DocPosition::new(0, 0), DocPosition::new(0, 3));
+        state.apply_action(EditAction::SetFormat(FormatChange::Font(Some(
+            FontFamily::GEORGIA,
+        ))));
+        state.selection = DocSelection::range(DocPosition::new(0, 0), DocPosition::new(0, 3));
+
+        state.apply_action(EditAction::DeleteSelection);
+        assert_eq!(
+            state.current_format().font,
+            None,
+            "after deleting the selection"
+        );
+
+        let mut state =
+            EditorState::from_document(Document::from_blocks(vec![Block::paragraph("abc")]));
+        state.selection = DocSelection::range(DocPosition::new(0, 0), DocPosition::new(0, 3));
+        state.apply_action(EditAction::SetFormat(FormatChange::Font(Some(
+            FontFamily::GEORGIA,
+        ))));
+        state.selection = DocSelection::caret(DocPosition::new(0, 3));
+        for _ in 0..3 {
+            state.apply_action(EditAction::DeleteBackward);
+        }
+        assert_eq!(state.current_format().font, None, "after backspacing");
+
+        // As written: a font picked on an empty line, three letters typed,
+        // another font picked for what follows, the letters selected and
+        // deleted.
+        let mut state =
+            EditorState::from_document(Document::from_blocks(vec![Block::paragraph("")]));
+        state.selection = DocSelection::caret(DocPosition::new(0, 0));
+        state.apply_action(EditAction::SetFormat(FormatChange::Font(Some(
+            FontFamily::GEORGIA,
+        ))));
+        state.apply_action(EditAction::InsertText("abc".into()));
+        state.apply_action(EditAction::SetFormat(FormatChange::Font(Some(
+            FontFamily::ARIAL,
+        ))));
+        state.selection = DocSelection::range(DocPosition::new(0, 0), DocPosition::new(0, 3));
+        assert_eq!(state.current_format().font, Some(FontFamily::GEORGIA));
+        state.apply_action(EditAction::DeleteSelection);
+        assert_eq!(
+            state.current_format().font,
+            None,
+            "after typing then deleting"
+        );
+    }
+
     #[test]
     fn set_format_keeps_the_other_attributes() {
         let mut state =
