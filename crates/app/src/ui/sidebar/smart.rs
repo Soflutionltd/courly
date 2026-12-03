@@ -55,6 +55,7 @@ pub(super) fn smart_folders(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
             .into();
             if sidebar.row_menu == Some(RowMenuAnchor::Item(item.clone())) {
                 with_item_menu(
+                    sidebar,
                     row,
                     column![menu_item(
                         icon::eye_off(),
@@ -87,7 +88,7 @@ pub(super) fn smart_folders(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
                 ))
                 .into();
             if menu_open {
-                with_item_menu(header, hidden_items_menu(hidden))
+                with_item_menu(sidebar, header, hidden_items_menu(hidden))
             } else {
                 header
             }
