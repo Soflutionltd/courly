@@ -29,6 +29,7 @@ pub(crate) mod action_resolve;
 pub(crate) mod action_wire;
 mod admin_config;
 mod agent_connect;
+mod agent_skills;
 mod app;
 mod appearance;
 mod command_dispatch;

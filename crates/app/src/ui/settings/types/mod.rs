@@ -404,6 +404,8 @@ pub struct Settings {
     pub agent_links: Vec<(
         crate::agent_connect::AgentApp,
         crate::agent_connect::AgentLink,
+        // Courly's skills are in the assistant's skill folder, up to date.
+        bool,
     )>,
     /// The assistant whose configuration is being written, or which is
     /// being restarted, right now.

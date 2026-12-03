@@ -203,6 +203,7 @@ pub enum Message {
         Vec<(
             crate::agent_connect::AgentApp,
             crate::agent_connect::AgentLink,
+            bool,
         )>,
     ),
     /// Writing Courly into an assistant's configuration finished.

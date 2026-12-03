@@ -19,6 +19,9 @@
 //! | Cursor | `~/.cursor/mcp.json`, `mcpServers.courly` |
 //! | Codex | `~/.codex/config.toml`, `[mcp_servers.courly]` |
 //!
+//! Connecting also writes Courly's skills into the assistant's skill folder
+//! (see `agent_skills`).
+//!
 //! Being named in a configuration is not being loaded: an assistant reads
 //! its server list when it starts. Settings says "Connected" only once the
 //! assistant has started the bridge since Courly was added
@@ -160,10 +163,10 @@ fn installed(app: AgentApp) -> bool {
 
 /// The state of every assistant, read from disk. Blocking: call off the UI
 /// thread.
-pub fn link_states() -> Vec<(AgentApp, AgentLink)> {
+pub fn link_states() -> Vec<(AgentApp, AgentLink, bool)> {
     AgentApp::ALL
         .into_iter()
-        .map(|app| (app, link_state(app)))
+        .map(|app| (app, link_state(app), crate::agent_skills::installed(app)))
         .collect()
 }
 
@@ -208,14 +211,16 @@ fn toml_has_server(text: &str) -> bool {
 }
 
 /// Write Courly into `app`'s configuration, and remember when, so Settings
-/// waits for the assistant to load it. Blocking.
+/// waits for the assistant to load it, then put Courly's skills in its skill
+/// folder. Blocking.
 pub fn connect(app: AgentApp) -> Result<(), String> {
     write_config(app)?;
     let data_dir = crate::APP_DATA_DIR
         .get()
         .ok_or("Courly's data folder is not known yet")?;
     service_api::agent_links::mark_added(data_dir, app.client_key())
-        .map_err(|error| format!("{}: {error}", data_dir.display()))
+        .map_err(|error| format!("{}: {error}", data_dir.display()))?;
+    crate::agent_skills::install(app).map_err(|error| format!("skills: {error}"))
 }
 
 fn write_config(app: AgentApp) -> Result<(), String> {

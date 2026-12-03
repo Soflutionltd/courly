@@ -6,7 +6,11 @@ droits par compte, file de validation, envoi (`send_draft`, `send_reply`), règl
 (`list_rules`, `create_rule`, `delete_rule`) et réponse d'absence (`get_auto_reply`,
 `set_auto_reply`) et désabonnement (`unsubscribe`, en un clic RFC 8058 ou par mail, jamais par la page web) et signature par défaut dans les brouillons et envois de l'IA réalisés, ainsi que l'agenda
 (`list_calendars`, `list_events`, `get_event`, `find_free_time` en lecture ; `create_event`
-et `respond_to_invite` sous le droit « Agenda ») ; skills à faire. Phase 3 à faire.
+et `respond_to_invite` sous le droit « Agenda »), et les skills `courly` et `courly-securite`,
+installées par le bouton Connecter de Réglages > IA dans les dossiers de Claude Code, Cursor
+et Codex et tenues à jour par Courly (Claude Desktop n'a pas de dossier de skills : il garde
+les consignes du serveur). Les autres skills du tableau plus bas restent à faire. Phase 3 à
+faire.
 Écarts de l'agenda : `search_events` devient `list_events` (fenêtre de 92 jours au plus,
 filtre texte, invitations en attente) et `find_free_slot` devient `find_free_time`.
 `create_event` n'invite personne, donc ne prévient personne ; modifier ou supprimer un

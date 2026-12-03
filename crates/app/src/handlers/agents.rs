@@ -15,13 +15,17 @@ use crate::{Message, ReadyApp};
 /// Settings reads whether it loaded Courly.
 const RELAUNCH_GRACE: std::time::Duration = std::time::Duration::from_secs(8);
 
-/// Read every assistant's configuration, off the UI thread.
+/// Bring Courly's skills up to date where it wrote them, then read every
+/// assistant's configuration, off the UI thread.
 fn load_agent_links() -> Task<Message> {
     Task::perform(
         async {
-            tokio::task::spawn_blocking(agent_connect::link_states)
-                .await
-                .unwrap_or_default()
+            tokio::task::spawn_blocking(|| {
+                crate::agent_skills::refresh_installed();
+                agent_connect::link_states()
+            })
+            .await
+            .unwrap_or_default()
         },
         Message::AgentLinksLoaded,
     )

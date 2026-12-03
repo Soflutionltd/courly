@@ -79,9 +79,20 @@ fn connect_section(state: &Settings) -> Option<Element<'_, SettingsMessage>> {
     let rows = state
         .agent_links
         .iter()
-        .map(|&(agent, link)| {
+        .map(|&(agent, link, skills)| {
             if state.connecting_agent == Some(agent) {
                 return info_row(agent.name(), &t!("settings.ai.connect_running"));
+            }
+            // Connected before Courly shipped skills, or they were removed:
+            // connecting again writes them.
+            if !skills && matches!(link, AgentLink::Added | AgentLink::Connected) {
+                return action_row(
+                    agent.name(),
+                    Some(tr(t!("settings.ai.connect_skills_missing"))),
+                    None,
+                    ActionKind::InApp,
+                    SettingsMessage::ConnectAgent(agent),
+                );
             }
             match link {
                 AgentLink::Missing => info_row(agent.name(), &t!("settings.ai.connect_missing")),
