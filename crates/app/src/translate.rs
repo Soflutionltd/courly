@@ -334,6 +334,90 @@ pub(crate) async fn translate_into(
         .map_err(WritingTranslationError::Failed)
 }
 
+/// The text being written, translated: the new document, and each piece
+/// of text the translator wrote paired with the one it came from, so the
+/// original can be put back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WritingTranslation {
+    pub html: String,
+    /// `(translation, original)`, one per piece translated this time.
+    pub pairs: Vec<(String, String)>,
+}
+
+/// `html`, the text being written, with the pieces not yet translated put
+/// into `target`: the pieces in `already` are the translator's own and stay
+/// as they are, so a paragraph written after a translation is the only
+/// one translated on the next click.
+pub(crate) async fn translate_writing(
+    html: String,
+    target: String,
+    already: std::collections::HashSet<String>,
+) -> Result<WritingTranslation, WritingTranslationError> {
+    let segments = rtsk::translate_html::text_segments(&html);
+    let fresh: Vec<usize> = segments
+        .iter()
+        .enumerate()
+        .filter(|(_, segment)| !segment.trim().is_empty() && !already.contains(*segment))
+        .map(|(index, _)| index)
+        .collect();
+    if fresh.is_empty() {
+        return Err(if already.is_empty() {
+            WritingTranslationError::Empty
+        } else {
+            WritingTranslationError::AlreadyInTarget
+        });
+    }
+    let originals: Vec<String> = fresh.iter().map(|&index| segments[index].clone()).collect();
+    let source =
+        recognize(&originals.join("\n")).ok_or(WritingTranslationError::UnknownLanguage)?;
+    if source == target {
+        return Err(WritingTranslationError::AlreadyInTarget);
+    }
+    match translation_models::chain(&source, &target) {
+        Ok(_) | Err(Missing::Fetch(_)) => {}
+        Err(Missing::Download(_)) => return Err(WritingTranslationError::NeedsDownload),
+        Err(Missing::Unsupported) => {
+            return Err(WritingTranslationError::Failed(format!(
+                "no model from {source} to {target}"
+            )));
+        }
+    }
+    let translated = translate_segments(&source, &target, originals.clone())
+        .await
+        .map_err(WritingTranslationError::Failed)?;
+    if translated.len() != originals.len() {
+        return Err(WritingTranslationError::Failed(
+            "the translation does not match the text".to_string(),
+        ));
+    }
+    let mut pieces = segments;
+    for (&index, translation) in fresh.iter().zip(&translated) {
+        pieces[index].clone_from(translation);
+    }
+    let html = rtsk::translate_html::with_translated_text(&html, &pieces).ok_or_else(|| {
+        WritingTranslationError::Failed("the translation does not match the text".to_string())
+    })?;
+    Ok(WritingTranslation {
+        html,
+        pairs: translated.into_iter().zip(originals).collect(),
+    })
+}
+
+/// `html` with each piece of text the translator wrote put back as it was
+/// written, by `originals` (translation to original). Pieces typed or
+/// changed since stay as they are. `None` when the document cannot be
+/// rewritten.
+pub(crate) fn restore_originals(
+    html: &str,
+    originals: &std::collections::HashMap<String, String>,
+) -> Option<String> {
+    let pieces: Vec<String> = rtsk::translate_html::text_segments(html)
+        .into_iter()
+        .map(|piece| originals.get(&piece).cloned().unwrap_or(piece))
+        .collect();
+    rtsk::translate_html::with_translated_text(html, &pieces)
+}
+
 /// `html` with its text translated from `source` into `target`, its markup
 /// untouched.
 async fn translate_html_into(html: &str, source: &str, target: &str) -> Result<String, String> {

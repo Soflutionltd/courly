@@ -562,9 +562,24 @@ impl ReadyApp {
                     return Task::none();
                 };
                 state.translate_menu_open = false;
+                let (source_html, selection_only) = state.body.translation_source();
+                // Nothing written since the last translation: say so, then
+                // put the original back.
+                if !selection_only
+                    && crate::pop_out::compose::click_on_translated_text(state, &target)
+                {
+                    return Task::none();
+                }
+                // What the translator already wrote stays as it is: only
+                // what was written since is translated.
+                let already = state
+                    .translated
+                    .as_ref()
+                    .filter(|record| record.target == target)
+                    .map(|record| record.originals.keys().cloned().collect())
+                    .unwrap_or_default();
                 state.translation_requests += 1;
                 let request = state.translation_requests;
-                let (source_html, selection_only) = state.body.translation_source();
                 state.translation = Some(crate::pop_out::compose::PendingTranslation {
                     request,
                     target: target.clone(),
@@ -580,7 +595,7 @@ impl ReadyApp {
                 };
                 state.status = Some(status.into_owned());
                 Task::perform(
-                    crate::translate::translate_into(source_html, target),
+                    crate::translate::translate_writing(source_html, target, already),
                     move |result| {
                         Message::PopOut(
                             window_id,

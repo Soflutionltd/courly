@@ -115,6 +115,7 @@ compose.translate.downloading: "Downloading the translator into %{language}, the
 compose.translate.changed: "The text changed during the translation: run it again."
 compose.translate.empty: "Nothing to translate: write your message first."
 compose.translate.same: "This text is already in %{language}."
+compose.translate.already_done: "Already translated into %{language}. Click again to go back to the original text."
 compose.translate.unknown: "The language of the text was not recognized."
 compose.translate.needs_download: "To translate into %{language}, download that language in Settings, Translator."
 compose.translate.failed: "The translation did not go through. Try again."

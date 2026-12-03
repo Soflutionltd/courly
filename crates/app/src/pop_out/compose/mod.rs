@@ -16,5 +16,5 @@ pub use types::{
     ComposeAttachment, DroppedFile, GroupSaveSuccess, RecipientField, attachment_limit,
     encoded_size,
 };
-pub use update::update_compose;
+pub use update::{click_on_translated_text, update_compose};
 pub use view::view_compose_window;

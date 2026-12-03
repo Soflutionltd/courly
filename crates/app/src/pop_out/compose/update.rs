@@ -23,7 +23,7 @@ use super::types::{ComposeTokenDrag, ContextMenuKind, RecipientField, TokenConte
 fn finish_translation(
     state: &mut ComposeState,
     request: u64,
-    result: Result<String, crate::translate::WritingTranslationError>,
+    result: Result<crate::translate::WritingTranslation, crate::translate::WritingTranslationError>,
 ) {
     use crate::translate::{WritingTranslationError, writing_language_name};
 
@@ -41,16 +41,37 @@ fn finish_translation(
         Ok(_) if pending.selection_only && state.body.selection != pending.selection => {
             Some(t!("compose.translate.changed").into_owned())
         }
-        Ok(html) => {
+        Ok(done) => {
             state
                 .body
-                .replace_with_translation(&html, pending.selection_only);
+                .replace_with_translation(&done.html, pending.selection_only);
             state.draft_dirty = true;
+            // Pieces are read back trimmed: the record is kept that way.
+            let mut record = earlier_translation(state, &pending.target).unwrap_or_default();
+            record.target.clone_from(&pending.target);
+            record.originals.extend(
+                done.pairs
+                    .into_iter()
+                    .map(|(translation, original)| (translation.trim().to_owned(), original)),
+            );
+            record.html = state.body.to_html();
+            record.noted = false;
+            state.translated = Some(record);
             None
         }
         Err(WritingTranslationError::Empty) => Some(t!("compose.translate.empty").into_owned()),
+        // After a translation, what was written since is in that language
+        // already: as if nothing new was written.
         Err(WritingTranslationError::AlreadyInTarget) => {
-            Some(t!("compose.translate.same", language = language).into_owned())
+            match earlier_translation(state, &pending.target) {
+                Some(mut record) => {
+                    record.html = state.body.to_html();
+                    record.noted = true;
+                    state.translated = Some(record);
+                    Some(t!("compose.translate.already_done", language = language).into_owned())
+                }
+                None => Some(t!("compose.translate.same", language = language).into_owned()),
+            }
         }
         Err(WritingTranslationError::UnknownLanguage) => {
             Some(t!("compose.translate.unknown").into_owned())
@@ -63,6 +84,51 @@ fn finish_translation(
             Some(t!("compose.translate.failed").into_owned())
         }
     };
+}
+
+/// The record of the last translation into `target`, taken out of `state`.
+fn earlier_translation(
+    state: &mut ComposeState,
+    target: &str,
+) -> Option<super::state::TranslatedText> {
+    state
+        .translated
+        .take()
+        .filter(|record| record.target == target)
+}
+
+/// A click on Translate into `target` with nothing written since the last
+/// translation into it: the first such click says the text is already
+/// translated, the next puts the original back. False when something was
+/// written since, or the text was never translated into `target`: then
+/// the click translates.
+pub fn click_on_translated_text(state: &mut ComposeState, target: &str) -> bool {
+    let current = state.body.to_html();
+    let Some(mut record) = state
+        .translated
+        .take_if(|record| record.target == target && record.html == current)
+    else {
+        return false;
+    };
+    let language = crate::translate::writing_language_name(target);
+    if !record.noted {
+        record.noted = true;
+        state.translated = Some(record);
+        state.status = Some(t!("compose.translate.already_done", language = language).into_owned());
+        return true;
+    }
+    match crate::translate::restore_originals(&current, &record.originals) {
+        Some(original) => {
+            state.body.replace_with_translation(&original, false);
+            state.draft_dirty = true;
+            state.status = None;
+        }
+        None => {
+            state.translated = Some(record);
+            state.status = Some(t!("compose.translate.failed").into_owned());
+        }
+    }
+    true
 }
 
 pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {

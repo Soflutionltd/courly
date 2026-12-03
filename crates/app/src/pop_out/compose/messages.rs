@@ -108,7 +108,8 @@ pub enum ComposeMessage {
     /// The translation asked for with this request number came back.
     TranslationDone {
         request: u64,
-        result: Result<String, crate::translate::WritingTranslationError>,
+        result:
+            Result<crate::translate::WritingTranslation, crate::translate::WritingTranslationError>,
     },
     /// Open the system settings where translation languages are
     /// downloaded.
