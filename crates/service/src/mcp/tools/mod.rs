@@ -12,6 +12,7 @@ pub(super) mod drafts;
 mod mail;
 mod read;
 mod send;
+mod unsubscribe;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -161,6 +162,7 @@ pub(crate) fn check_args(name: &str, args: &Map<String, Value>) -> Result<(), To
         "create_draft" | "draft_reply" | "draft_forward" => drafts::check_args(name, args),
         "send_draft" | "send_reply" => send::check_args(name, args),
         "create_rule" | "delete_rule" | "set_auto_reply" => automate::check_args(name, args),
+        "unsubscribe" => unsubscribe::check_args(args),
         "save_attachment" => attachments::check_save_args(args),
         _ => Ok(()),
     }
@@ -202,6 +204,7 @@ pub(crate) async fn run(
         "delete_rule" => automate::delete_rule(boot_state, args).await,
         "get_auto_reply" => automate::get_auto_reply(boot_state, args).await,
         "set_auto_reply" => automate::set_auto_reply(boot_state, args).await,
+        "unsubscribe" => unsubscribe::unsubscribe(boot_state, args).await,
         other => Err(ToolError::failed(format!(
             "Tool \"{other}\" is declared but has no implementation."
         ))),

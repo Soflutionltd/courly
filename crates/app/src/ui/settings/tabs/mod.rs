@@ -24,9 +24,9 @@ mod people;
 mod reference;
 mod rules;
 mod signatures;
-mod translator;
 #[path = "theme.rs"]
 mod theme_panel;
+mod translator;
 
 pub(super) fn settings_view(state: &Settings) -> Element<'_, SettingsMessage> {
     let nav = tab_nav(state.active_tab);

@@ -549,6 +549,24 @@ fn build() -> Vec<ToolSpec> {
             ),
         },
         ToolSpec {
+            name: "unsubscribe",
+            title: "Leave a mailing list",
+            risk: Risk::Sensitive,
+            capability: AgentCapability::Automate,
+            description: "Leave the mailing list a message came from, the way its \
+                          List-Unsubscribe header offers: a one-click request (RFC 8058) or a \
+                          short mail to the list. Refused for a list that only offers a web \
+                          page, for a message that reads as a bill, order or account notice, \
+                          and when the message failed its DKIM check. Cannot be undone.",
+            input_schema: object(
+                json!({
+                    "account_id": account(),
+                    "message_id": string("A message from the list."),
+                }),
+                &["account_id", "message_id"],
+            ),
+        },
+        ToolSpec {
             name: "list_templates",
             title: "List reply templates",
             risk: Risk::Read,
@@ -647,6 +665,7 @@ mod tests {
         ("delete_rule", Risk::Write),
         ("get_auto_reply", Risk::Read),
         ("set_auto_reply", Risk::Sensitive),
+        ("unsubscribe", Risk::Sensitive),
         ("list_templates", Risk::Read),
         ("get_approval", Risk::Read),
     ];
@@ -710,7 +729,7 @@ mod tests {
             if tool.name.contains("delete") {
                 assert_eq!(tool.name, "delete_rule", "only a rule can be deleted");
             }
-            for forbidden in ["purge", "expunge", "empty", "unsubscribe"] {
+            for forbidden in ["purge", "expunge", "empty"] {
                 assert!(
                     !tool.name.contains(forbidden),
                     "{} is not planned yet",

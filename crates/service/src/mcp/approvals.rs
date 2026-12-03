@@ -362,6 +362,17 @@ async fn describe(
                     ..Detail::default()
                 }
             }
+            "unsubscribe" => {
+                let sender = match text_arg(&args, "message_id") {
+                    Some(id) => agent::get_agent_list_headers(conn, account, &id)?
+                        .and_then(|headers| headers.from_address),
+                    None => None,
+                };
+                Detail {
+                    target: sender,
+                    ..Detail::default()
+                }
+            }
             "set_auto_reply" => {
                 let enabled = args
                     .get("enabled")

@@ -149,7 +149,7 @@ pub(crate) async fn must_hold(
 
 /// The `from` header: the account's name and address, as the composer
 /// writes it.
-async fn from_header(
+pub(super) async fn from_header(
     boot_state: &Arc<BootSharedState>,
     account_id: &str,
 ) -> Result<String, ToolError> {

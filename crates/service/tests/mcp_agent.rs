@@ -33,7 +33,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 type Agent = rmcp::service::RunningService<rmcp::RoleClient, ClientConfig>;
 
 const AGENT_NAME: &str = "courly-test-agent";
-const TOOL_COUNT: usize = 25;
+const TOOL_COUNT: usize = 26;
 
 fn failed(message: impl Into<String>) -> Box<dyn std::error::Error> {
     std::io::Error::other(message.into()).into()
@@ -926,6 +926,16 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
     .await?;
     called.push("set_auto_reply");
     assert_eq!(held_reply["status"], "approval_required");
+    // The probe message is not from a mailing list: there is nothing to
+    // leave, and nothing is posted or sent.
+    let (no_list, _) = call(
+        &agent,
+        "unsubscribe",
+        json!({ "account_id": account, "message_id": PROBE_MESSAGE_ID }),
+    )
+    .await?;
+    called.push("unsubscribe");
+    assert!(no_list, "a message without a list header is refused");
 
     let back: AgentAck = harness.request(set_level(AgentLevel::Organize)?).await?;
     assert_eq!(back.policies[0].level, AgentLevel::Organize);
@@ -1073,9 +1083,9 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
             "SELECT COUNT(*) FROM agent_actions WHERE outcome = '{outcome}'"
         ))
     };
-    // send_reply and set_auto_reply only ever waited, and create_folder and
-    // get_auto_reply may fail offline.
-    assert!(logged("ok")? >= i64::try_from(TOOL_COUNT)? - 4);
+    // send_reply and set_auto_reply only ever waited, unsubscribe found no
+    // list, and create_folder and get_auto_reply may fail offline.
+    assert!(logged("ok")? >= i64::try_from(TOOL_COUNT)? - 5);
     assert_eq!(logged("rate_limited")?, 1);
     assert_eq!(
         logged("pending")?,
@@ -1087,7 +1097,7 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
         3,
         "three calls reached only hidden accounts"
     );
-    assert!(logged("rejected")? >= 4);
+    assert!(logged("rejected")? >= 5);
     assert_eq!(
         harness.count("SELECT COUNT(*) FROM agent_actions WHERE client <> 'courly-test-agent'")?,
         0,

@@ -9,10 +9,10 @@ use crate::ui::settings::tabs::settings_view;
 use crate::ui::settings::types::*;
 
 mod accounts;
+mod agents;
 mod contacts_groups;
 mod helpers;
 mod list_drag;
-mod agents;
 mod rules;
 mod signatures;
 mod undo_redo;

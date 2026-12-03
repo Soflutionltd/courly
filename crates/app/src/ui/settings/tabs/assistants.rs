@@ -228,6 +228,7 @@ fn tool_label(tool: &str) -> Cow<'static, str> {
         "delete_rule" => t!("settings.assistants.tool_delete_rule"),
         "get_auto_reply" => t!("settings.assistants.tool_get_auto_reply"),
         "set_auto_reply" => t!("settings.assistants.tool_set_auto_reply"),
+        "unsubscribe" => t!("settings.assistants.tool_unsubscribe"),
         "list_templates" => t!("settings.assistants.tool_list_templates"),
         "get_approval" => t!("settings.assistants.tool_get_approval"),
         other => Cow::Owned(other.to_string()),
@@ -322,6 +323,7 @@ fn approval_sentence(approval: &AgentApprovalRow) -> String {
             t!("settings.assistants.do_auto_reply_on", target = target)
         }
         ("set_auto_reply", _) => t!("settings.assistants.do_auto_reply_off"),
+        ("unsubscribe", _) => t!("settings.assistants.do_unsubscribe", target = target),
         (tool, _) => tool_label(tool),
     }
     .into_owned()

@@ -72,7 +72,7 @@ mod translate;
 mod translation_cache;
 mod translation_models;
 mod ui;
-mod unsubscribe;
+use rtsk::unsubscribe;
 mod update;
 mod updater;
 mod window_state;

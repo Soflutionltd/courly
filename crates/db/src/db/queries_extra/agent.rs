@@ -328,6 +328,42 @@ pub fn get_agent_message(
     rows.next().transpose().map_err(|e| e.to_string())
 }
 
+/// What a message offers to leave the list it came from, with what tells
+/// a newsletter from a bill.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentListHeaders {
+    pub subject: Option<String>,
+    pub from_address: Option<String>,
+    pub list_unsubscribe: Option<String>,
+    pub list_unsubscribe_post: Option<String>,
+    pub auth_results: Option<String>,
+}
+
+pub fn get_agent_list_headers(
+    conn: &ReadConn<'_>,
+    account_id: &str,
+    message_id: &str,
+) -> Result<Option<AgentListHeaders>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT subject, from_address, list_unsubscribe, list_unsubscribe_post, auth_results
+             FROM messages WHERE account_id = ?1 AND id = ?2",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut rows = stmt
+        .query_map(params![account_id, message_id], |row| {
+            Ok(AgentListHeaders {
+                subject: row.get(0)?,
+                from_address: row.get(1)?,
+                list_unsubscribe: row.get(2)?,
+                list_unsubscribe_post: row.get(3)?,
+                auth_results: row.get(4)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    rows.next().transpose().map_err(|e| e.to_string())
+}
+
 /// The newest message of a conversation, the one a reply answers.
 pub fn latest_agent_message_in_thread(
     conn: &ReadConn<'_>,
