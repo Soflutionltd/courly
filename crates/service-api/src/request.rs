@@ -31,6 +31,7 @@ use crate::label::{
     LabelSaveParams,
 };
 use crate::mcp::{McpRegenerateTokenParams, McpSetEnabledParams, McpStatusParams};
+use crate::rules::RulesParams;
 use crate::oauth::OauthExchangeCodeParams;
 use crate::pinned_search::{
     PinnedSearchCreateOrUpdateParams, PinnedSearchDeleteAllParams, PinnedSearchDeleteParams,
@@ -1660,6 +1661,12 @@ pub enum RequestParams {
     McpRegenerateToken {
         params: McpRegenerateTokenParams,
     },
+    /// Mail rules: list, save, switch, delete, reorder, run now. Answers
+    /// with the whole list. 120 s timeout: "run now" acts on up to a few
+    /// thousand messages through the action pipeline.
+    Rules {
+        params: RulesParams,
+    },
     /// Phase 7-4: read the ExtractRuntime's running status counters
     /// (queue depth + indexed/skipped/failed totals) for the
     /// status-bar polling.
@@ -1889,6 +1896,7 @@ impl RequestParams {
             Self::McpStatus { .. } => "mcp.status",
             Self::McpSetEnabled { .. } => "mcp.set_enabled",
             Self::McpRegenerateToken { .. } => "mcp.regenerate_token",
+            Self::Rules { .. } => "rules.call",
             Self::ExtractStatus { .. } => "extract.status",
             Self::IndexRebuild { .. } => "index.rebuild",
             Self::TestPanic => "test.panic",
@@ -2064,6 +2072,7 @@ impl RequestParams {
             | Self::McpRegenerateToken { .. } => {
                 RequestTimeoutKind::Finite(Duration::from_secs(15))
             }
+            Self::Rules { .. } => RequestTimeoutKind::Finite(Duration::from_secs(120)),
             // Phase 7-4: in-memory counter read; cheap.
             Self::ExtractStatus { .. } => RequestTimeoutKind::Finite(Duration::from_secs(5)),
             // Phase 7-4: handler spawns a tracked task and returns
@@ -2186,6 +2195,8 @@ impl RequestParams {
             // A replay would mint a second token and cut off the agents
             // that already hold the first.
             | Self::McpRegenerateToken { .. }
+            // A replayed "run now" or "create" would act or insert twice.
+            | Self::Rules { .. }
             | Self::PinnedSearchCreateOrUpdate { .. } => Idempotency::Mutating,
 
             Self::ActionMarkChatRead { .. }
@@ -2375,6 +2386,7 @@ impl RequestParams {
             Self::McpStatus { params } => serde_json::json!({ "params": params }),
             Self::McpSetEnabled { params } => serde_json::json!({ "params": params }),
             Self::McpRegenerateToken { params } => serde_json::json!({ "params": params }),
+            Self::Rules { params } => serde_json::json!({ "params": params }),
             Self::ExtractStatus { params } => serde_json::json!({ "params": params }),
             Self::IndexRebuild { params } => serde_json::json!({ "params": params }),
             Self::TestPanic => Value::Null,
@@ -3075,6 +3087,15 @@ impl RequestParams {
                 let p: P =
                     serde_json::from_value(params.unwrap_or(Value::Null)).unwrap_or_default();
                 Ok(Self::McpRegenerateToken { params: p.params })
+            }
+            "rules.call" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: RulesParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("rules.call params: {e}"))?;
+                Ok(Self::Rules { params: p.params })
             }
             "extract.status" => {
                 #[derive(Deserialize)]

@@ -44,6 +44,12 @@ impl TokenStore {
         self.replace()
     }
 
+    /// The stored token, or `None` when none was ever created. Never creates
+    /// one: the stdio bridge only reads what the Service made. Blocking.
+    pub(crate) fn load(&self) -> Result<Option<String>, String> {
+        Ok(self.read()?.filter(|token| is_well_formed(token)))
+    }
+
     /// Store a fresh token and return it. Blocking.
     pub(crate) fn replace(&self) -> Result<String, String> {
         let token = generate()?;

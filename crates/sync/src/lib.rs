@@ -1,6 +1,7 @@
 pub mod bundling;
 pub mod config;
 pub mod filters;
+pub mod rules;
 pub mod notifications;
 pub mod pending;
 pub mod pipeline;

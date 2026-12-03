@@ -27,9 +27,11 @@ mod audit;
 mod catalog;
 mod limits;
 mod server;
+mod stdio_bridge;
 mod token;
 mod tools;
 
+pub use stdio_bridge::run_stdio_bridge;
 pub(crate) use tools::notify_mailbox_changed;
 
 use std::path::Path;
@@ -46,6 +48,9 @@ use token::TokenStore;
 /// Port agents connect to unless `mcp_server_port` says otherwise.
 pub(crate) const DEFAULT_PORT: u16 = 47831;
 pub(crate) const MCP_PATH: &str = "/mcp";
+/// File in the data directory holding the port the listener last bound, for
+/// the stdio bridge (`stdio_bridge.rs`). Not a secret.
+const PORT_FILE: &str = "mcp-port";
 const SETTING_ENABLED: &str = "mcp_server_enabled";
 const SETTING_PORT: &str = "mcp_server_port";
 
@@ -269,6 +274,10 @@ async fn start_listener(boot_state: &Arc<BootSharedState>, port: u16, fresh_toke
         inner.listener = Some(Listener { cancel, task });
     }
     log::info!("mcp: listening on 127.0.0.1:{bound_port}");
+    let port_file = boot_state.app_data_dir().join(PORT_FILE);
+    if let Err(error) = tokio::fs::write(&port_file, bound_port.to_string()).await {
+        log::warn!("mcp: cannot record the port for the stdio bridge: {error}");
+    }
     audit::prune(boot_state).await;
 }
 

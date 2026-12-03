@@ -196,6 +196,23 @@ static MIGRATIONS: &[Migration] = &[
         // conversation.
         sql: "ALTER TABLE action_job_ops ADD COLUMN message_ids TEXT;",
     },
+    Migration {
+        version: 112,
+        description: "Mail rules: what each rule did and which mail they saw",
+        // `rule_evaluations` holds one row per inbox message the arrival
+        // sweep has run the rules on, so a message is never acted on twice
+        // and a thread moved back by hand stays where the user put it.
+        // Rows of mail older than the sweep's window are pruned.
+        sql: "ALTER TABLE filter_rules ADD COLUMN hit_count INTEGER NOT NULL DEFAULT 0;
+              ALTER TABLE filter_rules ADD COLUMN last_hit_at INTEGER;
+              CREATE TABLE rule_evaluations (
+                account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                message_id TEXT NOT NULL,
+                message_date INTEGER NOT NULL,
+                PRIMARY KEY (account_id, message_id)
+              ) WITHOUT ROWID;
+              CREATE INDEX idx_rule_evaluations_date ON rule_evaluations(message_date);",
+    },
 ];
 
 /// Run all pending migrations. Called once at startup.

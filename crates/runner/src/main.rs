@@ -13,6 +13,13 @@ fn main() -> app::RunResult {
         run_parent_death_helper(&service_binary, &data_dir);
     }
 
+    // AI agents (Claude Desktop, Cursor, Codex, Claude Code) launch this same
+    // binary as their stdio MCP server; it relays to the Service's local
+    // listener and never opens a window. Divergent like `--service`.
+    if std::env::args().any(|arg| arg == "--mcp-stdio") {
+        service::run_stdio_bridge()
+    }
+
     if std::env::args().any(|arg| arg == "--service") {
         // `run_service_blocking` is divergent (`-> !`): it runs the
         // service event loop until shutdown and calls

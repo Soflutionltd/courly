@@ -22,6 +22,7 @@ mod push;
 mod redacted;
 mod request;
 mod response;
+mod rules;
 mod commitment;
 mod sender;
 mod settings;
@@ -100,6 +101,7 @@ pub use label::{
 pub use mcp::{
     McpRegenerateTokenParams, McpServerState, McpSetEnabledParams, McpStatusAck, McpStatusParams,
 };
+pub use rules::{RuleRow, RuleTarget, RulesAck, RulesParams};
 pub use notification::{CoalesceKey, Notification, NotificationClass, WithGeneration};
 pub use oauth::{OauthExchangeCodeAck, OauthExchangeCodeParams};
 pub use pinned_search::{

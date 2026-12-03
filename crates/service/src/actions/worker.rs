@@ -161,6 +161,9 @@ async fn run(
         // Inbox mail that arrived from a blocked sender goes to Spam
         // through the standard `SetSpam` action on the same wakeup.
         crate::blocked_sender_runner::drain_blocked_senders(&action_ctx, sync_runtime).await;
+        // Inbox mail that arrived since the last wakeup goes through the
+        // user's mail rules, again through the standard actions.
+        crate::rules_runner::drain_rules(&action_ctx, sync_runtime).await;
         // Phase 2 task 18: each wakeup also drains the transient-retry
         // queue (`pending_operations`). Sharing a wakeup signal with
         // the journal drain keeps the worker single-purpose; both

@@ -21,6 +21,7 @@ mod mcp;
 mod oauth;
 mod pending_ops_kick;
 mod pinned_search;
+mod rules;
 mod commitment;
 pub(crate) mod sender;
 mod settings;
@@ -141,6 +142,7 @@ pub(crate) async fn dispatch(
             commitment::handle_delete(&boot_state, params).await
         }
         RequestParams::SenderBlock { params } => sender::handle_block(&boot_state, params).await,
+        RequestParams::Rules { params } => rules::handle_call(&boot_state, params).await,
         RequestParams::SenderUnblock { params } => {
             sender::handle_unblock(&boot_state, params).await
         }

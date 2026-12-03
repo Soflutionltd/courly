@@ -157,7 +157,7 @@ pub(crate) fn agent_label(product: &str) -> String {
         "" => "Agent".to_string(),
         "cursor" => "Cursor".to_string(),
         "claude-code" | "claude-cli" => "Claude Code".to_string(),
-        "mcp-remote" => "Claude Desktop".to_string(),
+        "mcp-remote" | "claude-desktop" => "Claude Desktop".to_string(),
         "codex" | "codex-cli" => "Codex".to_string(),
         _ => product.chars().take(40).collect(),
     }
