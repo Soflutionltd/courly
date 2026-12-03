@@ -65,7 +65,6 @@ pub(super) fn labels_section(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
                 let query_prefix =
                     build_search_here_prefix(&folder.name, sidebar, &sidebar.selected_scope);
                 with_item_menu(
-                    sidebar,
                     row,
                     column![
                         menu_item(
@@ -104,7 +103,7 @@ pub(super) fn labels_section(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
                 .on_right_press(SidebarMessage::OpenSectionMenu(SidebarSection::Labels))
                 .into();
             if menu_open {
-                with_item_menu(sidebar, header, hidden_items_menu(hidden))
+                with_item_menu(header, hidden_items_menu(hidden))
             } else {
                 header
             }

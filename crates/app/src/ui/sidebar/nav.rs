@@ -642,17 +642,9 @@ pub(super) fn with_row_menu<'a>(
 /// folder: a smart folder, a label or their section. No folder-order item
 /// ends it.
 pub(super) fn with_item_menu<'a>(
-    sidebar: &Sidebar,
     row_el: Element<'a, SidebarMessage>,
     items: iced::widget::Column<'a, SidebarMessage>,
 ) -> Element<'a, SidebarMessage> {
-    // Every right-click in the folder column offers a new folder.
-    let accounts = scope_accounts(sidebar, &sidebar.selected_scope);
-    let items = if accounts.is_empty() {
-        items
-    } else {
-        push_new_folder(sidebar, items.push(widgets::divider()), &accounts)
-    };
     crate::ui::anchored_overlay::anchored_overlay(row_el)
         .popup(
             container(items)
