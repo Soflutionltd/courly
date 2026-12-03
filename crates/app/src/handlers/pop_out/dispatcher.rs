@@ -51,15 +51,23 @@ impl ReadyApp {
             }
             // A font or size picked with nothing selected is for everything
             // written from now on: it becomes the default, kept across
-            // launches. Picked for a selection, it changes that text alone.
+            // launches. Picked for a selection, it changes that text alone,
+            // and a size picked in a heading is that heading's: headings
+            // have their own sizes.
             PopOutMessage::Compose(ComposeMessage::FormatEdit(rte::EditAction::SetFormat(
                 change @ (rte::FormatChange::Font(Some(_)) | rte::FormatChange::Size(Some(_))),
             ))) => {
-                let nothing_selected = matches!(
+                let is_default = matches!(
                     self.pop_out_windows.get(&window_id),
-                    Some(PopOutWindow::Compose(state)) if state.body.selection.is_collapsed()
+                    Some(PopOutWindow::Compose(state))
+                        if state.body.selection.is_collapsed()
+                            && !(matches!(change, rte::FormatChange::Size(_))
+                                && matches!(
+                                    state.body.current_block_kind(),
+                                    Some(rte::BlockKind::Heading(_))
+                                ))
                 );
-                let remember = if nothing_selected {
+                let remember = if is_default {
                     self.remember_mail_font(change)
                 } else {
                     Task::none()
@@ -616,9 +624,9 @@ impl ReadyApp {
                 ),
             ) => {
                 let app_message = if matches!(message, ComposeMessage::InstallFonts) {
-                    Message::InstallFonts
+                    Message::InstallFonts(Some(window_id))
                 } else {
-                    Message::OpenFontManager
+                    Message::OpenFontManager(Some(window_id))
                 };
                 crate::pop_out::compose::update_compose(state, message.clone());
                 Task::done(app_message)

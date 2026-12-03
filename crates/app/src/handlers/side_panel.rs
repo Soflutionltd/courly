@@ -217,13 +217,13 @@ impl ReadyApp {
                 if let Some(editor) = templates.editor.as_mut() {
                     editor.format_bar.close();
                 }
-                Task::done(Message::InstallFonts)
+                Task::done(Message::InstallFonts(None))
             }
             TemplatesMessage::OpenFontManager => {
                 if let Some(editor) = templates.editor.as_mut() {
                     editor.format_bar.close();
                 }
-                Task::done(Message::OpenFontManager)
+                Task::done(Message::OpenFontManager(None))
             }
             TemplatesMessage::Cancel => {
                 templates.editor = None;

@@ -22,40 +22,69 @@ pub struct InstalledFont {
     pub bytes: Vec<u8>,
 }
 
+/// What came of installing the picked files: the fonts installed, and why
+/// each of the others was not.
+#[derive(Debug, Clone, Default)]
+pub struct InstallOutcome {
+    pub installed: Vec<InstalledFont>,
+    pub errors: Vec<String>,
+}
+
 /// Let the writer pick font files and install each into their fonts
-/// folder. Empty when the picker is cancelled; the first failure stops the
-/// rest and says which file.
-pub async fn pick_and_install() -> Result<Vec<InstalledFont>, String> {
+/// folder. Empty when the picker is cancelled. A file that fails does not
+/// stop the others.
+pub async fn pick_and_install() -> InstallOutcome {
     let Some(files) = rfd::AsyncFileDialog::new()
         .add_filter(t!("compose.format.font_files"), &FONT_EXTENSIONS)
         .pick_files()
         .await
     else {
-        return Ok(Vec::new());
+        return InstallOutcome::default();
     };
-    let folder =
-        user_fonts_folder().ok_or_else(|| t!("compose.format.font_folder_missing").into_owned())?;
-    let mut installed = Vec::with_capacity(files.len());
+    let Some(folder) = user_fonts_folder() else {
+        return InstallOutcome {
+            installed: Vec::new(),
+            errors: vec![t!("compose.format.font_folder_missing").into_owned()],
+        };
+    };
+    let mut outcome = InstallOutcome::default();
     for file in files {
-        let name = file.file_name();
-        let bytes = file.read().await;
-        check_font_file(&name, &bytes)?;
-        let target = folder.join(&name);
-        write_font(&folder, &target, &bytes)
-            .await
-            .map_err(|error| {
-                t!(
-                    "compose.format.font_install_failed",
-                    name = name,
-                    error = error
-                )
-                .into_owned()
-            })?;
-        #[cfg(target_os = "windows")]
-        register_font(&name, &target)?;
-        installed.push(InstalledFont { name, bytes });
+        match install_file(&folder, &file).await {
+            Ok(font) => outcome.installed.push(font),
+            Err(error) => outcome.errors.push(error),
+        }
     }
-    Ok(installed)
+    outcome
+}
+
+/// Install the picked `file` into `folder`.
+async fn install_file(folder: &Path, file: &rfd::FileHandle) -> Result<InstalledFont, String> {
+    let name = file.file_name();
+    let failed = |error: &dyn std::fmt::Display| {
+        t!(
+            "compose.format.font_install_failed",
+            name = name,
+            error = error
+        )
+        .into_owned()
+    };
+    // The size is checked before the file is read into memory.
+    let size = tokio::fs::metadata(file.path())
+        .await
+        .map_err(|error| failed(&error))?
+        .len();
+    if usize::try_from(size).map_or(true, |size| size > MAX_FONT_BYTES) {
+        return Err(t!("compose.format.font_too_large", name = name).into_owned());
+    }
+    let bytes = tokio::fs::read(file.path())
+        .await
+        .map_err(|error| failed(&error))?;
+    check_font_file(&name, &bytes)?;
+    let target = write_font(folder, &name, &bytes)
+        .await
+        .map_err(|error| failed(&error))?;
+    register_font(&name, &target)?;
+    Ok(InstalledFont { name, bytes })
 }
 
 /// Refuse what is not a font: the bytes must start the way TrueType,
@@ -74,15 +103,39 @@ fn check_font_file(name: &str, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Copy `bytes` to `target`, in `folder`. A file of that name already
-/// there is the same font installed before: it is left as it is, since
-/// the system may hold it open.
-async fn write_font(folder: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// Copy `bytes`, from the file `name`, into `folder`, and say where it
+/// went. The same font already there under that name is left as it is,
+/// since the system may hold it open; another file of that name is kept,
+/// and this one goes under the first free name `stem (2).ext`, `stem
+/// (3).ext`...
+async fn write_font(folder: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
     tokio::fs::create_dir_all(folder).await?;
-    if tokio::fs::try_exists(target).await? {
-        return Ok(());
+    let original = Path::new(name);
+    let stem = original.file_stem().map_or_else(
+        || name.to_owned(),
+        |stem| stem.to_string_lossy().into_owned(),
+    );
+    let extension = original
+        .extension()
+        .map(|extension| format!(".{}", extension.to_string_lossy()))
+        .unwrap_or_default();
+    for attempt in 1u32.. {
+        let target = if attempt == 1 {
+            folder.join(name)
+        } else {
+            folder.join(format!("{stem} ({attempt}){extension}"))
+        };
+        match tokio::fs::read(&target).await {
+            Ok(existing) if existing == bytes => return Ok(target),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                tokio::fs::write(&target, bytes).await?;
+                return Ok(target);
+            }
+            Err(error) => return Err(error),
+        }
     }
-    tokio::fs::write(target, bytes).await
+    Err(std::io::Error::other("no free file name"))
 }
 
 /// Where fonts installed for this user alone go: no administrator rights
@@ -143,26 +196,43 @@ fn register_font(name: &str, target: &Path) -> Result<(), String> {
     }
 }
 
+/// macOS and Linux list a font as soon as it is in the folder.
+#[cfg(not(target_os = "windows"))]
+fn register_font(_name: &str, _target: &Path) -> Result<(), String> {
+    Ok(())
+}
+
 /// Whether this system has a font manager to open.
 pub const HAS_FONT_MANAGER: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 
 /// Open the system's font manager: Font Book on macOS, the Fonts page of
-/// the settings on Windows.
-pub fn open_font_manager() -> Result<(), String> {
-    let spawned = if cfg!(target_os = "macos") {
-        std::process::Command::new("open")
+/// the settings on Windows. On macOS `open` says whether the app opened;
+/// Windows' `explorer` gives no useful exit code, so only its start is
+/// checked.
+pub async fn open_font_manager() -> Result<(), String> {
+    let failed = |error: &dyn std::fmt::Display| {
+        t!("compose.format.font_manager_failed", error = error).into_owned()
+    };
+    if cfg!(target_os = "macos") {
+        let status = tokio::process::Command::new("open")
             .args(["-a", "Font Book"])
-            .spawn()
+            .status()
+            .await
+            .map_err(|error| failed(&error))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(failed(&status))
+        }
     } else if cfg!(target_os = "windows") {
-        std::process::Command::new("explorer")
+        tokio::process::Command::new("explorer")
             .arg("ms-settings:fonts")
             .spawn()
+            .map(drop)
+            .map_err(|error| failed(&error))
     } else {
-        return Err(t!("compose.format.font_manager_missing").into_owned());
-    };
-    spawned
-        .map(drop)
-        .map_err(|error| t!("compose.format.font_manager_failed", error = error).into_owned())
+        Err(t!("compose.format.font_manager_missing").into_owned())
+    }
 }
 
 #[cfg(test)]
@@ -177,5 +247,28 @@ mod tests {
         assert!(check_font_file("a.ttf", b"true....").is_ok());
         assert!(check_font_file("a.ttf", b"%PDF-1.7").is_err());
         assert!(check_font_file("a.ttf", b"").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_font_never_replaces_another_file_of_the_same_name() {
+        let folder = tempfile::tempdir().expect("temporary folder");
+        let first = write_font(folder.path(), "Sample.ttf", b"OTTOfirst")
+            .await
+            .expect("first copy");
+        assert_eq!(first, folder.path().join("Sample.ttf"));
+
+        // The same font again is left where it is.
+        let again = write_font(folder.path(), "Sample.ttf", b"OTTOfirst")
+            .await
+            .expect("same copy");
+        assert_eq!(again, first);
+
+        // Another font under that name goes beside it.
+        let other = write_font(folder.path(), "Sample.ttf", b"OTTOsecond")
+            .await
+            .expect("second copy");
+        assert_eq!(other, folder.path().join("Sample (2).ttf"));
+        assert_eq!(std::fs::read(&first).expect("first"), b"OTTOfirst");
+        assert_eq!(std::fs::read(&other).expect("second"), b"OTTOsecond");
     }
 }

@@ -743,22 +743,27 @@ impl ReadyApp {
             Message::FocusSearch => self.update(Message::FocusSearchBar),
             Message::ShowHelp => self.open_settings(crate::ui::settings::Tab::Shortcuts),
             Message::ShowTranslator => self.open_settings(crate::ui::settings::Tab::Translator),
-            Message::InstallFonts => Task::perform(
-                crate::font_install::pick_and_install(),
-                Message::FontsInstalled,
-            ),
-            Message::FontsInstalled(result) => self.handle_fonts_installed(result),
-            Message::FontsLoaded(count) => {
-                crate::ui::widgets::forget_installed_font_families();
-                self.status_bar.show_confirmation(
-                    t!("compose.format.fonts_installed", count = count).into_owned(),
-                );
+            Message::InstallFonts(origin) => {
+                Task::perform(crate::font_install::pick_and_install(), move |outcome| {
+                    Message::FontsInstalled(origin, outcome)
+                })
+            }
+            Message::FontsInstalled(origin, outcome) => {
+                self.handle_fonts_installed(origin, outcome)
+            }
+            Message::FontsLoaded(origin, count, errors) => {
+                self.handle_fonts_loaded(origin, count, errors);
                 Task::none()
             }
-            Message::OpenFontManager => {
-                if let Err(error) = crate::font_install::open_font_manager() {
-                    self.status_bar.show_confirmation(error);
-                }
+            Message::OpenFontManager(origin) => Task::perform(
+                crate::font_install::open_font_manager(),
+                move |result| match result {
+                    Ok(()) => Message::Noop,
+                    Err(error) => Message::FontManagerFailed(origin, error),
+                },
+            ),
+            Message::FontManagerFailed(origin, error) => {
+                self.show_font_feedback(origin, error);
                 Task::none()
             }
             Message::SyncCurrentFolder => {

@@ -1250,8 +1250,8 @@ impl ReadyApp {
                 Task::none()
             }
             SettingsEvent::MailFontChanged(change) => self.remember_mail_font(change),
-            SettingsEvent::InstallFonts => Task::done(Message::InstallFonts),
-            SettingsEvent::OpenFontManager => Task::done(Message::OpenFontManager),
+            SettingsEvent::InstallFonts => Task::done(Message::InstallFonts(None)),
+            SettingsEvent::OpenFontManager => Task::done(Message::OpenFontManager(None)),
             SettingsEvent::DeleteAccount(account_id) => self.handle_delete_account(account_id),
             SettingsEvent::SaveAccountChanges { account_id, params } => {
                 self.handle_save_account_changes(account_id, params)

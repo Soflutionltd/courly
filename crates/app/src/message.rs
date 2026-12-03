@@ -74,6 +74,7 @@
 //
 // Fonts: dropped (no font list is shown before Ready):
 //   InstallFonts | FontsInstalled | FontsLoaded | OpenFontManager
+//   FontManagerFailed
 //
 // Pinned-search and snooze messages: dropped while Booting (the periodic
 // timers will fire again after Booting -> Ready):
@@ -347,15 +348,22 @@ pub enum Message {
     /// Open the settings where translation languages are downloaded.
     ShowTranslator,
     /// Pick font files and install them for the writer, from the bottom of
-    /// any font list.
-    InstallFonts,
-    /// The picked fonts were installed, or why one could not be.
-    FontsInstalled(Result<Vec<crate::font_install::InstalledFont>, String>),
+    /// any font list: in the compose window given, else in the main one,
+    /// which shows the outcome.
+    InstallFonts(Option<iced::window::Id>),
+    /// The picked fonts were installed, and why the others were not.
+    FontsInstalled(
+        Option<iced::window::Id>,
+        crate::font_install::InstallOutcome,
+    ),
     /// The installed fonts were loaded into the app: the font lists are
-    /// read again.
-    FontsLoaded(usize),
-    /// Open the system's font manager.
-    OpenFontManager,
+    /// read again and the outcome shown.
+    /// Carries how many were installed, and why the others were not.
+    FontsLoaded(Option<iced::window::Id>, usize, Vec<String>),
+    /// Open the system's font manager, from the window given.
+    OpenFontManager(Option<iced::window::Id>),
+    /// The font manager could not be opened, from the window given.
+    FontManagerFailed(Option<iced::window::Id>, String),
     SyncCurrentFolder,
     /// Periodic sync timer tick.
     SyncTick,
