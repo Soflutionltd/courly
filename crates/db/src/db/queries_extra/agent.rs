@@ -354,18 +354,28 @@ pub struct AgentMessageMark {
     pub message_id: String,
 }
 
+/// The accounts a query must skip, as the JSON array `json_each` reads.
+fn hidden_json(hidden: &[String]) -> Result<String, String> {
+    serde_json::to_string(hidden).map_err(|e| e.to_string())
+}
+
 /// Messages filed in `folder_id` that sort after `mark`, oldest first.
-/// `account_id = None` spans every account.
+/// `account_id = None` spans every account but those in `hidden`, which
+/// are skipped in SQL so neither the rows nor the returned positions can
+/// reveal them.
 pub fn list_agent_messages_after(
     conn: &ReadConn<'_>,
     account_id: Option<&str>,
+    hidden: &[String],
     folder_id: &str,
     mark: &AgentMessageMark,
     limit: u32,
 ) -> Result<Vec<AgentMessage>, String> {
+    let hidden = hidden_json(hidden)?;
     let sql = format!(
         "SELECT {AGENT_MESSAGE_COLUMNS} FROM messages m
          WHERE (?1 IS NULL OR m.account_id = ?1)
+           AND m.account_id NOT IN (SELECT value FROM json_each(?6))
            AND m.is_reaction = 0
            AND (m.date > ?2 OR (m.date = ?2 AND m.id > ?3))
            AND EXISTS (
@@ -377,7 +387,14 @@ pub fn list_agent_messages_after(
     );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     stmt.query_map(
-        params![account_id, mark.date, mark.message_id, folder_id, limit],
+        params![
+            account_id,
+            mark.date,
+            mark.message_id,
+            folder_id,
+            limit,
+            hidden
+        ],
         agent_message_from_row,
     )
     .map_err(|e| e.to_string())?
@@ -385,15 +402,19 @@ pub fn list_agent_messages_after(
     .map_err(|e| e.to_string())
 }
 
-/// The mark of the newest message in `folder_id`, or `None` when it is empty.
+/// The mark of the newest message in `folder_id`, or `None` when it is
+/// empty. Accounts in `hidden` are skipped.
 pub fn newest_agent_message_mark(
     conn: &ReadConn<'_>,
     account_id: Option<&str>,
+    hidden: &[String],
     folder_id: &str,
 ) -> Result<Option<AgentMessageMark>, String> {
+    let hidden = hidden_json(hidden)?;
     optional(conn.query_row(
         "SELECT m.date, m.id FROM messages m
          WHERE (?1 IS NULL OR m.account_id = ?1)
+           AND m.account_id NOT IN (SELECT value FROM json_each(?3))
            AND m.is_reaction = 0
            AND EXISTS (
              SELECT 1 FROM thread_folders tf
@@ -401,7 +422,7 @@ pub fn newest_agent_message_mark(
                AND tf.folder_id = ?2
            )
          ORDER BY m.date DESC, m.id DESC LIMIT 1",
-        params![account_id, folder_id],
+        params![account_id, folder_id, hidden],
         |row| {
             Ok(AgentMessageMark {
                 date: row.get(0)?,
@@ -631,6 +652,8 @@ pub struct AgentApprovalDbRow {
     pub status: String,
     pub decided_at: Option<i64>,
     pub error: Option<String>,
+    /// The tool's answer once carried out, as JSON, for `get_approval`.
+    pub result: Option<String>,
 }
 
 /// What it takes to carry an approved call out.
@@ -663,10 +686,12 @@ pub fn insert_agent_approval(
 }
 
 /// Calls still waiting.
-pub fn count_pending_agent_approvals(conn: &ReadConn<'_>) -> Result<u32, String> {
+/// Calls still waiting that were held at or after `since_ms`; older ones
+/// are about to expire and no longer count.
+pub fn count_pending_agent_approvals(conn: &ReadConn<'_>, since_ms: i64) -> Result<u32, String> {
     conn.query_row(
-        "SELECT COUNT(*) FROM agent_approvals WHERE status = 'pending'",
-        [],
+        "SELECT COUNT(*) FROM agent_approvals WHERE status = 'pending' AND created_at >= ?1",
+        params![since_ms],
         |row| row.get::<_, u32>(0),
     )
     .map_err(|e| e.to_string())
@@ -741,11 +766,13 @@ pub fn finish_agent_approval(
     conn: &WriteConn<'_>,
     id: i64,
     error: Option<&str>,
+    result: Option<&str>,
 ) -> Result<(), String> {
     let status = if error.is_some() { "failed" } else { "done" };
     conn.execute(
-        "UPDATE agent_approvals SET status = ?2, args = NULL, error = ?3 WHERE id = ?1",
-        params![id, status, error],
+        "UPDATE agent_approvals SET status = ?2, args = NULL, error = ?3, result = ?4
+         WHERE id = ?1",
+        params![id, status, error, result],
     )
     .map_err(|e| format!("finish agent approval: {e}"))?;
     Ok(())
@@ -774,11 +801,12 @@ fn approval_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentApprovalDbRow>
         status: row.get("status")?,
         decided_at: row.get("decided_at")?,
         error: row.get("error")?,
+        result: row.get("result")?,
     })
 }
 
 const APPROVAL_COLUMNS: &str =
-    "id, created_at, client, tool, account_id, detail, status, decided_at, error";
+    "id, created_at, client, tool, account_id, detail, status, decided_at, error, result";
 
 /// Waiting calls oldest first, then up to `decided_limit` decided ones,
 /// newest first.
@@ -852,17 +880,17 @@ mod tests {
             date: 0,
             message_id: String::new(),
         };
-        let all = list_agent_messages_after(&read, None, "INBOX", &start, 10).expect("all");
+        let all = list_agent_messages_after(&read, None, &[], "INBOX", &start, 10).expect("all");
         assert_eq!(all.len(), 2);
         let mark = AgentMessageMark {
             date: 1000,
             message_id: "m1".into(),
         };
         let later =
-            list_agent_messages_after(&read, Some("a1"), "INBOX", &mark, 10).expect("later");
+            list_agent_messages_after(&read, Some("a1"), &[], "INBOX", &mark, 10).expect("later");
         assert_eq!(later.len(), 1);
         assert_eq!(later[0].id, "m2");
-        let newest = newest_agent_message_mark(&read, None, "INBOX").expect("newest");
+        let newest = newest_agent_message_mark(&read, None, &[], "INBOX").expect("newest");
         assert_eq!(
             newest,
             Some(AgentMessageMark {
@@ -870,6 +898,22 @@ mod tests {
                 message_id: "m2".into()
             })
         );
+    }
+
+    #[test]
+    fn hidden_accounts_leave_no_message_and_no_position() {
+        let conn = seeded();
+        let read = ReadConn::from_raw(&conn);
+        let start = AgentMessageMark {
+            date: 0,
+            message_id: String::new(),
+        };
+        let hidden = ["a1".to_string()];
+        let rows =
+            list_agent_messages_after(&read, None, &hidden, "INBOX", &start, 10).expect("rows");
+        assert!(rows.is_empty());
+        let newest = newest_agent_message_mark(&read, None, &hidden, "INBOX").expect("newest");
+        assert_eq!(newest, None);
     }
 
     #[test]
@@ -935,18 +979,22 @@ mod tests {
                 .is_none(),
             "a second click does not run it twice"
         );
-        finish_agent_approval(&write, first, None).expect("finish");
+        finish_agent_approval(&write, first, None, Some(r#"{"threads":1}"#)).expect("finish");
         assert!(deny_agent_approval(&write, second, 400).expect("deny"));
         assert!(!deny_agent_approval(&write, second, 401).expect("deny again"));
 
         let read = ReadConn::from_raw(&conn);
-        assert_eq!(count_pending_agent_approvals(&read).expect("count"), 0);
+        assert_eq!(count_pending_agent_approvals(&read, 0).expect("count"), 0);
         let rows = list_agent_approvals(&read, 10).expect("list");
         let statuses: Vec<(i64, &str)> = rows.iter().map(|r| (r.id, r.status.as_str())).collect();
         assert_eq!(
             statuses,
             [(stale, "expired"), (second, "denied"), (first, "done")]
         );
+        let done = get_agent_approval(&read, first)
+            .expect("get")
+            .expect("stored");
+        assert_eq!(done.result.as_deref(), Some(r#"{"threads":1}"#));
         let args: Option<String> = conn
             .query_row(
                 "SELECT args FROM agent_approvals WHERE id = ?1",
@@ -974,7 +1022,12 @@ mod tests {
             .map(|row| row.id)
             .collect();
         assert_eq!(ids, [waiting, decided]);
-        assert_eq!(count_pending_agent_approvals(&read).expect("count"), 1);
+        assert_eq!(count_pending_agent_approvals(&read, 0).expect("count"), 1);
+        assert_eq!(
+            count_pending_agent_approvals(&read, 201).expect("count"),
+            0,
+            "a call held before the window no longer counts"
+        );
         assert_eq!(
             list_agent_policies(&read).expect("policies"),
             [("a1".to_string(), r#"{"read":"deny"}"#.to_string())]

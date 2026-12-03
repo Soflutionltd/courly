@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use db::db::queries_extra::agent::{
-    self, AgentApprovalDbRow, AgentApprovalInsert, list_agent_accounts, list_agent_actions,
-    list_agent_approvals, list_agent_policies,
+    self, AgentApprovalClaim, AgentApprovalDbRow, AgentApprovalInsert, list_agent_accounts,
+    list_agent_actions, list_agent_approvals, list_agent_policies,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -27,7 +27,7 @@ use service_api::{
 
 use super::audit::{self, Outcome};
 use super::catalog;
-use super::policy::{self, parse_rights};
+use super::policy::{self, Access, Gate, parse_rights};
 use super::tools::{self, ToolError, ToolResult, parse_args, read, require_account};
 use crate::boot::BootSharedState;
 
@@ -37,6 +37,16 @@ const EXPIRY_MS: i64 = 24 * 60 * 60 * 1000;
 const MAX_ITEMS: usize = 5;
 const MAX_ITEM_CHARS: usize = 120;
 const MAX_ERROR_CHARS: usize = 300;
+/// The agent picks its own name; this much of it is stored and shown.
+const MAX_CLIENT_CHARS: usize = 80;
+/// Calls that may wait at once. Past this the agent is told to wait for the
+/// user instead of filling the queue.
+const MAX_WAITING: u32 = 50;
+/// A held call's arguments, as JSON.
+const MAX_ARGS_BYTES: usize = 256 * 1024;
+/// A carried-out call's answer kept for `get_approval`; larger ones are
+/// not kept.
+const MAX_RESULT_BYTES: usize = 16 * 1024;
 /// Decided calls and log rows Settings shows.
 const DECIDED_SHOWN: u32 = 30;
 const LOG_SHOWN: u32 = 100;
@@ -248,13 +258,22 @@ async fn describe(
     .await
 }
 
+/// Calls still waiting and not yet past their expiry.
+async fn waiting_count(boot_state: &Arc<BootSharedState>) -> Result<u32, ToolError> {
+    let since = now_ms() - EXPIRY_MS;
+    read(boot_state, move |conn| {
+        agent::count_pending_agent_approvals(conn, since)
+    })
+    .await
+}
+
 /// Tell the app something waits, with the current count. Best effort: the
 /// app may be closed, and Settings reads the queue when it opens.
 async fn announce(boot_state: &Arc<BootSharedState>, client: &str, tool: &str) {
     let Some(sender) = boot_state.notification_sender() else {
         return;
     };
-    let pending = match read(boot_state, agent::count_pending_agent_approvals).await {
+    let pending = match waiting_count(boot_state).await {
         Ok(count) => count,
         Err(error) => {
             log::warn!(
@@ -266,7 +285,7 @@ async fn announce(boot_state: &Arc<BootSharedState>, client: &str, tool: &str) {
     };
     let notification = Notification::AgentApprovalPending(AgentApprovalPending {
         pending,
-        client: client.to_string(),
+        client: clip(client, MAX_CLIENT_CHARS),
         tool: tool.to_string(),
         service_generation: 0,
     });
@@ -282,6 +301,19 @@ pub(crate) async fn hold(
     args: &Map<String, Value>,
     client: &str,
 ) -> ToolResult {
+    tools::check_args(tool, args)?;
+    let args_json = Value::Object(args.clone()).to_string();
+    if args_json.len() > MAX_ARGS_BYTES {
+        return Err(ToolError::rejected(
+            "The call is too large to hold for approval. Send a smaller one.",
+        ));
+    }
+    if waiting_count(boot_state).await? >= MAX_WAITING {
+        return Err(ToolError::rejected(format!(
+            "{MAX_WAITING} actions already wait for the user's approval. Wait until the \
+             user decides on them (check with get_approval) before asking for more."
+        )));
+    }
     let account_id = text_arg(args, "account_id");
     let account_email = match account_id.as_deref() {
         Some(id) => Some(require_account(boot_state, id).await?),
@@ -291,10 +323,10 @@ pub(crate) async fn hold(
     detail.account_email = account_email;
     let row = AgentApprovalInsert {
         created_at_ms: now_ms(),
-        client: clip(client, 80),
+        client: clip(client, MAX_CLIENT_CHARS),
         tool: tool.to_string(),
         account_id,
-        args_json: Value::Object(args.clone()).to_string(),
+        args_json,
         detail_json: serde_json::to_string(&detail)
             .map_err(|error| ToolError::failed(format!("Could not record the call: {error}")))?,
     };
@@ -343,24 +375,41 @@ struct GetApprovalArgs {
     approval_id: i64,
 }
 
-/// The `get_approval` tool.
+/// The `get_approval` tool. An agent sees only the calls it asked for, on
+/// accounts it may still read; anything else answers exactly like an id
+/// that does not exist, so ids cannot be probed.
 pub(crate) async fn get_approval(
     boot_state: &Arc<BootSharedState>,
     args: &Map<String, Value>,
+    access: &Access,
+    client: &str,
 ) -> ToolResult {
     let GetApprovalArgs { approval_id } = parse_args(args)?;
     expire(boot_state).await;
+    let unknown = || ToolError::rejected(format!("Unknown approval_id {approval_id}."));
     let row = read(boot_state, move |conn| {
         agent::get_agent_approval(conn, approval_id)
     })
     .await?
-    .ok_or_else(|| ToolError::rejected(format!("Unknown approval_id {approval_id}.")))?;
+    .ok_or_else(unknown)?;
+    let visible = row
+        .account_id
+        .as_deref()
+        .is_none_or(|account_id| !access.is_hidden(account_id));
+    if row.client != clip(client, MAX_CLIENT_CHARS) || !visible {
+        return Err(unknown());
+    }
+    let result = row
+        .result
+        .as_deref()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok());
     Ok(json!({
         "approval_id": row.id,
         "tool": row.tool,
         "status": status_name(status_of(&row.status)),
         "decided_at": row.decided_at,
         "error": row.error,
+        "result": result,
     }))
 }
 
@@ -521,51 +570,121 @@ pub(crate) async fn decide(
         return current_status(boot_state, approval_id, None).await;
     };
 
-    let started = Instant::now();
-    let args: Result<Map<String, Value>, String> = serde_json::from_str(&claim.args_json)
-        .map_err(|error| format!("stored arguments unreadable: {error}"));
-    let spec = catalog::find(&claim.tool);
-    let (outcome, error) = match (spec, args) {
-        (None, _) => (Outcome::Error, Some(format!("unknown tool {}", claim.tool))),
-        (_, Err(error)) => (Outcome::Error, Some(error)),
-        (Some(spec), Ok(args)) => {
-            let access = policy::load(boot_state).await.map_err(internal)?;
-            // Boxed: a write tool goes back through `handlers::dispatch`,
-            // which is what called this function.
-            let result = Box::pin(tools::run(boot_state, spec.name, &args, &access)).await;
-            let (outcome, error) = match result {
-                Ok(_) => (Outcome::Ok, None),
-                Err(error) => (error.outcome, Some(error.message.clone())),
-            };
-            audit::record(
-                boot_state,
-                audit::Entry {
-                    client: &claim.client,
-                    tool: spec.name,
-                    risk: spec.risk,
-                    args: &args,
-                    outcome,
-                    error: error.as_deref(),
-                    duration_ms: i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
-                },
-            )
-            .await;
-            (outcome, error)
-        }
-    };
+    // From here on the row is `running`: every path ends in `finish`, so a
+    // failure never leaves it stuck until the next start.
+    let Carried { error, result } = carry_out(boot_state, &claim).await;
     let error = error.map(|text| clip(&text, MAX_ERROR_CHARS));
     let stored_error = error.clone();
-    write_db
+    let finished = write_db
         .with_write(move |conn| {
-            agent::finish_agent_approval(conn, approval_id, stored_error.as_deref())
+            agent::finish_agent_approval(
+                conn,
+                approval_id,
+                stored_error.as_deref(),
+                result.as_deref(),
+            )
         })
-        .await
-        .map_err(internal)?;
-    Ok(if outcome == Outcome::Ok && error.is_none() {
+        .await;
+    if let Err(message) = finished {
+        // The database refused the write; `recover` marks the row failed
+        // at the next start, and the action itself is already logged.
+        log::warn!("agent approvals: cannot record the outcome of {approval_id}: {message}");
+        return Err(internal(message));
+    }
+    Ok(if error.is_none() {
         ApprovalStatus::Done
     } else {
         ApprovalStatus::Failed
     })
+}
+
+/// How an approved call ended: the error to show the user, or the tool's
+/// answer to hand the agent.
+struct Carried {
+    error: Option<String>,
+    result: Option<String>,
+}
+
+impl Carried {
+    fn failed(error: impl Into<String>) -> Self {
+        Self {
+            error: Some(error.into()),
+            result: None,
+        }
+    }
+}
+
+/// Run an approved call. Nothing here returns early with `?`: whatever
+/// happens is reported in the returned value so the caller can finish the
+/// row.
+async fn carry_out(boot_state: &Arc<BootSharedState>, claim: &AgentApprovalClaim) -> Carried {
+    let started = Instant::now();
+    let Some(spec) = catalog::find(&claim.tool) else {
+        return Carried::failed(format!("unknown tool {}", claim.tool));
+    };
+    let args: Map<String, Value> = match serde_json::from_str(&claim.args_json) {
+        Ok(args) => args,
+        Err(error) => return Carried::failed(format!("stored arguments unreadable: {error}")),
+    };
+    let access = match policy::load(boot_state).await {
+        Ok(access) => access,
+        Err(message) => return Carried::failed(message),
+    };
+    let account_id = args.get("account_id").and_then(Value::as_str);
+    // The user approved this call, which settles `ask`. A refusal set since
+    // (the capability now denied, or the account hidden) still wins.
+    let (outcome, error, result) = match access.gate(spec.capability, account_id) {
+        Gate::Forbidden(message) => (Outcome::Forbidden, Some(message), None),
+        Gate::Run | Gate::Hold => {
+            // Boxed: a write tool goes back through `handlers::dispatch`,
+            // which is what called this function.
+            let ran = Box::pin(tools::run(
+                boot_state,
+                spec.name,
+                &args,
+                &access,
+                &claim.client,
+            ))
+            .await;
+            match ran {
+                Ok(value) => {
+                    let error = match value.get("status").and_then(Value::as_str) {
+                        Some("failed") => Some("The action failed.".to_string()),
+                        Some("partly_completed") => {
+                            Some("Only part of the action was carried out.".to_string())
+                        }
+                        _ => None,
+                    };
+                    let result = serde_json::to_string(&value)
+                        .ok()
+                        .filter(|text| text.len() <= MAX_RESULT_BYTES);
+                    let outcome = if error.is_some() {
+                        Outcome::Error
+                    } else {
+                        Outcome::Ok
+                    };
+                    (outcome, error, result)
+                }
+                // `logged` never quotes the agent's arguments, which may
+                // hold a draft's text.
+                Err(error) => (error.outcome, Some(error.logged()), None),
+            }
+        }
+    };
+    audit::record(
+        boot_state,
+        audit::Entry {
+            client: &claim.client,
+            tool: spec.name,
+            risk: spec.risk,
+            args: &args,
+            outcome,
+            error: error.as_deref(),
+            duration_ms: i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
+        },
+    )
+    .await;
+    Carried { error, result }
 }
 
 async fn current_status(

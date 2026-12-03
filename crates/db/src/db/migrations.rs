@@ -240,7 +240,8 @@ static MIGRATIONS: &[Migration] = &[
                 status TEXT NOT NULL CHECK (status IN
                   ('pending', 'running', 'done', 'failed', 'denied', 'expired')),
                 decided_at INTEGER,
-                error TEXT
+                error TEXT,
+                result TEXT
               );
               CREATE INDEX idx_agent_approvals_status ON agent_approvals(status, id);
               CREATE TABLE agent_actions_v113 (

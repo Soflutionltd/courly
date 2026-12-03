@@ -37,12 +37,23 @@ pub(crate) enum Gate {
     Forbidden(String),
 }
 
-/// Parse a stored grants document. A document that no longer parses gets
-/// the default preset rather than more rights.
+/// Every capability denied: what an unreadable stored row means.
+const NOTHING: AgentRights = AgentRights {
+    read: AgentGrant::Deny,
+    draft: AgentGrant::Deny,
+    organize: AgentGrant::Deny,
+    folders: AgentGrant::Deny,
+    save_files: AgentGrant::Deny,
+};
+
+/// Parse a stored grants document. A row exists only because the user
+/// chose something, so one that no longer parses (corrupted, or written by
+/// another version) fails closed: the account is hidden until the user
+/// sets it again, never silently given the default preset.
 pub(crate) fn parse_rights(json: &str) -> AgentRights {
     serde_json::from_str(json).unwrap_or_else(|error| {
-        log::warn!("agent policy: stored grants unreadable, default applies: {error}");
-        AgentRights::default()
+        log::warn!("agent policy: stored grants unreadable, account hidden: {error}");
+        NOTHING
     })
 }
 
@@ -84,6 +95,10 @@ impl Access {
     /// the visible ones instead of reading everything.
     pub(crate) fn hides_any(&self) -> bool {
         !self.hidden.is_empty()
+    }
+
+    pub(crate) fn hidden(&self) -> Vec<String> {
+        self.hidden.iter().cloned().collect()
     }
 
     pub(crate) fn visible(&self) -> Vec<String> {
@@ -202,7 +217,7 @@ mod tests {
     }
 
     #[test]
-    fn unreadable_grants_fall_back_to_the_default() {
-        assert_eq!(parse_rights("not json"), AgentRights::default());
+    fn unreadable_grants_fail_closed() {
+        assert_eq!(parse_rights("not json"), preset(AgentLevel::Off));
     }
 }

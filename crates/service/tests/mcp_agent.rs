@@ -49,6 +49,10 @@ struct Harness {
 impl Harness {
     /// Seed the demo data, boot the Service on it and wait for `boot.ready`.
     async fn boot(name: &str) -> TestResult<Self> {
+        Self::boot_with(name, 1).await
+    }
+
+    async fn boot_with(name: &str, accounts: u32) -> TestResult<Self> {
         let data_dir = std::env::current_dir()?.join("target").join(format!(
             "mcp-agent-{name}-{}-{}",
             std::process::id(),
@@ -60,7 +64,7 @@ impl Harness {
         let _ = std::fs::remove_dir_all(&data_dir);
         let config = dev_seed::config::Config {
             threads: 60,
-            accounts: 1,
+            accounts,
             chats: 0,
             ..dev_seed::config::Config::default()
         };
@@ -544,6 +548,31 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
         harness.count("SELECT COUNT(*) FROM action_jobs")?,
         jobs_before + 1
     );
+    let carried = ok(
+        &agent,
+        "get_approval",
+        json!({ "approval_id": held_labels_id }),
+    )
+    .await?;
+    assert_eq!(carried["status"], "done");
+    assert_eq!(
+        carried["result"]["operations"], 1,
+        "the agent gets the tool's answer once approved"
+    );
+
+    // A call that could only fail is refused at once, never queued.
+    let (malformed, _) = call(
+        &agent,
+        "move_messages",
+        json!({ "account_id": account, "thread_ids": "not a list", "action": "trash" }),
+    )
+    .await?;
+    assert!(malformed, "a held call's arguments are checked first");
+    assert_eq!(
+        harness.count("SELECT COUNT(*) FROM agent_approvals")?,
+        2,
+        "only the two well-formed calls were held"
+    );
 
     // ── Policy: an account switched off is hidden ───────────
     let set_level = |level: AgentLevel| -> TestResult<RequestParams> {
@@ -929,6 +958,146 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
     drop(rebound);
 
     let _ = std::fs::remove_dir_all(&directory);
+    harness.shutdown().await
+}
+
+/// The account a message belongs to, read from the database.
+fn account_of_message(harness: &Harness, message_id: &str) -> TestResult<String> {
+    Ok(harness.database()?.query_row(
+        "SELECT account_id FROM messages WHERE id = ?1",
+        [message_id],
+        |row| row.get(0),
+    )?)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hidden_account_leaves_no_trace_next_to_a_visible_one() -> TestResult {
+    let mut harness = Harness::boot_with("hidden", 2).await?;
+    let status = harness.enable().await?;
+    let token = token_of(&status)?;
+    let agent = connect(&status, &token).await?;
+
+    let accounts = ok(&agent, "list_accounts", json!({})).await?;
+    let ids: Vec<String> = accounts["accounts"]
+        .as_array()
+        .ok_or_else(|| failed("no accounts"))?
+        .iter()
+        .filter_map(|row| row["id"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(ids.len(), 2, "the demo set has two accounts");
+    let (shown, hidden) = (ids[0].clone(), ids[1].clone());
+
+    // A call held on the account before it is hidden.
+    let found = ok(
+        &agent,
+        "search_messages",
+        json!({ "query": "is:unread", "account_id": hidden, "limit": 1 }),
+    )
+    .await?;
+    let thread = text(&found["results"][0], "thread_id")?.to_string();
+    let held = ok(
+        &agent,
+        "set_flags",
+        json!({ "account_id": hidden, "thread_ids": [thread], "read": true }),
+    )
+    .await?;
+    let held_id = held["approval_id"]
+        .as_i64()
+        .ok_or_else(|| failed(format!("no approval_id in {held}")))?;
+
+    let off: AgentAck = harness
+        .request(RequestParams::Agent {
+            params: AgentParams::SetPolicy {
+                account_id: hidden.clone(),
+                rights: AgentLevel::Off
+                    .rights()
+                    .ok_or_else(|| failed("a preset has rights"))?,
+            },
+        })
+        .await?;
+    assert!(
+        off.policies
+            .iter()
+            .any(|policy| policy.account_id == hidden && policy.level == AgentLevel::Off)
+    );
+
+    let listed = ok(&agent, "list_accounts", json!({})).await?;
+    assert_eq!(listed["accounts"].as_array().map(Vec::len), Some(1));
+    assert_eq!(listed["accounts"][0]["id"], shown.as_str());
+    let (folders_refused, _) =
+        call(&agent, "list_folders", json!({ "account_id": hidden })).await?;
+    assert!(folders_refused);
+
+    let everywhere = ok(
+        &agent,
+        "search_messages",
+        json!({ "query": "is:unread", "limit": 100 }),
+    )
+    .await?;
+    let rows = everywhere["results"]
+        .as_array()
+        .ok_or_else(|| failed("no results"))?;
+    assert!(!rows.is_empty(), "the visible account still answers");
+    assert!(rows.iter().all(|row| row["account_id"] == shown.as_str()));
+
+    // Neither the starting cursor nor the backlog names a hidden message.
+    let start = ok(&agent, "new_messages_since", json!({})).await?;
+    let cursor = text(&start, "cursor")?;
+    let newest = cursor.splitn(3, '.').nth(2).unwrap_or_default();
+    if !newest.is_empty() {
+        assert_eq!(account_of_message(&harness, newest)?, shown);
+    }
+    let backlog = ok(
+        &agent,
+        "new_messages_since",
+        json!({ "cursor": "v1.0.", "limit": 100 }),
+    )
+    .await?;
+    let messages = backlog["messages"]
+        .as_array()
+        .ok_or_else(|| failed("no messages"))?;
+    assert!(
+        messages
+            .iter()
+            .all(|row| row["account_id"] == shown.as_str())
+    );
+    let last = text(&backlog, "cursor")?
+        .splitn(3, '.')
+        .nth(2)
+        .unwrap_or_default()
+        .to_string();
+    if !last.is_empty() {
+        assert_eq!(account_of_message(&harness, &last)?, shown);
+    }
+
+    // The held call is no longer the agent's to see, nor to run.
+    let (approval_hidden, answer) =
+        call(&agent, "get_approval", json!({ "approval_id": held_id })).await?;
+    assert!(approval_hidden);
+    assert!(
+        answer.to_string().contains("Unknown approval_id"),
+        "{answer}"
+    );
+    let jobs_before = harness.count("SELECT COUNT(*) FROM action_jobs")?;
+    let approved: AgentAck = harness
+        .request(RequestParams::Agent {
+            params: AgentParams::Decide {
+                approval_id: held_id,
+                approve: true,
+            },
+        })
+        .await?;
+    assert_eq!(
+        approved.decided,
+        Some(ApprovalStatus::Failed),
+        "approving a call on an account hidden since does not run it"
+    );
+    assert_eq!(
+        harness.count("SELECT COUNT(*) FROM action_jobs")?,
+        jobs_before
+    );
+
+    let _ = agent.cancel().await;
     harness.shutdown().await
 }
 

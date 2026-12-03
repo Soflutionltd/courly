@@ -167,6 +167,17 @@ async fn save(boot_state: &Arc<BootSharedState>, draft: Draft) -> ToolResult {
     }))
 }
 
+/// Whether a draft call's arguments decode, without running it, so a call
+/// held for approval is checked before it waits.
+pub(super) fn check_args(name: &str, args: &Map<String, Value>) -> Result<(), ToolError> {
+    match name {
+        "create_draft" => parse_args::<CreateArgs>(args).map(drop),
+        "draft_reply" => parse_args::<ReplyArgs>(args).map(drop),
+        "draft_forward" => parse_args::<ForwardArgs>(args).map(drop),
+        _ => Ok(()),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateArgs {

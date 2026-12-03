@@ -360,6 +360,12 @@ fn copy_without_overwrite(
     Err("no free file name in this folder".to_string())
 }
 
+/// Whether a `save_attachment` call's arguments decode, without running it,
+/// so a call held for approval is checked before it waits.
+pub(super) fn check_save_args(args: &Map<String, Value>) -> Result<(), ToolError> {
+    parse_args::<SaveArgs>(args).map(drop)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SaveArgs {

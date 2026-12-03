@@ -21,10 +21,10 @@ use serde_json::{Map, Value, json};
 use super::{ToolError, ToolResult, parse_args, read, require_account};
 use crate::boot::BootSharedState;
 use crate::mcp::catalog::UNTRUSTED_NOTICE;
-use crate::mcp::policy::Access;
 use crate::mcp::limits::{
     self, MAX_THREAD_MESSAGES, THREAD_BODY_CHARS, body_chars, list_limit, slice_text,
 };
+use crate::mcp::policy::Access;
 
 /// Folder watched by `new_messages_since` unless the agent names another.
 const INBOX: &str = "INBOX";
@@ -429,11 +429,14 @@ pub(super) async fn new_messages_since(
     }
     let folder_id = folder_id.unwrap_or_else(|| INBOX.to_string());
     let limit = list_limit(limit);
+    // Hidden accounts are skipped in SQL, so neither the cursor nor
+    // `has_more` can reveal that they received mail.
+    let hidden = access.hidden();
 
     let Some(cursor) = cursor else {
         // First call: hand out the current position, no backlog.
         let mark = read(boot_state, move |conn| {
-            agent::newest_agent_message_mark(conn, account_id.as_deref(), &folder_id)
+            agent::newest_agent_message_mark(conn, account_id.as_deref(), &hidden, &folder_id)
         })
         .await?
         .unwrap_or(AgentMessageMark {
@@ -446,7 +449,14 @@ pub(super) async fn new_messages_since(
     let mark = decode_cursor(&cursor)?;
     let after = mark.clone();
     let mut messages = read(boot_state, move |conn| {
-        agent::list_agent_messages_after(conn, account_id.as_deref(), &folder_id, &after, limit + 1)
+        agent::list_agent_messages_after(
+            conn,
+            account_id.as_deref(),
+            &hidden,
+            &folder_id,
+            &after,
+            limit + 1,
+        )
     })
     .await?;
     let has_more = messages.len() > limit as usize;
@@ -455,11 +465,8 @@ pub(super) async fn new_messages_since(
         date: last.date,
         message_id: last.id.clone(),
     });
-    // The cursor moves past messages of hidden accounts without showing
-    // them, so a later call never meets them again.
     let rows: Vec<Value> = messages
         .iter()
-        .filter(|message| !access.is_hidden(&message.account_id))
         .map(|message| Value::Object(message_headers(message)))
         .collect();
     Ok(untrusted(object(json!({

@@ -57,7 +57,8 @@ impl ToolError {
         }
     }
 
-    fn logged(&self) -> String {
+    /// What may be stored about this error: never the agent's arguments.
+    pub(crate) fn logged(&self) -> String {
         self.log_as
             .map_or_else(|| self.message.clone(), str::to_string)
     }
@@ -147,13 +148,29 @@ pub(crate) async fn notify_mailbox_changed(boot_state: &Arc<BootSharedState>, ac
     }
 }
 
+/// Whether a write tool's arguments decode, without running it. A call held
+/// for approval is checked first, so the user is never asked to approve a
+/// call that can only fail.
+pub(crate) fn check_args(name: &str, args: &Map<String, Value>) -> Result<(), ToolError> {
+    match name {
+        "move_messages" | "set_flags" | "set_labels" | "create_folder" => {
+            mail::check_args(name, args)
+        }
+        "create_draft" | "draft_reply" | "draft_forward" => drafts::check_args(name, args),
+        "save_attachment" => attachments::check_save_args(args),
+        _ => Ok(()),
+    }
+}
+
 /// Run a tool the policy already let through. `access` hides the accounts
-/// agents may not read from the tools that read across accounts.
+/// agents may not read from the tools that read across accounts; `client`
+/// is the agent asking, which only sees its own approvals.
 pub(crate) async fn run(
     boot_state: &Arc<BootSharedState>,
     name: &str,
     args: &Map<String, Value>,
     access: &Access,
+    client: &str,
 ) -> ToolResult {
     match name {
         "list_accounts" => read::list_accounts(boot_state, args, access).await,
@@ -163,7 +180,7 @@ pub(crate) async fn run(
         "get_message" => read::get_message(boot_state, args).await,
         "new_messages_since" => read::new_messages_since(boot_state, args, access).await,
         "list_templates" => read::list_templates(boot_state, args).await,
-        "get_approval" => approvals::get_approval(boot_state, args).await,
+        "get_approval" => approvals::get_approval(boot_state, args, access, client).await,
         "list_attachments" => attachments::list_attachments(boot_state, args).await,
         "get_attachment_text" => attachments::get_attachment_text(boot_state, args).await,
         "save_attachment" => attachments::save_attachment(boot_state, args).await,
@@ -281,7 +298,7 @@ pub(crate) async fn call(
     let result = if held {
         approvals::hold(boot_state, spec.name, &args, client).await
     } else {
-        run(boot_state, spec.name, &args, &access).await
+        run(boot_state, spec.name, &args, &access, client).await
     };
     let success = if held { Outcome::Pending } else { Outcome::Ok };
     let (response, outcome, error) = match result {

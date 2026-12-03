@@ -156,6 +156,18 @@ enum MoveAction {
     Trash,
 }
 
+/// Whether a filing call's arguments decode, without running it, so a call
+/// held for approval is checked before it waits.
+pub(super) fn check_args(name: &str, args: &Map<String, Value>) -> Result<(), ToolError> {
+    match name {
+        "move_messages" => parse_args::<MoveArgs>(args).map(drop),
+        "set_flags" => parse_args::<FlagArgs>(args).map(drop),
+        "set_labels" => parse_args::<LabelArgs>(args).map(drop),
+        "create_folder" => parse_args::<FolderArgs>(args).map(drop),
+        _ => Ok(()),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MoveArgs {
