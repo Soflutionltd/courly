@@ -130,7 +130,9 @@ pub(super) fn event_detail_popover(event: &CalendarEventData) -> Element<'_, Cal
             "accepted" => t!("calendar.rsvp.accepted"),
             "declined" => t!("calendar.rsvp.declined"),
             "tentative" => t!("calendar.rsvp.tentative"),
-            "needs-action" => t!("calendar.rsvp.no_response"),
+            // Synced events store the provider spelling, local ones the
+            // iCalendar one.
+            "needs-action" | "needsaction" => t!("calendar.rsvp.no_response"),
             _ => status.as_str().into(),
         };
         content = content.push(
