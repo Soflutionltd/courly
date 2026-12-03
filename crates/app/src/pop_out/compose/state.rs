@@ -410,6 +410,15 @@ impl ComposeState {
 
         state.quote = HtmlBlock::quote(source);
 
+        // A reply has its recipients already: the caret waits in the body,
+        // as in Outlook. A forward has none yet, so it is left alone.
+        if matches!(
+            mode,
+            ComposeMode::Reply { .. } | ComposeMode::ReplyAll { .. }
+        ) {
+            state.body.perform(rte::Action::Focus);
+        }
+
         state.reply_thread_id = source.thread_id.map(String::from);
         state.reply_source_message_id = source.message_id.map(String::from);
         state.reply_message_id = source
@@ -621,6 +630,30 @@ mod tests {
         };
         let state = ComposeState::new_reply(&accounts, &reply(), &source);
         assert_eq!(sender(&state), Some("work@example.com"));
+    }
+
+    #[test]
+    fn a_reply_opens_with_the_caret_in_the_body_a_forward_does_not() {
+        let accounts = [account(ME)];
+        let source = ReplySource::default();
+        assert!(
+            ComposeState::new_reply(&accounts, &reply(), &source)
+                .body
+                .is_focused()
+        );
+        assert!(
+            ComposeState::new_reply(&accounts, &reply_all(), &source)
+                .body
+                .is_focused()
+        );
+        let forward = ComposeMode::Forward {
+            original_subject: String::new(),
+        };
+        assert!(
+            !ComposeState::new_reply(&accounts, &forward, &source)
+                .body
+                .is_focused()
+        );
     }
 
     #[test]
