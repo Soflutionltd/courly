@@ -224,8 +224,17 @@ impl Component for Settings {
                     Some(SettingsEvent::SetAgentServerEnabled(enabled)),
                 );
             }
-            SettingsMessage::RegenerateAgentToken => {
-                return (Task::none(), Some(SettingsEvent::RegenerateAgentToken));
+            SettingsMessage::CreateAgentAccess => {
+                self.delete_access_armed = None;
+                return (Task::none(), Some(SettingsEvent::CreateAgentAccess));
+            }
+            SettingsMessage::DeleteAgentAccess(id) => {
+                if self.delete_access_armed.as_deref() != Some(id.as_str()) {
+                    self.delete_access_armed = Some(id);
+                    return (Task::none(), None);
+                }
+                self.delete_access_armed = None;
+                return (Task::none(), Some(SettingsEvent::DeleteAgentAccess(id)));
             }
             SettingsMessage::ConnectAgent(agent) => {
                 if self.connecting_agent.is_some() {

@@ -413,6 +413,10 @@ pub struct Settings {
     /// The assistant whose Restart was clicked once: the next click on it
     /// restarts it, since that stops its conversations in progress.
     pub restart_armed: Option<crate::agent_connect::AgentApp>,
+    /// The access whose Remove was clicked once: the next click removes it.
+    pub delete_access_armed: Option<String>,
+    /// Bridge clients are being given their own accesses.
+    pub migrating_accesses: bool,
     /// Mailing lists of the last months, busiest first.
     pub subscriptions: Vec<Subscription>,
     /// Translation languages being downloaded or removed, by code.
@@ -819,6 +823,8 @@ impl Default for Settings {
             agent_links: Vec::new(),
             connecting_agent: None,
             restart_armed: None,
+            delete_access_armed: None,
+            migrating_accesses: false,
             subscriptions: Vec::new(),
             language_work: std::collections::HashMap::new(),
             language_error: None,

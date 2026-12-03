@@ -5,7 +5,7 @@
 //! free port, and an `rmcp` client connects with the bearer token. Every
 //! tool is called once, then the gates around the tools are checked: token,
 //! Host, answer bounds, rate limit, the holds on sending, action log, the
-//! booby-trapped mail, token replacement, and the port being free once
+//! booby-trapped mail, accesses created and removed, and the port being free once
 //! switched off.
 
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use service_api::{
     AgentAck, AgentGrant, AgentLevel, AgentParams, ApprovalStatus, BoundedLineReader,
-    JsonRpcRequest, McpRegenerateTokenParams, McpServerState, McpSetEnabledParams, McpStatusAck,
+    JsonRpcRequest, McpAccessParams, McpServerState, McpSetEnabledParams, McpStatusAck,
     McpStatusParams, ParsedServiceMessage, RequestParams, ServiceResponse, ShutdownResponse,
     TestSeedCachedAttachmentAck, TestSeedCachedAttachmentParams, parse_service_message,
     write_message,
@@ -123,6 +123,22 @@ impl Harness {
         }
     }
 
+    async fn access(&mut self, params: McpAccessParams) -> TestResult<McpStatusAck> {
+        self.request(RequestParams::McpAccess { params }).await
+    }
+
+    /// A new access made by hand, named like the test agent, and its token.
+    async fn manual_access(&mut self, name: &str) -> TestResult<(McpStatusAck, String)> {
+        let status = self
+            .access(McpAccessParams::Create {
+                name: name.into(),
+                client: None,
+            })
+            .await?;
+        let token = token_of(&status)?;
+        Ok((status, token))
+    }
+
     async fn enable(&mut self) -> TestResult<McpStatusAck> {
         self.request(RequestParams::McpSetEnabled {
             params: McpSetEnabledParams {
@@ -165,9 +181,9 @@ impl Harness {
 
 fn token_of(status: &McpStatusAck) -> TestResult<String> {
     Ok(status
-        .token
+        .new_token
         .as_ref()
-        .ok_or_else(|| failed("no token while switched on"))?
+        .ok_or_else(|| failed("no token for an access made by hand"))?
         .expose()
         .to_string())
 }
@@ -280,13 +296,27 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
         .await?;
     assert!(!initial.enabled);
     assert_eq!(initial.state, McpServerState::Off);
-    assert!(initial.token.is_none());
+    assert!(initial.accesses.is_empty());
+    assert!(initial.new_token.is_none());
 
-    let status = harness.enable().await?;
-    assert_eq!(status.state, McpServerState::Running);
-    assert_ne!(status.port, 0);
-    assert_eq!(status.url, format!("http://127.0.0.1:{}/mcp", status.port));
-    let token = token_of(&status)?;
+    let enabled = harness.enable().await?;
+    assert_eq!(enabled.state, McpServerState::Running);
+    assert_ne!(enabled.port, 0);
+    assert_eq!(
+        enabled.url,
+        format!("http://127.0.0.1:{}/mcp", enabled.port)
+    );
+    // Running with no access lets nobody in.
+    let empty_host = format!("127.0.0.1:{}", enabled.port);
+    let nobody = format!("Bearer {}", "0".repeat(64));
+    assert_eq!(
+        raw_status(enabled.port, "/mcp", &empty_host, Some(&nobody)).await?,
+        401
+    );
+    let (status, token) = harness.manual_access(AGENT_NAME).await?;
+    assert_eq!(status.accesses.len(), 1);
+    assert_eq!(status.accesses[0].name, AGENT_NAME);
+    assert_eq!(status.accesses[0].client, None);
     assert_eq!(token.len(), 64);
     let port = status.port;
     let host = format!("127.0.0.1:{port}");
@@ -1251,33 +1281,93 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
         "the log holds no subject, body, recipient or search text"
     );
 
-    // ── Token replacement disconnects the agent ─────────────
-    let replaced: McpStatusAck = harness
-        .request(RequestParams::McpRegenerateToken {
-            params: McpRegenerateTokenParams {},
+    // ── Accesses: one per agent, each removable on its own ──
+    let (with_second, second_token) = harness.manual_access("second agent").await?;
+    assert_ne!(second_token, token);
+    assert_eq!(with_second.accesses.len(), 2);
+    assert!(
+        with_second.accesses[0].last_used_at.is_some(),
+        "the first access was used"
+    );
+    let bridge = harness
+        .access(McpAccessParams::Create {
+            name: "Cursor".into(),
+            client: Some("cursor".into()),
         })
         .await?;
-    let new_token = token_of(&replaced)?;
-    assert_ne!(new_token, token);
-    assert_eq!(replaced.state, McpServerState::Running);
-    assert_eq!(replaced.last_client.as_deref(), Some(AGENT_NAME));
-    assert!(replaced.last_call_at.is_some());
-    let new_host = format!("127.0.0.1:{}", replaced.port);
-    assert_eq!(
-        raw_status(replaced.port, "/mcp", &new_host, Some(&bearer)).await?,
-        401
+    assert!(
+        bridge.new_token.is_none(),
+        "a bridge token never reaches the UI"
     );
-    let reconnected = connect(&replaced, &new_token).await?;
+    assert_eq!(bridge.accesses.len(), 3);
+    let again = harness
+        .access(McpAccessParams::Create {
+            name: "Cursor".into(),
+            client: Some("cursor".into()),
+        })
+        .await?;
+    assert_eq!(
+        again.accesses.len(),
+        3,
+        "a bridge client keeps its one access"
+    );
+    assert!(
+        harness
+            .access(McpAccessParams::Create {
+                name: "Escape".into(),
+                client: Some("../x".into()),
+            })
+            .await
+            .is_err()
+    );
+    assert!(harness.manual_access("  ").await.is_err());
+
+    let first_id = with_second.accesses[0].id.clone();
+    let removed = harness
+        .access(McpAccessParams::Delete {
+            id: first_id.clone(),
+        })
+        .await?;
+    assert_eq!(removed.state, McpServerState::Running);
+    assert_eq!(removed.accesses.len(), 2);
+    assert!(removed.accesses.iter().all(|access| access.id != first_id));
+    assert_eq!(removed.last_client.as_deref(), Some(AGENT_NAME));
+    assert!(removed.last_call_at.is_some());
+    let removed_host = format!("127.0.0.1:{}", removed.port);
+    assert_eq!(
+        raw_status(removed.port, "/mcp", &removed_host, Some(&bearer)).await?,
+        401,
+        "a removed access stops working at once"
+    );
+    assert!(
+        harness
+            .access(McpAccessParams::Delete { id: first_id })
+            .await
+            .is_err()
+    );
+    let reconnected = connect(&removed, &second_token).await?;
     assert_eq!(reconnected.list_all_tools().await?.len(), TOOL_COUNT);
     let _ = reconnected.cancel().await;
     let _ = agent.cancel().await;
+
+    let migrated = harness
+        .access(McpAccessParams::Migrate {
+            clients: vec![("cursor".into(), "Cursor".into())],
+        })
+        .await?;
+    assert!(!migrated.shared_token);
+    assert_eq!(
+        migrated.accesses.len(),
+        2,
+        "migration keeps existing accesses"
+    );
 
     // ── Switched off: the port is free again ────────────────
     let off = harness.disable().await?;
     assert!(!off.enabled);
     assert_eq!(off.state, McpServerState::Off);
-    assert!(off.token.is_none());
-    let rebound = tokio::net::TcpListener::bind(("127.0.0.1", replaced.port)).await;
+    assert_eq!(off.accesses.len(), 2, "accesses outlive the switch");
+    let rebound = tokio::net::TcpListener::bind(("127.0.0.1", removed.port)).await;
     assert!(rebound.is_ok(), "the port is released once switched off");
     drop(rebound);
 
@@ -1297,8 +1387,9 @@ fn account_of_message(harness: &Harness, message_id: &str) -> TestResult<String>
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hidden_account_leaves_no_trace_next_to_a_visible_one() -> TestResult {
     let mut harness = Harness::boot_with("hidden", 2).await?;
-    let status = harness.enable().await?;
-    let token = token_of(&status)?;
+    let enabled = harness.enable().await?;
+    assert_eq!(enabled.state, McpServerState::Running);
+    let (status, token) = harness.manual_access(AGENT_NAME).await?;
     let agent = connect(&status, &token).await?;
 
     let accounts = ok(&agent, "list_accounts", json!({})).await?;

@@ -231,8 +231,8 @@ pub(crate) async fn dispatch(
         RequestParams::McpSetEnabled { params } => {
             mcp::handle_set_enabled(&boot_state, params).await
         }
-        RequestParams::McpRegenerateToken { params: _ } => {
-            mcp::handle_regenerate_token(&boot_state).await
+        RequestParams::McpAccess { params } => {
+            mcp::handle_access(&boot_state, params).await
         }
         RequestParams::ExtractStatus { params } => {
             extract::handle_status(&boot_state, params).await

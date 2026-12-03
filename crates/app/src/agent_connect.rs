@@ -18,6 +18,10 @@
 //! | Claude Code | `claude mcp add-json --scope user`, else `~/.claude.json` |
 //! | Cursor | `~/.cursor/mcp.json`, `mcpServers.courly` |
 //! | Codex | `~/.codex/config.toml`, `[mcp_servers.courly]` |
+//! | McpHub | `~/.McpHub/config.json`, `servers.courly` |
+//!
+//! Each gets its own access first (`mcp.access`), whose token the Service
+//! keeps in the keychain for the bridge started with that client's name.
 //!
 //! Connecting also writes Courly's skills into the assistant's skill folder
 //! (see `agent_skills`).
@@ -47,14 +51,16 @@ pub enum AgentApp {
     ClaudeCode,
     Cursor,
     Codex,
+    McpHub,
 }
 
 impl AgentApp {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::ClaudeDesktop,
         Self::ClaudeCode,
         Self::Cursor,
         Self::Codex,
+        Self::McpHub,
     ];
 
     pub fn name(self) -> &'static str {
@@ -63,17 +69,20 @@ impl AgentApp {
             Self::ClaudeCode => "Claude Code",
             Self::Cursor => "Cursor",
             Self::Codex => "Codex",
+            Self::McpHub => "McpHub",
         }
     }
 
-    /// The name the bridge sends as User-Agent, which the action log turns
-    /// back into `name()`.
-    fn client_key(self) -> &'static str {
+    /// The `--client` name of its bridge, which names its access. McpHub's
+    /// does not start with "mcphub": McpHub skips any server with such an
+    /// argument, taking it for itself.
+    pub fn client_key(self) -> &'static str {
         match self {
             Self::ClaudeDesktop => "claude-desktop",
             Self::ClaudeCode => "claude-code",
             Self::Cursor => "cursor",
             Self::Codex => "codex",
+            Self::McpHub => "hub",
         }
     }
 
@@ -84,7 +93,7 @@ impl AgentApp {
         match self {
             Self::ClaudeDesktop => Some("com.anthropic.claudefordesktop"),
             Self::Cursor => Some("com.todesktop.230313mzl4w4u92"),
-            Self::ClaudeCode | Self::Codex => None,
+            Self::ClaudeCode | Self::Codex | Self::McpHub => None,
         }
     }
 
@@ -144,6 +153,19 @@ fn config_file(app: AgentApp) -> Option<PathBuf> {
         AgentApp::ClaudeCode => home().map(|home| home.join(".claude.json")),
         AgentApp::Cursor => home().map(|home| home.join(".cursor").join("mcp.json")),
         AgentApp::Codex => codex_home().map(|dir| dir.join("config.toml")),
+        AgentApp::McpHub => hub_config(),
+    }
+}
+
+fn hub_config() -> Option<PathBuf> {
+    home().map(|home| home.join(".McpHub").join("config.json"))
+}
+
+/// The key of the server list in a JSON configuration.
+fn servers_key(app: AgentApp) -> &'static str {
+    match app {
+        AgentApp::McpHub => "servers",
+        _ => "mcpServers",
     }
 }
 
@@ -165,6 +187,7 @@ fn installed(app: AgentApp) -> bool {
         }
         AgentApp::Cursor => home().map(|home| home.join(".cursor")),
         AgentApp::Codex => codex_home(),
+        AgentApp::McpHub => home().map(|home| home.join(".McpHub")),
     };
     marker.is_some_and(|path| path.is_dir())
 }
@@ -178,11 +201,11 @@ pub fn link_states() -> Vec<(AgentApp, AgentLink, bool)> {
         .collect()
 }
 
-fn link_state(app: AgentApp) -> AgentLink {
+pub fn link_state(app: AgentApp) -> AgentLink {
     let config = config_file(app).and_then(|path| std::fs::read_to_string(path).ok());
     let connected = config.as_deref().is_some_and(|text| match app {
         AgentApp::Codex => toml_has_server(text),
-        _ => json_has_server(text),
+        _ => json_has_server(text, servers_key(app)),
     });
     let lists_hub = config.as_deref().is_some_and(|text| match app {
         AgentApp::Codex => toml_lists_hub(text),
@@ -206,10 +229,10 @@ fn link_state(app: AgentApp) -> AgentLink {
     }
 }
 
-fn json_has_server(text: &str) -> bool {
+fn json_has_server(text: &str, key: &str) -> bool {
     serde_json::from_str::<Value>(text)
         .ok()
-        .and_then(|value| value.get("mcpServers")?.get(SERVER_NAME).cloned())
+        .and_then(|value| value.get(key)?.get(SERVER_NAME).cloned())
         .is_some()
 }
 
@@ -250,7 +273,7 @@ fn toml_lists_hub(text: &str) -> bool {
 /// Whether McpHub's configuration holds an enabled entry that runs this
 /// binary's bridge.
 fn hub_carries_courly() -> bool {
-    let Some(config) = home().map(|home| home.join(".McpHub").join("config.json")) else {
+    let Some(config) = hub_config() else {
         return false;
     };
     let Ok(exe) = std::env::current_exe() else {
@@ -330,7 +353,7 @@ fn write_config(app: AgentApp) -> Result<(), String> {
     };
     let merged = match app {
         AgentApp::Codex => merge_toml(existing.as_deref(), &launch),
-        _ => merge_json(existing.as_deref(), &launch),
+        _ => merge_json(existing.as_deref(), &launch, servers_key(app)),
     }
     .map_err(|error| format!("{}: {error}", path.display()))?;
     write_with_backup(&path, existing.as_deref(), &merged)
@@ -388,8 +411,8 @@ fn is_running(bundle: &str) -> Result<bool, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim() == "true")
 }
 
-/// `mcpServers.courly = { command, args }`, every other key kept.
-fn merge_json(existing: Option<&str>, launch: &Launch) -> Result<String, String> {
+/// `<key>.courly = { command, args }`, every other key kept.
+fn merge_json(existing: Option<&str>, launch: &Launch, key: &str) -> Result<String, String> {
     let mut root = match existing.map(str::trim).filter(|text| !text.is_empty()) {
         None => Map::new(),
         Some(text) => match serde_json::from_str::<Value>(text) {
@@ -402,11 +425,9 @@ fn merge_json(existing: Option<&str>, launch: &Launch) -> Result<String, String>
             }
         },
     };
-    let servers = root
-        .entry("mcpServers")
-        .or_insert_with(|| Value::Object(Map::new()));
+    let servers = root.entry(key).or_insert_with(|| Value::Object(Map::new()));
     let Value::Object(servers) = servers else {
-        return Err("\"mcpServers\" is not an object, nothing was changed".into());
+        return Err(format!("\"{key}\" is not an object, nothing was changed"));
     };
     servers.insert(SERVER_NAME.into(), server_json(launch));
     serde_json::to_string_pretty(&Value::Object(root))
@@ -524,7 +545,7 @@ mod tests {
     #[test]
     fn json_merge_keeps_every_other_server_and_setting() {
         let existing = r#"{"theme":"dark","mcpServers":{"other":{"url":"http://x"}}}"#;
-        let merged = merge_json(Some(existing), &launch()).expect("test step");
+        let merged = merge_json(Some(existing), &launch(), "mcpServers").expect("test step");
         let value: Value = serde_json::from_str(&merged).expect("test step");
         assert_eq!(value["theme"], "dark");
         assert_eq!(value["mcpServers"]["other"]["url"], "http://x");
@@ -533,32 +554,32 @@ mod tests {
             "/Applications/Courly.app/Contents/MacOS/courly"
         );
         assert_eq!(value["mcpServers"]["courly"]["args"][0], "--mcp-stdio");
-        assert!(json_has_server(&merged));
+        assert!(json_has_server(&merged, "mcpServers"));
     }
 
     #[test]
     fn json_merge_starts_a_missing_or_empty_file() {
         for existing in [None, Some(""), Some("  \n")] {
-            let merged = merge_json(existing, &launch()).expect("test step");
-            assert!(json_has_server(&merged));
+            let merged = merge_json(existing, &launch(), "mcpServers").expect("test step");
+            assert!(json_has_server(&merged, "mcpServers"));
         }
     }
 
     #[test]
     fn a_broken_file_is_refused_and_not_rewritten() {
-        assert!(merge_json(Some("{ not json"), &launch()).is_err());
-        assert!(merge_json(Some("[1, 2]"), &launch()).is_err());
-        assert!(merge_json(Some(r#"{"mcpServers": 3}"#), &launch()).is_err());
+        assert!(merge_json(Some("{ not json"), &launch(), "mcpServers").is_err());
+        assert!(merge_json(Some("[1, 2]"), &launch(), "mcpServers").is_err());
+        assert!(merge_json(Some(r#"{"mcpServers": 3}"#), &launch(), "mcpServers").is_err());
         assert!(merge_toml(Some("mcp_servers = 3"), &launch()).is_err());
         assert!(merge_toml(Some("[broken"), &launch()).is_err());
     }
 
     #[test]
     fn reconnecting_replaces_the_entry_instead_of_adding_one() {
-        let once = merge_json(None, &launch()).expect("test step");
+        let once = merge_json(None, &launch(), "mcpServers").expect("test step");
         let mut moved = launch();
         moved.command = "/elsewhere/courly".into();
-        let twice = merge_json(Some(&once), &moved).expect("test step");
+        let twice = merge_json(Some(&once), &moved, "mcpServers").expect("test step");
         let value: Value = serde_json::from_str(&twice).expect("test step");
         assert_eq!(value["mcpServers"].as_object().expect("test step").len(), 1);
         assert_eq!(
@@ -590,10 +611,23 @@ mod tests {
     }
 
     #[test]
+    fn mcphub_gets_courly_under_its_own_servers_key() {
+        let existing = r#"{"servers":{"other":{"url":"http://x"}},"settings":{"mode":"discover"}}"#;
+        let merged = merge_json(Some(existing), &launch(), servers_key(AgentApp::McpHub))
+            .expect("test step");
+        let value: Value = serde_json::from_str(&merged).expect("test step");
+        assert_eq!(value["settings"]["mode"], "discover");
+        assert_eq!(value["servers"]["other"]["url"], "http://x");
+        assert!(value.get("mcpServers").is_none());
+        assert!(json_has_server(&merged, "servers"));
+        assert!(!AgentApp::McpHub.client_key().starts_with("mcphub"));
+    }
+
+    #[test]
     fn an_assistant_listing_mcphub_is_recognized() {
         let desktop = r#"{"mcpServers":{"McpHub":{"command":"/Users/x/.local/bin/McpHub","args":["client"]}}}"#;
         assert!(json_lists_hub(desktop));
-        assert!(!json_has_server(desktop));
+        assert!(!json_has_server(desktop, "mcpServers"));
         assert!(!json_lists_hub(
             r#"{"mcpServers":{"other":{"command":"/bin/node"}}}"#
         ));

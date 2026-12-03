@@ -11,6 +11,7 @@
 //! | Cursor | `~/.cursor/skills` |
 //! | Codex | `~/.codex/skills` (`$CODEX_HOME/skills` when set) |
 //! | Claude Desktop | none: it takes uploaded archives only |
+//! | McpHub | none: it relays to assistants that have their own |
 //!
 //! A skill Courly wrote carries a `.courly-skill` marker. Only marked
 //! folders are refreshed, each time Settings reads the assistants (at start
@@ -53,7 +54,7 @@ pub fn skills_dir(app: AgentApp) -> Option<PathBuf> {
             .map(PathBuf::from)
             .or_else(|| home().map(|home| home.join(".codex")))
             .map(|dir| dir.join("skills")),
-        AgentApp::ClaudeDesktop => None,
+        AgentApp::ClaudeDesktop | AgentApp::McpHub => None,
     }
 }
 

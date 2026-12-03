@@ -23,7 +23,7 @@ const DIR: &str = "agent_links";
 
 /// The client names Courly writes into assistants' configurations. Only
 /// these get a marker, so a `--client` argument never becomes a file path.
-pub const CLIENTS: [&str; 4] = ["claude-desktop", "claude-code", "cursor", "codex"];
+pub const CLIENTS: [&str; 5] = ["claude-desktop", "claude-code", "cursor", "codex", "hub"];
 
 fn marker(app_data_dir: &Path, client: &str, kind: &str) -> Option<PathBuf> {
     CLIENTS

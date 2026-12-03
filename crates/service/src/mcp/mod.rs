@@ -17,7 +17,8 @@
 //! | File | Role |
 //! |---|---|
 //! | `server.rs` | listener, Host and token gates, `rmcp::ServerHandler` |
-//! | `token.rs` | bearer token: generation, keychain, constant-time check |
+//! | `access.rs` | one access per agent: list, create, remove, migrate |
+//! | `token.rs` | bearer tokens: generation, keychain slots, hashing |
 //! | `catalog.rs` | tools: schemas, annotations, risk level |
 //! | `limits.rs` | rate limits and answer size bounds |
 //! | `audit.rs` | `agent_actions` log |
@@ -25,6 +26,7 @@
 //! | `approvals.rs` | calls held for the user's approval, `agent.call` |
 //! | `tools/` | one file per tool group |
 
+mod access;
 mod approvals;
 mod audit;
 mod catalog;
@@ -42,11 +44,12 @@ pub(crate) use tools::notify_mailbox_changed;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use service_api::{McpServerState, McpStatusAck, RedactedString, ServiceError};
+use service_api::{McpAccessParams, McpServerState, McpStatusAck, RedactedString, ServiceError};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::boot::BootSharedState;
+use access::Registry;
 use limits::RateLimiter;
 use token::TokenStore;
 
@@ -69,17 +72,15 @@ struct Inner {
     /// Port bound right now, or configured when nothing listens.
     port: u16,
     listener: Option<Listener>,
-    /// Token the running listener checks; `None` while off.
-    token: Option<String>,
     last_call: Option<(i64, String)>,
 }
 
 /// The server's state for one Service incarnation.
 pub(crate) struct McpRuntime {
-    token_store: Arc<TokenStore>,
+    accesses: Arc<Registry>,
     limiter: RateLimiter,
     inner: Mutex<Inner>,
-    /// Serializes start, stop and token replacement, which each span awaits.
+    /// Serializes start, stop and access changes, which each span awaits.
     transitions: tokio::sync::Mutex<()>,
     /// Read handles opened on first use, shared by every call after.
     search: Mutex<Option<search::SearchReadState>>,
@@ -93,13 +94,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl McpRuntime {
     pub(crate) fn new(app_data_dir: &Path, token_in_memory: bool) -> Self {
         Self {
-            token_store: Arc::new(TokenStore::new(app_data_dir, token_in_memory)),
+            accesses: Arc::new(Registry::new(TokenStore::new(
+                app_data_dir,
+                token_in_memory,
+            ))),
             limiter: RateLimiter::new(),
             inner: Mutex::new(Inner {
                 state: McpServerState::Off,
                 port: DEFAULT_PORT,
                 listener: None,
-                token: None,
                 last_call: None,
             }),
             transitions: tokio::sync::Mutex::new(()),
@@ -145,14 +148,17 @@ impl McpRuntime {
         Ok(state)
     }
 
-    fn snapshot(&self, enabled: bool) -> McpStatusAck {
+    fn snapshot(&self, enabled: bool, new_token: Option<RedactedString>) -> McpStatusAck {
+        let (accesses, shared_token) = self.accesses.list();
         let inner = lock(&self.inner);
         McpStatusAck {
             enabled,
             state: inner.state,
             port: inner.port,
             url: format!("http://127.0.0.1:{}{MCP_PATH}", inner.port),
-            token: inner.token.clone().map(RedactedString::new),
+            accesses,
+            shared_token,
+            new_token,
             last_call_at: inner.last_call.as_ref().map(|(at, _)| *at),
             last_client: inner.last_call.as_ref().map(|(_, client)| client.clone()),
         }
@@ -163,7 +169,6 @@ impl McpRuntime {
         let listener = {
             let mut inner = lock(&self.inner);
             inner.state = McpServerState::Off;
-            inner.token = None;
             inner.listener.take()
         };
         if let Some(Listener { cancel, task }) = listener {
@@ -181,7 +186,6 @@ impl McpRuntime {
         let mut inner = lock(&self.inner);
         inner.state = state;
         inner.port = port;
-        inner.token = None;
     }
 }
 
@@ -225,27 +229,13 @@ async fn write_stored(
 }
 
 /// Bind and serve. Leaves the state at `Running`, `PortInUse` or `Failed`.
-async fn start_listener(boot_state: &Arc<BootSharedState>, port: u16, fresh_token: bool) {
+async fn start_listener(boot_state: &Arc<BootSharedState>, port: u16) {
     let runtime = boot_state.mcp();
-    let store = Arc::clone(&runtime.token_store);
-    let loaded = tokio::task::spawn_blocking(move || {
-        if fresh_token {
-            store.replace()
-        } else {
-            store.load_or_create()
-        }
-    })
-    .await
-    .map_err(|e| format!("token task: {e}"))
-    .and_then(|result| result);
-    let token = match loaded {
-        Ok(token) => token,
-        Err(error) => {
-            log::warn!("mcp: token unavailable: {error}");
-            runtime.fail(port, McpServerState::Failed);
-            return;
-        }
-    };
+    if let Err(error) = runtime.accesses.load(boot_state).await {
+        log::warn!("mcp: accesses unavailable: {error}");
+        runtime.fail(port, McpServerState::Failed);
+        return;
+    }
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
         Ok(listener) => listener,
         Err(error) => {
@@ -267,7 +257,7 @@ async fn start_listener(boot_state: &Arc<BootSharedState>, port: u16, fresh_toke
     let task = tokio::spawn(server::serve(
         listener,
         Arc::downgrade(boot_state),
-        token.clone(),
+        Arc::clone(&runtime.accesses),
         bound_port,
         cancel.clone(),
     ));
@@ -275,7 +265,6 @@ async fn start_listener(boot_state: &Arc<BootSharedState>, port: u16, fresh_toke
         let mut inner = lock(&runtime.inner);
         inner.state = McpServerState::Running;
         inner.port = bound_port;
-        inner.token = Some(token);
         inner.listener = Some(Listener { cancel, task });
     }
     log::info!("mcp: listening on 127.0.0.1:{bound_port}");
@@ -300,7 +289,7 @@ pub(crate) async fn start_if_enabled(boot_state: &Arc<BootSharedState>) {
     lock(&runtime.inner).port = stored.port;
     approvals::recover(boot_state).await;
     if stored.enabled && !boot_state.shutdown_token().is_cancelled() {
-        start_listener(boot_state, stored.port, false).await;
+        start_listener(boot_state, stored.port).await;
     }
 }
 
@@ -309,7 +298,11 @@ pub(crate) async fn status(
     boot_state: &Arc<BootSharedState>,
 ) -> Result<McpStatusAck, ServiceError> {
     let stored = read_stored(boot_state).await?;
-    Ok(boot_state.mcp().snapshot(stored.enabled))
+    let runtime = boot_state.mcp();
+    if let Err(error) = runtime.accesses.load(boot_state).await {
+        log::warn!("mcp: accesses unavailable: {error}");
+    }
+    Ok(runtime.snapshot(stored.enabled, None))
 }
 
 /// `mcp.set_enabled`: store the choice, then start or stop the listener.
@@ -325,31 +318,44 @@ pub(crate) async fn set_enabled(
     runtime.stop_listener().await;
     lock(&runtime.inner).port = stored.port;
     if enabled {
-        start_listener(boot_state, stored.port, false).await;
+        start_listener(boot_state, stored.port).await;
     }
-    Ok(runtime.snapshot(enabled))
+    Ok(runtime.snapshot(enabled, None))
 }
 
-/// `mcp.regenerate_token`: a new token replaces the stored one. A running
-/// listener restarts with it, which drops every agent holding the old one.
-pub(crate) async fn regenerate_token(
+/// `mcp.access`: create, remove or migrate accesses. The running listener
+/// reads the same registry, so a change applies to the next request.
+pub(crate) async fn change_access(
     boot_state: &Arc<BootSharedState>,
+    params: McpAccessParams,
 ) -> Result<McpStatusAck, ServiceError> {
     let runtime = boot_state.mcp();
     let _transition = runtime.transitions.lock().await;
+    let new_token = match params {
+        McpAccessParams::Create { name, client } => {
+            runtime
+                .accesses
+                .create(boot_state, &name, client.as_deref())
+                .await?
+        }
+        McpAccessParams::Delete { id } => {
+            runtime.accesses.delete(boot_state, &id).await?;
+            None
+        }
+        McpAccessParams::Migrate { clients } => {
+            runtime.accesses.migrate(boot_state, &clients).await?;
+            None
+        }
+    };
     let stored = read_stored(boot_state).await?;
-    if stored.enabled {
-        runtime.stop_listener().await;
-        lock(&runtime.inner).port = stored.port;
-        start_listener(boot_state, stored.port, true).await;
-    } else {
-        let store = Arc::clone(&runtime.token_store);
-        tokio::task::spawn_blocking(move || store.replace())
-            .await
-            .map_err(|e| ServiceError::Internal(format!("token task: {e}")))?
-            .map_err(ServiceError::Internal)?;
+    Ok(runtime.snapshot(stored.enabled, new_token))
+}
+
+/// Write the accesses' last-used dates after a request found them stale.
+pub(crate) async fn note_access_use(boot_state: &Arc<BootSharedState>) {
+    if let Err(error) = boot_state.mcp().accesses.persist(boot_state).await {
+        log::warn!("mcp: cannot record when an access was last used: {error}");
     }
-    Ok(runtime.snapshot(stored.enabled))
 }
 
 /// Shutdown drain: stop serving agents before the other runtimes go.

@@ -6,11 +6,13 @@
 //! stdin, posts each message to `http://127.0.0.1:<port>/mcp` with the bearer
 //! token, and writes each answer back on stdout.
 //!
-//! The token never lands in a client's configuration file: the bridge reads
-//! it from the same store the Service uses (the login keychain on macOS) on
-//! every message, and the port from the `mcp-port` file the Service writes
-//! when its listener starts. A regenerated token or a moved port therefore
-//! needs no reconnection.
+//! The token never lands in a client's configuration file: each client has
+//! its own access (`access.rs`), whose token the Service keeps in the
+//! keychain slot of `--client <name>`. The bridge reads it there on every
+//! message, falling back to the token all agents shared before accesses
+//! existed while that one remains, and reads the port from the `mcp-port`
+//! file the Service writes when its listener starts. A moved port therefore
+//! needs no reconnection, and a removed access stops the bridge at once.
 //!
 //! When Courly is closed or agents are switched off, a request gets a
 //! JSON-RPC error that tells the agent what to do; notifications are dropped.
@@ -22,7 +24,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::sync::Mutex;
 
-use super::token::TokenStore;
+use super::token::{Slot, TokenStore};
 use super::{DEFAULT_PORT, MCP_PATH, PORT_FILE};
 
 /// JSON-RPC error code for "server unavailable" (implementation-defined range).
@@ -94,6 +96,7 @@ async fn bridge(args: BridgeArgs) -> i32 {
         tokens: TokenStore::new(&args.app_data_dir, false),
         app_data_dir: args.app_data_dir,
         user_agent: format!("{}/courly-bridge", args.client),
+        client: args.client,
         stdout: Mutex::new(tokio::io::stdout()),
     });
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
@@ -122,6 +125,7 @@ struct Context {
     http: reqwest::Client,
     tokens: TokenStore,
     app_data_dir: PathBuf,
+    client: String,
     user_agent: String,
     stdout: Mutex<tokio::io::Stdout>,
 }
@@ -145,11 +149,7 @@ impl Context {
         let port = read_port(&self.app_data_dir);
         // A keychain read takes about a millisecond: no blocking pool needed
         // on this single-threaded runtime.
-        let token = self
-            .tokens
-            .load()
-            .map_err(|error| format!("Courly's agent token cannot be read: {error}"))?
-            .ok_or(NOT_RUNNING)?;
+        let token = self.token()?;
         let response = self
             .http
             .post(format!("http://127.0.0.1:{port}{MCP_PATH}"))
@@ -166,7 +166,7 @@ impl Context {
             .map_err(|_| NOT_RUNNING.to_string())?;
         let status = response.status();
         if status == reqwest::StatusCode::UNAUTHORIZED {
-            return Err(NOT_RUNNING.to_string());
+            return Err(NO_ACCESS.to_string());
         }
         let body = response
             .text()
@@ -181,6 +181,24 @@ impl Context {
         Ok(Some(event_stream_payload(&body).unwrap_or(body)))
     }
 
+    /// This client's token, else the shared one while it remains. A keychain
+    /// read takes about a millisecond: no blocking pool needed on this
+    /// single-threaded runtime.
+    fn token(&self) -> Result<String, String> {
+        let unreadable = |error: String| format!("Courly's agent token cannot be read: {error}");
+        if let Some(token) = self
+            .tokens
+            .load(Slot::Client(&self.client))
+            .map_err(unreadable)?
+        {
+            return Ok(token);
+        }
+        self.tokens
+            .load(Slot::Shared)
+            .map_err(unreadable)?
+            .ok_or_else(|| NO_ACCESS.to_string())
+    }
+
     async fn write_line(&self, text: &str) {
         let mut stdout = self.stdout.lock().await;
         let mut bytes = text.trim().replace('\n', " ").into_bytes();
@@ -190,6 +208,9 @@ impl Context {
         }
     }
 }
+
+const NO_ACCESS: &str = "This assistant has no access to Courly, or its access was removed. Ask \
+     the user to connect it again in Courly, Settings > AI > Connect an assistant.";
 
 const NOT_RUNNING: &str = "Courly is not open, or AI agents are switched off. Ask the user to open \
      Courly and turn on Settings > AI > Allow AI agents, then retry.";

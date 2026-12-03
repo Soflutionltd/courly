@@ -1610,13 +1610,13 @@ impl ServiceClient {
         .await
     }
 
-    /// Replace the MCP bearer token via `mcp.regenerate_token`. Not
-    /// idempotent: each call mints a new token.
-    pub async fn mcp_regenerate_token(&self) -> Result<service_api::McpStatusAck, ClientError> {
-        self.request(RequestParams::McpRegenerateToken {
-            params: service_api::McpRegenerateTokenParams {},
-        })
-        .await
+    /// Create, remove or migrate agent accesses via `mcp.access`. Not
+    /// idempotent: each creation mints a new token.
+    pub async fn mcp_access(
+        &self,
+        params: service_api::McpAccessParams,
+    ) -> Result<service_api::McpStatusAck, ClientError> {
+        self.request(RequestParams::McpAccess { params }).await
     }
 
     /// Delete a template via `template.delete`. Idempotent.

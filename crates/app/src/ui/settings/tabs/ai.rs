@@ -1,5 +1,5 @@
-use iced::widget::{column, container, text};
-use iced::{Element, Length};
+use iced::widget::{Space, button, column, container, row, text};
+use iced::{Alignment, Element, Length};
 use rust_i18n::t;
 
 use crate::agent_connect::AgentLink;
@@ -21,9 +21,65 @@ fn note_row<'a>(note: &'a str) -> RowBuilder<'a> {
     )
 }
 
+/// One access: its name, when it was made and last used, and a click to
+/// remove it, confirmed by a second click. The text is built per frame, so
+/// the row owns it.
+fn access_row<'a>(access: &service_api::McpAccess, armed: bool) -> RowBuilder<'a> {
+    let label = access.name.clone();
+    let created = crate::i18n::format_quote_date(access.created_at).unwrap_or_default();
+    let mut description = match access.last_used_at.and_then(crate::i18n::format_quote_date) {
+        Some(used) => t!("settings.ai.access_used", created = created, used = used),
+        None => t!("settings.ai.access_unused", created = created),
+    }
+    .into_owned();
+    if armed {
+        description = t!("settings.ai.access_remove_confirm").into_owned();
+    }
+    let on_press = SettingsMessage::DeleteAgentAccess(access.id.clone());
+    Box::new(move |position| {
+        let label_style: fn(&iced::Theme) -> text::Style =
+            if armed { text::danger } else { text::base };
+        let content = column![
+            row![
+                container(
+                    text(label)
+                        .size(TEXT_LG)
+                        .style(label_style)
+                        .wrapping(text::Wrapping::None)
+                )
+                .align_y(Alignment::Center)
+                .width(Length::Fill),
+                container(crate::icon::trash().size(ICON_XL).style(text::danger))
+                    .align_y(Alignment::Center),
+            ]
+            .align_y(Alignment::Center)
+            .height(SETTINGS_LABEL_LINE_HEIGHT)
+            .width(Length::Fill)
+            .spacing(SPACE_SM),
+            row![
+                container(
+                    text(description)
+                        .size(TEXT_SM)
+                        .style(theme::TextClass::Tertiary.style()),
+                )
+                .width(Length::FillPortion(4)),
+                Space::new().width(Length::FillPortion(1)),
+            ]
+            .width(Length::Fill),
+        ]
+        .width(Length::Fill);
+        button(content)
+            .on_press(on_press)
+            .padding(PAD_SETTINGS_ROW)
+            .style(settings_row_style(position))
+            .width(Length::Fill)
+            .into()
+    })
+}
+
 /// The local MCP server: one switch, and once it runs, the address agents
-/// connect to and the bearer token to give them. The token is copied, never
-/// shown.
+/// connect to and the accesses: one per agent, each removable, plus one made
+/// by hand on request, whose token goes to the clipboard once.
 fn agents_section(state: &Settings) -> Element<'_, SettingsMessage> {
     let enabled = state.agent_server.as_ref().is_some_and(|s| s.enabled);
     let mut rows = vec![toggle_row(
@@ -35,25 +91,18 @@ fn agents_section(state: &Settings) -> Element<'_, SettingsMessage> {
     match state.agent_server.as_ref() {
         None => rows.push(note_row(tr(t!("settings.ai.agents_unavailable")))),
         Some(status) if !status.enabled => {}
-        Some(status) => match (status.state, status.token.as_ref()) {
-            (service_api::McpServerState::Running, Some(token)) => {
+        Some(status) => match status.state {
+            service_api::McpServerState::Running => {
                 rows.push(info_row(&t!("settings.ai.agents_address"), &status.url));
                 rows.push(action_row(
-                    tr(t!("settings.ai.agents_copy_token")),
-                    Some(tr(t!("settings.ai.agents_copy_token_description"))),
+                    tr(t!("settings.ai.access_create")),
+                    Some(tr(t!("settings.ai.access_create_description"))),
                     None,
                     ActionKind::InApp,
-                    SettingsMessage::CopyToClipboard(token.expose().to_string()),
-                ));
-                rows.push(action_row(
-                    tr(t!("settings.ai.agents_new_token")),
-                    Some(tr(t!("settings.ai.agents_new_token_description"))),
-                    None,
-                    ActionKind::InApp,
-                    SettingsMessage::RegenerateAgentToken,
+                    SettingsMessage::CreateAgentAccess,
                 ));
             }
-            (service_api::McpServerState::PortInUse, _) => rows.push(note_row(tr(t!(
+            service_api::McpServerState::PortInUse => rows.push(note_row(tr(t!(
                 "settings.ai.agents_port_in_use",
                 port = status.port
             )))),
@@ -65,6 +114,35 @@ fn agents_section(state: &Settings) -> Element<'_, SettingsMessage> {
         tr(t!("settings.ai.agents_description")),
         rows,
     )
+}
+
+/// Who may reach the mailboxes: every access, oldest first.
+fn accesses_section(state: &Settings) -> Option<Element<'_, SettingsMessage>> {
+    let status = state.agent_server.as_ref()?;
+    if !status.enabled {
+        return None;
+    }
+    let mut rows: Vec<RowBuilder<'_>> = status
+        .accesses
+        .iter()
+        .map(|access| {
+            access_row(
+                access,
+                state.delete_access_armed.as_deref() == Some(access.id.as_str()),
+            )
+        })
+        .collect();
+    if status.shared_token {
+        rows.push(note_row(tr(t!("settings.ai.access_shared"))));
+    }
+    if rows.is_empty() {
+        rows.push(note_row(tr(t!("settings.ai.access_none"))));
+    }
+    Some(section_with_subtitle(
+        tr(t!("settings.ai.accesses")),
+        tr(t!("settings.ai.accesses_description")),
+        rows,
+    ))
 }
 
 /// One click per assistant writes Courly into its configuration. Shown once
@@ -82,6 +160,18 @@ fn connect_section(state: &Settings) -> Option<Element<'_, SettingsMessage>> {
         .map(|&(agent, link, skills)| {
             if state.connecting_agent == Some(agent) {
                 return info_row(agent.name(), &t!("settings.ai.connect_running"));
+            }
+            // Its access was removed while its configuration still names
+            // Courly: connecting again gives it a new one.
+            let has_access = status_has_access(state, agent.client_key());
+            if !has_access && matches!(link, AgentLink::Added | AgentLink::Connected) {
+                return action_row(
+                    agent.name(),
+                    Some(tr(t!("settings.ai.connect_access_missing"))),
+                    None,
+                    ActionKind::InApp,
+                    SettingsMessage::ConnectAgent(agent),
+                );
             }
             // Connected before Courly shipped skills, or they were removed:
             // connecting again writes them.
@@ -151,12 +241,27 @@ fn connect_section(state: &Settings) -> Option<Element<'_, SettingsMessage>> {
     ))
 }
 
+/// Whether a bridge client can reach Courly: it has an access, or the
+/// shared token it falls back on still exists.
+fn status_has_access(state: &Settings, client: &str) -> bool {
+    state.agent_server.as_ref().is_some_and(|status| {
+        status.shared_token
+            || status
+                .accesses
+                .iter()
+                .any(|access| access.client.as_deref() == Some(client))
+    })
+}
+
 pub(super) fn ai_tab(state: &Settings) -> Element<'_, SettingsMessage> {
     let mut col = column![]
         .spacing(SPACE_LG)
         .width(Length::Fill.max(SETTINGS_CONTENT_MAX_WIDTH));
 
     col = col.push(agents_section(state));
+    if let Some(accesses) = accesses_section(state) {
+        col = col.push(accesses);
+    }
     if let Some(connect) = connect_section(state) {
         col = col.push(connect);
     }

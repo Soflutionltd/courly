@@ -7602,7 +7602,6 @@ dependencies = [
  "sha2 0.11.3",
  "squeeze",
  "store",
- "subtle",
  "sync",
  "tantivy",
  "tempfile",

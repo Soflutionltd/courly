@@ -30,7 +30,7 @@ use crate::label::{
     LabelDeleteParams, LabelGroupDeleteParams, LabelGroupReorderParams, LabelGroupSaveParams,
     LabelSaveParams,
 };
-use crate::mcp::{McpRegenerateTokenParams, McpSetEnabledParams, McpStatusParams};
+use crate::mcp::{McpAccessParams, McpSetEnabledParams, McpStatusParams};
 use crate::agent::AgentParams;
 use crate::rules::RulesParams;
 use crate::oauth::OauthExchangeCodeParams;
@@ -1646,8 +1646,8 @@ pub enum RequestParams {
         params: AttachmentClearCacheParams,
     },
     /// Read the local MCP server's state for Settings: on or off, port,
-    /// address, bearer token, last agent call. 15 s timeout: the first
-    /// read of the token can wait on the system keychain.
+    /// address, accesses, last agent call. 15 s timeout: a keychain read
+    /// can wait on the system.
     McpStatus {
         params: McpStatusParams,
     },
@@ -1657,10 +1657,10 @@ pub enum RequestParams {
     McpSetEnabled {
         params: McpSetEnabledParams,
     },
-    /// Replace the bearer token, which disconnects every agent holding the
-    /// previous one. 15 s timeout, same reason.
-    McpRegenerateToken {
-        params: McpRegenerateTokenParams,
+    /// Create, remove or migrate agent accesses. 15 s timeout, same
+    /// reason.
+    McpAccess {
+        params: McpAccessParams,
     },
     /// Mail rules: list, save, switch, delete, reorder, run now. Answers
     /// with the whole list. 120 s timeout: "run now" acts on up to a few
@@ -1902,7 +1902,7 @@ impl RequestParams {
             Self::AttachmentClearCache { .. } => "attachment.clear_cache",
             Self::McpStatus { .. } => "mcp.status",
             Self::McpSetEnabled { .. } => "mcp.set_enabled",
-            Self::McpRegenerateToken { .. } => "mcp.regenerate_token",
+            Self::McpAccess { .. } => "mcp.access",
             Self::Rules { .. } => "rules.call",
             Self::Agent { .. } => "agent.call",
             Self::ExtractStatus { .. } => "extract.status",
@@ -2077,7 +2077,7 @@ impl RequestParams {
             // Bounded local work; the headroom covers a keychain prompt.
             Self::McpStatus { .. }
             | Self::McpSetEnabled { .. }
-            | Self::McpRegenerateToken { .. } => {
+            | Self::McpAccess { .. } => {
                 RequestTimeoutKind::Finite(Duration::from_secs(15))
             }
             Self::Rules { .. } | Self::Agent { .. } => {
@@ -2202,9 +2202,8 @@ impl RequestParams {
             | Self::FolderDelete { .. }
             | Self::FolderMarkAllRead { .. }
             | Self::FolderEmpty { .. }
-            // A replay would mint a second token and cut off the agents
-            // that already hold the first.
-            | Self::McpRegenerateToken { .. }
+            // A replayed creation would mint a second access.
+            | Self::McpAccess { .. }
             // A replayed "run now" or "create" would act or insert twice.
             | Self::Rules { .. }
             // A replayed approval would carry the action out twice.
@@ -2397,7 +2396,7 @@ impl RequestParams {
             Self::AttachmentClearCache { params } => serde_json::json!({ "params": params }),
             Self::McpStatus { params } => serde_json::json!({ "params": params }),
             Self::McpSetEnabled { params } => serde_json::json!({ "params": params }),
-            Self::McpRegenerateToken { params } => serde_json::json!({ "params": params }),
+            Self::McpAccess { params } => serde_json::json!({ "params": params }),
             Self::Rules { params } => serde_json::json!({ "params": params }),
             Self::Agent { params } => serde_json::json!({ "params": params }),
             Self::ExtractStatus { params } => serde_json::json!({ "params": params }),
@@ -3091,15 +3090,14 @@ impl RequestParams {
                     .map_err(|e| format!("mcp.set_enabled params: {e}"))?;
                 Ok(Self::McpSetEnabled { params: p.params })
             }
-            "mcp.regenerate_token" => {
-                #[derive(Deserialize, Default)]
+            "mcp.access" => {
+                #[derive(Deserialize)]
                 struct P {
-                    #[serde(default)]
-                    params: McpRegenerateTokenParams,
+                    params: McpAccessParams,
                 }
-                let p: P =
-                    serde_json::from_value(params.unwrap_or(Value::Null)).unwrap_or_default();
-                Ok(Self::McpRegenerateToken { params: p.params })
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("mcp.access params: {e}"))?;
+                Ok(Self::McpAccess { params: p.params })
             }
             "rules.call" => {
                 #[derive(Deserialize)]

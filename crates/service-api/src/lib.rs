@@ -105,7 +105,7 @@ pub use label::{
     LabelSaveParams,
 };
 pub use mcp::{
-    McpRegenerateTokenParams, McpServerState, McpSetEnabledParams, McpStatusAck, McpStatusParams,
+    McpAccess, McpAccessParams, McpServerState, McpSetEnabledParams, McpStatusAck, McpStatusParams,
 };
 pub use rules::{RuleRow, RuleTarget, RulesAck, RulesParams};
 pub use notification::{CoalesceKey, Notification, NotificationClass, WithGeneration};

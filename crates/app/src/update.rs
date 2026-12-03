@@ -273,7 +273,7 @@ impl ReadyApp {
             Message::AgentServerStatus(result) => self.handle_agent_server_status(result),
             Message::AgentLinksLoaded(links) => {
                 self.settings.agent_links = links;
-                Task::none()
+                self.migrate_agent_accesses()
             }
             Message::AgentConnected(agent, result) => self.handle_agent_connected(agent, result),
             Message::AgentRestarted(agent, result) => self.handle_agent_restarted(agent, result),

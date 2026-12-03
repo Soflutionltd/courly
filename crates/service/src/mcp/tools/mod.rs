@@ -11,9 +11,9 @@ mod automate;
 mod calendar;
 pub(super) mod drafts;
 mod mail;
+mod outgoing;
 mod read;
 mod send;
-mod outgoing;
 mod unsubscribe;
 
 use std::sync::Arc;

@@ -90,7 +90,6 @@ hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio", "service"] }
 http-body-util = "0.1"
 tower-service = "0.3"
-subtle = "2.6"
 getrandom = { version = "0.4", features = ["std"] }
 
 [target.'cfg(unix)']

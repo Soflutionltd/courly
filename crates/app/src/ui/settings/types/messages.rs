@@ -68,8 +68,11 @@ pub enum SettingsMessage {
     // AI agents (local MCP server)
     /// The user flipped "Allow AI agents".
     ToggleAgentServer(bool),
-    /// The user asked for a new bearer token.
-    RegenerateAgentToken,
+    /// The user asked for an access made by hand.
+    CreateAgentAccess,
+    /// The user clicked Remove next to an access. The first click only asks
+    /// for a second one.
+    DeleteAgentAccess(String),
     /// The user clicked Connect next to an AI assistant.
     ConnectAgent(crate::agent_connect::AgentApp),
     /// The user clicked Restart next to an assistant that has not loaded
@@ -343,8 +346,10 @@ pub enum SettingsEvent {
     },
     /// Request the App to switch the local MCP server on or off.
     SetAgentServerEnabled(bool),
-    /// Request the App to replace the MCP bearer token.
-    RegenerateAgentToken,
+    /// Request the App to create an access made by hand.
+    CreateAgentAccess,
+    /// Request the App to remove an access.
+    DeleteAgentAccess(String),
     /// Request the App to write Courly into an AI assistant's configuration.
     ConnectAgent(crate::agent_connect::AgentApp),
     /// Request the App to quit and reopen an AI assistant so it loads Courly.
