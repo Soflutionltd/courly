@@ -1,8 +1,8 @@
 use iced::Point;
 
+use super::agents::AgentsMsg;
 use super::contacts::{ContactField, ImportContactField};
 use super::import_wizard::ImportResult;
-use super::agents::AgentsMsg;
 use super::rules::RulesMsg;
 use super::signatures::SignatureSaveRequest;
 use super::{FilterId, InputField, Tab};

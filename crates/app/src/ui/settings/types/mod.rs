@@ -345,12 +345,11 @@ impl LabelGroupEditorState {
     }
 }
 
-/// One blocked address as Settings lists it, with the account it is
-/// blocked on.
+/// One blocked address as Settings lists it. The block holds on every
+/// account; `account_id` is one of them, for the unblock request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockedSender {
     pub account_id: String,
-    pub account_email: String,
     pub address: String,
 }
 
@@ -405,7 +404,10 @@ pub struct Settings {
     pub agent_server: Option<service_api::McpStatusAck>,
     /// Each AI assistant and whether Courly is in its configuration, read
     /// from disk when the AI tab's state is loaded.
-    pub agent_links: Vec<(crate::agent_connect::AgentApp, crate::agent_connect::AgentLink)>,
+    pub agent_links: Vec<(
+        crate::agent_connect::AgentApp,
+        crate::agent_connect::AgentLink,
+    )>,
     /// The assistant whose configuration is being written right now.
     pub connecting_agent: Option<crate::agent_connect::AgentApp>,
     /// Mailing lists of the last months, busiest first.

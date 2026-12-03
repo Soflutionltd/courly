@@ -327,7 +327,7 @@ fn subscriptions_section(state: &Settings) -> iced::Element<'_, SettingsMessage>
     )
 }
 
-/// Addresses whose mail goes to Junk, one row each with its account and an
+/// Addresses whose mail goes to Junk on every account, one row each with an
 /// Unblock button. Blocking happens from a message's right-click menu.
 fn blocked_senders_section(state: &Settings) -> iced::Element<'_, SettingsMessage> {
     let mut list = column![].spacing(SPACE_XXXS).width(Length::Fill);
@@ -354,7 +354,7 @@ fn blocked_senders_section(state: &Settings) -> iced::Element<'_, SettingsMessag
                             text(blocked.address.clone())
                                 .size(TEXT_LG)
                                 .style(text::base),
-                            text(blocked.account_email.clone())
+                            text(t!("settings.general.blocked_all_accounts"))
                                 .size(TEXT_SM)
                                 .style(theme::TextClass::Tertiary.style()),
                         ]
