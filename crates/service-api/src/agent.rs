@@ -25,12 +25,15 @@ pub enum AgentCapability {
     Folders,
     /// Attachments written to disk.
     SaveFiles,
+    /// Mail sent in the user's name.
+    Send,
 }
 
 impl AgentCapability {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Read,
         Self::Draft,
+        Self::Send,
         Self::Organize,
         Self::Folders,
         Self::SaveFiles,
@@ -57,9 +60,11 @@ pub enum AgentLevel {
     Off,
     /// Reading only.
     ReadOnly,
-    /// Reading and drafting; filing waits for the user's approval.
+    /// Reading and drafting; filing and sending wait for the user's
+    /// approval.
     Drafts,
-    /// Reading, drafting and filing without asking.
+    /// Reading, drafting and filing without asking; sending waits for the
+    /// user's approval.
     Organize,
     Custom,
 }
@@ -69,22 +74,26 @@ impl AgentLevel {
     pub const PRESETS: [Self; 4] = [Self::Off, Self::ReadOnly, Self::Drafts, Self::Organize];
 
     /// What an account gets before the user chooses: agents read and
-    /// draft, and every change to the mailbox waits for approval.
+    /// draft, and every change to the mailbox and every send waits for
+    /// approval.
     pub const DEFAULT: Self = Self::Drafts;
 
     /// The grants of a preset; `None` for `Custom`.
     pub fn rights(self) -> Option<AgentRights> {
         use AgentGrant::{Allow, Ask, Deny};
-        let (read, draft, organize, folders, save_files) = match self {
-            Self::Off => (Deny, Deny, Deny, Deny, Deny),
-            Self::ReadOnly => (Allow, Deny, Deny, Deny, Deny),
-            Self::Drafts => (Allow, Allow, Ask, Ask, Ask),
-            Self::Organize => (Allow, Allow, Allow, Allow, Allow),
+        // No preset sends without asking: sending in the user's name is
+        // allowed only by changing that grant by hand.
+        let (read, draft, send, organize, folders, save_files) = match self {
+            Self::Off => (Deny, Deny, Deny, Deny, Deny, Deny),
+            Self::ReadOnly => (Allow, Deny, Deny, Deny, Deny, Deny),
+            Self::Drafts => (Allow, Allow, Ask, Ask, Ask, Ask),
+            Self::Organize => (Allow, Allow, Ask, Allow, Allow, Allow),
             Self::Custom => return None,
         };
         Some(AgentRights {
             read,
             draft,
+            send,
             organize,
             folders,
             save_files,
@@ -102,12 +111,45 @@ impl AgentLevel {
 
 /// One grant per capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(from = "StoredRights")]
 pub struct AgentRights {
     pub read: AgentGrant,
     pub draft: AgentGrant,
+    pub send: AgentGrant,
     pub organize: AgentGrant,
     pub folders: AgentGrant,
     pub save_files: AgentGrant,
+}
+
+/// Grants as stored. Rows written before sending existed have no `send`:
+/// it is never `Allow` then. An account agents could draft on asks before
+/// sending, one they could not draft on is refused sending.
+#[derive(Deserialize)]
+struct StoredRights {
+    read: AgentGrant,
+    draft: AgentGrant,
+    #[serde(default)]
+    send: Option<AgentGrant>,
+    organize: AgentGrant,
+    folders: AgentGrant,
+    save_files: AgentGrant,
+}
+
+impl From<StoredRights> for AgentRights {
+    fn from(stored: StoredRights) -> Self {
+        let send = stored.send.unwrap_or(match stored.draft {
+            AgentGrant::Deny => AgentGrant::Deny,
+            AgentGrant::Ask | AgentGrant::Allow => AgentGrant::Ask,
+        });
+        Self {
+            read: stored.read,
+            draft: stored.draft,
+            send,
+            organize: stored.organize,
+            folders: stored.folders,
+            save_files: stored.save_files,
+        }
+    }
 }
 
 impl Default for AgentRights {
@@ -123,6 +165,7 @@ impl AgentRights {
         Self {
             read: grant,
             draft: grant,
+            send: grant,
             organize: grant,
             folders: grant,
             save_files: grant,
@@ -133,6 +176,7 @@ impl AgentRights {
         match capability {
             AgentCapability::Read => self.read,
             AgentCapability::Draft => self.draft,
+            AgentCapability::Send => self.send,
             AgentCapability::Organize => self.organize,
             AgentCapability::Folders => self.folders,
             AgentCapability::SaveFiles => self.save_files,
@@ -143,6 +187,7 @@ impl AgentRights {
         let slot = match capability {
             AgentCapability::Read => &mut self.read,
             AgentCapability::Draft => &mut self.draft,
+            AgentCapability::Send => &mut self.send,
             AgentCapability::Organize => &mut self.organize,
             AgentCapability::Folders => &mut self.folders,
             AgentCapability::SaveFiles => &mut self.save_files,
@@ -338,5 +383,32 @@ mod tests {
         assert_eq!(back, params);
         let rights = serde_json::to_value(rights_of(AgentLevel::Drafts)).expect("rights");
         assert_eq!(rights["organize"], "ask");
+        let back: AgentRights = serde_json::from_value(rights).expect("rights back");
+        assert_eq!(back, rights_of(AgentLevel::Drafts));
+    }
+
+    #[test]
+    fn no_preset_sends_without_asking() {
+        for level in AgentLevel::PRESETS {
+            assert_ne!(rights_of(level).send, AgentGrant::Allow, "{level:?}");
+        }
+    }
+
+    #[test]
+    fn grants_stored_before_sending_existed_never_allow_it() {
+        let organize = serde_json::json!({
+            "read": "allow", "draft": "allow", "organize": "allow",
+            "folders": "allow", "save_files": "allow",
+        });
+        let rights: AgentRights = serde_json::from_value(organize).expect("old row");
+        assert_eq!(rights.send, AgentGrant::Ask);
+        assert_eq!(AgentLevel::of(&rights), AgentLevel::Organize);
+        let read_only = serde_json::json!({
+            "read": "allow", "draft": "deny", "organize": "deny",
+            "folders": "deny", "save_files": "deny",
+        });
+        let rights: AgentRights = serde_json::from_value(read_only).expect("old row");
+        assert_eq!(rights.send, AgentGrant::Deny);
+        assert_eq!(AgentLevel::of(&rights), AgentLevel::ReadOnly);
     }
 }

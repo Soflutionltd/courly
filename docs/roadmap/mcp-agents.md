@@ -1,8 +1,13 @@
 # Branchement des IA à Courly par MCP (plan)
 
 Statut : phase 1 réalisée (serveur local, 17 outils, limites, journal, interrupteur dans
-Réglages > IA), décrite dans `reference/architecture.md` § « Local MCP server ». Phases 2
-et 3 à faire. Écarts de la phase 1 par rapport au plan ci-dessous :
+Réglages > IA), décrite dans `reference/architecture.md` § « Local MCP server ». Phase 2 :
+droits par compte, file de validation et envoi (`send_draft`, `send_reply`) réalisés ;
+règles, désabonnement, réponse d'absence, agenda et skills à faire. Phase 3 à faire.
+Écart de l'envoi : la liste noire facultative est remplacée par une règle plus stricte,
+toujours active : un destinataire à qui le compte n'a jamais écrit et qui n'est pas dans
+les contacts attend toujours l'accord de l'utilisateur, comme une rafale de plus de 10
+envois en une heure. Aucun préréglage n'autorise l'envoi sans accord. Écarts de la phase 1 par rapport au plan ci-dessous :
 
 - `rmcp` 3.12 (la version courante) au lieu de 3.6 ;
 - le service est un processus enfant de l'app : le serveur ne répond que Courly ouvert,

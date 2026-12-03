@@ -175,6 +175,7 @@ fn capability_label(capability: AgentCapability) -> &'static str {
     tr(match capability {
         AgentCapability::Read => t!("settings.assistants.cap_read"),
         AgentCapability::Draft => t!("settings.assistants.cap_draft"),
+        AgentCapability::Send => t!("settings.assistants.cap_send"),
         AgentCapability::Organize => t!("settings.assistants.cap_organize"),
         AgentCapability::Folders => t!("settings.assistants.cap_folders"),
         AgentCapability::SaveFiles => t!("settings.assistants.cap_save_files"),
@@ -185,6 +186,7 @@ fn capability_description(capability: AgentCapability) -> &'static str {
     tr(match capability {
         AgentCapability::Read => t!("settings.assistants.cap_read_description"),
         AgentCapability::Draft => t!("settings.assistants.cap_draft_description"),
+        AgentCapability::Send => t!("settings.assistants.cap_send_description"),
         AgentCapability::Organize => t!("settings.assistants.cap_organize_description"),
         AgentCapability::Folders => t!("settings.assistants.cap_folders_description"),
         AgentCapability::SaveFiles => t!("settings.assistants.cap_save_files_description"),
@@ -213,6 +215,8 @@ fn tool_label(tool: &str) -> Cow<'static, str> {
         "create_draft" => t!("settings.assistants.tool_create_draft"),
         "draft_reply" => t!("settings.assistants.tool_draft_reply"),
         "draft_forward" => t!("settings.assistants.tool_draft_forward"),
+        "send_draft" => t!("settings.assistants.tool_send_draft"),
+        "send_reply" => t!("settings.assistants.tool_send_reply"),
         "move_messages" => t!("settings.assistants.tool_move_messages"),
         "set_flags" => t!("settings.assistants.tool_set_flags"),
         "set_labels" => t!("settings.assistants.tool_set_labels"),
@@ -300,6 +304,11 @@ fn approval_sentence(approval: &AgentApprovalRow) -> String {
         }
         ("draft_reply", _) => t!("settings.assistants.do_reply", target = target),
         ("draft_forward", _) => t!("settings.assistants.do_forward", target = target),
+        ("send_draft", _) => t!("settings.assistants.do_send", target = target),
+        ("send_reply", Some("reply_all")) => {
+            t!("settings.assistants.do_send_reply_all", target = target)
+        }
+        ("send_reply", _) => t!("settings.assistants.do_send_reply", target = target),
         (tool, _) => tool_label(tool),
     }
     .into_owned()

@@ -41,6 +41,7 @@ pub(crate) enum Gate {
 const NOTHING: AgentRights = AgentRights {
     read: AgentGrant::Deny,
     draft: AgentGrant::Deny,
+    send: AgentGrant::Deny,
     organize: AgentGrant::Deny,
     folders: AgentGrant::Deny,
     save_files: AgentGrant::Deny,

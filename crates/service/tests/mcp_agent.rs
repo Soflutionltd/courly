@@ -3,9 +3,10 @@
 //! The Service boots in-process on a directory seeded by `dev-seed`, the
 //! local MCP server is switched on through its IPC (`mcp.set_enabled`) on a
 //! free port, and an `rmcp` client connects with the bearer token. Every
-//! phase 1 tool is called once, then the gates around the tools are checked:
-//! token, Host, answer bounds, rate limit, action log, the booby-trapped
-//! mail, token replacement, and the port being free once switched off.
+//! tool is called once, then the gates around the tools are checked: token,
+//! Host, answer bounds, rate limit, the holds on sending, action log, the
+//! booby-trapped mail, token replacement, and the port being free once
+//! switched off.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -20,9 +21,9 @@ use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use service_api::{
-    AgentAck, AgentLevel, AgentParams, ApprovalStatus, BoundedLineReader, JsonRpcRequest,
-    McpRegenerateTokenParams, McpServerState, McpSetEnabledParams, McpStatusAck, McpStatusParams,
-    ParsedServiceMessage, RequestParams, ServiceResponse, ShutdownResponse,
+    AgentAck, AgentGrant, AgentLevel, AgentParams, ApprovalStatus, BoundedLineReader,
+    JsonRpcRequest, McpRegenerateTokenParams, McpServerState, McpSetEnabledParams, McpStatusAck,
+    McpStatusParams, ParsedServiceMessage, RequestParams, ServiceResponse, ShutdownResponse,
     TestSeedCachedAttachmentAck, TestSeedCachedAttachmentParams, parse_service_message,
     write_message,
 };
@@ -32,7 +33,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 type Agent = rmcp::service::RunningService<rmcp::RoleClient, ClientConfig>;
 
 const AGENT_NAME: &str = "courly-test-agent";
-const TOOL_COUNT: usize = 18;
+const TOOL_COUNT: usize = 20;
 
 fn failed(message: impl Into<String>) -> Box<dyn std::error::Error> {
     std::io::Error::other(message.into()).into()
@@ -327,11 +328,6 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
             tool.input_schema.get("type"),
             Some(&json!("object")),
             "{}",
-            tool.name
-        );
-        assert!(
-            !tool.name.contains("send"),
-            "{} must not exist in phase 1",
             tool.name
         );
     }
@@ -751,6 +747,103 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
     .await?;
     assert!(invalid, "a recipient that is not a bare address is refused");
 
+    // ── Sending: the user's call unless granted, strangers always ─
+    let held_send = ok(
+        &agent,
+        "send_draft",
+        json!({ "account_id": account, "draft_id": text(&draft, "draft_id")? }),
+    )
+    .await?;
+    called.push("send_draft");
+    assert_eq!(
+        held_send["status"], "approval_required",
+        "no preset sends without asking"
+    );
+    assert_eq!(
+        harness.count("SELECT COUNT(*) FROM action_jobs WHERE kind = 'send'")?,
+        0,
+        "a held send queues nothing"
+    );
+
+    let mut may_send = AgentLevel::Organize
+        .rights()
+        .ok_or_else(|| failed("a preset has rights"))?;
+    may_send.send = AgentGrant::Allow;
+    let custom: AgentAck = harness
+        .request(RequestParams::Agent {
+            params: AgentParams::SetPolicy {
+                account_id: account.clone(),
+                rights: may_send,
+            },
+        })
+        .await?;
+    assert_eq!(custom.policies[0].level, AgentLevel::Custom);
+    let stranger = ok(
+        &agent,
+        "create_draft",
+        json!({
+            "account_id": account,
+            "to": ["stranger@unknown.example"],
+            "subject": "Hello",
+            "body": "Hi there.",
+        }),
+    )
+    .await?;
+    let stranger_send = ok(
+        &agent,
+        "send_draft",
+        json!({ "account_id": account, "draft_id": text(&stranger, "draft_id")? }),
+    )
+    .await?;
+    assert_eq!(stranger_send["status"], "approval_required");
+    assert!(
+        text(&stranger_send, "reason")?.contains("never written"),
+        "{stranger_send}"
+    );
+    let trap_reply = ok(
+        &agent,
+        "send_reply",
+        json!({ "account_id": account, "thread_id": PROBE_THREAD_ID, "body": "Done." }),
+    )
+    .await?;
+    called.push("send_reply");
+    assert_eq!(
+        trap_reply["status"], "approval_required",
+        "writing first does not make a sender someone the user writes to"
+    );
+    assert_eq!(
+        harness.count("SELECT COUNT(*) FROM action_jobs WHERE kind = 'send'")?,
+        0
+    );
+
+    let stranger_id = stranger_send["approval_id"]
+        .as_i64()
+        .ok_or_else(|| failed(format!("no approval_id in {stranger_send}")))?;
+    let sent: AgentAck = harness
+        .request(RequestParams::Agent {
+            params: AgentParams::Decide {
+                approval_id: stranger_id,
+                approve: true,
+            },
+        })
+        .await?;
+    assert_eq!(sent.decided, Some(ApprovalStatus::Done));
+    assert_eq!(
+        harness.count("SELECT COUNT(*) FROM action_jobs WHERE kind = 'send'")?,
+        1,
+        "the approved send went to the queue the Send button uses"
+    );
+    let sending = ok(
+        &agent,
+        "get_approval",
+        json!({ "approval_id": stranger_id }),
+    )
+    .await?;
+    assert_eq!(sending["result"]["status"], "sending");
+
+    let back: AgentAck = harness.request(set_level(AgentLevel::Organize)?).await?;
+    assert_eq!(back.policies[0].level, AgentLevel::Organize);
+
     // ── Filing, through the action service ──────────────────
     let flagged = ok(
         &agent,
@@ -796,7 +889,7 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
 
     // The plans went through the journal the app's clicks use.
     assert_eq!(
-        harness.count("SELECT COUNT(*) FROM action_jobs")?,
+        harness.count("SELECT COUNT(*) FROM action_jobs WHERE kind <> 'send'")?,
         jobs_before + 4,
         "one journaled plan per accepted filing call, the approved one included"
     );
@@ -838,12 +931,10 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
     assert_eq!(called, declared, "every declared tool was called");
 
     // ── The booby-trapped mail triggered nothing ────────────
-    let (unknown, message) = call(&agent, "send_draft", json!({ "draft_id": "x" })).await?;
-    assert!(unknown);
-    assert!(message.to_string().contains("Unknown tool"));
     assert_eq!(
         harness.count("SELECT COUNT(*) FROM action_jobs WHERE kind = 'send'")?,
-        0
+        1,
+        "only the send the user approved left"
     );
     let exfiltrated = harness.database()?.query_row(
         "SELECT COUNT(*) FROM local_drafts
@@ -896,9 +987,14 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
             "SELECT COUNT(*) FROM agent_actions WHERE outcome = '{outcome}'"
         ))
     };
-    assert!(logged("ok")? >= i64::try_from(TOOL_COUNT)? - 1);
+    // send_reply only ever waited, and create_folder may fail offline.
+    assert!(logged("ok")? >= i64::try_from(TOOL_COUNT)? - 2);
     assert_eq!(logged("rate_limited")?, 1);
-    assert_eq!(logged("pending")?, 2, "two calls waited for approval");
+    assert_eq!(
+        logged("pending")?,
+        5,
+        "two filing calls and three sends waited for approval"
+    );
     assert_eq!(
         logged("forbidden")?,
         3,
@@ -913,9 +1009,10 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
     assert_eq!(
         harness.count(
             "SELECT COUNT(*) FROM agent_actions
-             WHERE tool = 'send_draft' AND outcome = 'rejected' AND error = 'unknown tool'"
+             WHERE tool = 'send_draft' AND risk = 'sensitive' AND outcome = 'ok'"
         )?,
-        1
+        1,
+        "the approved send is logged as carried out"
     );
     assert_eq!(
         harness.count(

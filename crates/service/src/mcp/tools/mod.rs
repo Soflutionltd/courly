@@ -7,9 +7,10 @@
 //! hand it to `handlers::dispatch`; none of them writes a mail table itself.
 
 mod attachments;
-mod drafts;
+pub(super) mod drafts;
 mod mail;
 mod read;
+mod send;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -17,7 +18,7 @@ use std::time::Instant;
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
-use service_api::RequestParams;
+use service_api::{AgentCapability, RequestParams};
 
 use super::approvals;
 use super::audit::{self, Outcome};
@@ -157,6 +158,7 @@ pub(crate) fn check_args(name: &str, args: &Map<String, Value>) -> Result<(), To
             mail::check_args(name, args)
         }
         "create_draft" | "draft_reply" | "draft_forward" => drafts::check_args(name, args),
+        "send_draft" | "send_reply" => send::check_args(name, args),
         "save_attachment" => attachments::check_save_args(args),
         _ => Ok(()),
     }
@@ -187,6 +189,8 @@ pub(crate) async fn run(
         "create_draft" => drafts::create_draft(boot_state, args).await,
         "draft_reply" => drafts::draft_reply(boot_state, args).await,
         "draft_forward" => drafts::draft_forward(boot_state, args).await,
+        "send_draft" => send::send_draft(boot_state, args).await,
+        "send_reply" => send::send_reply(boot_state, args).await,
         "move_messages" => mail::move_messages(boot_state, args).await,
         "set_flags" => mail::set_flags(boot_state, args).await,
         "set_labels" => mail::set_labels(boot_state, args).await,
@@ -274,7 +278,33 @@ pub(crate) async fn call(
         }
     };
     let account_id = args.get("account_id").and_then(Value::as_str);
+    let mut hold_reason = None;
     let held = match access.gate(spec.capability, account_id) {
+        // Some sends wait for the user whatever the grant says.
+        Gate::Run if spec.capability == AgentCapability::Send => {
+            match send::must_hold(boot_state, spec.name, &args).await {
+                Ok(reason) => {
+                    hold_reason = reason;
+                    hold_reason.is_some()
+                }
+                Err(error) => {
+                    audit::record(
+                        boot_state,
+                        audit::Entry {
+                            client,
+                            tool: spec.name,
+                            risk: spec.risk,
+                            args: &args,
+                            outcome: error.outcome,
+                            error: Some(&error.logged()),
+                            duration_ms: elapsed_ms(started),
+                        },
+                    )
+                    .await;
+                    return failure(&error.message);
+                }
+            }
+        }
         Gate::Run => false,
         Gate::Hold => true,
         Gate::Forbidden(message) => {
@@ -296,7 +326,14 @@ pub(crate) async fn call(
     };
 
     let result = if held {
-        approvals::hold(boot_state, spec.name, &args, client).await
+        approvals::hold(boot_state, spec.name, &args, client)
+            .await
+            .map(|mut answer| {
+                if let (Some(reason), Some(object)) = (hold_reason, answer.as_object_mut()) {
+                    object.insert("reason".into(), Value::String(reason));
+                }
+                answer
+            })
     } else {
         run(boot_state, spec.name, &args, &access, client).await
     };

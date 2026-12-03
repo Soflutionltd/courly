@@ -574,6 +574,99 @@ pub fn get_agent_account_email(
     ))
 }
 
+/// A saved draft as an agent sends it.
+#[derive(Debug, Clone)]
+pub struct AgentDraft {
+    pub id: String,
+    pub account_id: String,
+    pub to_addresses: Option<String>,
+    pub cc_addresses: Option<String>,
+    pub bcc_addresses: Option<String>,
+    pub subject: Option<String>,
+    pub body_html: Option<String>,
+    /// Internal id of the message the draft answers.
+    pub reply_to_message_id: Option<String>,
+    pub thread_id: Option<String>,
+    /// Attachment list as the composer stores it; agents send none.
+    pub attachments: Option<String>,
+}
+
+/// One saved draft of an account. A draft of another account, or a
+/// removed one, reads as missing.
+pub fn get_agent_draft(
+    conn: &ReadConn<'_>,
+    account_id: &str,
+    draft_id: &str,
+) -> Result<Option<AgentDraft>, String> {
+    optional(conn.query_row(
+        "SELECT id, account_id, to_addresses, cc_addresses, bcc_addresses, subject, body_html,
+                reply_to_message_id, thread_id, attachments
+         FROM local_drafts WHERE account_id = ?1 AND id = ?2",
+        params![account_id, draft_id],
+        |row| {
+            Ok(AgentDraft {
+                id: row.get("id")?,
+                account_id: row.get("account_id")?,
+                to_addresses: row.get("to_addresses")?,
+                cc_addresses: row.get("cc_addresses")?,
+                bcc_addresses: row.get("bcc_addresses")?,
+                subject: row.get("subject")?,
+                body_html: row.get("body_html")?,
+                reply_to_message_id: row.get("reply_to_message_id")?,
+                thread_id: row.get("thread_id")?,
+                attachments: row.get("attachments")?,
+            })
+        },
+    ))
+}
+
+/// Sends agents carried out since `since_ms`, on every account and from
+/// every agent: the burst check counts them all together.
+pub fn count_agent_sends_since(conn: &ReadConn<'_>, since_ms: i64) -> Result<u32, String> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM agent_actions
+         WHERE created_at >= ?1 AND risk = 'sensitive' AND outcome = 'ok'
+           AND tool IN ('send_draft', 'send_reply')",
+        params![since_ms],
+        |row| row.get::<_, u32>(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// The addresses among `addresses` the user never wrote to from this
+/// account, that are not in the address book and are none of the user's
+/// own accounts. Receiving mail from an address does not make it known: a
+/// stranger who writes first is exactly who must not get a reply sent
+/// without the user seeing it.
+pub fn agent_unknown_recipients(
+    conn: &ReadConn<'_>,
+    account_id: &str,
+    addresses: &[String],
+) -> Result<Vec<String>, String> {
+    let mut unknown = Vec::new();
+    for address in addresses {
+        let lower = address.to_lowercase();
+        let known: bool = conn
+            .query_row(
+                "SELECT EXISTS (
+                     SELECT 1 FROM accounts
+                     WHERE lower(email) = ?2 AND COALESCE(is_deleting, 0) = 0)
+                 OR EXISTS (
+                     SELECT 1 FROM seen_addresses
+                     WHERE account_id = ?1 AND email IN (?2, ?3)
+                       AND times_sent_to + times_sent_cc > 0)
+                 OR EXISTS (SELECT 1 FROM contacts WHERE email IN (?2, ?3))",
+                params![account_id, lower, address],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !known {
+            unknown.push(address.clone());
+        }
+    }
+    Ok(unknown)
+}
+
 /// Subjects of some conversations, in the order asked, for the user to
 /// recognize an action waiting for approval. Unknown ids are skipped.
 pub fn agent_thread_subjects(
@@ -914,6 +1007,59 @@ mod tests {
         assert!(rows.is_empty());
         let newest = newest_agent_message_mark(&read, None, &hidden, "INBOX").expect("newest");
         assert_eq!(newest, None);
+    }
+
+    #[test]
+    fn only_people_the_user_wrote_to_or_keeps_as_contacts_are_known() {
+        let conn = seeded();
+        conn.execute_batch(
+            "INSERT INTO accounts (id, email, provider) VALUES ('a2', 'Other@Example.com', 'imap');
+             INSERT INTO seen_addresses
+               (email, account_id, times_sent_to, times_received_from, first_seen_at, last_seen_at)
+               VALUES ('friend@example.org', 'a1', 2, 0, 1, 1),
+                      ('stranger@example.net', 'a1', 0, 5, 1, 1),
+                      ('elsewhere@example.org', 'a2', 3, 0, 1, 1);
+             INSERT INTO contacts (id, email) VALUES ('c1', 'book@example.org');",
+        )
+        .expect("seed");
+        let read = ReadConn::from_raw(&conn);
+        let asked: Vec<String> = [
+            "Friend@example.org",
+            "stranger@example.net",
+            "elsewhere@example.org",
+            "book@example.org",
+            "other@example.com",
+        ]
+        .map(str::to_string)
+        .to_vec();
+        let unknown = agent_unknown_recipients(&read, "a1", &asked).expect("unknown");
+        // Writing first is not enough, and a correspondent of another
+        // account is not one of this account.
+        assert_eq!(unknown, ["stranger@example.net", "elsewhere@example.org"]);
+    }
+
+    #[test]
+    fn a_draft_reads_only_on_its_account_and_sends_are_counted() {
+        let conn = seeded();
+        conn.execute_batch(
+            "INSERT INTO local_drafts (id, account_id, to_addresses, subject, created_at, updated_at)
+               VALUES ('d1', 'a1', 'ann@example.org', 'Hi', 1, 1);
+             INSERT INTO agent_actions
+               (created_at, client, tool, risk, summary, outcome, duration_ms)
+               VALUES (100, 'Cursor', 'send_draft', 'sensitive', '', 'ok', 1),
+                      (200, 'Cursor', 'send_reply', 'sensitive', '', 'ok', 1),
+                      (300, 'Cursor', 'send_reply', 'sensitive', '', 'pending', 1),
+                      (400, 'Cursor', 'create_draft', 'write', '', 'ok', 1),
+                      (50, 'Cursor', 'send_draft', 'sensitive', '', 'ok', 1);",
+        )
+        .expect("seed");
+        let read = ReadConn::from_raw(&conn);
+        let draft = get_agent_draft(&read, "a1", "d1")
+            .expect("draft")
+            .expect("found");
+        assert_eq!(draft.to_addresses.as_deref(), Some("ann@example.org"));
+        assert!(get_agent_draft(&read, "a2", "d1").expect("draft").is_none());
+        assert_eq!(count_agent_sends_since(&read, 100).expect("count"), 2);
     }
 
     #[test]

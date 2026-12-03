@@ -230,6 +230,59 @@ async fn describe(
                     ..Detail::default()
                 }
             }
+            "send_draft" => {
+                let draft = match text_arg(&args, "draft_id") {
+                    Some(id) => agent::get_agent_draft(conn, account, &id)?,
+                    None => None,
+                };
+                let recipients: Vec<String> = draft
+                    .as_ref()
+                    .map(|draft| {
+                        [
+                            &draft.to_addresses,
+                            &draft.cc_addresses,
+                            &draft.bcc_addresses,
+                        ]
+                        .into_iter()
+                        .flat_map(|list| tools::bare_addresses(list.as_deref().unwrap_or_default()))
+                        .collect()
+                    })
+                    .unwrap_or_default();
+                Detail {
+                    count: count_of(&recipients),
+                    target: draft.and_then(|draft| draft.subject),
+                    items: shown(recipients),
+                    ..Detail::default()
+                }
+            }
+            "send_reply" => {
+                let message = match (text_arg(&args, "message_id"), text_arg(&args, "thread_id")) {
+                    (Some(id), _) => agent::get_agent_message(conn, account, &id)?,
+                    (None, Some(thread)) => {
+                        agent::latest_agent_message_in_thread(conn, account, &thread)?
+                    }
+                    (None, None) => None,
+                };
+                let own = agent::get_agent_account_email(conn, account)?.unwrap_or_default();
+                let reply_all = args
+                    .get("reply_all")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let recipients: Vec<String> = message
+                    .as_ref()
+                    .map(|message| {
+                        let (to, cc) = tools::drafts::reply_recipients(message, &own, reply_all);
+                        to.into_iter().chain(cc).collect()
+                    })
+                    .unwrap_or_default();
+                Detail {
+                    count: count_of(&recipients),
+                    target: message.and_then(|message| message.subject),
+                    items: shown(recipients),
+                    variant: reply_all.then(|| "reply_all".to_string()),
+                    ..Detail::default()
+                }
+            }
             "draft_reply" => Detail {
                 target: message_subject(
                     text_arg(&args, "message_id"),

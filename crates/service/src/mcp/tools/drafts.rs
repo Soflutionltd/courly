@@ -1,6 +1,6 @@
-//! Draft tools. An agent prepares, the user sends: these tools only ever
-//! write a `local_drafts` row, through the writer the draft WAL drain uses,
-//! and nothing in phase 1 can submit one.
+//! Draft tools. These only ever write a `local_drafts` row, through the
+//! writer the draft WAL drain uses; sending one is `send.rs`, under its own
+//! grant.
 
 use std::sync::Arc;
 
@@ -222,7 +222,7 @@ pub(super) async fn create_draft(
 }
 
 /// The message a reply or forward starts from.
-async fn source_message(
+pub(super) async fn source_message(
     boot_state: &Arc<BootSharedState>,
     account_id: &str,
     message_id: Option<String>,
