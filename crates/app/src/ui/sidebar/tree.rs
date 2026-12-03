@@ -17,9 +17,20 @@ use super::{RowMenuAnchor, Sidebar, SidebarMessage, SidebarTextSize};
 /// account in account order. Dragging an account header moves the whole
 /// section.
 pub(super) fn tree_view(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
-    let mut sections = column![all_accounts_section(sidebar)].spacing(SIDEBAR_SECTION_GAP);
-    for account in sidebar.accounts.iter().filter(|a| !a.is_deleting) {
-        sections = sections.push(account_section(sidebar, account));
+    // The gap under a section is part of it, as in Outlook: a right-click
+    // there creates a folder in the account above, never the one below.
+    let accounts: Vec<&Account> = sidebar.accounts.iter().filter(|a| !a.is_deleting).collect();
+    let gap_below = |is_last: bool| if is_last { 0.0 } else { SIDEBAR_SECTION_GAP };
+    let mut sections = column![
+        mouse_area(
+            container(all_accounts_section(sidebar))
+                .padding(iced::Padding::ZERO.bottom(gap_below(accounts.is_empty())))
+        )
+        .on_enter(SidebarMessage::PointerSection(None))
+    ];
+    for (position, account) in accounts.iter().enumerate() {
+        let is_last = position + 1 == accounts.len();
+        sections = sections.push(account_section(sidebar, account, gap_below(is_last)));
     }
     mouse_area(sections)
         .on_release(SidebarMessage::SectionDragEnd)
@@ -132,7 +143,11 @@ fn issue_mark<'a>(issue: crate::ui::status_bar::AccountIssue) -> Element<'a, Sid
 /// Width the reason of a mark wraps at: it is a sentence, not a label.
 const SUBSCRIPTION_TIP_WIDTH: f32 = 260.0;
 
-fn account_section<'a>(sidebar: &'a Sidebar, account: &'a Account) -> Element<'a, SidebarMessage> {
+fn account_section<'a>(
+    sidebar: &'a Sidebar,
+    account: &'a Account,
+    gap_below: f32,
+) -> Element<'a, SidebarMessage> {
     let scope = ViewScope::Account(account.id.clone());
     let expanded = !sidebar.collapsed_sections.contains(&account.id);
     let label = account_label(account);
@@ -192,7 +207,7 @@ fn account_section<'a>(sidebar: &'a Sidebar, account: &'a Account) -> Element<'a
     if expanded {
         section = section.push(nav_items(sidebar, &scope));
     }
-    mouse_area(section)
+    mouse_area(container(section).padding(iced::Padding::ZERO.bottom(gap_below)))
         .on_enter(SidebarMessage::SectionHover(account.id.clone()))
         .into()
 }

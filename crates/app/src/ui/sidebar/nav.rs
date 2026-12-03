@@ -440,7 +440,7 @@ pub(super) fn folder_menu_items<'a>(
                 ));
         }
         MenuFolder::System { account_ids, .. } => {
-            items = push_new_folder(sidebar, items, account_ids);
+            items = push_new_folder(items, account_ids);
         }
         MenuFolder::Unmanaged => {}
     }
@@ -546,13 +546,19 @@ fn menu_card<'a>(
 /// Menu for a right-click outside the folder rows: the separator goes
 /// after the last folder of the selected section, from where it can be
 /// dragged.
-pub(super) fn background_menu(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
+pub(super) fn background_menu<'a>(
+    sidebar: &'a Sidebar,
+    clicked_account: Option<&str>,
+) -> Element<'a, SidebarMessage> {
     let scope = &sidebar.selected_scope;
-    let mut items = push_new_folder(
-        sidebar,
-        column![].spacing(SPACE_XXS),
-        &scope_accounts(sidebar, scope),
-    );
+    // In the tree, the account whose part was clicked; otherwise the one
+    // account the column shows.
+    let accounts = if sidebar.shows_tree() {
+        clicked_account.map(str::to_owned).into_iter().collect()
+    } else {
+        scope_accounts(sidebar, scope)
+    };
+    let mut items = push_new_folder(column![].spacing(SPACE_XXS), &accounts);
     if let Some(last) = current_order(sidebar, scope).len().checked_sub(1) {
         items = items.push(menu_item(
             icon::minus(),
@@ -563,39 +569,25 @@ pub(super) fn background_menu(sidebar: &Sidebar) -> Element<'_, SidebarMessage> 
     menu_card(scope, items)
 }
 
-/// "New Folder" at the top level of `account_ids`: one entry for a single
-/// account, one per account, named by its address, when several are shown
-/// together. Nothing for a scope with no account of its own (a shared
-/// mailbox or a public folder).
+/// "New Folder" at the top level of the account, when exactly one account
+/// is meant: a folder belongs to one mailbox, so a place shared by several
+/// accounts (the unified section) or by none (a shared mailbox, a public
+/// folder) offers none, as in Outlook.
 fn push_new_folder<'a>(
-    sidebar: &Sidebar,
-    mut items: iced::widget::Column<'a, SidebarMessage>,
+    items: iced::widget::Column<'a, SidebarMessage>,
     account_ids: &[String],
 ) -> iced::widget::Column<'a, SidebarMessage> {
-    let create = |account_id: &String| {
+    let [account_id] = account_ids else {
+        return items;
+    };
+    items.push(menu_item(
+        icon::plus(),
+        t!("main.sidebar.new_folder"),
         SidebarMessage::Folder(FolderCommand::Create {
             account_id: account_id.clone(),
             parent: None,
-        })
-    };
-    if let [account_id] = account_ids {
-        return items.push(menu_item(
-            icon::plus(),
-            t!("main.sidebar.new_folder"),
-            create(account_id),
-        ));
-    }
-    for account_id in account_ids {
-        let Some(account) = sidebar.accounts.iter().find(|a| &a.id == account_id) else {
-            continue;
-        };
-        items = items.push(menu_item(
-            icon::plus(),
-            t!("main.sidebar.new_folder_in", account = account.email),
-            create(account_id),
-        ));
-    }
-    items
+        }),
+    ))
 }
 
 /// Menu of an account's section header: everything in it targets that
