@@ -187,6 +187,15 @@ impl SyncRuntime {
             notification_tx.clone(),
             service_generation,
         );
+        // New mail wakes the action worker, so the blocked sender and mail
+        // rule sweeps handle it within a second instead of at the UI's next
+        // 60 s tick. Weak: the boot state owns this runtime.
+        let wake = Arc::downgrade(&boot_state);
+        resident_engine.on_mailbox_changed(Box::new(move || {
+            if let Some(boot_state) = wake.upgrade() {
+                boot_state.notify_action_worker();
+            }
+        }));
         Self {
             inner: Arc::new(SyncRuntimeInner {
                 accounts: Mutex::new(HashMap::new()),
