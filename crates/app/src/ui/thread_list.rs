@@ -1219,19 +1219,17 @@ fn thread_list_body(state: &ThreadList) -> Element<'_, ThreadListMessage> {
     for (i, thread) in state.threads.iter().enumerate() {
         match group_headers.get(i).copied().flatten() {
             Some(group) => {
-                // Each group ends with a line across the list, stronger than
-                // the one between two mails: Pinned, Today, Last Week...
-                // read as parts of their own.
+                // As in Outlook, a header sits between two lines across the
+                // list, stronger than the one between two mails, so Pinned,
+                // Today, Last Week... read apart from the mails. A folded
+                // group's lower line is the next header's upper one.
                 if i > 0 {
-                    list = list.push(
-                        container(
-                            iced::widget::rule::horizontal(THREAD_GROUP_RULE)
-                                .style(theme::RuleClass::SidebarDivider.style()),
-                        )
-                        .padding(PAD_THREAD_GROUP_RULE),
-                    );
+                    list = list.push(group_rule());
                 }
                 list = list.push(date_group_header(group, is_folded(i)));
+                if !is_folded(i) {
+                    list = list.push(group_rule());
+                }
             }
             None if is_folded(i) => {}
             None if i > 0 => {
@@ -1323,6 +1321,16 @@ fn thread_list_body(state: &ThreadList) -> Element<'_, ThreadListMessage> {
 /// Id of the scrollable that holds the rows, to read and restore how far
 /// down the list is.
 pub(crate) const THREAD_LIST_SCROLL_ID: &str = "thread-list-rows";
+
+/// The line above and below a date header.
+fn group_rule<'a>() -> Element<'a, ThreadListMessage> {
+    container(
+        iced::widget::rule::horizontal(THREAD_GROUP_RULE)
+            .style(theme::RuleClass::SidebarDivider.style()),
+    )
+    .padding(PAD_THREAD_GROUP_RULE)
+    .into()
+}
 
 /// "Today", "Yesterday", ... with a chevron; a click folds the group.
 fn date_group_header<'a>(group: DateGroup, folded: bool) -> Element<'a, ThreadListMessage> {
