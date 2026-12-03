@@ -26,6 +26,12 @@
 //! its server list when it starts. Settings says "Connected" only once the
 //! assistant has started the bridge since Courly was added
 //! (`service_api::agent_links`), and offers to restart the desktop apps.
+//!
+//! McpHub, a local MCP router, can carry Courly instead: Courly's bridge sits
+//! in `~/.McpHub/config.json` and the assistant lists McpHub, not Courly.
+//! Settings then shows the assistant as linked through McpHub, and
+//! connecting it only writes the skills: a direct entry beside the hub would
+//! load every Courly tool twice.
 
 use std::path::{Path, PathBuf};
 
@@ -98,6 +104,8 @@ pub enum AgentLink {
     Added,
     /// It started Courly since Courly was added.
     Connected,
+    /// It lists McpHub, which carries Courly.
+    ViaHub,
 }
 
 /// The command every assistant runs.
@@ -171,13 +179,18 @@ pub fn link_states() -> Vec<(AgentApp, AgentLink, bool)> {
 }
 
 fn link_state(app: AgentApp) -> AgentLink {
-    let connected = config_file(app)
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .is_some_and(|text| match app {
-            AgentApp::Codex => toml_has_server(&text),
-            _ => json_has_server(&text),
-        });
-    if connected {
+    let config = config_file(app).and_then(|path| std::fs::read_to_string(path).ok());
+    let connected = config.as_deref().is_some_and(|text| match app {
+        AgentApp::Codex => toml_has_server(text),
+        _ => json_has_server(text),
+    });
+    let lists_hub = config.as_deref().is_some_and(|text| match app {
+        AgentApp::Codex => toml_lists_hub(text),
+        _ => json_lists_hub(text),
+    });
+    if !connected && lists_hub && hub_carries_courly() {
+        AgentLink::ViaHub
+    } else if connected {
         let loaded = crate::APP_DATA_DIR.get().is_some_and(|data_dir| {
             service_api::agent_links::launched_since_added(data_dir, app.client_key())
         });
@@ -200,6 +213,82 @@ fn json_has_server(text: &str) -> bool {
         .is_some()
 }
 
+/// Whether a server entry launches McpHub: its command's file name starts
+/// with `mcphub`, whatever the case.
+fn launches_hub(command: Option<&str>) -> bool {
+    command
+        .and_then(|command| Path::new(command).file_name())
+        .is_some_and(|name| name.to_string_lossy().to_lowercase().starts_with("mcphub"))
+}
+
+fn json_lists_hub(text: &str) -> bool {
+    serde_json::from_str::<Value>(text)
+        .ok()
+        .and_then(|value| {
+            let servers = value.get("mcpServers")?.as_object()?;
+            Some(
+                servers
+                    .values()
+                    .any(|entry| launches_hub(entry.get("command").and_then(Value::as_str))),
+            )
+        })
+        .unwrap_or(false)
+}
+
+fn toml_lists_hub(text: &str) -> bool {
+    text.parse::<toml_edit::DocumentMut>()
+        .ok()
+        .and_then(|doc| {
+            let servers = doc.get("mcp_servers")?.as_table_like()?;
+            Some(servers.iter().any(|(_, entry)| {
+                launches_hub(entry.get("command").and_then(toml_edit::Item::as_str))
+            }))
+        })
+        .unwrap_or(false)
+}
+
+/// Whether McpHub's configuration holds an enabled entry that runs this
+/// binary's bridge.
+fn hub_carries_courly() -> bool {
+    let Some(config) = home().map(|home| home.join(".McpHub").join("config.json")) else {
+        return false;
+    };
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let Some(exe_name) = exe.file_name() else {
+        return false;
+    };
+    std::fs::read_to_string(config)
+        .is_ok_and(|text| hub_config_runs(&text, &exe_name.to_string_lossy()))
+}
+
+fn hub_config_runs(text: &str, exe_name: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return false;
+    };
+    let Some(servers) = value
+        .get("servers")
+        .or_else(|| value.get("mcpServers"))
+        .and_then(Value::as_object)
+    else {
+        return false;
+    };
+    servers.values().any(|entry| {
+        let enabled = entry.get("disabled").and_then(Value::as_bool) != Some(true);
+        let runs_exe = entry
+            .get("command")
+            .and_then(Value::as_str)
+            .and_then(|command| Path::new(command).file_name())
+            .is_some_and(|name| name.to_string_lossy() == exe_name);
+        let bridge = entry
+            .get("args")
+            .and_then(Value::as_array)
+            .is_some_and(|args| args.iter().any(|arg| arg.as_str() == Some("--mcp-stdio")));
+        enabled && runs_exe && bridge
+    })
+}
+
 fn toml_has_server(text: &str) -> bool {
     text.parse::<toml_edit::DocumentMut>()
         .ok()
@@ -214,6 +303,9 @@ fn toml_has_server(text: &str) -> bool {
 /// waits for the assistant to load it, then put Courly's skills in its skill
 /// folder. Blocking.
 pub fn connect(app: AgentApp) -> Result<(), String> {
+    if link_state(app) == AgentLink::ViaHub {
+        return crate::agent_skills::install(app).map_err(|error| format!("skills: {error}"));
+    }
     write_config(app)?;
     let data_dir = crate::APP_DATA_DIR
         .get()
@@ -495,6 +587,42 @@ mod tests {
     fn toml_merge_writes_a_new_file_without_an_empty_parent_table() {
         let merged = merge_toml(None, &launch()).expect("test step");
         assert!(merged.starts_with("[mcp_servers.courly]"));
+    }
+
+    #[test]
+    fn an_assistant_listing_mcphub_is_recognized() {
+        let desktop = r#"{"mcpServers":{"McpHub":{"command":"/Users/x/.local/bin/McpHub","args":["client"]}}}"#;
+        assert!(json_lists_hub(desktop));
+        assert!(!json_has_server(desktop));
+        assert!(!json_lists_hub(
+            r#"{"mcpServers":{"other":{"command":"/bin/node"}}}"#
+        ));
+        assert!(!json_lists_hub(
+            r#"{"mcpServers":{"remote":{"url":"http://x"}}}"#
+        ));
+        assert!(toml_lists_hub(
+            "[mcp_servers.hub]\ncommand = \"/opt/bin/mcphub\"\nargs = [\"client\"]\n"
+        ));
+        assert!(!toml_lists_hub(
+            "[mcp_servers.figma]\nurl = \"https://figma\"\n"
+        ));
+    }
+
+    #[test]
+    fn mcphub_carries_courly_only_through_an_enabled_bridge_entry() {
+        let entry = |extra: &str| {
+            format!(
+                r#"{{"servers":{{"courly":{{"command":"/Applications/Courly.app/Contents/MacOS/courly","args":["--mcp-stdio","--client","hub"]{extra}}}}}}}"#
+            )
+        };
+        assert!(hub_config_runs(&entry(""), "courly"));
+        assert!(!hub_config_runs(&entry(r#","disabled":true"#), "courly"));
+        assert!(!hub_config_runs(&entry(""), "other"));
+        assert!(!hub_config_runs(
+            r#"{"servers":{"courly":{"command":"/Applications/Courly.app/Contents/MacOS/courly","args":[]}}}"#,
+            "courly"
+        ));
+        assert!(!hub_config_runs("not json", "courly"));
     }
 
     #[test]

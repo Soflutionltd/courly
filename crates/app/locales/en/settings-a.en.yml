@@ -162,6 +162,7 @@ settings.ai.connect_description: "One click adds Courly to the assistant, with i
 settings.ai.connect_available: "Add Courly to %{app}"
 settings.ai.connect_connected: "Connected. Click to connect again"
 settings.ai.connect_skills_missing: "Courly skills missing. Click to install them"
+settings.ai.connect_via_hub: "Connected through McpHub"
 settings.ai.connect_missing: "Not installed"
 settings.ai.connect_running: "Connecting..."
 settings.ai.connect_done: "Courly was added to %{app}. Open a new %{app} session to use it."

@@ -85,7 +85,12 @@ fn connect_section(state: &Settings) -> Option<Element<'_, SettingsMessage>> {
             }
             // Connected before Courly shipped skills, or they were removed:
             // connecting again writes them.
-            if !skills && matches!(link, AgentLink::Added | AgentLink::Connected) {
+            if !skills
+                && matches!(
+                    link,
+                    AgentLink::Added | AgentLink::Connected | AgentLink::ViaHub
+                )
+            {
                 return action_row(
                     agent.name(),
                     Some(tr(t!("settings.ai.connect_skills_missing"))),
@@ -134,6 +139,8 @@ fn connect_section(state: &Settings) -> Option<Element<'_, SettingsMessage>> {
                     ActionKind::InApp,
                     SettingsMessage::ConnectAgent(agent),
                 ),
+                // McpHub carries Courly: a direct entry would duplicate it.
+                AgentLink::ViaHub => info_row(agent.name(), &t!("settings.ai.connect_via_hub")),
             }
         })
         .collect();
