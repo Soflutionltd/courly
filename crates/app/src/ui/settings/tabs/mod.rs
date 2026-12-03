@@ -21,6 +21,7 @@ mod import;
 mod labels;
 mod people;
 mod reference;
+mod rules;
 mod signatures;
 mod translator;
 #[path = "theme.rs"]
@@ -40,6 +41,7 @@ pub(super) fn settings_view(state: &Settings) -> Element<'_, SettingsMessage> {
         Tab::Composing => behavior::composing_tab(state),
         Tab::Signatures => signatures::signatures_tab(state),
         Tab::Labels => labels::labels_tab(state),
+        Tab::Rules => rules::rules_tab(state),
         Tab::Sync => general::sync_tab(state),
         Tab::People => people::people_tab(state),
         Tab::About => reference::about_tab(state),
@@ -71,6 +73,7 @@ pub(super) fn settings_view(state: &Settings) -> Element<'_, SettingsMessage> {
     let main_content: Element<'_, SettingsMessage> = if show_sheet {
         let sheet_content = match state.active_sheet {
             Some(SettingsSheetPage::AccountEditor) => accounts::account_editor_sheet(state),
+            Some(SettingsSheetPage::EditRule) => rules::rule_editor_sheet(state),
             Some(SettingsSheetPage::EditSignature { .. }) => {
                 signatures::signature_editor_sheet(state)
             }

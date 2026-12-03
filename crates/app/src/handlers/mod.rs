@@ -28,6 +28,7 @@ pub(crate) mod pop_out;
 pub(crate) mod provider;
 pub(crate) mod resume;
 pub(crate) mod row_menu;
+mod rules;
 pub(crate) mod search;
 mod side_panel;
 pub mod signatures;

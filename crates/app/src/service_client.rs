@@ -1551,6 +1551,15 @@ impl ServiceClient {
         Ok(ack.newly_blocked)
     }
 
+    /// Run one operation on the mail rules via `rules.call`; the answer
+    /// carries the whole rule list after it.
+    pub async fn rules_call(
+        &self,
+        params: service_api::RulesParams,
+    ) -> Result<service_api::RulesAck, ClientError> {
+        self.request(RequestParams::Rules { params }).await
+    }
+
     /// Remove `sender_address` from the account's blocked list via
     /// `sender.unblock`; returns whether it was blocked. Idempotent.
     pub async fn unblock_sender(

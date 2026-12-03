@@ -12,6 +12,7 @@ mod accounts;
 mod contacts_groups;
 mod helpers;
 mod list_drag;
+mod rules;
 mod signatures;
 mod undo_redo;
 
@@ -224,6 +225,16 @@ impl Component for Settings {
             }
             SettingsMessage::RegenerateAgentToken => {
                 return (Task::none(), Some(SettingsEvent::RegenerateAgentToken));
+            }
+            SettingsMessage::ConnectAgent(agent) => {
+                if self.connecting_agent.is_some() {
+                    return (Task::none(), None);
+                }
+                self.connecting_agent = Some(agent);
+                return (Task::none(), Some(SettingsEvent::ConnectAgent(agent)));
+            }
+            SettingsMessage::Rules(message) => {
+                return (Task::none(), self.update_rules(message));
             }
             SettingsMessage::LeaveList(message_id) => {
                 use crate::unsubscribe::UnsubscribeStatus;

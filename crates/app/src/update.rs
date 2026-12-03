@@ -271,6 +271,12 @@ impl ReadyApp {
                 Task::none()
             }
             Message::AgentServerStatus(result) => self.handle_agent_server_status(result),
+            Message::AgentLinksLoaded(links) => {
+                self.settings.agent_links = links;
+                Task::none()
+            }
+            Message::AgentConnected(agent, result) => self.handle_agent_connected(agent, result),
+            Message::RulesAnswered(op, result) => self.handle_rules_answered(op, result),
             Message::SubscriptionsLoaded(result) => {
                 self.handle_subscriptions_loaded(result);
                 Task::none()

@@ -2,6 +2,7 @@ use iced::widget::{column, container, text};
 use iced::{Element, Length};
 use rust_i18n::t;
 
+use crate::agent_connect::AgentLink;
 use crate::ui::layout::*;
 use crate::ui::settings::row_widgets::*;
 use crate::ui::settings::types::*;
@@ -67,12 +68,57 @@ fn agents_section(state: &Settings) -> Element<'_, SettingsMessage> {
     )
 }
 
+/// One click per assistant writes Courly into its configuration. Shown once
+/// the server runs, since a connected assistant has nothing to reach before.
+fn connect_section(state: &Settings) -> Option<Element<'_, SettingsMessage>> {
+    let running = state.agent_server.as_ref().is_some_and(|status| {
+        status.enabled && status.state == service_api::McpServerState::Running
+    });
+    if !running || state.agent_links.is_empty() {
+        return None;
+    }
+    let rows = state
+        .agent_links
+        .iter()
+        .map(|&(agent, link)| {
+            if state.connecting_agent == Some(agent) {
+                return info_row(agent.name(), &t!("settings.ai.connect_running"));
+            }
+            match link {
+                AgentLink::Missing => info_row(agent.name(), &t!("settings.ai.connect_missing")),
+                AgentLink::Available => action_row(
+                    agent.name(),
+                    Some(tr(t!("settings.ai.connect_available", app = agent.name()))),
+                    None,
+                    ActionKind::InApp,
+                    SettingsMessage::ConnectAgent(agent),
+                ),
+                AgentLink::Connected => action_row(
+                    agent.name(),
+                    Some(tr(t!("settings.ai.connect_connected"))),
+                    None,
+                    ActionKind::InApp,
+                    SettingsMessage::ConnectAgent(agent),
+                ),
+            }
+        })
+        .collect();
+    Some(section_with_subtitle(
+        tr(t!("settings.ai.connect")),
+        tr(t!("settings.ai.connect_description")),
+        rows,
+    ))
+}
+
 pub(super) fn ai_tab(state: &Settings) -> Element<'_, SettingsMessage> {
     let mut col = column![]
         .spacing(SPACE_LG)
         .width(Length::Fill.max(SETTINGS_CONTENT_MAX_WIDTH));
 
     col = col.push(agents_section(state));
+    if let Some(connect) = connect_section(state) {
+        col = col.push(connect);
+    }
 
     col = col.push(section(
         tr(t!("settings.ai.provider")),

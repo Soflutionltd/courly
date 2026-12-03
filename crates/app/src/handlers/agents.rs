@@ -7,20 +7,73 @@ use iced::Task;
 use rust_i18n::t;
 use service_api::{McpServerState, McpStatusAck};
 
+use crate::agent_connect::{self, AgentApp};
 use crate::service_client::{ClientError, ServiceClient};
 use crate::{Message, ReadyApp};
+
+/// Read every assistant's configuration, off the UI thread.
+fn load_agent_links() -> Task<Message> {
+    Task::perform(
+        async {
+            tokio::task::spawn_blocking(agent_connect::link_states)
+                .await
+                .unwrap_or_default()
+        },
+        Message::AgentLinksLoaded,
+    )
+}
 
 impl ReadyApp {
     /// Ask the Service for the server's state. Silent when the Service is
     /// not up yet: the next boot notification asks again.
     pub(crate) fn load_agent_server_status(&self) -> Task<Message> {
+        let links = load_agent_links();
         let Some(client) = self.service_client.clone() else {
-            return Task::none();
+            return links;
         };
+        Task::batch([
+            Task::perform(
+                async move { client.mcp_status().await.map_err(|e| e.to_string()) },
+                Message::AgentServerStatus,
+            ),
+            links,
+        ])
+    }
+
+    /// Write Courly into one assistant's configuration, off the UI thread.
+    pub(crate) fn connect_agent(&mut self, agent: AgentApp) -> Task<Message> {
         Task::perform(
-            async move { client.mcp_status().await.map_err(|e| e.to_string()) },
-            Message::AgentServerStatus,
+            async move {
+                tokio::task::spawn_blocking(move || agent_connect::connect(agent))
+                    .await
+                    .unwrap_or_else(|error| Err(error.to_string()))
+            },
+            move |result| Message::AgentConnected(agent, result),
         )
+    }
+
+    pub(crate) fn handle_agent_connected(
+        &mut self,
+        agent: AgentApp,
+        result: Result<(), String>,
+    ) -> Task<Message> {
+        self.settings.connecting_agent = None;
+        let note = match result {
+            Ok(()) if agent.needs_restart() => {
+                t!("settings.ai.connect_done_restart", app = agent.name())
+            }
+            Ok(()) => t!("settings.ai.connect_done", app = agent.name()),
+            Err(error) => {
+                log::warn!("connecting {} failed: {error}", agent.name());
+                t!(
+                    "settings.ai.connect_failed",
+                    app = agent.name(),
+                    error = error
+                )
+            }
+        };
+        self.status_bar.show_confirmation(note.into_owned());
+        load_agent_links()
     }
 
     pub(crate) fn set_agent_server_enabled(&mut self, enabled: bool) -> Task<Message> {

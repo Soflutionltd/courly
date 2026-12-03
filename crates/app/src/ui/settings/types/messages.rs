@@ -2,6 +2,7 @@ use iced::Point;
 
 use super::contacts::{ContactField, ImportContactField};
 use super::import_wizard::ImportResult;
+use super::rules::RulesMsg;
 use super::signatures::SignatureSaveRequest;
 use super::{FilterId, InputField, Tab};
 
@@ -68,6 +69,10 @@ pub enum SettingsMessage {
     ToggleAgentServer(bool),
     /// The user asked for a new bearer token.
     RegenerateAgentToken,
+    /// The user clicked Connect next to an AI assistant.
+    ConnectAgent(crate::agent_connect::AgentApp),
+    /// Settings > Rules and its editor sheet.
+    Rules(RulesMsg),
     // Subscriptions
     /// The user asked to leave the list whose latest message has this id.
     LeaveList(String),
@@ -349,6 +354,11 @@ pub enum SettingsEvent {
     SetAgentServerEnabled(bool),
     /// Request the App to replace the MCP bearer token.
     RegenerateAgentToken,
+    /// Request the App to write Courly into an AI assistant's configuration.
+    ConnectAgent(crate::agent_connect::AgentApp),
+    /// A `rules.call` for the Service; its answer comes back through
+    /// `Settings::apply_rules_ack`.
+    RulesCall(service_api::RulesParams),
     /// Request the App to leave a mailing list the way its latest message
     /// offers.
     LeaveList {
@@ -432,6 +442,8 @@ pub enum SettingsEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsSheetPage {
     AccountEditor,
+    /// Rule editor; its draft is `Settings::rule_editor`.
+    EditRule,
     EditSignature {
         /// None for new signature, Some for editing existing.
         signature_id: Option<String>,

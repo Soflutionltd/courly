@@ -38,6 +38,9 @@ env_logger = "0.11"
 log = "0.4"
 uuid = { version = "1.23.1", features = ["v4"] }
 toml = "1.0"
+# Settings > AI writes Courly into Codex's `config.toml` without touching
+# the user's comments or layout, see `agent_connect.rs`.
+toml_edit = "0.25"
 mundy = { version = "0.2.3", default-features = false, features = ["color-scheme", "tokio", "log"] }
 display-info = "0.5"
 rfd = "0.17"

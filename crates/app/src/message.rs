@@ -76,6 +76,14 @@
 //   InstallFonts | FontsInstalled | FontsLoaded | OpenFontManager
 //   FontManagerFailed
 //
+// AI assistants: dropped (Settings is not shown before Ready, and Ready
+// reads the links again):
+//   AgentLinksLoaded | AgentConnected
+//
+// Mail rules: dropped (Settings is not shown before Ready, and opening
+// it lists them again):
+//   RulesAnswered
+//
 // Pinned-search and snooze messages: dropped while Booting (the periodic
 // timers will fire again after Booting -> Ready):
 //   PinnedSearchesLoaded | SelectPinnedSearch | DismissPinnedSearch
@@ -189,6 +197,16 @@ pub enum Message {
     /// The Service reported the local MCP server's state, after a read or
     /// after Settings switched it or replaced its token.
     AgentServerStatus(Result<service_api::McpStatusAck, String>),
+    /// Which AI assistants are on this machine and which have Courly in
+    /// their configuration.
+    AgentLinksLoaded(Vec<(crate::agent_connect::AgentApp, crate::agent_connect::AgentLink)>),
+    /// Writing Courly into an assistant's configuration finished.
+    AgentConnected(crate::agent_connect::AgentApp, Result<(), String>),
+    /// The Service answered a `rules.call` from Settings > Rules.
+    RulesAnswered(
+        crate::ui::settings::RulesOp,
+        Result<service_api::RulesAck, String>,
+    ),
     /// The mailing lists of the last months were read for Settings.
     SubscriptionsLoaded(Result<Vec<crate::ui::settings::Subscription>, String>),
     /// Attachments roadmap Phase 5: a Save / Save All dialog returned

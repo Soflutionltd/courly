@@ -3,6 +3,7 @@ pub mod contacts;
 pub mod import_wizard;
 pub mod messages;
 pub mod preferences;
+pub mod rules;
 pub mod signatures;
 
 pub use accounts::*;
@@ -10,6 +11,7 @@ pub use contacts::*;
 pub use import_wizard::*;
 pub use messages::*;
 pub use preferences::*;
+pub use rules::*;
 pub use signatures::*;
 
 use iced::animation::{self, Easing};
@@ -41,6 +43,7 @@ pub enum Tab {
     Composing,
     Signatures,
     Labels,
+    Rules,
     Sync,
     People,
     About,
@@ -68,6 +71,7 @@ impl Tab {
                 Tab::Composing,
                 Tab::Signatures,
                 Tab::Labels,
+                Tab::Rules,
             ],
         ),
         ("settings.tabs.data", &[Tab::Sync, Tab::People, Tab::About]),
@@ -86,6 +90,7 @@ impl Tab {
             Tab::Composing => t!("settings.tabs.composing"),
             Tab::Signatures => t!("settings.tabs.signatures"),
             Tab::Labels => t!("settings.tabs.labels"),
+            Tab::Rules => t!("settings.tabs.rules"),
             Tab::Sync => t!("settings.tabs.sync"),
             Tab::People => t!("settings.tabs.people"),
             Tab::About => t!("settings.tabs.about"),
@@ -106,6 +111,7 @@ impl Tab {
             Tab::Composing => icon::pencil(),
             Tab::Signatures => icon::edit(),
             Tab::Labels => icon::tag(),
+            Tab::Rules => icon::filter(),
             Tab::Sync => icon::refresh(),
             Tab::People => icon::user(),
             Tab::About => icon::info(),
@@ -391,6 +397,11 @@ pub struct Settings {
     /// The local MCP server as the Service last reported it; `None` until
     /// the Service answered.
     pub agent_server: Option<service_api::McpStatusAck>,
+    /// Each AI assistant and whether Courly is in its configuration, read
+    /// from disk when the AI tab's state is loaded.
+    pub agent_links: Vec<(crate::agent_connect::AgentApp, crate::agent_connect::AgentLink)>,
+    /// The assistant whose configuration is being written right now.
+    pub connecting_agent: Option<crate::agent_connect::AgentApp>,
     /// Mailing lists of the last months, busiest first.
     pub subscriptions: Vec<Subscription>,
     /// Translation languages being downloaded or removed, by code.
@@ -465,6 +476,10 @@ pub struct Settings {
     pub label_groups: Vec<rtsk::db::queries_extra::navigation::SettingsLabelGroupRow>,
     /// Label group editor sheet state (Settings > Labels top section).
     pub editing_label_group: Option<LabelGroupEditorState>,
+    /// Mail rules, as the Service last listed them.
+    pub rules: RulesState,
+    /// Rule editor sheet state (Settings > Rules).
+    pub rule_editor: Option<RuleEditorState>,
     // Accounts tab
     pub managed_accounts: Vec<ManagedAccount>,
     pub account_drag: Option<AccountDragState>,
@@ -803,6 +818,8 @@ impl Default for Settings {
             phishing_sensitivity: "Default".into(),
             blocked_senders: Vec::new(),
             agent_server: None,
+            agent_links: Vec::new(),
+            connecting_agent: None,
             subscriptions: Vec::new(),
             language_work: std::collections::HashMap::new(),
             language_error: None,
@@ -852,6 +869,8 @@ impl Default for Settings {
             labels_by_account: Vec::new(),
             label_groups: Vec::new(),
             editing_label_group: None,
+            rules: RulesState::default(),
+            rule_editor: None,
             managed_accounts: Vec::new(),
             account_drag: None,
             editing_account: None,
@@ -885,6 +904,7 @@ impl Settings {
             || self.group_editor.as_ref().is_some_and(|e| e.dirty)
             || self.signature_editor.as_ref().is_some_and(|e| e.dirty)
             || self.editing_account.as_ref().is_some_and(|e| e.dirty)
+            || self.rule_editor.as_ref().is_some_and(|e| e.dirty)
     }
 
     /// Apply a dismissal target unconditionally (no dirty check).
@@ -897,6 +917,7 @@ impl Settings {
         self.editing_account = None;
         self.contact_editor = None;
         self.group_editor = None;
+        self.rule_editor = None;
         match target {
             PendingDiscard::CloseSheet => {
                 self.import_wizard = None;

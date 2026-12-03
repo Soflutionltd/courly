@@ -28,6 +28,7 @@ static ALLOC: hotpath::CountingAllocator = hotpath::CountingAllocator::new();
 pub(crate) mod action_resolve;
 pub(crate) mod action_wire;
 mod admin_config;
+mod agent_connect;
 mod app;
 mod appearance;
 mod command_dispatch;

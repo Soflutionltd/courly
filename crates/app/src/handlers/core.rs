@@ -687,6 +687,7 @@ impl ReadyApp {
             self.refresh_managed_accounts(),
             self.load_agent_server_status(),
             self.load_subscriptions(),
+            self.load_rules(),
         ])
     }
 
@@ -1283,6 +1284,8 @@ impl ReadyApp {
             } => self.unblock_sender(account_id, address),
             SettingsEvent::SetAgentServerEnabled(enabled) => self.set_agent_server_enabled(enabled),
             SettingsEvent::RegenerateAgentToken => self.regenerate_agent_token(),
+            SettingsEvent::ConnectAgent(agent) => self.connect_agent(agent),
+            SettingsEvent::RulesCall(params) => self.rules_call(params),
             SettingsEvent::LeaveList {
                 message_id,
                 account_id,
