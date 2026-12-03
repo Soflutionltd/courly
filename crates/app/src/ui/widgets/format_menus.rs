@@ -381,6 +381,11 @@ fn installed_font_families() -> Arc<[FontFamily]> {
         return Arc::clone(families);
     }
     let families = read_installed_font_families();
+    // An empty list means the font system could not be read: it is not
+    // kept, so the next menu tries again.
+    if families.is_empty() {
+        return families;
+    }
     *INSTALLED_FAMILIES
         .write()
         .unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&families));
@@ -1304,6 +1309,38 @@ mod tests {
         let mut heavy = png_header(300, 120);
         heavy.resize(MAX_IMAGE_BYTES + 1, 0);
         assert!(image_action("logo.png", &heavy).is_err());
+    }
+
+    #[test]
+    fn the_saved_writing_font_falls_back_part_by_part() {
+        let fallback = MailFont::FALLBACK;
+        assert_eq!(MailFont::from_settings(None, None), fallback);
+        let georgia = FontFamily::new("Georgia").expect("Georgia is a valid family name");
+        assert_eq!(
+            MailFont::from_settings(Some("Georgia"), Some(" 16 ")),
+            MailFont {
+                family: georgia,
+                size: 16
+            }
+        );
+        // An unreadable or out-of-range size keeps the saved family.
+        for size in ["", "big", "0", "100000", "-3"] {
+            assert_eq!(
+                MailFont::from_settings(Some("Georgia"), Some(size)),
+                MailFont {
+                    family: georgia,
+                    size: fallback.size
+                },
+                "size {size:?}"
+            );
+        }
+        assert_eq!(
+            MailFont::from_settings(Some(""), Some("16")),
+            MailFont {
+                family: fallback.family,
+                size: 16
+            }
+        );
     }
 
     #[test]
