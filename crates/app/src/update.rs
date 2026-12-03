@@ -277,7 +277,9 @@ impl ReadyApp {
             }
             Message::AgentConnected(agent, result) => self.handle_agent_connected(agent, result),
             Message::RulesAnswered(op, result) => self.handle_rules_answered(op, result),
-            Message::AgentsAnswered(op, result) => self.handle_agents_answered(op, result),
+            Message::AgentsAnswered(op, seq, result) => {
+                self.handle_agents_answered(op, seq, result)
+            }
             Message::SubscriptionsLoaded(result) => {
                 self.handle_subscriptions_loaded(result);
                 Task::none()

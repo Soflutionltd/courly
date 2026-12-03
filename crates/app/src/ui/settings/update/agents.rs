@@ -71,6 +71,7 @@ impl Settings {
     pub fn apply_agents_ack(
         &mut self,
         op: AgentOp,
+        seq: u64,
         result: Result<AgentAck, String>,
     ) -> Option<String> {
         if matches!(op, AgentOp::Decide { .. }) {
@@ -79,7 +80,7 @@ impl Settings {
         match result {
             Ok(ack) => {
                 let decided = ack.decided;
-                self.agents.apply(ack);
+                self.agents.apply_answer(seq, ack);
                 match (op, decided) {
                     (AgentOp::Decide { .. }, Some(ApprovalStatus::Done)) => {
                         Some(t!("settings.assistants.approved").into_owned())
@@ -167,8 +168,10 @@ mod tests {
             second.is_none(),
             "a second click waits for the first answer"
         );
+        let seq = settings.agents.next_call();
         let note = settings.apply_agents_ack(
             AgentOp::Decide { approve: true },
+            seq,
             Ok(AgentAck {
                 decided: Some(ApprovalStatus::Done),
                 ..AgentAck::default()

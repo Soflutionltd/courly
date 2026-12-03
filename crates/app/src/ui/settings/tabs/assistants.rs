@@ -19,7 +19,7 @@ use crate::icon;
 use crate::ui::layout::*;
 use crate::ui::settings::row_widgets::*;
 use crate::ui::settings::types::*;
-use crate::ui::sidebar::pinned_searches::format_relative_time;
+use crate::ui::sidebar::format_relative_time;
 use crate::ui::theme;
 use crate::ui::widgets;
 
@@ -247,13 +247,13 @@ fn flag_label(change: &str) -> Cow<'static, str> {
     }
 }
 
-/// "3 conversations", "1 conversation".
+/// "3 conversations", "1 conversation", or plain "conversations" when the
+/// Service could not count them.
 fn conversations(count: Option<u32>) -> String {
-    let count = count.unwrap_or(0);
-    if count == 1 {
-        t!("settings.assistants.conversations_one").into_owned()
-    } else {
-        t!("settings.assistants.conversations_other", count = count).into_owned()
+    match count {
+        None => t!("settings.assistants.conversations_some").into_owned(),
+        Some(1) => t!("settings.assistants.conversations_one").into_owned(),
+        Some(count) => t!("settings.assistants.conversations_other", count = count).into_owned(),
     }
 }
 
@@ -310,10 +310,12 @@ fn status_text(approval: &AgentApprovalRow) -> String {
         ApprovalStatus::Pending => t!("settings.assistants.status_pending"),
         ApprovalStatus::Running => t!("settings.assistants.status_running"),
         ApprovalStatus::Done => t!("settings.assistants.status_done"),
-        ApprovalStatus::Failed => t!(
-            "settings.assistants.status_failed",
-            error = approval.error.clone().unwrap_or_default()
-        ),
+        ApprovalStatus::Failed => match approval.error.as_deref() {
+            Some(error) if !error.is_empty() => {
+                t!("settings.assistants.status_failed", error = error)
+            }
+            _ => t!("settings.assistants.status_failed_plain"),
+        },
         ApprovalStatus::Denied => t!("settings.assistants.status_denied"),
         ApprovalStatus::Expired => t!("settings.assistants.status_expired"),
     }

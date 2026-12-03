@@ -18,7 +18,7 @@ mod folders;
 mod labels;
 mod nav;
 pub(crate) mod order;
-pub(crate) mod pinned_searches;
+mod pinned_searches;
 mod public_folders;
 mod scope;
 mod search_here;

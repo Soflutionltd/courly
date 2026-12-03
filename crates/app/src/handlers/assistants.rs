@@ -11,33 +11,39 @@ use crate::{Message, ReadyApp};
 
 impl ReadyApp {
     /// Policies, approvals and the recent log.
-    pub(crate) fn load_agents(&self) -> Task<Message> {
+    pub(crate) fn load_agents(&mut self) -> Task<Message> {
         self.agent_call(AgentParams::Overview)
     }
 
-    pub(crate) fn agent_call(&self, params: AgentParams) -> Task<Message> {
+    /// Send an `agent.call`, numbered so a late answer never replaces the
+    /// answer to a later call.
+    pub(crate) fn agent_call(&mut self, params: AgentParams) -> Task<Message> {
         let op = AgentOp::of(&params);
+        let seq = self.settings.agents.next_call();
         let Some(client) = self.service_client.clone() else {
             let error = t!("main.side_panel.templates.service_unavailable").into_owned();
-            return Task::done(Message::AgentsAnswered(op, Err(error)));
+            return Task::done(Message::AgentsAnswered(op, seq, Err(error)));
         };
         Task::perform(
             async move { client.agent_call(params).await.map_err(|e| e.to_string()) },
-            move |result| Message::AgentsAnswered(op, result),
+            move |result| Message::AgentsAnswered(op, seq, result),
         )
     }
 
     pub(crate) fn handle_agents_answered(
         &mut self,
         op: AgentOp,
+        seq: u64,
         result: Result<AgentAck, String>,
     ) -> Task<Message> {
-        let failed_change = result.is_err() && op == AgentOp::SetPolicy;
-        if let Some(note) = self.settings.apply_agents_ack(op, result) {
+        // A change or a decision that failed (a timeout, the Service
+        // restarting) leaves the screen unsure of what was stored: read it
+        // back rather than show a dropdown or a queue that may be wrong.
+        let reload = result.is_err() && op != AgentOp::Overview;
+        if let Some(note) = self.settings.apply_agents_ack(op, seq, result) {
             self.status_bar.show_confirmation(note);
         }
-        // The dropdown moved before the answer: read the stored state back.
-        if failed_change {
+        if reload {
             return self.load_agents();
         }
         Task::none()

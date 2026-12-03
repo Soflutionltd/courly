@@ -19,13 +19,34 @@ pub struct AgentsState {
     pub expanded: Option<String>,
     /// Approval being carried out, so its buttons wait.
     pub deciding: Option<i64>,
+    /// Number of the last `agent.call` sent. Every answer carries the
+    /// whole state, so one that arrives after a later one is stale.
+    pub issued: u64,
+    /// Number of the call whose answer is shown.
+    pub shown: u64,
 }
 
 impl AgentsState {
+    /// Number the next `agent.call`.
+    pub fn next_call(&mut self) -> u64 {
+        self.issued += 1;
+        self.issued
+    }
+
     pub fn apply(&mut self, ack: AgentAck) {
         self.ack = ack;
         self.loaded = true;
         self.error = None;
+    }
+
+    /// Show the answer to call `seq`, unless a later call's answer is
+    /// already shown.
+    pub fn apply_answer(&mut self, seq: u64, ack: AgentAck) {
+        if seq < self.shown {
+            return;
+        }
+        self.shown = seq;
+        self.apply(ack);
     }
 
     pub fn policy(&self, account_id: &str) -> Option<&AgentPolicyRow> {
@@ -135,5 +156,27 @@ mod tests {
         assert_eq!(state.waiting().count(), 2);
         assert_eq!(state.decided().map(|row| row.id).collect::<Vec<_>>(), [3]);
         assert!(state.loaded);
+    }
+
+    #[test]
+    fn a_late_answer_does_not_replace_a_newer_one() {
+        let mut state = AgentsState::default();
+        let first = state.next_call();
+        let second = state.next_call();
+        state.apply_answer(
+            second,
+            AgentAck {
+                approvals: vec![approval(2, ApprovalStatus::Denied)],
+                ..AgentAck::default()
+            },
+        );
+        state.apply_answer(
+            first,
+            AgentAck {
+                approvals: vec![approval(2, ApprovalStatus::Pending)],
+                ..AgentAck::default()
+            },
+        );
+        assert_eq!(state.waiting().count(), 0, "the stale answer was dropped");
     }
 }

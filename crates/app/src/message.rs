@@ -208,8 +208,10 @@ pub enum Message {
         Result<service_api::RulesAck, String>,
     ),
     /// The Service answered an `agent.call` from Settings > AI assistants.
+    /// The `u64` numbers the call, so a late answer is told apart.
     AgentsAnswered(
         crate::ui::settings::AgentOp,
+        u64,
         Result<service_api::AgentAck, String>,
     ),
     /// The mailing lists of the last months were read for Settings.
