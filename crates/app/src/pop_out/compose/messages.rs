@@ -269,4 +269,28 @@ pub enum ComposeMessage {
     PreviewLink(crate::ui::mail_body::LinkAction),
     /// The text selected in the quoted messages, to copy it.
     PreviewSelect(crate::ui::mail_selection::SelectAction),
+    // ── Spelling and grammar ──
+    /// Typing paused: check the text if nothing was typed since the edit
+    /// with this number.
+    ProofreadTick(u64),
+    /// A check started at the edit with this number came back.
+    ProofreadDone {
+        generation: u64,
+        result: super::proofread::CheckResult,
+    },
+    /// A right click in the text, this far from the editor's corner: the
+    /// caret is already there. Opens the menu of the text.
+    BodyRightPress(iced::Vector),
+    /// Close the menu of the text.
+    DismissBodyMenu,
+    /// Put this suggestion in place of the marked word of the menu.
+    ProofreadReplace(String),
+    /// Leave the marked word of the menu as it is in this message.
+    ProofreadIgnore,
+    /// Add the marked word of the menu to the dictionary.
+    ProofreadLearn,
+    /// Cut, copy or paste from the menu of the text.
+    BodyCut,
+    BodyCopy,
+    BodyPaste,
 }

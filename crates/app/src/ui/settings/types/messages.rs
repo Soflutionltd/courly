@@ -37,6 +37,12 @@ pub enum SettingsMessage {
     ToggleSearchHistory(bool),
     ToggleComposeAlwaysShowCc(bool),
     ToggleComposeRequestReadReceipt(bool),
+    /// Underline spelling and grammar mistakes while writing, or stop.
+    ToggleProofread(bool),
+    /// Correct, as one types, the mistakes whose fix cannot be wrong.
+    ToggleProofreadAutocorrect(bool),
+    /// The language what one writes is checked in.
+    ProofreadLanguageChanged(String),
     /// Show or hide a part of the folder column.
     ToggleSidebarSection(crate::sidebar_sections::SidebarSection, bool),
     /// Show a smart folder or a label in the folder column, or hide it.
@@ -486,4 +492,5 @@ pub enum SelectField {
     EmailBodyBg,
     EmailZoom,
     MailCheckInterval,
+    ProofreadLanguage,
 }

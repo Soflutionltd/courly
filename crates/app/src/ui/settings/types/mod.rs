@@ -439,6 +439,16 @@ pub struct Settings {
     // Composing
     pub compose_always_show_cc: bool,
     pub compose_request_read_receipt: bool,
+    /// Underline spelling and grammar mistakes while writing.
+    pub proofread_enabled: bool,
+    /// Correct, as one types, the mistakes whose fix cannot be wrong.
+    pub proofread_autocorrect: bool,
+    /// The language what one writes is checked in, one of
+    /// `PROOFREAD_LANGUAGES`.
+    pub proofread_language: String,
+    /// Words added to the dictionary from the compose menu, in lower case.
+    /// Saved by the App as they are added.
+    pub proofread_dictionary: std::collections::HashSet<String>,
     /// The open menu of the writing font row. The font and size it shows
     /// are the app-wide mail defaults, saved by the App as they change.
     pub mail_font_bar: crate::ui::widgets::FormatBarState,
@@ -595,6 +605,24 @@ impl Settings {
         self.search_history = ui.search_history_enabled;
         self.compose_always_show_cc = ui.compose_always_show_cc;
         self.compose_request_read_receipt = ui.compose_request_read_receipt;
+        self.proofread_enabled = ui.proofread_enabled;
+        self.proofread_autocorrect = ui.proofread_autocorrect;
+        if let Some(language) = ui
+            .proofread_language
+            .as_deref()
+            .filter(|language| PROOFREAD_LANGUAGES.contains(language))
+        {
+            self.proofread_language = language.into();
+        }
+        self.proofread_dictionary = ui
+            .proofread_dictionary
+            .as_deref()
+            .unwrap_or_default()
+            .lines()
+            .map(str::trim)
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect();
         self.sidebar_hidden =
             crate::sidebar_sections::HiddenSections::parse(ui.sidebar_hidden.as_deref());
         self.message_grouping =
@@ -721,6 +749,9 @@ impl Settings {
             search_history: self.search_history,
             compose_always_show_cc: self.compose_always_show_cc,
             compose_request_read_receipt: self.compose_request_read_receipt,
+            proofread_enabled: self.proofread_enabled,
+            proofread_autocorrect: self.proofread_autocorrect,
+            proofread_language: self.proofread_language.clone(),
             mark_as_read: self.mark_as_read.clone(),
             undo_delay: self.undo_delay.clone(),
             mail_check_interval: self.mail_check_interval.clone(),
@@ -758,6 +789,9 @@ impl Settings {
         self.search_history = prefs.search_history;
         self.compose_always_show_cc = prefs.compose_always_show_cc;
         self.compose_request_read_receipt = prefs.compose_request_read_receipt;
+        self.proofread_enabled = prefs.proofread_enabled;
+        self.proofread_autocorrect = prefs.proofread_autocorrect;
+        self.proofread_language = prefs.proofread_language.clone();
         self.mark_as_read = prefs.mark_as_read.clone();
         self.undo_delay = prefs.undo_delay.clone();
         self.mail_check_interval = prefs.mail_check_interval.clone();
@@ -796,6 +830,9 @@ impl Default for Settings {
             search_history: true,
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
+            proofread_enabled: true,
+            proofread_autocorrect: false,
+            proofread_language: PROOFREAD_AUTO.into(),
             mark_as_read: "After 2 Seconds".into(),
             undo_delay: "5".into(),
             mail_check_interval: DEFAULT_MAIL_CHECK_INTERVAL.into(),
@@ -846,6 +883,10 @@ impl Default for Settings {
             mail_check_interval: DEFAULT_MAIL_CHECK_INTERVAL.into(),
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
+            proofread_enabled: true,
+            proofread_autocorrect: false,
+            proofread_language: PROOFREAD_AUTO.into(),
+            proofread_dictionary: std::collections::HashSet::new(),
             mail_font_bar: crate::ui::widgets::FormatBarState::default(),
             sidebar_hidden: crate::sidebar_sections::HiddenSections::default(),
             sidebar_items: Vec::new(),
@@ -1031,6 +1072,10 @@ mod tests {
             compose_font_family: None,
             compose_font_size: None,
             search_history: None,
+            proofread_enabled: true,
+            proofread_autocorrect: false,
+            proofread_language: None,
+            proofread_dictionary: None,
         }
     }
 

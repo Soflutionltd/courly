@@ -126,6 +126,14 @@ pub enum SettingValue {
     SearchHistoryEnabled(bool),
     /// The last searches run, most recent first, as JSON.
     SearchHistory(String),
+    /// Underline spelling and grammar mistakes while writing.
+    ProofreadEnabled(bool),
+    /// Correct, as one types, the mistakes whose fix cannot be wrong.
+    ProofreadAutocorrect(bool),
+    /// The language what one writes is checked in: "auto", "fr" or "en".
+    ProofreadLanguage(String),
+    /// Words added to the dictionary, one per line, in lower case.
+    ProofreadDictionary(String),
 }
 
 impl SettingValue {
@@ -174,6 +182,10 @@ impl SettingValue {
             Self::ComposeFontSize(_) => "compose_font_size",
             Self::SearchHistoryEnabled(_) => "search_history_enabled",
             Self::SearchHistory(_) => "search_history",
+            Self::ProofreadEnabled(_) => "proofread_enabled",
+            Self::ProofreadAutocorrect(_) => "proofread_autocorrect",
+            Self::ProofreadLanguage(_) => "proofread_language",
+            Self::ProofreadDictionary(_) => "proofread_dictionary",
         }
     }
 
@@ -197,7 +209,9 @@ impl SettingValue {
             | Self::SenderLogos(v)
             | Self::DomainExpiryAlerts(v)
             | Self::AutoTranslate(v)
-            | Self::SearchHistoryEnabled(v) => {
+            | Self::SearchHistoryEnabled(v)
+            | Self::ProofreadEnabled(v)
+            | Self::ProofreadAutocorrect(v) => {
                 if *v {
                     "true".to_string()
                 } else {
@@ -229,7 +243,9 @@ impl SettingValue {
             | Self::ComposeTranslateLanguage(s)
             | Self::ComposeFontFamily(s)
             | Self::ComposeFontSize(s)
-            | Self::SearchHistory(s) => s.clone(),
+            | Self::SearchHistory(s)
+            | Self::ProofreadLanguage(s)
+            | Self::ProofreadDictionary(s) => s.clone(),
         }
     }
 }
@@ -312,6 +328,10 @@ mod tests {
             SettingValue::ComposeFontSize("13".to_string()),
             SettingValue::SearchHistoryEnabled(true),
             SettingValue::SearchHistory("[]".to_string()),
+            SettingValue::ProofreadEnabled(true),
+            SettingValue::ProofreadAutocorrect(false),
+            SettingValue::ProofreadLanguage("auto".to_string()),
+            SettingValue::ProofreadDictionary(String::new()),
         ];
         let mut keys: Vec<_> = values.iter().map(SettingValue::key).collect();
         keys.sort_unstable();

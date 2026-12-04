@@ -779,6 +779,21 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                 "compose pop-out message reached update_compose - dispatcher routing regression"
             );
         }
+        // Spelling and grammar need the settings: the dispatcher handles them.
+        ComposeMessage::ProofreadTick(_)
+        | ComposeMessage::ProofreadDone { .. }
+        | ComposeMessage::BodyRightPress(_)
+        | ComposeMessage::DismissBodyMenu
+        | ComposeMessage::ProofreadReplace(_)
+        | ComposeMessage::ProofreadIgnore
+        | ComposeMessage::ProofreadLearn
+        | ComposeMessage::BodyCut
+        | ComposeMessage::BodyCopy
+        | ComposeMessage::BodyPaste => {
+            log::warn!(
+                "compose proofreading message reached update_compose - dispatcher routing regression"
+            );
+        }
         ComposeMessage::PreviewResized(..)
         | ComposeMessage::PreviewRendered { .. }
         | ComposeMessage::PreviewLinkClicked(_)

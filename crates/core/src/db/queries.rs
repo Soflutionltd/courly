@@ -174,6 +174,14 @@ pub struct UiBootstrapSnapshot {
     pub compose_font_size: Option<String>,
     /// The last searches run, most recent first, as JSON.
     pub search_history: Option<String>,
+    /// Underline spelling and grammar mistakes while writing.
+    pub proofread_enabled: bool,
+    /// Correct, as one types, the mistakes whose fix cannot be wrong.
+    pub proofread_autocorrect: bool,
+    /// The language what one writes is checked in: "auto", "fr" or "en".
+    pub proofread_language: Option<String>,
+    /// Words added to the dictionary, one per line.
+    pub proofread_dictionary: Option<String>,
 }
 
 const SECURE_SETTING_KEYS: &[&str] = &[
@@ -395,6 +403,10 @@ pub fn get_ui_bootstrap_snapshot(
         compose_font_family: get("compose_font_family"),
         compose_font_size: get("compose_font_size"),
         search_history: get("search_history"),
+        proofread_enabled: get_bool("proofread_enabled", true),
+        proofread_autocorrect: get_bool("proofread_autocorrect", false),
+        proofread_language: get("proofread_language"),
+        proofread_dictionary: get("proofread_dictionary"),
     })
 }
 

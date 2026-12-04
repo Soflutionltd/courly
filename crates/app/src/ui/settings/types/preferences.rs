@@ -110,6 +110,13 @@ pub fn vip_senders_from_setting(value: &str) -> Vec<String> {
         .collect()
 }
 
+/// The proofreading language setting that follows what is written: the
+/// language it is in, else the interface's.
+pub const PROOFREAD_AUTO: &str = "auto";
+
+/// Settings values for the language what one writes is checked in.
+pub const PROOFREAD_LANGUAGES: &[&str] = &[PROOFREAD_AUTO, "fr", "en"];
+
 /// Settings values for when an opened message is marked as read.
 pub const MARK_AS_READ_OPTIONS: &[&str] = &["Instantly", "After 2 Seconds", "Manually"];
 
@@ -160,6 +167,10 @@ pub struct PreferencesState {
     pub search_history: bool,
     pub compose_always_show_cc: bool,
     pub compose_request_read_receipt: bool,
+    pub proofread_enabled: bool,
+    pub proofread_autocorrect: bool,
+    /// One of `PROOFREAD_LANGUAGES`.
+    pub proofread_language: String,
     /// One of `MARK_AS_READ_OPTIONS`.
     pub mark_as_read: String,
     /// One of `UNDO_SEND_DELAYS`.

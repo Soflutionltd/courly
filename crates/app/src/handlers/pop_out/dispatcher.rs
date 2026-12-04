@@ -24,6 +24,20 @@ impl ReadyApp {
         window_id: iced::window::Id,
         pop_out_msg: PopOutMessage,
     ) -> Task<Message> {
+        let pop_out_msg = match pop_out_msg {
+            PopOutMessage::Compose(msg) if super::compose_proofread::is_proofreading(&msg) => {
+                return self.handle_compose_proofread(window_id, msg);
+            }
+            other => other,
+        };
+        // How the message changes the text being written, for the spelling
+        // and grammar check that follows it.
+        let text_change = match (&pop_out_msg, self.pop_out_windows.get(&window_id)) {
+            (PopOutMessage::Compose(msg), Some(PopOutWindow::Compose(state))) => {
+                super::compose_proofread::text_change(state, msg)
+            }
+            _ => super::compose_proofread::TextChange::Unchanged,
+        };
         // A click on Translate goes into the language last picked in its
         // menu; picking one in the menu makes it that language.
         let (pop_out_msg, remember) = match pop_out_msg {
@@ -82,7 +96,8 @@ impl ReadyApp {
             other => (other, Task::none()),
         };
         let handled = self.route_pop_out_message(window_id, pop_out_msg);
-        Task::batch([remember, handled])
+        let proofread = self.after_text_change(window_id, text_change);
+        Task::batch([remember, handled, proofread])
     }
 
     /// Make the font or size of `change` the default of what is written,

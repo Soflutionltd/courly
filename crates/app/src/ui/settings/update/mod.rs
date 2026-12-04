@@ -894,6 +894,25 @@ impl Settings {
                     prefs.compose_request_read_receipt = v;
                 }
             }
+            SettingsMessage::ToggleProofread(v) => {
+                self.proofread_enabled = v;
+                if let Some(ref mut prefs) = self.editing_preferences {
+                    prefs.proofread_enabled = v;
+                }
+            }
+            SettingsMessage::ToggleProofreadAutocorrect(v) => {
+                self.proofread_autocorrect = v;
+                if let Some(ref mut prefs) = self.editing_preferences {
+                    prefs.proofread_autocorrect = v;
+                }
+            }
+            SettingsMessage::ProofreadLanguageChanged(v) => {
+                if let Some(ref mut prefs) = self.editing_preferences {
+                    prefs.proofread_language.clone_from(&v);
+                }
+                self.proofread_language = v;
+                self.open_select = None;
+            }
             SettingsMessage::ToggleSyncStatusBar(v) => {
                 self.sync_status_bar = v;
                 if let Some(ref mut prefs) = self.editing_preferences {

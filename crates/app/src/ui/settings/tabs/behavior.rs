@@ -31,6 +31,7 @@ pub(super) fn composing_tab(state: &Settings) -> Element<'_, SettingsMessage> {
             SettingsMessage::MailFontToggleMenu(crate::ui::widgets::FormatMenu::Font),
         )],
     ));
+    col = col.push(proofreading_section(state));
     col = col.push(super::general::sending_section(state));
     col = col.push(section(
         tr(t!("settings.behavior.recipients")),
@@ -52,6 +53,49 @@ pub(super) fn composing_tab(state: &Settings) -> Element<'_, SettingsMessage> {
     ));
 
     col.into()
+}
+
+/// Spelling and grammar: checking while writing, the fixes made as one
+/// types, and the language checked.
+fn proofreading_section(state: &Settings) -> Element<'_, SettingsMessage> {
+    let mut rows = vec![toggle_row(
+        tr(t!("settings.behavior.proofread")),
+        t!("settings.behavior.proofread_description"),
+        state.proofread_enabled,
+        SettingsMessage::ToggleProofread,
+    )];
+    if state.proofread_enabled {
+        rows.push(toggle_row(
+            tr(t!("settings.behavior.proofread_autocorrect")),
+            t!("settings.behavior.proofread_autocorrect_description"),
+            state.proofread_autocorrect,
+            SettingsMessage::ToggleProofreadAutocorrect,
+        ));
+        rows.push(setting_row_with_description(
+            tr(t!("settings.behavior.proofread_language")),
+            Some(tr(t!("settings.behavior.proofread_language_description"))),
+            translated_select(
+                PROOFREAD_LANGUAGES,
+                &state.proofread_language,
+                proofread_language_label,
+                state.open_select == Some(SelectField::ProofreadLanguage),
+                SettingsMessage::ToggleSelect(SelectField::ProofreadLanguage),
+                SettingsMessage::ProofreadLanguageChanged,
+            ),
+            SettingsMessage::ToggleSelect(SelectField::ProofreadLanguage),
+        ));
+    }
+    section(tr(t!("settings.behavior.proofreading")), rows)
+}
+
+/// Display name of a proofreading language setting.
+fn proofread_language_label(value: &str) -> Option<&'static str> {
+    match value {
+        PROOFREAD_AUTO => Some(tr(t!("settings.behavior.proofread_language_auto"))),
+        "fr" => Some(tr(t!("settings.behavior.proofread_language_fr"))),
+        "en" => Some(tr(t!("settings.behavior.proofread_language_en"))),
+        _ => None,
+    }
 }
 
 pub(super) fn notifications_tab(state: &Settings) -> Element<'_, SettingsMessage> {

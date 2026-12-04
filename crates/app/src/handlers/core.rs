@@ -767,6 +767,9 @@ impl ReadyApp {
             SettingValue::SearchHistoryEnabled(prefs.search_history),
             SettingValue::ComposeAlwaysShowCc(prefs.compose_always_show_cc),
             SettingValue::ComposeRequestReadReceipt(prefs.compose_request_read_receipt),
+            SettingValue::ProofreadEnabled(prefs.proofread_enabled),
+            SettingValue::ProofreadAutocorrect(prefs.proofread_autocorrect),
+            SettingValue::ProofreadLanguage(prefs.proofread_language.clone()),
             SettingValue::MailCheckInterval(prefs.mail_check_interval.clone()),
             SettingValue::EmailBodyBackground(prefs.email_body_background.label().into()),
             SettingValue::DateDisplay(

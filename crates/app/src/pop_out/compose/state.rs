@@ -156,6 +156,9 @@ pub struct ComposeState {
     /// whether anything was written since.
     pub translated: Option<TranslatedText>,
 
+    /// Spelling and grammar marks in the text, and their menu.
+    pub proofread: super::proofread::ProofreadState,
+
     // Emoji picker (toolbar overlay)
     pub emoji_picker_open: bool,
     /// The color, font or size menu of the formatting toolbar that is open.
@@ -238,6 +241,7 @@ impl ComposeState {
             translation: None,
             translation_requests: 0,
             translated: None,
+            proofread: super::proofread::ProofreadState::default(),
             emoji_picker_open: false,
             format_bar: crate::ui::widgets::FormatBarState::default(),
             emoji_picker_query: String::new(),
@@ -357,6 +361,7 @@ impl ComposeState {
             translation: None,
             translation_requests: 0,
             translated: None,
+            proofread: super::proofread::ProofreadState::default(),
             emoji_picker_open: false,
             format_bar: crate::ui::widgets::FormatBarState::default(),
             emoji_picker_query: String::new(),
