@@ -122,7 +122,7 @@ impl ReadyApp {
                 Task::batch([
                     self.select_pending_notified_thread(),
                     self.resume_after_list_loaded(false),
-                    self.open_first_draft_if_none(),
+                    self.open_first_if_none(),
                     self.schedule_window_save(),
                     self.reload_unfolded_conversations(),
                 ])

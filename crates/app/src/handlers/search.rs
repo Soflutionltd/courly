@@ -753,10 +753,10 @@ impl ReadyApp {
                     self.apply_search_pinned_state(&result.resolved.completion.pinned_state, None);
                     let post =
                         self.apply_search_post_success(result.resolved.completion.post_success);
-                    return Task::batch([post, resume]);
+                    return Task::batch([post, resume, self.open_first_if_none()]);
                 }
 
-                Task::batch([persistence_task, resume])
+                Task::batch([persistence_task, resume, self.open_first_if_none()])
             }
             Err(e) => {
                 self.status = format!("Search error: {e}");

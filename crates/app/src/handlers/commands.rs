@@ -240,13 +240,13 @@ impl ReadyApp {
         }
     }
 
-    /// In Drafts, a list that comes in with nothing selected opens its first
-    /// draft, so the folder never opens on an empty reading pane. A place
-    /// being restored after a relaunch, a selection already made and a
-    /// message being written in the reading pane are left alone.
-    pub(crate) fn open_first_draft_if_none(&mut self) -> Task<Message> {
-        if !self.thread_list.in_drafts
-            || self.thread_list.selection_count() > 0
+    /// A list that comes in with nothing selected, a folder's or a search's,
+    /// opens its top conversation, so the reading pane is never left empty
+    /// (in Drafts, the top draft). A place being restored after a relaunch,
+    /// a selection already made and a message being written in the reading
+    /// pane are left alone.
+    pub(crate) fn open_first_if_none(&mut self) -> Task<Message> {
+        if self.thread_list.selection_count() > 0
             || self.resume_point.is_some()
             || self.inline_compose.is_some()
         {
