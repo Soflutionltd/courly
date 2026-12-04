@@ -7,7 +7,7 @@ use rtsk::db::types::UniversalUnreadCount;
 use crate::ui::label_paint::LabelPaint;
 use crate::ui::layout::{
     ICON_MD, ICON_XL, PAD_ICON_BTN, PAD_NAV_ITEM, PAD_SETTINGS_ROW, SPACE_XS, SPACE_XXS, TEXT_LG,
-    TEXT_MD,
+    TEXT_MD, TEXT_XS,
 };
 use crate::ui::theme;
 
@@ -66,11 +66,41 @@ pub fn nav_button<'a, M: Clone + 'a>(
         .into()
 }
 
+/// A `nav_button` with a small second line under its label, such as the
+/// account a favourite folder is in.
+pub fn nav_button_noted<'a, M: Clone + 'a>(
+    ico: Option<iced::widget::Text<'a>>,
+    label: impl text::IntoFragment<'a>,
+    note: Option<String>,
+    active: bool,
+    size: NavSize,
+    badge: Option<NavBadge>,
+    on_press: M,
+) -> Element<'a, M> {
+    button(nav_row(ico, label, note, active, size, badge))
+        .on_press(on_press)
+        .padding(0)
+        .style(theme::ButtonClass::Nav { active }.style())
+        .width(Length::Fill)
+        .into()
+}
+
 /// The padded inside of a `nav_button`, for callers that wrap it in their
 /// own interaction (the reorderable sidebar rows).
 pub fn nav_button_content<'a, M: 'a>(
     ico: Option<iced::widget::Text<'a>>,
     label: impl text::IntoFragment<'a>,
+    active: bool,
+    size: NavSize,
+    badge: Option<NavBadge>,
+) -> Element<'a, M> {
+    nav_row(ico, label, None, active, size, badge)
+}
+
+fn nav_row<'a, M: 'a>(
+    ico: Option<iced::widget::Text<'a>>,
+    label: impl text::IntoFragment<'a>,
+    note: Option<String>,
     active: bool,
     size: NavSize,
     badge: Option<NavBadge>,
@@ -108,8 +138,21 @@ pub fn nav_button_content<'a, M: 'a>(
             .push(container(ico.size(icon_size).style(icon_style)).align_y(Alignment::Center));
     }
 
-    content = content
-        .push(container(text(label).size(text_size).style(label_style)).align_y(Alignment::Center));
+    let label = text(label).size(text_size).style(label_style);
+    content = match note {
+        None => content.push(container(label).align_y(Alignment::Center)),
+        Some(note) => content.push(
+            column![
+                label,
+                text(note)
+                    .size(TEXT_XS)
+                    .style(theme::TextClass::Tertiary.style())
+                    .wrapping(text::Wrapping::None)
+                    .ellipsis(text::Ellipsis::End),
+            ]
+            .width(Length::Fill),
+        ),
+    };
 
     if let Some(count) = badge.map(NavBadge::as_i64)
         && count > 0

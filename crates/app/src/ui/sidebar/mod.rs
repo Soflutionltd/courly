@@ -51,6 +51,9 @@ pub enum SidebarMessage {
     ToggleFavoritesSection,
     /// Click on a favourite person, by address.
     SelectFavorite(String),
+    /// Add to favourites, or remove from them, from the right-click menu of
+    /// a folder or a label.
+    ToggleFavoritePlace(crate::favorites::Favorite),
     ToggleFolderExpand(String),
     /// Click on a folder row of the section for this scope.
     SelectIn(ViewScope, SidebarSelection),
@@ -246,6 +249,8 @@ pub enum SidebarEvent {
     },
     /// A favourite person was clicked: show the mail they sent.
     FavoriteSelected(String),
+    /// A folder or a label was added to the favourites or taken out.
+    FavoritePlaceToggled(crate::favorites::Favorite),
     /// Smart folder selected - execute its query via the unified search pipeline.
     SmartFolderSelected {
         id: String,
@@ -295,8 +300,8 @@ pub struct Sidebar {
     pub folders_expanded: bool,
     pub labels_expanded: bool,
     pub smart_folders_expanded: bool,
-    /// People starred as favourites, set by parent App.
-    pub favorites: Vec<crate::favorites::FavoriteContact>,
+    /// People and folders put in favourites, set by parent App.
+    pub favorites: Vec<crate::favorites::Favorite>,
     /// Parts of the column the reader took out of it, in the settings.
     pub hidden_sections: crate::sidebar_sections::HiddenSections,
     pub favorites_expanded: bool,
@@ -720,6 +725,13 @@ impl Component for Sidebar {
             SidebarMessage::SelectFavorite(address) => {
                 (Task::none(), Some(SidebarEvent::FavoriteSelected(address)))
             }
+            SidebarMessage::ToggleFavoritePlace(place) => {
+                self.row_menu = None;
+                (
+                    Task::none(),
+                    Some(SidebarEvent::FavoritePlaceToggled(place)),
+                )
+            }
             SidebarMessage::ToggleFolderExpand(folder_id) => {
                 if !self.collapsed_folders.remove(&folder_id) {
                     self.collapsed_folders.insert(folder_id);
@@ -1029,11 +1041,11 @@ impl Component for Sidebar {
             .spacing(0)
             .width(Length::Fill);
 
-        // Favourite people come first, as in Outlook: with several accounts
-        // the end of the column is a long way down.
+        // Favourite people and folders come first, as in Outlook: with
+        // several accounts the end of the column is a long way down.
         use crate::sidebar_sections::SidebarSection;
         let shows = |section| self.hidden_sections.shows(section);
-        if !self.favorites.is_empty() && shows(SidebarSection::FavoriteContacts) {
+        if favorites::any_shown(self) && shows(SidebarSection::FavoriteContacts) {
             scroll_content = scroll_content.push(
                 mouse_area(favorites::favorites(self))
                     .on_enter(SidebarMessage::PointerSection(None)),

@@ -1051,7 +1051,7 @@ impl ReadyApp {
 
     /// Hand the favourites to the folder column.
     pub(crate) fn sync_sidebar_favorites(&mut self) {
-        self.sidebar.favorites = self.favorites.contacts().to_vec();
+        self.sidebar.favorites = self.favorites.entries().to_vec();
     }
 
     /// Stop suggesting an address while typing, and say where to undo it.
@@ -1095,7 +1095,7 @@ impl ReadyApp {
         )
     }
 
-    fn persist_favorites(&self) -> Task<Message> {
+    pub(crate) fn persist_favorites(&self) -> Task<Message> {
         let Some(client) = self.service_client.as_ref().cloned() else {
             log::warn!("settings.set: no ServiceClient yet; favourites not persisted");
             return Task::none();

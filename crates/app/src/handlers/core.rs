@@ -77,6 +77,11 @@ impl ReadyApp {
                 self.handle_smart_folder_selected(id, query)
             }
             SidebarEvent::FavoriteSelected(address) => self.show_mail_sent_by(address),
+            SidebarEvent::FavoritePlaceToggled(place) => {
+                self.favorites.toggle_place(place);
+                self.sync_sidebar_favorites();
+                self.persist_favorites()
+            }
             SidebarEvent::PinnedSearchRefreshed(id) => {
                 self.update(Message::RefreshPinnedSearch(id))
             }

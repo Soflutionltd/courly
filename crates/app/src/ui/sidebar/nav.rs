@@ -176,6 +176,7 @@ pub(super) fn nav_items<'a>(
                                 account_ids: scope_accounts(sidebar, scope),
                                 folder_id: holds_messages(&folder.id).then(|| folder.id.clone()),
                             },
+                            favorite: favorite_folder(scope, &folder.id),
                         }),
                     ));
                 } else if let Some(root) = forest.roots.iter().find(|r| r.folder.id == *id) {
@@ -219,6 +220,7 @@ pub(super) fn nav_items<'a>(
                             root_index: index,
                             shift: Some(shift(index)),
                             folder: MenuFolder::own(scope, root.folder),
+                            favorite: favorite_folder(scope, &root.folder.id),
                         }),
                     ));
                     for child in forest.descendant_rows(sidebar, scope, root, index) {
@@ -248,6 +250,42 @@ pub(super) struct FolderMenu {
     /// Top-level rows only: whether the row can move up, and down.
     pub shift: Option<(bool, bool)>,
     pub folder: MenuFolder,
+    /// The row as a favourite, when it can be one.
+    pub favorite: Option<crate::favorites::FavoriteFolder>,
+}
+
+/// "Add to Favorites", or "Remove from Favorites" when it already is one.
+pub(super) fn favorite_menu_item<'a>(
+    sidebar: &Sidebar,
+    place: crate::favorites::Favorite,
+) -> Element<'a, SidebarMessage> {
+    let label = if sidebar.favorites.contains(&place) {
+        t!("main.sidebar.remove_favorite")
+    } else {
+        t!("main.sidebar.add_favorite")
+    };
+    menu_item(
+        icon::star(),
+        label,
+        SidebarMessage::ToggleFavoritePlace(place),
+    )
+}
+
+/// A folder of `scope` as a favourite: a folder of one account, or a row
+/// of All Accounts. Shared mailboxes and public folders are not offered.
+pub(super) fn favorite_folder(
+    scope: &ViewScope,
+    folder_id: &str,
+) -> Option<crate::favorites::FavoriteFolder> {
+    let account_id = match scope {
+        ViewScope::Account(id) => Some(id.clone()),
+        ViewScope::AllAccounts => None,
+        _ => return None,
+    };
+    Some(crate::favorites::FavoriteFolder {
+        account_id,
+        folder_id: folder_id.to_owned(),
+    })
 }
 
 pub(super) enum MenuFolder {
@@ -377,6 +415,13 @@ pub(super) fn folder_menu_items<'a>(
         SidebarMessage::SearchHere(menu.query_prefix),
     )]
     .spacing(SPACE_XXS);
+
+    if let Some(favorite) = menu.favorite.clone() {
+        items = items.push(favorite_menu_item(
+            sidebar,
+            crate::favorites::Favorite::Folder(favorite),
+        ));
+    }
 
     // A folder of mail offers the other way of listing it: conversations,
     // or one row per message. Drafts list one message per row already.
