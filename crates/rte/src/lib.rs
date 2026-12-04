@@ -28,17 +28,17 @@ pub mod undo;
 #[cfg(feature = "widget")]
 pub mod widget;
 
+pub use document::MailFont;
 pub use document::{
     Block, BlockAttrs, BlockKind, CellStep, DocPosition, DocSelection, DocSlice, Document,
     FontFamily, FormatChange, HeadingLevel, HtmlAttrs, InlineImage, InlineStyle, LINE_HEIGHT_RANGE,
     MAX_INDENT_LEVEL, RUN_SIZE_RANGE, Rgb, RunFormat, StyledRun, Table, TableCell, TableChange,
     TableRow, TextAlignment, clamp_run_size,
 };
-pub use document::MailFont;
 pub use normalize::normalize;
 pub use operations::{EditOp, PosMap};
 pub use rules::{EditAction, PendingFormat};
 pub use undo::UndoStack;
 
 #[cfg(feature = "widget")]
-pub use widget::{Action, EditorState, RichTextEditor, rich_text_editor};
+pub use widget::{Action, EditorState, Mark, RichTextEditor, rich_text_editor};
