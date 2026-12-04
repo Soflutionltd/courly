@@ -760,6 +760,7 @@ impl ReadyApp {
             }
             Err(e) => {
                 self.status = format!("Search error: {e}");
+                self.thread_list.awaiting_results = false;
                 Task::none()
             }
         }
@@ -1021,6 +1022,11 @@ impl ReadyApp {
         self.search_sender = Some(address.clone());
         self.search_query.set_text(String::new());
         self.thread_list.search_query.clear();
+        // The list held the results of the typed words, which are not this
+        // person's mail: it empties now and fills when their mail is found.
+        self.thread_list.set_threads(Vec::new());
+        self.thread_list.mode = ThreadListMode::Search;
+        self.thread_list.awaiting_results = true;
         Task::batch([
             self.handle_search_execute(),
             self.handle_focus_search_bar(),

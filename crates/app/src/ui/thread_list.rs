@@ -278,6 +278,10 @@ pub struct ThreadList {
     /// The search already covers every mailbox, so the widen link is hidden.
     pub search_covers_all: bool,
     pub server_search: ServerSearchStatus,
+    /// A new search replaced the list and its results are not in yet: the
+    /// list stays blank rather than showing the previous results or saying
+    /// nothing was found.
+    pub awaiting_results: bool,
     /// `updated_at` of the active pinned search (unix seconds), when the
     /// thread list is showing a pinned-search snapshot. Drives the
     /// "Last updated …" indicator under the search bar. `None` means
@@ -327,6 +331,7 @@ impl ThreadList {
             search_query: String::new(),
             search_covers_all: true,
             server_search: ServerSearchStatus::Idle,
+            awaiting_results: false,
             pinned_search_updated_at: None,
             pins_on_top: true,
             auto_advance_direction: AutoAdvanceDirection::Next,
@@ -468,6 +473,7 @@ impl ThreadList {
     /// user reads, so an index kept as-is would jump to a neighbour as soon
     /// as a thread above it is added or removed.
     pub fn set_threads(&mut self, threads: Vec<Thread>) {
+        self.awaiting_results = false;
         self.pressed = None;
         self.senders_unseen = true;
         // A row is its thread, and its message in a list showing one row
@@ -1103,7 +1109,9 @@ impl Component for ThreadList {
     fn view(&self) -> Element<'_, ThreadListMessage> {
         let header = thread_list_header(self);
 
-        let body: Element<'_, ThreadListMessage> = if self.threads.is_empty() {
+        let body: Element<'_, ThreadListMessage> = if self.awaiting_results {
+            Space::new().width(Length::Fill).height(Length::Fill).into()
+        } else if self.threads.is_empty() {
             let (title, subtitle) = match self.mode {
                 ThreadListMode::Scope => (
                     t!("main.thread_list.empty_title"),
@@ -1510,6 +1518,16 @@ mod tests {
         let (_, event) = threads.update(ThreadListMessage::ToggleConversation(1));
         assert_eq!(event, None);
         assert!(threads.unfolded_conversations().is_empty());
+    }
+
+    #[test]
+    fn a_list_awaiting_a_search_waits_only_until_its_results_land() {
+        let mut threads = ThreadList::new();
+        threads.set_threads(Vec::new());
+        threads.awaiting_results = true;
+        threads.set_threads(list(&["a"]));
+        assert!(!threads.awaiting_results);
+        assert_eq!(threads.threads.len(), 1);
     }
 
     #[test]
