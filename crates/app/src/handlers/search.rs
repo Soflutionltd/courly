@@ -791,7 +791,8 @@ impl ReadyApp {
                 };
                 match row {
                     Some(SuggestRow::Contact(index)) => self.pick_suggested_contact(index),
-                    Some(SuggestRow::ShowAll) | None => self.handle_search_execute(),
+                    Some(SuggestRow::Recent(index)) => self.run_recent_search(index),
+                    Some(SuggestRow::ShowAll) | None => self.execute_typed_search(),
                 }
             }
             SearchSuggestMessage::PickContact(index) => self.pick_suggested_contact(index),
@@ -809,7 +810,7 @@ impl ReadyApp {
                     None => Task::none(),
                 }
             }
-            SearchSuggestMessage::ShowAll => self.handle_search_execute(),
+            SearchSuggestMessage::ShowAll => self.execute_typed_search(),
             SearchSuggestMessage::Close => {
                 self.close_search_menus();
                 Task::none()
@@ -832,7 +833,104 @@ impl ReadyApp {
                 Some(address) => self.open_new_message_to(address),
                 None => Task::none(),
             },
+            SearchSuggestMessage::FieldPressed => {
+                let empty = self.search_query.text().trim().is_empty()
+                    && self.search_sender.is_none()
+                    && !self.thread_list.typeahead.visible;
+                if empty && self.settings.search_history && !self.search_suggest.shows_recent() {
+                    self.search_suggest
+                        .show_recent(self.recent_searches.entries());
+                }
+                Task::none()
+            }
+            SearchSuggestMessage::PickRecent(index) => self.run_recent_search(index),
+            SearchSuggestMessage::ForgetRecent(index) => {
+                let Some(query) = self.search_suggest.recent(index).map(str::to_owned) else {
+                    return Task::none();
+                };
+                if !self.recent_searches.remove(&query) {
+                    return Task::none();
+                }
+                self.search_suggest
+                    .show_recent(self.recent_searches.entries());
+                Task::batch([
+                    self.persist_search_history(),
+                    self.handle_focus_search_bar(),
+                ])
+            }
+            SearchSuggestMessage::ClearHistory => {
+                self.search_suggest.close();
+                if !self.recent_searches.clear() {
+                    return Task::none();
+                }
+                Task::batch([
+                    self.persist_search_history(),
+                    self.handle_focus_search_bar(),
+                ])
+            }
         }
+    }
+
+    /// Enter or Show all: the typed words searched, and kept in the history.
+    fn execute_typed_search(&mut self) -> Task<Message> {
+        let typed = self.search_query.text().to_owned();
+        Task::batch([self.handle_search_execute(), self.remember_search(&typed)])
+    }
+
+    /// A recent search run again: an address alone shows the person's mail,
+    /// as when they were picked; anything else is searched as typed words.
+    fn run_recent_search(&mut self, index: usize) -> Task<Message> {
+        let Some(query) = self.search_suggest.recent(index).map(str::to_owned) else {
+            return Task::none();
+        };
+        self.search_suggest.close();
+        if is_lone_address(&query) {
+            let remember = self.remember_search(&query);
+            return Task::batch([self.show_mail_sent_by(query), remember]);
+        }
+        self.clear_pinned_search_context();
+        self.search_sender = None;
+        self.search_query.set_text(query.clone());
+        self.thread_list.search_query.clone_from(&query);
+        self.execute_typed_search()
+    }
+
+    /// Put a search at the top of the history, when Settings keeps one.
+    fn remember_search(&mut self, query: &str) -> Task<Message> {
+        if !self.settings.search_history || !self.recent_searches.record(query) {
+            return Task::none();
+        }
+        self.persist_search_history()
+    }
+
+    /// Search history turned off in Settings: what was kept goes.
+    pub(crate) fn forget_search_history_if_off(&mut self) -> Task<Message> {
+        if self.settings.search_history || !self.recent_searches.clear() {
+            return Task::none();
+        }
+        self.search_suggest.close();
+        self.persist_search_history()
+    }
+
+    fn persist_search_history(&self) -> Task<Message> {
+        let Some(client) = self.service_client.as_ref().cloned() else {
+            log::warn!("settings.set: no ServiceClient yet; search history not persisted");
+            return Task::none();
+        };
+        let json = self.recent_searches.to_json();
+        Task::perform(
+            async move {
+                client
+                    .set_settings(vec![service_api::SettingValue::SearchHistory(json)])
+                    .await
+            },
+            |result| {
+                if let Err(e) = result {
+                    log::warn!("settings.set search_history failed: {e}");
+                }
+                Message::Noop
+            },
+        )
     }
 
     fn close_search_menus(&mut self) {
@@ -911,7 +1009,8 @@ impl ReadyApp {
         };
         let address = contact.insert_value.clone();
         self.search_sender_name = Some((address.clone(), contact.label.clone()));
-        self.show_mail_sent_by(address)
+        let remember = self.remember_search(&address);
+        Task::batch([self.show_mail_sent_by(address), remember])
     }
 
     /// Show the mail a person sent, with the person as a pill and the field
@@ -1339,6 +1438,11 @@ impl ReadyApp {
         }
         Task::none()
     }
+}
+
+/// One address and nothing else, as a person picked from the menu is kept.
+fn is_lone_address(query: &str) -> bool {
+    !query.contains(char::is_whitespace) && query.contains('@') && !query.contains(':')
 }
 
 // ── Pinned search handling ─────────────────────────────

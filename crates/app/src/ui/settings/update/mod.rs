@@ -876,6 +876,12 @@ impl Settings {
                     prefs.auto_translate = v;
                 }
             }
+            SettingsMessage::ToggleSearchHistory(v) => {
+                self.search_history = v;
+                if let Some(ref mut prefs) = self.editing_preferences {
+                    prefs.search_history = v;
+                }
+            }
             SettingsMessage::ToggleComposeAlwaysShowCc(v) => {
                 self.compose_always_show_cc = v;
                 if let Some(ref mut prefs) = self.editing_preferences {

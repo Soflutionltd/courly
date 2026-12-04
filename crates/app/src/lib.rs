@@ -33,6 +33,7 @@ mod agent_skills;
 mod app;
 mod appearance;
 mod attachment_drag;
+mod search_history;
 mod command_dispatch;
 mod command_resolver;
 mod component;

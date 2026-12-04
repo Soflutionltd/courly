@@ -157,6 +157,7 @@ pub struct PreferencesState {
     pub sender_logos: bool,
     pub domain_expiry_alerts: bool,
     pub auto_translate: bool,
+    pub search_history: bool,
     pub compose_always_show_cc: bool,
     pub compose_request_read_receipt: bool,
     /// One of `MARK_AS_READ_OPTIONS`.

@@ -104,6 +104,8 @@ pub enum ThreadListMessage {
     SearchInput(String),
     /// The user pressed Enter in the search bar.
     SearchSubmit,
+    /// A press in the search field, which keeps the press for its focus.
+    SearchFieldPressed,
     /// Move selection up by one.
     SelectPrevious,
     /// Move selection down by one.
@@ -175,6 +177,7 @@ pub enum ThreadListEvent {
     SearchQueryChanged(String),
     /// The user pressed Enter - execute search immediately.
     SearchExecute,
+    SearchFieldPressed,
     /// Thread deselected.
     ThreadDeselected,
     /// User clicked "All" to widen search scope.
@@ -419,14 +422,17 @@ impl ThreadList {
     /// in the list header. Keeps the `search-bar` id that focus commands
     /// target.
     pub fn search_bar(&self) -> Element<'_, ThreadListMessage> {
-        text_input(t!("main.search.placeholder"), &self.search_query)
-            .id("search-bar")
-            .on_input(ThreadListMessage::SearchInput)
-            .on_submit(ThreadListMessage::SearchSubmit)
-            .size(TEXT_MD)
-            .padding(PAD_INPUT)
-            .style(theme::TextInputClass::TitleSearch.style())
-            .into()
+        crate::ui::widgets::press_through::press_through(
+            text_input(t!("main.search.placeholder"), &self.search_query)
+                .id("search-bar")
+                .on_input(ThreadListMessage::SearchInput)
+                .on_submit(ThreadListMessage::SearchSubmit)
+                .size(TEXT_MD)
+                .padding(PAD_INPUT)
+                .style(theme::TextInputClass::TitleSearch.style()),
+            ThreadListMessage::SearchFieldPressed,
+        )
+        .into()
     }
 
     /// The distinct sender addresses of the list, once per list: `None`
@@ -898,6 +904,9 @@ impl Component for ThreadList {
                 Some(ThreadListEvent::SearchQueryChanged(query)),
             ),
             ThreadListMessage::SearchSubmit => (Task::none(), Some(ThreadListEvent::SearchExecute)),
+            ThreadListMessage::SearchFieldPressed => {
+                (Task::none(), Some(ThreadListEvent::SearchFieldPressed))
+            }
             ThreadListMessage::SelectNext => {
                 let event = self.select_next();
                 (Task::none(), event)

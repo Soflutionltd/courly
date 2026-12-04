@@ -121,6 +121,11 @@ pub enum SettingValue {
     /// The size of what one writes when its text sets none, in CSS pixels
     /// ("13").
     ComposeFontSize(String),
+    /// Keep the searches one ran and offer them in the empty search field.
+    /// Off, none is kept.
+    SearchHistoryEnabled(bool),
+    /// The last searches run, most recent first, as JSON.
+    SearchHistory(String),
 }
 
 impl SettingValue {
@@ -167,6 +172,8 @@ impl SettingValue {
             Self::ComposeTranslateLanguage(_) => "compose_translate_language",
             Self::ComposeFontFamily(_) => "compose_font_family",
             Self::ComposeFontSize(_) => "compose_font_size",
+            Self::SearchHistoryEnabled(_) => "search_history_enabled",
+            Self::SearchHistory(_) => "search_history",
         }
     }
 
@@ -189,7 +196,8 @@ impl SettingValue {
             | Self::SmartNotifications(v)
             | Self::SenderLogos(v)
             | Self::DomainExpiryAlerts(v)
-            | Self::AutoTranslate(v) => {
+            | Self::AutoTranslate(v)
+            | Self::SearchHistoryEnabled(v) => {
                 if *v {
                     "true".to_string()
                 } else {
@@ -220,7 +228,8 @@ impl SettingValue {
             | Self::MessageGrouping(s)
             | Self::ComposeTranslateLanguage(s)
             | Self::ComposeFontFamily(s)
-            | Self::ComposeFontSize(s) => s.clone(),
+            | Self::ComposeFontSize(s)
+            | Self::SearchHistory(s) => s.clone(),
         }
     }
 }
@@ -301,6 +310,8 @@ mod tests {
             SettingValue::ComposeTranslateLanguage("en".to_string()),
             SettingValue::ComposeFontFamily("Arial".to_string()),
             SettingValue::ComposeFontSize("13".to_string()),
+            SettingValue::SearchHistoryEnabled(true),
+            SettingValue::SearchHistory("[]".to_string()),
         ];
         let mut keys: Vec<_> = values.iter().map(SettingValue::key).collect();
         keys.sort_unstable();

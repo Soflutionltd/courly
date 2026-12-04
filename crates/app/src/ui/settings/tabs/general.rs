@@ -233,6 +233,12 @@ pub(super) fn reading_tab(state: &Settings) -> iced::Element<'_, SettingsMessage
                 state.auto_translate,
                 SettingsMessage::ToggleAutoTranslate,
             ),
+            toggle_row(
+                tr(t!("settings.general.search_history")),
+                t!("settings.general.search_history_description"),
+                state.search_history,
+                SettingsMessage::ToggleSearchHistory,
+            ),
         ],
     ));
     col = col.push(blocked_senders_section(state));

@@ -150,6 +150,8 @@ pub struct UiBootstrapSnapshot {
     pub domain_expiry_alerts: bool,
     /// Translate a mail in another language as soon as it opens.
     pub auto_translate: bool,
+    /// Keep the searches one ran and offer them in the empty search field.
+    pub search_history_enabled: bool,
     pub compose_always_show_cc: bool,
     pub compose_request_read_receipt: bool,
     pub sidebar_layout: Option<String>,
@@ -170,6 +172,8 @@ pub struct UiBootstrapSnapshot {
     /// none.
     pub compose_font_family: Option<String>,
     pub compose_font_size: Option<String>,
+    /// The last searches run, most recent first, as JSON.
+    pub search_history: Option<String>,
 }
 
 const SECURE_SETTING_KEYS: &[&str] = &[
@@ -374,6 +378,7 @@ pub fn get_ui_bootstrap_snapshot(
         sender_logos: get_bool("sender_logos", true),
         domain_expiry_alerts: get_bool("domain_expiry_alerts", true),
         auto_translate: get_bool("auto_translate", false),
+        search_history_enabled: get_bool("search_history_enabled", true),
         compose_always_show_cc: get_bool("compose_always_show_cc", false),
         compose_request_read_receipt: get_bool("compose_request_read_receipt", false),
         sidebar_layout: get("sidebar_layout"),
@@ -389,6 +394,7 @@ pub fn get_ui_bootstrap_snapshot(
         compose_translate_language: get("compose_translate_language"),
         compose_font_family: get("compose_font_family"),
         compose_font_size: get("compose_font_size"),
+        search_history: get("search_history"),
     })
 }
 

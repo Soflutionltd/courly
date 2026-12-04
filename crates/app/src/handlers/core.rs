@@ -273,6 +273,9 @@ impl ReadyApp {
             ThreadListEvent::SearchExecute => self.update(Message::SearchSuggest(
                 crate::ui::search_suggest::SearchSuggestMessage::Activate,
             )),
+            ThreadListEvent::SearchFieldPressed => self.update(Message::SearchSuggest(
+                crate::ui::search_suggest::SearchSuggestMessage::FieldPressed,
+            )),
             ThreadListEvent::SearchUndo => {
                 if let Some(text) = self.search_query.undo() {
                     let query = text.to_owned();
@@ -756,6 +759,7 @@ impl ReadyApp {
             SettingValue::SenderLogos(prefs.sender_logos),
             SettingValue::DomainExpiryAlerts(prefs.domain_expiry_alerts),
             SettingValue::AutoTranslate(prefs.auto_translate),
+            SettingValue::SearchHistoryEnabled(prefs.search_history),
             SettingValue::ComposeAlwaysShowCc(prefs.compose_always_show_cc),
             SettingValue::ComposeRequestReadReceipt(prefs.compose_request_read_receipt),
             SettingValue::MailCheckInterval(prefs.mail_check_interval.clone()),
@@ -1220,7 +1224,10 @@ impl ReadyApp {
         let (task, event) = self.settings.update(msg);
         self.reading_pane.phishing_detection = self.settings.phishing_detection;
         self.reading_pane.auto_translate = self.settings.auto_translate;
-        let mut tasks = vec![task.map(Message::Settings)];
+        let mut tasks = vec![
+            task.map(Message::Settings),
+            self.forget_search_history_if_off(),
+        ];
         if let Some(evt) = event {
             tasks.push(self.handle_settings_event(evt));
         }
@@ -2166,6 +2173,11 @@ impl ReadyApp {
             ui_snap.compose_font_size.as_deref(),
         ));
         self.favorites = crate::favorites::Favorites::parse(ui_snap.favorite_contacts.as_deref());
+        self.recent_searches = if ui_snap.search_history_enabled {
+            crate::search_history::SearchHistory::parse(ui_snap.search_history.as_deref())
+        } else {
+            crate::search_history::SearchHistory::default()
+        };
         self.hidden_addresses =
             crate::hidden_addresses::HiddenAddresses::parse(ui_snap.hidden_addresses.as_deref());
         self.settings.hidden_addresses = self.hidden_addresses.addresses().to_vec();

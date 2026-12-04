@@ -433,6 +433,8 @@ pub struct Settings {
     /// Warn when the domain name of an account is about to expire.
     pub domain_expiry_alerts: bool,
     pub auto_translate: bool,
+    /// Keep the searches one ran and offer them in the empty search field.
+    pub search_history: bool,
     pub mail_check_interval: String,
     // Composing
     pub compose_always_show_cc: bool,
@@ -590,6 +592,7 @@ impl Settings {
         crate::sender_logos::set_enabled(self.sender_logos);
         self.domain_expiry_alerts = ui.domain_expiry_alerts;
         self.auto_translate = ui.auto_translate;
+        self.search_history = ui.search_history_enabled;
         self.compose_always_show_cc = ui.compose_always_show_cc;
         self.compose_request_read_receipt = ui.compose_request_read_receipt;
         self.sidebar_hidden =
@@ -715,6 +718,7 @@ impl Settings {
             sender_logos: self.sender_logos,
             domain_expiry_alerts: self.domain_expiry_alerts,
             auto_translate: self.auto_translate,
+            search_history: self.search_history,
             compose_always_show_cc: self.compose_always_show_cc,
             compose_request_read_receipt: self.compose_request_read_receipt,
             mark_as_read: self.mark_as_read.clone(),
@@ -751,6 +755,7 @@ impl Settings {
         crate::sender_logos::set_enabled(prefs.sender_logos);
         self.domain_expiry_alerts = prefs.domain_expiry_alerts;
         self.auto_translate = prefs.auto_translate;
+        self.search_history = prefs.search_history;
         self.compose_always_show_cc = prefs.compose_always_show_cc;
         self.compose_request_read_receipt = prefs.compose_request_read_receipt;
         self.mark_as_read = prefs.mark_as_read.clone();
@@ -788,6 +793,7 @@ impl Default for Settings {
             sender_logos: true,
             domain_expiry_alerts: true,
             auto_translate: false,
+            search_history: true,
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
             mark_as_read: "After 2 Seconds".into(),
@@ -836,6 +842,7 @@ impl Default for Settings {
             sender_logos: true,
             domain_expiry_alerts: true,
             auto_translate: false,
+            search_history: true,
             mail_check_interval: DEFAULT_MAIL_CHECK_INTERVAL.into(),
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
@@ -1007,6 +1014,7 @@ mod tests {
             sender_logos: true,
             domain_expiry_alerts: true,
             auto_translate: false,
+            search_history_enabled: true,
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
             sidebar_layout: None,
@@ -1022,6 +1030,7 @@ mod tests {
             compose_translate_language: None,
             compose_font_family: None,
             compose_font_size: None,
+            search_history: None,
         }
     }
 

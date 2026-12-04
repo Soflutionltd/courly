@@ -155,6 +155,8 @@ pub struct ReadyApp {
     pub(crate) thread_drag: Option<crate::handlers::thread_drag::ThreadDrag>,
     /// People suggested under the search field.
     pub(crate) search_suggest: crate::ui::search_suggest::SearchSuggest,
+    /// The searches run, offered when the empty search field is clicked.
+    pub(crate) recent_searches: crate::search_history::SearchHistory,
     /// Row menu action that needs the conversation's messages, held until
     /// the reading pane has loaded that thread (account id, thread id).
     pub(crate) pending_row_action:
@@ -577,6 +579,7 @@ impl ReadyApp {
             category_menu: None,
             thread_drag: None,
             search_suggest: crate::ui::search_suggest::SearchSuggest::default(),
+            recent_searches: crate::search_history::SearchHistory::default(),
             pending_row_action: None,
             toolbar: crate::ui::toolbar::Toolbar::default(),
             search_scope: crate::ui::search_scope::SearchScopeState::default(),
