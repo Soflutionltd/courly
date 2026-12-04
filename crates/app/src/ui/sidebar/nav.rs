@@ -353,8 +353,8 @@ fn reorderable_row<'a>(
     menu: RowMenu,
 ) -> Element<'a, SidebarMessage> {
     let hit = mouse_area(content)
-        .on_press(SidebarMessage::RowPress(scope.clone(), index))
-        .on_release(SidebarMessage::RowRelease(scope.clone(), index))
+        .on_press(SidebarMessage::RowPress(scope.clone(), entry.clone()))
+        .on_release(SidebarMessage::RowRelease(scope.clone(), entry.clone()))
         .on_enter(SidebarMessage::RowHover(scope.clone(), index))
         .on_exit(SidebarMessage::RowExit(scope.clone(), index))
         .on_right_press(SidebarMessage::OpenRowMenu(scope.clone(), index));

@@ -78,8 +78,11 @@ pub enum SidebarMessage {
     /// Carries (account_id, folder_id).
     SelectPublicFolder(String, String),
     /// Left press on a folder-section row: a click or the start of a drag.
-    RowPress(ViewScope, usize),
-    RowRelease(ViewScope, usize),
+    /// A press and a release on a row, carrying the row itself rather than
+    /// its place: the rows can reload in between (a draft saved, a count
+    /// updated) and a place would then name the row next to it.
+    RowPress(ViewScope, SidebarEntry),
+    RowRelease(ViewScope, SidebarEntry),
     RowHover(ViewScope, usize),
     RowExit(ViewScope, usize),
     /// The pointer entered or left a subfolder row, for dropping messages.
@@ -759,9 +762,9 @@ impl Component for Sidebar {
                 )
             }
             SidebarMessage::SelectIn(scope, selection) => self.select_in(scope, selection),
-            SidebarMessage::RowPress(scope, index) => {
+            SidebarMessage::RowPress(scope, from) => {
                 self.row_menu = None;
-                self.drag = self.entry_at(&scope, index).map(|from| SidebarDrag {
+                self.drag = Some(SidebarDrag {
                     scope,
                     from,
                     to: None,
@@ -798,21 +801,20 @@ impl Component for Sidebar {
                 self.leave_folder(&scope, &folder_id);
                 (Task::none(), None)
             }
-            SidebarMessage::RowRelease(scope, index) => {
-                let clicked = self.drag.as_ref().is_some_and(|drag| {
-                    drag.scope == scope
-                        && !drag.moved
-                        && Some(&drag.from) == self.entry_at(&scope, index).as_ref()
-                });
+            SidebarMessage::RowRelease(scope, entry) => {
+                let clicked = self
+                    .drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.scope == scope && !drag.moved && drag.from == entry);
                 if !clicked {
                     return (Task::none(), None);
                 }
                 self.drag = None;
-                match self.entry_at(&scope, index) {
-                    Some(SidebarEntry::Folder(id)) => {
+                match entry {
+                    SidebarEntry::Folder(id) => {
                         self.select_in(scope, universal_folder_selection(&id))
                     }
-                    _ => (Task::none(), None),
+                    SidebarEntry::Separator(_) => (Task::none(), None),
                 }
             }
             SidebarMessage::DragEnd => {
@@ -1311,11 +1313,15 @@ mod tests {
         assert_eq!(drop_target(&sidebar).as_deref(), Some("TRASH"));
     }
 
+    fn row(id: &str) -> SidebarEntry {
+        SidebarEntry::Folder(id.to_string())
+    }
+
     #[test]
     fn press_and_release_on_one_row_selects_it() {
         let mut sidebar = sidebar();
-        let _ = sidebar.update(SidebarMessage::RowPress(acc(), 3));
-        let (_, event) = sidebar.update(SidebarMessage::RowRelease(acc(), 3));
+        let _ = sidebar.update(SidebarMessage::RowPress(acc(), row("g-devis")));
+        let (_, event) = sidebar.update(SidebarMessage::RowRelease(acc(), row("g-devis")));
         assert!(matches!(
             event,
             Some(SidebarEvent::SelectionChanged(SidebarSelection::ProviderFolder(ref id)))
@@ -1325,13 +1331,29 @@ mod tests {
     }
 
     #[test]
+    fn a_click_selects_the_row_pressed_even_when_the_rows_moved_meanwhile() {
+        let mut sidebar = sidebar();
+        let _ = sidebar.update(SidebarMessage::RowPress(acc(), row("TRASH")));
+        // The rows reload between press and release: TRASH is now third
+        // but the release still names it, not whatever row took its place.
+        let _ = sidebar.update(SidebarMessage::AddSeparatorBelow(acc(), 0));
+        let (_, event) = sidebar.update(SidebarMessage::RowRelease(acc(), row("TRASH")));
+        assert!(matches!(
+            event,
+            Some(SidebarEvent::SelectionChanged(SidebarSelection::Folder(
+                types::SystemFolder::Trash
+            )))
+        ));
+    }
+
+    #[test]
     fn dragging_trash_onto_inbox_moves_it_first_and_saves() {
         let mut sidebar = sidebar();
         assert_eq!(ids(&sidebar), ["INBOX", "SENT", "TRASH", "g-devis"]);
-        let _ = sidebar.update(SidebarMessage::RowPress(acc(), 2));
+        let _ = sidebar.update(SidebarMessage::RowPress(acc(), row("TRASH")));
         let _ = sidebar.update(SidebarMessage::RowHover(acc(), 1));
         let _ = sidebar.update(SidebarMessage::RowHover(acc(), 0));
-        let (_, release) = sidebar.update(SidebarMessage::RowRelease(acc(), 0));
+        let (_, release) = sidebar.update(SidebarMessage::RowRelease(acc(), row("TRASH")));
         assert!(release.is_none(), "a drag release must not select");
         let (_, event) = sidebar.update(SidebarMessage::DragEnd);
         assert_eq!(ids(&sidebar), ["TRASH", "INBOX", "SENT", "g-devis"]);
@@ -1353,7 +1375,7 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let _ = sidebar.update(SidebarMessage::RowPress(acc(), 1));
+        let _ = sidebar.update(SidebarMessage::RowPress(acc(), row("SENT")));
         let _ = sidebar.update(SidebarMessage::RowHover(acc(), 1));
         let _ = sidebar.update(SidebarMessage::RowHover(acc(), 2));
         assert_eq!(shown(&sidebar), ["INBOX", "TRASH", "SENT", "g-devis"]);
@@ -1371,7 +1393,7 @@ mod tests {
         assert!(event.is_none(), "back in its own place, nothing to save");
         assert_eq!(shown(&sidebar), ["INBOX", "SENT", "TRASH", "g-devis"]);
 
-        let _ = sidebar.update(SidebarMessage::RowPress(acc(), 1));
+        let _ = sidebar.update(SidebarMessage::RowPress(acc(), row("SENT")));
         let _ = sidebar.update(SidebarMessage::RowHover(acc(), 3));
         let (_, event) = sidebar.update(SidebarMessage::DragEnd);
         assert!(matches!(event, Some(SidebarEvent::LayoutChanged(_))));
@@ -1562,8 +1584,9 @@ mod tests {
                 SidebarEntry::Folder("v-devis".to_string()),
             ]
         );
-        let _ = sidebar.update(SidebarMessage::RowPress(atelier.clone(), 2));
-        let (_, event) = sidebar.update(SidebarMessage::RowRelease(atelier.clone(), 2));
+        let _ = sidebar.update(SidebarMessage::RowPress(atelier.clone(), row("v-devis")));
+        let (_, event) =
+            sidebar.update(SidebarMessage::RowRelease(atelier.clone(), row("v-devis")));
         assert!(matches!(event, Some(SidebarEvent::AccountSelected(1))));
         assert_eq!(sidebar.selected_scope, atelier);
         assert!(matches!(
