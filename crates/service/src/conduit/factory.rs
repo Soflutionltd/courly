@@ -164,6 +164,9 @@ pub(crate) enum ExchangeImapAccessError {
     /// Microsoft refused an IMAP token: the user has not granted the
     /// permission, or an administrator blocks it.
     NotGranted(String),
+    /// The token endpoint could not be reached or failed: says nothing
+    /// about the permission.
+    Unreachable(String),
 }
 
 impl std::fmt::Display for ExchangeImapAccessError {
@@ -171,6 +174,7 @@ impl std::fmt::Display for ExchangeImapAccessError {
         match self {
             Self::Account(error) => write!(f, "{error}"),
             Self::NotGranted(detail) => write!(f, "IMAP access not granted: {detail}"),
+            Self::Unreachable(detail) => write!(f, "token endpoint: {detail}"),
         }
     }
 }
@@ -223,11 +227,31 @@ pub(crate) async fn exchange_imap_access(
         ),
     )
     .await
-    .map_err(|error| ExchangeImapAccessError::NotGranted(error.to_string()))?;
+    .map_err(|error| match &error {
+        conduit_net::Error::AuthLost { final_response, .. } => ExchangeImapAccessError::NotGranted(
+            final_response
+                .as_ref()
+                .and_then(|response| aadsts_code(&response.body))
+                .unwrap_or_else(|| error.to_string()),
+        ),
+        _ => ExchangeImapAccessError::Unreachable(error.to_string()),
+    })?;
     Ok(ExchangeImapAccess {
         config: ImapConfig::tls(EXCHANGE_IMAP_HOST),
         credentials: Credentials::oauth2(account.row.email.clone(), token),
     })
+}
+
+/// The `AADSTS` error code a Microsoft token endpoint refusal names, such as
+/// `AADSTS65001` for a permission the user never consented to.
+fn aadsts_code(body: &[u8]) -> Option<String> {
+    let body = std::str::from_utf8(body).ok()?;
+    let start = body.find("AADSTS")?;
+    let digits = body[start + "AADSTS".len()..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .count();
+    (digits > 0).then(|| body[start..start + "AADSTS".len() + digits].to_string())
 }
 
 #[derive(Clone)]
@@ -1047,6 +1071,14 @@ mod tests {
     use super::*;
     use common::crypto;
     use db::db::{open_reader_pool, open_writer_pool};
+
+    #[test]
+    fn a_microsoft_refusal_keeps_its_aadsts_code() {
+        let body = br#"{"error":"invalid_grant","error_description":"AADSTS65001: The user or administrator has not consented"}"#;
+        assert_eq!(aadsts_code(body).as_deref(), Some("AADSTS65001"));
+        assert_eq!(aadsts_code(br#"{"error":"invalid_grant"}"#), None);
+        assert_eq!(aadsts_code(b"AADSTS: no digits"), None);
+    }
 
     const KEY: [u8; 32] = [9u8; 32];
 
