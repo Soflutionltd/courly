@@ -526,6 +526,10 @@ impl SyncRuntime {
         crate::conduit::attachment::AttachmentByteSource::new(self.inner.resident_engine.clone())
     }
 
+    pub(crate) fn message_importer(&self) -> crate::conduit::import::MessageImporter {
+        crate::conduit::import::MessageImporter::new(self.inner.resident_engine.clone())
+    }
+
     /// Drain step: cancel every runner + await all supervisor
     /// `JoinHandle`s. Phase 3 task 13 calls this from
     /// `lifecycle::run_drain` before the search-writer flush and the

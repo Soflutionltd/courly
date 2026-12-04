@@ -584,6 +584,16 @@ impl Account for GoogleAccount {
         pim::send_raw_message(Arc::clone(&self.client), raw, save_to_sent)
     }
 
+    fn import_raw_message(
+        &self,
+        container: ContainerId,
+        raw: Bytes,
+        _received_at: Option<i64>,
+        seen: bool,
+    ) -> AccountFuture<Result<(), AccountError>> {
+        pim::import_raw_message(Arc::clone(&self.client), container, raw, seen)
+    }
+
     fn attachment_upload(
         &self,
         bytes: AccountStream<Result<Bytes, AccountError>>,

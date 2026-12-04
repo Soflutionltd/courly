@@ -719,6 +719,7 @@ impl ReadyApp {
             Message::MoveMenu(msg) => self.handle_move_menu(msg),
             Message::CategoryMenu(msg) => self.handle_category_menu(msg),
             Message::ThreadDrag(msg) => self.handle_thread_drag(msg),
+            Message::CrossAccountCopied(result) => self.handle_cross_account_copied(result),
             Message::SearchSuggest(msg) => self.handle_search_suggest(msg),
             Message::FolderMarkedRead(result) => self.finish_folder_mark_read(result),
             Message::Toolbar(msg) => self.handle_toolbar(msg),

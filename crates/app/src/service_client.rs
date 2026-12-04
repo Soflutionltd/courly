@@ -1894,6 +1894,17 @@ impl ServiceClient {
         .await
     }
 
+    /// File a conversation (or one message of it) into a folder of another
+    /// account, keeping each message's date and read state. The originals
+    /// stay where they are.
+    pub async fn message_copy_to_account(
+        &self,
+        params: service_api::MessageCopyToAccountParams,
+    ) -> Result<service_api::MessageCopyToAccountAck, ClientError> {
+        self.request(RequestParams::MessageCopyToAccount { params })
+            .await
+    }
+
     /// Attachments roadmap Phase 6: snapshot the on-disk byte
     /// breakdown for the settings-UI cache-size readout. Returns
     /// `(live_bytes, tombstoned_bytes)`. The values are a snapshot of

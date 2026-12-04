@@ -9,7 +9,7 @@ use crate::account::{
 use crate::action::{ActionWirePlan, PlanId, SendWireRequest};
 use crate::attachment::{
     AttachmentCacheSizeParams, AttachmentClearCacheParams, AttachmentFetchParams,
-    MessageSourceParams,
+    MessageCopyToAccountParams, MessageSourceParams,
 };
 use crate::cal_action::CalendarActionPlan;
 use crate::calendar::{
@@ -1633,6 +1633,9 @@ pub enum RequestParams {
     MessageSource {
         params: MessageSourceParams,
     },
+    MessageCopyToAccount {
+        params: MessageCopyToAccountParams,
+    },
     /// Attachments roadmap Phase 6: settings-UI cache-size readout.
     /// Sums live + tombstoned `attachment_blobs.length` for the
     /// "Cache using X.Y GB" indicator.
@@ -1898,6 +1901,7 @@ impl RequestParams {
             Self::OauthExchangeCode { .. } => "oauth.exchange_code",
             Self::AttachmentFetch { .. } => "attachment.fetch",
             Self::MessageSource { .. } => "message.source",
+            Self::MessageCopyToAccount { .. } => "message.copy_to_account",
             Self::AttachmentCacheSize { .. } => "attachment.cache_size",
             Self::AttachmentClearCache { .. } => "attachment.clear_cache",
             Self::McpStatus { .. } => "mcp.status",
@@ -2064,6 +2068,9 @@ impl RequestParams {
             Self::AttachmentFetch { .. } => RequestTimeoutKind::Finite(Duration::from_secs(60)),
             // A whole message, attachments included, from the provider.
             Self::MessageSource { .. } => RequestTimeoutKind::Finite(Duration::from_secs(120)),
+            Self::MessageCopyToAccount { .. } => {
+                RequestTimeoutKind::Finite(Duration::from_secs(300))
+            }
             // Single SQL aggregate over `attachment_blobs`; sub-second
             // on any realistic cache.
             Self::AttachmentCacheSize { .. } => RequestTimeoutKind::Finite(Duration::from_secs(5)),
@@ -2172,6 +2179,8 @@ impl RequestParams {
             | Self::SyncServerSearch { .. } => Idempotency::Idempotent,
 
             Self::Shutdown
+            // A replayed copy whose first run landed files the message twice.
+            | Self::MessageCopyToAccount { .. }
             | Self::ActionExecutePlan { .. }
             | Self::CalActionExecutePlan { .. }
             | Self::ActionSend { .. }
@@ -2392,6 +2401,7 @@ impl RequestParams {
             Self::OauthExchangeCode { params } => serde_json::json!({ "params": params }),
             Self::AttachmentFetch { params } => serde_json::json!({ "params": params }),
             Self::MessageSource { params } => serde_json::json!({ "params": params }),
+            Self::MessageCopyToAccount { params } => serde_json::json!({ "params": params }),
             Self::AttachmentCacheSize { params } => serde_json::json!({ "params": params }),
             Self::AttachmentClearCache { params } => serde_json::json!({ "params": params }),
             Self::McpStatus { params } => serde_json::json!({ "params": params }),
@@ -3050,6 +3060,15 @@ impl RequestParams {
                 let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
                     .map_err(|e| format!("message.source params: {e}"))?;
                 Ok(Self::MessageSource { params: p.params })
+            }
+            "message.copy_to_account" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: MessageCopyToAccountParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("message.copy_to_account params: {e}"))?;
+                Ok(Self::MessageCopyToAccount { params: p.params })
             }
             "attachment.cache_size" => {
                 #[derive(Deserialize, Default)]

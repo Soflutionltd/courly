@@ -17,6 +17,8 @@ settings.accounts.editor_not_saved: "Les modifications du compte ne sont pas enr
 settings.accounts.authentication: "Authentification"
 settings.accounts.reauthenticate: "Se reconnecter"
 settings.accounts.reauthenticate_description: "Reconnectez-vous pour actualiser les identifiants"
+settings.accounts.mailbox_access: "Autoriser le déplacement de mails"
+settings.accounts.mailbox_access_description: "Reconnectez cette boîte en acceptant l'accès IMAP de Microsoft, pour y déposer des mails venus de vos autres boîtes"
 settings.accounts.sync: "Synchronisation"
 settings.accounts.resync: "Resynchroniser le compte"
 settings.accounts.resync_description: "Relit tous les dossiers depuis le serveur pour récupérer les messages manquants. Vos emails restent sur cet appareil."

@@ -57,6 +57,12 @@ const MICROSOFT_GRAPH_SCOPES: [&str; 13] = [
     "User.ReadBasic.All",
 ];
 
+/// Exchange's IMAP permission. Asked for at sign-in, next to the Graph
+/// scopes, so the user consents to both on one screen; the code is then
+/// redeemed for Graph only, since one token serves one resource. A message
+/// moved in from another account is filed over IMAP with this permission.
+pub const MICROSOFT_MAILBOX_IMAP_SCOPE: &str = "https://outlook.office.com/IMAP.AccessAsUser.All";
+
 use common::http::{describe_request_error, oauth_token_http_client, shared_http_client};
 
 type OAuthFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -488,6 +494,8 @@ fn microsoft_admin_consent_url(
         .iter()
         .map(|scope| match scope.as_str() {
             "openid" | "profile" | "email" | "offline_access" => scope.clone(),
+            // Already names its resource (Exchange's IMAP permission).
+            qualified if qualified.contains("://") => scope.clone(),
             graph => format!("https://graph.microsoft.com/{graph}"),
         })
         .collect::<Vec<_>>()
@@ -1136,6 +1144,28 @@ mod tests {
         assert_eq!(query["client_id"], "client");
         assert_eq!(query["redirect_uri"], "http://127.0.0.1:17248");
         assert_eq!(query["state"], "s1");
+    }
+
+    #[test]
+    fn admin_consent_url_keeps_the_mailbox_imap_permission_on_its_own_resource() {
+        let scopes = [
+            "Mail.ReadWrite".to_string(),
+            super::MICROSOFT_MAILBOX_IMAP_SCOPE.to_string(),
+        ];
+        let url = url::Url::parse(&super::microsoft_admin_consent_url(
+            "example.org",
+            "client",
+            &scopes,
+            "http://127.0.0.1:17248",
+            "s1",
+        ))
+        .expect("valid URL");
+        let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(
+            query["scope"],
+            "https://graph.microsoft.com/Mail.ReadWrite \
+             https://outlook.office.com/IMAP.AccessAsUser.All"
+        );
     }
 
     #[test]

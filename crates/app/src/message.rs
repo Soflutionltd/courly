@@ -317,6 +317,8 @@ pub enum Message {
     MoveMenu(crate::ui::move_menu::MoveMenuMessage),
     CategoryMenu(crate::ui::category_menu::CategoryMenuMessage),
     ThreadDrag(crate::handlers::thread_drag::ThreadDragMessage),
+    /// One conversation of a move to another account was filed, or not.
+    CrossAccountCopied(Result<service_api::MessageCopyOutcome, String>),
     SearchSuggest(crate::ui::search_suggest::SearchSuggestMessage),
     /// "Mark All as Read" on a folder finished: messages marked, or the
     /// accounts that failed.

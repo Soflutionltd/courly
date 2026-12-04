@@ -330,6 +330,7 @@ pub enum AddAccountMessage {
     SmtpPasswordChanged(String),
     ToggleSeparateSmtpCredentials(bool),
     ToggleAcceptInvalidCerts(bool),
+    ToggleMailboxAccess(bool),
     AuthImapHostChanged(String),
     AuthImapPortChanged(String),
     AuthImapSecurityChanged(SecurityOption),
@@ -417,6 +418,9 @@ pub struct AddAccountWizard {
     pub(super) admin_consent: Option<AdminConsentTarget>,
     /// The browser shows the administrator's approval page.
     pub(super) admin_consent_running: bool,
+    /// Ask a Microsoft mailbox for IMAP access too at sign-in, so messages
+    /// can be moved into it from the user's other accounts.
+    pub(super) mailbox_access: bool,
 }
 
 impl AddAccountWizard {
@@ -598,6 +602,7 @@ impl AddAccountWizard {
             oauth_task: None,
             admin_consent: None,
             admin_consent_running: false,
+            mailbox_access: true,
         }
     }
 
@@ -859,7 +864,7 @@ impl AddAccountWizard {
                     &self.email,
                     provider_id,
                     &client_id_clone,
-                    scopes,
+                    &super::oauth::consent_scopes(scopes, self.mailbox_access),
                 );
                 self.admin_consent_running = false;
                 let auth_url_clone = auth_url.clone();
@@ -867,6 +872,7 @@ impl AddAccountWizard {
                 let scopes_clone = scopes.clone();
                 let use_pkce_clone = *use_pkce;
                 let expected_email = self.email.clone();
+                let mailbox_access = self.mailbox_access;
                 let Some(client) = self.service_client.as_ref().cloned() else {
                     self.error = Some(t!("account_setup.error.service_not_ready").into_owned());
                     return (Task::none(), None);
@@ -886,6 +892,7 @@ impl AddAccountWizard {
                                 client_id: client_id_clone.clone(),
                                 client_secret: None,
                                 expected_email,
+                                mailbox_access,
                             },
                             None,
                         )
@@ -986,6 +993,9 @@ impl AddAccountWizard {
             }
             AddAccountMessage::ToggleAcceptInvalidCerts(v) => {
                 self.auth_state.accept_invalid_certs = v;
+            }
+            AddAccountMessage::ToggleMailboxAccess(v) => {
+                self.mailbox_access = v;
             }
             AddAccountMessage::AuthImapHostChanged(v) => {
                 self.auth_state.imap_host = v;

@@ -56,6 +56,38 @@ pub struct MessageSourceAck {
     pub relative_path: String,
 }
 
+/// `message.copy_to_account` request body: file the messages of one
+/// conversation of `source_account_id` (or the one `message_id`, when the list
+/// shows a row per message) into the folder `target_folder_id` of another
+/// account, as received mail with their original date and read state. The
+/// originals are left where they are; the UI moves them to the source Trash
+/// only once this acks `Copied`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageCopyToAccountParams {
+    pub source_account_id: String,
+    pub thread_id: String,
+    pub message_id: Option<String>,
+    pub target_account_id: String,
+    /// The destination folder's local storage id, as the sidebar knows it.
+    pub target_folder_id: String,
+}
+
+/// What became of a `message.copy_to_account`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageCopyOutcome {
+    /// The destination holds the message.
+    Copied,
+    /// The destination is a Microsoft account whose mailbox Courly may not
+    /// reach over IMAP yet: the user has to grant that access first.
+    NeedsMailboxAccess,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageCopyToAccountAck {
+    pub outcome: MessageCopyOutcome,
+}
+
 /// Attachments roadmap Phase 6: `attachment.cache_size` request body.
 /// Global readout - no parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]

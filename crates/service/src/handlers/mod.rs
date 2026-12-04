@@ -221,6 +221,9 @@ pub(crate) async fn dispatch(
         RequestParams::MessageSource { params } => {
             attachment::handle_message_source(&boot_state, params).await
         }
+        RequestParams::MessageCopyToAccount { params } => {
+            attachment::handle_message_copy_to_account(&boot_state, params).await
+        }
         RequestParams::AttachmentCacheSize { params: _ } => {
             attachment::handle_cache_size(&boot_state).await
         }

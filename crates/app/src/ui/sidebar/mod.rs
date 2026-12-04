@@ -379,6 +379,9 @@ impl SidebarTextSize {
 
 /// System folders messages can be dropped on.
 const MESSAGE_DROP_SYSTEM: [&str; 4] = ["INBOX", "archive", "TRASH", "SPAM"];
+/// The one system folder that takes messages from another account: a copy
+/// lands as received mail, which only the Inbox is for.
+const CROSS_ACCOUNT_SYSTEM_DROP: &str = "INBOX";
 
 /// Messages being dragged over the sidebar.
 #[derive(Debug, Clone, PartialEq)]
@@ -508,7 +511,9 @@ impl Sidebar {
     }
 
     /// The dragged messages can go to Inbox, Archive, Trash or Junk, or to
-    /// a folder of the one account they all belong to.
+    /// a folder of the one account they all belong to. Messages of other
+    /// accounts can go to the Inbox or a folder of an account none of them
+    /// belongs to: they are copied there and leave their own account.
     fn accepts_drop(&self, folder: &DropFolder) -> bool {
         let Some(drop) = self.message_drop.as_ref() else {
             return false;
@@ -522,7 +527,11 @@ impl Sidebar {
         destination
             && match &folder.scope {
                 ViewScope::AllAccounts => !own_folder,
-                ViewScope::Account(id) => drop.accounts.iter().all(|a| a == id),
+                ViewScope::Account(id) if drop.accounts.iter().all(|a| a == id) => true,
+                ViewScope::Account(id) => {
+                    !drop.accounts.contains(id)
+                        && (own_folder || folder.folder_id == CROSS_ACCOUNT_SYSTEM_DROP)
+                }
                 _ => false,
             }
     }
@@ -1321,6 +1330,24 @@ mod tests {
             "TRASH".to_string(),
         ));
         assert_eq!(drop_target(&sidebar).as_deref(), Some("TRASH"));
+    }
+
+    #[test]
+    fn mail_of_another_account_drops_into_this_ones_inbox_and_folders() {
+        let mut sidebar = sidebar();
+        sidebar.start_message_drop(vec!["other".to_string()]);
+        let _ = sidebar.update(SidebarMessage::FolderEnter(acc(), "INBOX".to_string()));
+        assert_eq!(drop_target(&sidebar).as_deref(), Some("INBOX"));
+        let _ = sidebar.update(SidebarMessage::FolderEnter(acc(), "g-devis".to_string()));
+        assert_eq!(drop_target(&sidebar).as_deref(), Some("g-devis"));
+        // Trashing goes through the account the mail lives in, not this one.
+        let _ = sidebar.update(SidebarMessage::FolderEnter(acc(), "TRASH".to_string()));
+        assert_eq!(drop_target(&sidebar), None);
+
+        // Part of the drag already lives here: no cross-account copy.
+        sidebar.start_message_drop(vec!["acc".to_string(), "other".to_string()]);
+        let _ = sidebar.update(SidebarMessage::FolderEnter(acc(), "INBOX".to_string()));
+        assert_eq!(drop_target(&sidebar), None);
     }
 
     fn row(id: &str) -> SidebarEntry {

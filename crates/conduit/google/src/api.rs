@@ -155,6 +155,20 @@ impl GmailClient {
         self.post("/messages/send", &body).await
     }
 
+    /// `messages.import`: file a message received elsewhere, dated from its
+    /// `Date:` header and kept out of Spam.
+    pub(crate) async fn import_message(
+        &self,
+        raw: &str,
+        label_ids: &[String],
+    ) -> Result<GmailMessage> {
+        self.post(
+            "/messages/import?internalDateSource=dateHeader&neverMarkSpam=true",
+            &json!({ "raw": raw, "labelIds": label_ids }),
+        )
+        .await
+    }
+
     pub(crate) async fn modify_message(
         &self,
         message_id: &str,

@@ -278,7 +278,7 @@ impl ReadyApp {
     /// Resolve, plan and dispatch an intent on threads, or on the messages
     /// of them `messages` names. `redone` marks a replay by redo, which
     /// keeps the rest of the redo list.
-    fn run_email_action(
+    pub(crate) fn run_email_action(
         &mut self,
         intent: crate::action_resolve::MailActionIntent,
         selected_threads: &[(String, String)],

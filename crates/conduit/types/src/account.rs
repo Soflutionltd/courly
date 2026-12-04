@@ -714,6 +714,28 @@ pub trait Account: Send + Sync {
         Box::pin(async { Err(unsupported_error(AccountOperation::Send)) })
     }
 
+    /// File a complete RFC 5322 message, received by another account, into
+    /// `container` as a received message: not a draft, not sent, and dated
+    /// `received_at` (unix seconds) so it sorts among the mail that arrived
+    /// that day. `seen` carries the original's read state over.
+    ///
+    /// The lane for moving a message between two accounts: the caller reads
+    /// the original's octets from the source account, imports them here, and
+    /// only then removes the original. Gmail `messages.import` dated from the
+    /// `Date:` header; IMAP `APPEND` with the internal date. The default impl
+    /// returns `Unsupported(ImportMessage)`; a provider that cannot keep the
+    /// date must refuse rather than file the message as new mail.
+    fn import_raw_message(
+        &self,
+        container: ContainerId,
+        raw: Bytes,
+        received_at: Option<i64>,
+        seen: bool,
+    ) -> AccountFuture<Result<(), AccountError>> {
+        let _ = (container, raw, received_at, seen);
+        Box::pin(async { Err(unsupported_error(AccountOperation::ImportMessage)) })
+    }
+
     /// Streaming upload of an attachment. Returns a handle the
     /// consumer references in subsequent `SendRequest` /
     /// `DraftPatch` payloads. The `mime` argument is the

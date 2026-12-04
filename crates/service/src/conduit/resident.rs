@@ -630,6 +630,20 @@ impl ResidentEngine {
         self.prepare_containers(account_id, provider).await
     }
 
+    /// IMAP access to a Graph-synced Microsoft mailbox, for filing a message
+    /// moved in from another account.
+    pub(crate) async fn exchange_imap_access(
+        &self,
+        account_id: &str,
+    ) -> Result<super::factory::ExchangeImapAccess, super::factory::ExchangeImapAccessError> {
+        super::factory::exchange_imap_access(
+            &self.inner.read_db,
+            account_id,
+            self.inner.encryption_key,
+        )
+        .await
+    }
+
     pub async fn detach_account(&self, account_id: &str) -> Result<(), String> {
         let attach_guard = {
             let guards = self.inner.attach_guards.lock().await;

@@ -22,7 +22,7 @@ mod error;
 mod types;
 
 pub use account::{
-    ImapAccountConfig, ImapAccountFactory, ManageSieveConfig, SmtpSubmissionConfig,
+    ImapAccountConfig, import_into_folder_path, ImapAccountFactory, ManageSieveConfig, SmtpSubmissionConfig,
     SubmissionCredentials, SubmissionTls,
 };
 pub use connection::ImapConfig;

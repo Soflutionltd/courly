@@ -1,6 +1,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use common::crypto::StoredSecret;
 use conduit_caldav::{CalDavAccountFactory, CalDavConfig, CalDavCredentials};
 use conduit_carddav::{CardDavConfig, CardDavCredentials};
 use conduit_graph::account::{GraphAccountFactory, GraphClient, PublicFolderScope};
@@ -12,7 +13,6 @@ use conduit_jmap::sync::{JmapAccountFactory, JmapCredentials};
 use conduit_net::{OAuthRefresher, StaticTokenSource, TokenSource};
 use conduit_types::FolderId;
 use conduit_types::{AccountFactory, ProtocolKind};
-use common::crypto::StoredSecret;
 use db::db::{ReadConn, ReadDbState, WriterPool, params};
 use service_api::VerifyAccountParams;
 use service_api::actions::RemoteFailureKind;
@@ -144,6 +144,90 @@ pub(crate) async fn build_reauth_verify_factory(
     // field keeps both paths on the new credential.
     decrypted.access_token = Some(new_access_token.clone());
     factory_from_decrypted(&decrypted, provider, &TokenMode::Static(new_access_token))
+}
+
+/// Exchange Online's IMAP endpoint, shared by work and personal Microsoft
+/// mailboxes.
+const EXCHANGE_IMAP_HOST: &str = "outlook.office365.com";
+
+/// How a Graph-synced Microsoft account is reached over IMAP for one short
+/// session: the server, and the mailbox's address with an IMAP-scoped token.
+pub(crate) struct ExchangeImapAccess {
+    pub(crate) config: ImapConfig,
+    pub(crate) credentials: Credentials,
+}
+
+#[derive(Debug)]
+pub(crate) enum ExchangeImapAccessError {
+    /// The account could not be read or is not a Microsoft OAuth account.
+    Account(ConduitBuildError),
+    /// Microsoft refused an IMAP token: the user has not granted the
+    /// permission, or an administrator blocks it.
+    NotGranted(String),
+}
+
+impl std::fmt::Display for ExchangeImapAccessError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Account(error) => write!(f, "{error}"),
+            Self::NotGranted(detail) => write!(f, "IMAP access not granted: {detail}"),
+        }
+    }
+}
+
+/// Build the IMAP access of a Graph-synced Microsoft account by redeeming its
+/// stored refresh token for Exchange's IMAP scope.
+pub(crate) async fn exchange_imap_access(
+    db: &ReadDbState,
+    account_id: &str,
+    encryption_key: [u8; 32],
+) -> Result<ExchangeImapAccess, ExchangeImapAccessError> {
+    let account_id_for_read = account_id.to_string();
+    let row = db
+        .with_read(move |conn| read_conduit_account_credentials(conn, &account_id_for_read))
+        .await
+        .map_err(|error| ExchangeImapAccessError::Account(ConduitBuildError::Db(error)))?
+        .map_err(ExchangeImapAccessError::Account)?;
+    let provider = MailProviderKind::parse(&row.provider).map_err(|_| {
+        ExchangeImapAccessError::Account(ConduitBuildError::UnknownProvider(row.provider.clone()))
+    })?;
+    if provider != MailProviderKind::Graph {
+        return Err(ExchangeImapAccessError::Account(
+            ConduitBuildError::InvalidConfig {
+                account_id: account_id.to_string(),
+                detail: "IMAP import is only built for Graph-synced accounts".into(),
+            },
+        ));
+    }
+    let account = row
+        .decrypt(encryption_key)
+        .map_err(ExchangeImapAccessError::Account)?;
+    let refresh_token = account
+        .required_plain("refresh_token", account.refresh_token.as_deref())
+        .map_err(ExchangeImapAccessError::Account)?;
+    let client_id = account
+        .required_plain("oauth_client_id", account.oauth_client_id.as_deref())
+        .map_err(ExchangeImapAccessError::Account)?;
+    let endpoint = account
+        .oauth_token_endpoint(provider)
+        .map_err(ExchangeImapAccessError::Account)?;
+    let token = super::token_source::redeem_refresh_token_for_scope(
+        common::http::oauth_token_http_client(),
+        &endpoint,
+        &refresh_token,
+        &client_id,
+        account.oauth_client_secret.as_deref(),
+        &format!(
+            "{} offline_access",
+            rtsk::oauth::MICROSOFT_MAILBOX_IMAP_SCOPE
+        ),
+    )
+    .await
+    .map_err(|error| ExchangeImapAccessError::NotGranted(error.to_string()))?;
+    Ok(ExchangeImapAccess {
+        config: ImapConfig::tls(EXCHANGE_IMAP_HOST),
+        credentials: Credentials::oauth2(account.row.email.clone(), token),
+    })
 }
 
 #[derive(Clone)]

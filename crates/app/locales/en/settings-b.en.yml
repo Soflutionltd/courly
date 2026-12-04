@@ -17,6 +17,8 @@ settings.accounts.editor_not_saved: "Account changes are not saved automatically
 settings.accounts.authentication: "Authentication"
 settings.accounts.reauthenticate: "Re-authenticate"
 settings.accounts.reauthenticate_description: "Sign in again to refresh credentials"
+settings.accounts.mailbox_access: "Allow moving mail"
+settings.accounts.mailbox_access_description: "Sign this mailbox in again and accept Microsoft's IMAP access, so mail from your other mailboxes can be moved into it"
 settings.accounts.sync: "Sync"
 settings.accounts.resync: "Resync account"
 settings.accounts.resync_description: "Reads every folder from the server again to recover missing messages. Your mail stays on this device."

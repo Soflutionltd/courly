@@ -55,7 +55,8 @@ pub use agent::{
 pub use attachment::{
     AttachmentCacheSizeAck, AttachmentCacheSizeParams, AttachmentClearCacheAck,
     AttachmentClearCacheParams, AttachmentFetchAck, AttachmentFetchParams, EvictionCompleted,
-    GcCompleted, MessageSourceAck, MessageSourceParams,
+    GcCompleted, MessageCopyOutcome, MessageCopyToAccountAck, MessageCopyToAccountParams,
+    MessageSourceAck, MessageSourceParams,
 };
 pub use boot::{
     BootClassification, BootExitCode, BootPhase, BootPhaseKind, BootProgress, BootReadyResponse,

@@ -19,7 +19,8 @@ use std::sync::Arc;
 use serde_json::Value;
 use service_api::{
     AttachmentCacheSizeAck, AttachmentClearCacheAck, AttachmentFetchAck, AttachmentFetchParams,
-    MessageSourceAck, MessageSourceParams, ServiceError,
+    MessageCopyOutcome, MessageCopyToAccountAck, MessageCopyToAccountParams, MessageSourceAck,
+    MessageSourceParams, ServiceError,
 };
 
 use crate::attachment_materialize::{self, MaterializedBlob};
@@ -117,6 +118,110 @@ pub(crate) async fn handle_message_source(
         relative_path,
     })
     .map_err(|e| ServiceError::Internal(e.to_string()))
+}
+
+/// `message.copy_to_account`: read the original source of each message of
+/// the conversation from its account and file it into a folder of another
+/// account, dated when it arrived and read or unread as it was. The originals
+/// are not touched: the UI moves them to Trash once this acks `Copied`, so a
+/// failure here never loses a message (a failure after the first copies
+/// leaves those copies at the destination).
+pub(crate) async fn handle_message_copy_to_account(
+    boot_state: &Arc<BootSharedState>,
+    params: MessageCopyToAccountParams,
+) -> Result<Value, ServiceError> {
+    if params.source_account_id == params.target_account_id {
+        return Err(ServiceError::InvalidParams {
+            method: "message.copy_to_account".into(),
+            message: "source and target are the same account; use a move".into(),
+        });
+    }
+    let read_db = boot_state.read_db_state().ok_or_else(|| {
+        ServiceError::Internal(
+            "read db not loaded; UI must wait for boot.ready before calling \
+             message.copy_to_account"
+                .into(),
+        )
+    })?;
+    let account_id = params.source_account_id.clone();
+    let thread_id = params.thread_id.clone();
+    let only_message = params.message_id.clone();
+    let messages = read_db
+        .with_read(move |conn| {
+            let mut statement = conn
+                .prepare(
+                    "SELECT id, imap_folder, imap_uid, imap_uidvalidity, date, \
+                     COALESCE(is_read, 0) \
+                     FROM messages \
+                     WHERE account_id = ?1 AND thread_id = ?2 AND (?3 IS NULL OR id = ?3) \
+                     ORDER BY date ASC",
+                )
+                .map_err(|error| format!("read messages: {error}"))?;
+            let rows = statement
+                .query_map(
+                    rusqlite::params![account_id, thread_id, only_message],
+                    |row| {
+                        Ok((
+                            crate::conduit::attachment::StoredMessageRef {
+                                message_id: row.get(0)?,
+                                imap_folder: row.get(1)?,
+                                imap_uid: row.get(2)?,
+                                imap_uidvalidity: row.get(3)?,
+                            },
+                            row.get::<_, i64>(4)?,
+                            row.get::<_, i64>(5)? != 0,
+                        ))
+                    },
+                )
+                .map_err(|error| format!("read messages: {error}"))?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|error| format!("read messages: {error}"))
+        })
+        .await
+        .map_err(ServiceError::Internal)?;
+    if messages.is_empty() {
+        return Err(ServiceError::Internal("message not found".into()));
+    }
+
+    let sync_runtime = boot_state.sync_runtime().ok_or_else(|| {
+        ServiceError::Internal(
+            "sync runtime not installed; message.copy_to_account unavailable".into(),
+        )
+    })?;
+    let byte_source = sync_runtime.attachment_byte_source();
+    let importer = sync_runtime.message_importer();
+    for (stored, date_ms, is_read) in messages {
+        let raw = byte_source
+            .fetch_message_rfc822(&params.source_account_id, stored)
+            .await
+            .map_err(|error| ServiceError::Internal(format!("message source: {error}")))?;
+        if raw.is_empty() {
+            return Err(ServiceError::Internal(
+                "message source: the provider returned nothing".into(),
+            ));
+        }
+        // `messages.date` is unix milliseconds for every provider.
+        let received_at = Some(date_ms.div_euclid(1000));
+        let imported = importer
+            .import(
+                &params.target_account_id,
+                &params.target_folder_id,
+                bytes::Bytes::from(raw),
+                received_at,
+                is_read,
+            )
+            .await
+            .map_err(|error| ServiceError::Internal(format!("message import: {error}")))?;
+        if imported == crate::conduit::import::Imported::NeedsMailboxAccess {
+            return ack(MessageCopyOutcome::NeedsMailboxAccess);
+        }
+    }
+    ack(MessageCopyOutcome::Copied)
+}
+
+fn ack(outcome: MessageCopyOutcome) -> Result<Value, ServiceError> {
+    serde_json::to_value(MessageCopyToAccountAck { outcome })
+        .map_err(|e| ServiceError::Internal(e.to_string()))
 }
 
 pub(crate) async fn handle_fetch(

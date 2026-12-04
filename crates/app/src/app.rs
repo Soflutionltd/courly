@@ -153,6 +153,8 @@ pub struct ReadyApp {
     pub(crate) category_menu: Option<crate::ui::category_menu::CategoryMenu>,
     /// A press on a message row, followed for a drag onto a folder.
     pub(crate) thread_drag: Option<crate::handlers::thread_drag::ThreadDrag>,
+    /// Conversations on their way to another account, filed one at a time.
+    pub(crate) cross_account_move: Option<crate::handlers::thread_drag::CrossAccountMove>,
     /// People suggested under the search field.
     pub(crate) search_suggest: crate::ui::search_suggest::SearchSuggest,
     /// The searches run, offered when the empty search field is clicked.
@@ -578,6 +580,7 @@ impl ReadyApp {
             move_menu: None,
             category_menu: None,
             thread_drag: None,
+            cross_account_move: None,
             search_suggest: crate::ui::search_suggest::SearchSuggest::default(),
             recent_searches: crate::search_history::SearchHistory::default(),
             pending_row_action: None,
