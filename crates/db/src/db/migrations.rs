@@ -267,6 +267,17 @@ static MIGRATIONS: &[Migration] = &[
               ALTER TABLE agent_actions_v113 RENAME TO agent_actions;
               CREATE INDEX idx_agent_actions_created ON agent_actions(created_at DESC);",
     },
+    Migration {
+        version: 114,
+        description: "Find the reply to a message, for delivery failure reports",
+        // A delivery failure report names the message it returns in its
+        // `In-Reply-To`; the list looks reports up by that header to cross
+        // out the sent message they belong to. Only messages that answer
+        // another are indexed.
+        sql: "CREATE INDEX idx_messages_in_reply_to
+                ON messages(account_id, in_reply_to_header)
+                WHERE in_reply_to_header IS NOT NULL;",
+    },
 ];
 
 /// Run all pending migrations. Called once at startup.

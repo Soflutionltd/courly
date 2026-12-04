@@ -91,8 +91,32 @@ pub struct ThreadListDecoration {
     pub thread_id: String,
     pub is_replied: bool,
     pub is_forwarded: bool,
+    /// The messages of the thread a mail server sent back as undeliverable.
+    pub undelivered_message_ids: Vec<String>,
     pub label_colors: Vec<ThreadListLabelColor>,
 }
+
+/// A delivery failure report: sent by the mail system of a server (Exchange,
+/// Gmail's mailer-daemon, a postmaster) with a subject that says the message
+/// could not be delivered. A delay notice or an out-of-office reply is not
+/// one. `b` is the report's row in `messages`.
+const DELIVERY_FAILURE_SQL: &str = "(b.from_address LIKE 'mailer-daemon@%'
+      OR b.from_address LIKE 'mail-daemon@%'
+      OR b.from_address LIKE 'postmaster@%'
+      OR b.from_address LIKE 'microsoftexchange%@%')
+  AND (b.subject LIKE 'Undeliverable:%'
+      OR b.subject LIKE 'Non remis%'
+      OR b.subject LIKE 'Undelivered Mail Returned to Sender%'
+      OR b.subject LIKE 'Delivery Status Notification (Failure)%'
+      OR b.subject LIKE 'Mail delivery failed%'
+      OR b.subject LIKE 'Mail Delivery Failure%'
+      OR b.subject LIKE 'Delivery has failed%'
+      OR b.subject LIKE 'Returned mail%'
+      OR b.subject LIKE 'Failure notice%'
+      OR b.subject LIKE 'Message not delivered%'
+      OR b.subject LIKE 'Unzustellbar:%'
+      OR b.subject LIKE 'Non recapitabile:%'
+      OR b.subject LIKE 'No se puede entregar:%')";
 
 /// Attachments grouped for the conversation view's attachment panel.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -126,6 +150,7 @@ pub fn query_thread_list_decorations(
                 thread_id: thread_id.clone(),
                 is_replied: false,
                 is_forwarded: false,
+                undelivered_message_ids: Vec::new(),
                 label_colors: Vec::new(),
             });
     }
@@ -133,6 +158,7 @@ pub fn query_thread_list_decorations(
     for (account_id, thread_ids) in group_thread_ids_by_account(thread_keys) {
         for chunk in thread_ids.chunks(100) {
             query_thread_state_decorations(conn, &account_id, chunk, &mut by_key)?;
+            query_undelivered_decorations(conn, &account_id, chunk, &mut by_key)?;
             query_thread_label_decorations(conn, &account_id, chunk, &mut by_key)?;
         }
     }
@@ -194,6 +220,53 @@ fn query_thread_state_decorations(
         if let Some(decoration) = by_key.get_mut(&(account_id.to_string(), thread_id)) {
             decoration.is_replied = is_replied;
             decoration.is_forwarded = is_forwarded;
+        }
+    }
+    Ok(())
+}
+
+/// Mark the messages of `thread_ids` that a delivery failure report sent
+/// back. A report answers the message it returns, so its `In-Reply-To` is
+/// that message's `Message-ID`, wherever the report was filed.
+fn query_undelivered_decorations(
+    conn: &ReadConn<'_>,
+    account_id: &str,
+    thread_ids: &[String],
+    by_key: &mut HashMap<(String, String), ThreadListDecoration>,
+) -> Result<(), String> {
+    if thread_ids.is_empty() {
+        return Ok(());
+    }
+    let placeholders = placeholders(thread_ids.len(), 2);
+    let sql = format!(
+        "SELECT DISTINCT m.thread_id, m.id
+         FROM messages m
+         JOIN messages b
+           ON b.account_id = m.account_id AND b.in_reply_to_header = m.message_id_header
+         WHERE m.account_id = ?1 AND m.thread_id IN ({placeholders})
+           AND m.message_id_header IS NOT NULL
+           AND {DELIVERY_FAILURE_SQL}"
+    );
+    let mut params: Vec<&dyn rusqlite::types::ToSql> = Vec::with_capacity(thread_ids.len() + 1);
+    params.push(&account_id);
+    for thread_id in thread_ids {
+        params.push(thread_id);
+    }
+
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|e| format!("prepare undelivered decorations: {e}"))?;
+    let rows = stmt
+        .query_map(params.as_slice(), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|e| format!("query undelivered decorations: {e}"))?;
+
+    for row in rows {
+        let (thread_id, message_id) =
+            row.map_err(|e| format!("map undelivered decorations: {e}"))?;
+        if let Some(decoration) = by_key.get_mut(&(account_id.to_string(), thread_id)) {
+            decoration.undelivered_message_ids.push(message_id);
         }
     }
     Ok(())

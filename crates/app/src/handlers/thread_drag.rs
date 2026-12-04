@@ -463,6 +463,7 @@ mod tests {
             is_starred: false,
             is_replied: false,
             is_forwarded: false,
+            is_undelivered: false,
             is_pinned: false,
             is_muted: false,
             is_flag_complete: false,

@@ -591,6 +591,14 @@ pub(crate) fn apply_thread_decorations(
         if let Some(decoration) = by_key.get(&(thread.account_id.clone(), thread.id.clone())) {
             thread.is_replied = decoration.is_replied;
             thread.is_forwarded = decoration.is_forwarded;
+            // A row of one message is crossed out for that message alone.
+            thread.is_undelivered = match thread.message_id.as_deref() {
+                Some(message_id) => decoration
+                    .undelivered_message_ids
+                    .iter()
+                    .any(|undelivered| undelivered == message_id),
+                None => !decoration.undelivered_message_ids.is_empty(),
+            };
             thread.label_paints = decoration
                 .label_colors
                 .iter()

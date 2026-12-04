@@ -213,6 +213,9 @@ pub fn thread_card<'a, M: Clone + 'a>(
     for &paint in label_paints {
         indicators = indicators.push(label_dot(paint));
     }
+    if thread.is_undelivered {
+        indicators = indicators.push(icon::x().size(ICON_XS).style(text::danger));
+    }
     if thread.is_replied {
         indicators = indicators.push(
             icon::reply()

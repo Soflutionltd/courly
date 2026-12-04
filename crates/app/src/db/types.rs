@@ -70,6 +70,9 @@ pub struct Thread {
     pub is_starred: bool,
     pub is_replied: bool,
     pub is_forwarded: bool,
+    /// A mail server sent the row's message back as undeliverable (for a
+    /// conversation row: one of its messages).
+    pub is_undelivered: bool,
     pub is_pinned: bool,
     pub is_muted: bool,
     pub is_flag_complete: bool,
@@ -123,6 +126,7 @@ impl Thread {
             is_starred: t.is_starred,
             is_replied: false,
             is_forwarded: false,
+            is_undelivered: false,
             is_pinned: t.is_pinned,
             is_muted: t.is_muted,
             is_flag_complete: t.is_flag_complete,
@@ -155,6 +159,7 @@ impl Thread {
             is_starred: false,
             is_replied: false,
             is_forwarded: false,
+            is_undelivered: false,
             is_pinned: false,
             is_muted: false,
             is_flag_complete: false,
@@ -185,6 +190,7 @@ impl Thread {
             is_starred: r.is_starred,
             is_replied: false,
             is_forwarded: false,
+            is_undelivered: false,
             is_pinned: false,
             is_muted: false,
             is_flag_complete: false,
