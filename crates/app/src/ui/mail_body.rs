@@ -305,6 +305,10 @@ pub struct HtmlBodyState {
     /// to: the header it opens with is shown as the header of its card.
     quote_only: bool,
     rendered: Option<Arc<RenderedBody>>,
+    /// What `rendered` shows is the content before the last swap (the
+    /// original and its translation): it stays on screen, so the mail does
+    /// not blink empty, until the new content is drawn.
+    stale: bool,
     /// The link whose right-click menu is open, and where it opens.
     link_menu: Option<(String, Vector)>,
     /// The text the reader selected in the current render.
@@ -355,6 +359,7 @@ impl Default for HtmlBodyState {
             original: false,
             quote_only: false,
             rendered: None,
+            stale: false,
             link_menu: None,
             selection: None,
             selection_menu: None,
@@ -480,6 +485,26 @@ impl HtmlBodyState {
             .as_ref()
     }
 
+    /// How many messages are quoted at the end of the rendered body, each
+    /// on a card of its own.
+    pub fn quote_count(&self) -> usize {
+        self.rendered
+            .as_ref()
+            .map_or(0, |body| body.cards.len().saturating_sub(1))
+    }
+
+    /// The text of the `position`-th quoted message and of the older ones
+    /// it quotes in turn, as shown: what answering it quotes when the
+    /// mailbox no longer holds that message.
+    pub fn quote_text(&self, position: usize) -> Option<String> {
+        let body = self.rendered.as_ref()?;
+        let start = body.cards.get(position + 1)?.lines.start;
+        let lines = body.text.get(start..)?;
+        Selection::all(lines)
+            .map(|all| all.text(lines))
+            .filter(|text| !text.trim().is_empty())
+    }
+
     /// A fresh state that shows the email as sent when `original` is set.
     pub fn with_original(original: bool) -> Self {
         Self {
@@ -530,6 +555,20 @@ impl HtmlBodyState {
         self.in_flight = None;
         self.failed = false;
         self.rendered = None;
+        self.stale = false;
+        self.drop_selection();
+        self.desired_width.is_some()
+    }
+
+    /// Like [`Self::restart`] for a body whose content was swapped for
+    /// another version of the same mail (its translation, or the original
+    /// back): what is on screen stays until the new content is drawn,
+    /// instead of the mail going blank in between.
+    pub fn swap_content(&mut self) -> bool {
+        self.in_flight = None;
+        self.failed = false;
+        self.stale = self.rendered.is_some();
+        self.link_menu = None;
         self.drop_selection();
         self.desired_width.is_some()
     }
@@ -549,6 +588,7 @@ impl HtmlBodyState {
             Some(body) => {
                 self.failed = false;
                 self.rendered = Some(body);
+                self.stale = false;
             }
             None => self.failed = true,
         }
@@ -559,9 +599,10 @@ impl HtmlBodyState {
                 .is_some_and(|w| (w - inputs.width).abs() >= 1.0)
     }
 
-    /// Whether nothing of this body is on screen yet.
+    /// Whether nothing of this body's current content is on screen yet:
+    /// nothing at all, or the content it replaced.
     pub fn awaits_first_render(&self) -> bool {
-        self.rendered.is_none()
+        self.rendered.is_none() || self.stale
     }
 
     /// Show a render made without its remote content while the full one,
@@ -569,13 +610,14 @@ impl HtmlBodyState {
     /// now on screen: a preview that lands after the full render, or for
     /// content since replaced, is dropped.
     pub fn preview(&mut self, ticket: u64, body: Option<Arc<RenderedBody>>) -> bool {
-        if self.in_flight != Some(ticket) || self.rendered.is_some() {
+        if self.in_flight != Some(ticket) || (self.rendered.is_some() && !self.stale) {
             return false;
         }
         let Some(body) = body else {
             return false;
         };
         self.rendered = Some(body);
+        self.stale = false;
         true
     }
 
@@ -1110,9 +1152,9 @@ fn selection_menu_card<'a, M: Clone + 'a>(
             ));
     }
     container(items)
-    .padding(PAD_DROPDOWN)
-    .style(theme::ContainerClass::SelectMenu.style())
-    .into()
+        .padding(PAD_DROPDOWN)
+        .style(theme::ContainerClass::SelectMenu.style())
+        .into()
 }
 
 fn link_menu_item<'a, M: Clone + 'a>(
@@ -1397,6 +1439,29 @@ mod tests {
         assert!(state.allow_remote());
         assert!(!state.allow_remote());
         assert!(state.start().expect("started").allow_remote);
+    }
+
+    #[test]
+    fn swapping_to_the_translation_keeps_the_mail_on_screen_until_it_is_drawn() {
+        let mut state = HtmlBodyState::default();
+        state.set_width(600.0);
+        let first = state.start().expect("started");
+        assert!(!state.finish(first, body(600.0)));
+        let shown = |state: &HtmlBodyState| state.rendered.as_ref().map(|body| body.width);
+
+        // The translation replaces the content: the original stays shown.
+        assert!(state.swap_content());
+        assert_eq!(shown(&state), Some(600.0), "no blank in between");
+        assert!(state.awaits_first_render(), "a quick preview is wanted");
+        let swap = state.start().expect("started");
+
+        // Its preview takes the place of the old content, then the full
+        // render the place of the preview.
+        assert!(state.preview(swap.ticket, body(601.0)));
+        assert_eq!(shown(&state), Some(601.0));
+        assert!(!state.finish(swap, body(602.0)));
+        assert_eq!(shown(&state), Some(602.0));
+        assert!(!state.awaits_first_render());
     }
 
     #[test]

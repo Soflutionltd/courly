@@ -452,6 +452,36 @@ pub fn mail_paragraphs(html: &str) -> String {
     out
 }
 
+/// Give every empty paragraph a line break to stand on, and change nothing
+/// else.
+///
+/// An empty `<p></p>` has no height in a mail client: the blank lines a
+/// signature starts with, to keep it apart from the message, vanished and
+/// the signature came out glued to the last line typed. A signature keeps
+/// its own layout, margins included, so this does not do what
+/// [`mail_paragraphs`] does to the text typed in the editor.
+pub fn keep_blank_lines(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::with_capacity(html.len() + 32);
+    let mut cursor = 0;
+    while let Some(tag) = lower[cursor..].find("<p").map(|i| cursor + i) {
+        let is_paragraph = lower[tag + 2..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_whitespace() || c == '>');
+        let Some(tag_end) = lower[tag..].find('>').map(|i| tag + i) else {
+            break;
+        };
+        out.push_str(&html[cursor..=tag_end]);
+        cursor = tag_end + 1;
+        if is_paragraph && lower[cursor..].starts_with("</p>") {
+            out.push_str("<br>");
+        }
+    }
+    out.push_str(&html[cursor..]);
+    out
+}
+
 /// Take the default underline off every link of a message being written.
 ///
 /// A link without a style of its own is underlined by whichever mail client
@@ -763,16 +793,16 @@ mod tests {
     fn outlook_export_is_decoded_and_images_embedded() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/signature-import-test");
-        let files = dir.join("La Villa_files");
+        let files = dir.join("Mon Atelier_files");
         std::fs::create_dir_all(&files).expect("dir");
         std::fs::write(files.join("image001.png"), PNG_START).expect("png");
         let html = b"<html><head><meta charset=windows-1252><style>p{margin:0}</style></head>\
-            <body><p>H\xf4tel</p><img src=\"La%20Villa_files/image001.png\"></body></html>";
-        let path = dir.join("La Villa.htm");
+            <body><p>Bient\xf4t</p><img src=\"Mon%20Atelier_files/image001.png\"></body></html>";
+        let path = dir.join("Mon Atelier.htm");
         std::fs::write(&path, html).expect("htm");
 
         let imported = import_signature_file(&path).expect("import");
-        assert!(imported.starts_with("<style>p{margin:0}</style><p>H\u{f4}tel</p>"));
+        assert!(imported.starts_with("<style>p{margin:0}</style><p>Bient\u{f4}t</p>"));
         assert!(imported.contains("src=\"data:image/png;base64,iVBORw0KGgo=\""));
     }
 
@@ -882,6 +912,20 @@ mod tests {
             mail_paragraphs("<div>no paragraph</div>"),
             "<div>no paragraph</div>"
         );
+    }
+
+    #[test]
+    fn the_blank_lines_a_signature_starts_with_keep_their_height() {
+        // The start of a signature laid out by Outlook: three blank lines
+        // in its outer cell, then the closing line in a table of its own.
+        let html = r#"<table><tr><td style="padding: 0cm;"><p style="margin:0"></p><p style="margin:0"></p><P style="margin:0"></P><table><tr><td><p style="margin:0">Bien cordialement</p></td></tr></table></td></tr></table><pre></pre>"#;
+        let kept = keep_blank_lines(html);
+        assert_eq!(
+            kept,
+            r#"<table><tr><td style="padding: 0cm;"><p style="margin:0"><br></p><p style="margin:0"><br></p><P style="margin:0"><br></P><table><tr><td><p style="margin:0">Bien cordialement</p></td></tr></table></td></tr></table><pre></pre>"#
+        );
+        // Done twice, nothing more changes.
+        assert_eq!(keep_blank_lines(&kept), kept);
     }
 
     #[test]

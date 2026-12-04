@@ -126,8 +126,78 @@ impl ReadyApp {
         rows
     }
 
-    /// Reload the outbox when it is on screen: a message entered or left it.
+    /// Give the sidebar the account of every sent message that has not left
+    /// yet, the same ones `held_send_rows` lists, for its outbox count.
+    pub(crate) fn sync_held_sends(&mut self) {
+        let waiting = self
+            .delayed_sends
+            .iter()
+            .map(|delayed| delayed.compose.as_ref());
+        let leaving = self
+            .in_flight_sends
+            .values()
+            .filter_map(|origin| match origin {
+                SendOrigin::Detached(compose) => Some(compose.as_ref()),
+                SendOrigin::Window(_) | SendOrigin::Unsubscribe(_) => None,
+            });
+        self.sidebar.held_sends = waiting
+            .chain(leaving)
+            .filter_map(|compose| compose.from_account.as_ref())
+            .map(|account| account.id.clone())
+            .collect();
+
+        // The message open in the reading pane follows: it can no longer
+        // be taken back once the Service sends it, and once sent or taken
+        // back it is no longer there to show.
+        if let Some(send_id) = self
+            .reading_pane
+            .held_send
+            .as_ref()
+            .map(|held| held.send_id.clone())
+        {
+            self.reading_pane.held_send = self.held_send_preview(&send_id);
+        }
+    }
+
+    /// The reading pane's view of the sent message `send_id`, while the app
+    /// still holds it: in its undo delay, or being sent.
+    fn held_send_preview(&self, send_id: &str) -> Option<crate::ui::reading_pane::HeldSendPreview> {
+        let (compose, cancellable) = self
+            .delayed_sends
+            .iter()
+            .find(|delayed| delayed.send_id.to_string() == send_id)
+            .map(|delayed| (delayed.compose.as_ref(), true))
+            .or_else(|| {
+                self.in_flight_sends
+                    .iter()
+                    .find(|(id, _)| id.to_string() == send_id)
+                    .and_then(|(_, origin)| match origin {
+                        SendOrigin::Detached(compose) => Some((compose.as_ref(), false)),
+                        SendOrigin::Window(_) | SendOrigin::Unsubscribe(_) => None,
+                    })
+            })?;
+        let to: Vec<&str> = compose
+            .to
+            .tokens
+            .iter()
+            .chain(&compose.cc.tokens)
+            .chain(&compose.bcc.tokens)
+            .map(|token| token.email.as_str())
+            .collect();
+        let (_, body) = compose.outgoing_body();
+        Some(crate::ui::reading_pane::HeldSendPreview {
+            send_id: send_id.to_owned(),
+            subject: Some(compose.full_subject()).filter(|subject| !subject.is_empty()),
+            to: Some(to.join(", ")).filter(|to| !to.is_empty()),
+            body,
+            cancellable,
+        })
+    }
+
+    /// A message entered or left the outbox: recount it, and reload it when
+    /// it is on screen.
     fn refresh_outbox(&mut self) -> Task<Message> {
+        self.sync_held_sends();
         if self.current_view_is_outbox() {
             self.reload_after_server_change()
         } else {
@@ -135,24 +205,34 @@ impl ReadyApp {
         }
     }
 
-    /// A row of the outbox was opened. `None` when it is no held send. A
-    /// message still in its undo delay is taken back and reopened, as
-    /// Outlook does; one the Service is already sending cannot be.
-    pub(crate) fn reopen_held_send(&mut self, row_id: &str) -> Option<Task<Message>> {
+    /// A row of the outbox was opened. `None` when it is no held send.
+    /// Opening it only reads it: the send goes on. The reading pane offers
+    /// to take it back while its undo delay runs.
+    pub(crate) fn show_held_send(&mut self, row_id: &str) -> Option<Task<Message>> {
         let send_id = row_id.strip_prefix(crate::db::HELD_SEND_ROW_PREFIX)?;
+        self.reading_pane.set_thread(None);
+        self.reading_pane.held_send = self.held_send_preview(send_id);
+        Some(Task::none())
+    }
+
+    /// Take back the sent message `send_id` into its compose, from the
+    /// reading pane's "Cancel Sending". One the Service is already sending
+    /// cannot be taken back.
+    pub(crate) fn cancel_held_send(&mut self, send_id: &str) -> Task<Message> {
+        self.reading_pane.held_send = None;
         let Some(index) = self
             .delayed_sends
             .iter()
             .position(|delayed| delayed.send_id.to_string() == send_id)
         else {
-            return Some(Task::none());
+            return Task::none();
         };
         let delayed = self.delayed_sends.remove(index);
         if self.delayed_sends.is_empty() {
             self.status_bar.clear_pending_send();
         }
         let reopen = self.restore_compose(delayed.compose, None);
-        Some(Task::batch([reopen, self.refresh_outbox()]))
+        Task::batch([reopen, self.refresh_outbox()])
     }
 
     /// Build a MIME message from the compose state, save it to the draft row
@@ -252,6 +332,8 @@ impl ReadyApp {
         let delay = crate::ui::settings::types::undo_send_delay(&self.settings.undo_delay);
         let send_id = service_api::PlanId::new_v7();
         if delay.is_zero() {
+            // The compose stays open until the Service answers; its saved
+            // copy leaves Drafts with it, in `handle_send_completed`.
             state.sending = true;
             state.status = Some(t!("compose.sending").into_owned());
             return self.dispatch_send(SendOrigin::Window(window_id), send_id, send_req);
@@ -266,15 +348,23 @@ impl ReadyApp {
         } else {
             iced::window::close(window_id)
         };
+        // Once sent, the message is no draft: its saved copy leaves Drafts
+        // at the click. Only now, with the compose held in the outbox: hiding
+        // the row shown moves the reading pane to the next draft, and doing
+        // that while the compose was still open closed it as a draft and the
+        // send found nothing to send.
+        let saved_draft = (account_info.id.clone(), compose.draft_id.clone());
         self.delayed_sends.push(DelayedSend {
             send_id,
             request: send_req,
             compose,
         });
+        let hide = self.hide_local_draft(saved_draft.0, saved_draft.1);
         self.status_bar
             .show_pending_send(t!("compose.waiting_to_send").into_owned());
         Task::batch([
             close,
+            hide,
             self.refresh_outbox(),
             Task::perform(
                 async move {
@@ -295,11 +385,14 @@ impl ReadyApp {
         if self.delayed_sends.is_empty() {
             self.status_bar.clear_pending_send();
         }
-        self.dispatch_send(
+        let dispatched = self.dispatch_send(
             SendOrigin::Detached(delayed.compose),
             delayed.send_id,
             delayed.request,
-        )
+        );
+        // Now being sent, or back in its compose when it could not be.
+        self.sync_held_sends();
+        dispatched
     }
 
     /// Cancel the most recent message still in its undo delay and reopen it.
@@ -332,6 +425,11 @@ impl ReadyApp {
     }
 
     /// Put a compose back where it was, inline or in its own window.
+    ///
+    /// The message it holds was sent, then taken back or refused: it has
+    /// not reached the server and may be newer than any saved draft. It is
+    /// marked as changed, so that leaving it files it in Drafts; left
+    /// unmarked, opening another folder closed it and the message was gone.
     fn restore_compose(
         &mut self,
         mut compose: Box<ComposeState>,
@@ -339,6 +437,10 @@ impl ReadyApp {
     ) -> Task<Message> {
         compose.sending = false;
         compose.status = status;
+        compose.draft_dirty = true;
+        if let Some(account) = compose.from_account.as_ref() {
+            self.show_local_draft_again(&account.id, &compose.draft_id);
+        }
         if compose.inline && self.release_inline_compose() {
             let id = iced::window::Id::unique();
             self.pop_out_windows
@@ -354,11 +456,7 @@ impl ReadyApp {
     fn fail_send(&mut self, origin: SendOrigin, status: String) -> Task<Message> {
         match origin {
             SendOrigin::Window(window_id) => {
-                if let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id)
-                {
-                    state.sending = false;
-                    state.status = Some(status);
-                }
+                self.compose_send_failed(window_id, status);
                 Task::none()
             }
             SendOrigin::Detached(compose) => self.restore_compose(compose, Some(status)),
@@ -536,24 +634,52 @@ impl ReadyApp {
             | service_api::actions::ActionOutcome::NoOp => {
                 self.status_bar
                     .show_confirmation(t!("compose.message_sent").into_owned());
-                let forget = match self.pop_out_windows.get(&window_id) {
-                    Some(PopOutWindow::Compose(compose)) => self.delete_sent_draft(compose),
-                    _ => Task::none(),
+                let saved_draft = match self.pop_out_windows.get(&window_id) {
+                    Some(PopOutWindow::Compose(compose)) => compose
+                        .from_account
+                        .as_ref()
+                        .map(|account| (account.id.clone(), compose.draft_id.clone())),
+                    _ => None,
                 };
-                Task::batch([self.close_compose(window_id), forget])
+                // Closed first: hiding the row shown moves the reading pane
+                // to the next draft, which must not find this compose open.
+                let close = self.close_compose(window_id);
+                let forget = match saved_draft {
+                    Some((account_id, draft_id)) => {
+                        let hide = self.hide_local_draft(account_id.clone(), draft_id.clone());
+                        Task::batch([hide, self.delete_draft(account_id, draft_id)])
+                    }
+                    None => Task::none(),
+                };
+                Task::batch([close, forget])
             }
             // LocalOnly should not occur for send (send uses Failed for all
             // failures), but handle it defensively as failure for safety.
             service_api::actions::ActionOutcome::Failed { error }
             | service_api::actions::ActionOutcome::LocalOnly { reason: error, .. } => {
-                if let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id)
-                {
-                    state.sending = false;
-                    state.status =
-                        Some(t!("compose.send_failed", error = error.user_message()).into_owned());
-                }
+                self.compose_send_failed(
+                    window_id,
+                    t!("compose.send_failed", error = error.user_message()).into_owned(),
+                );
                 Task::none()
             }
+        }
+    }
+
+    /// A send from a compose still open did not go: the compose says why,
+    /// and its saved copy is a draft again.
+    fn compose_send_failed(&mut self, window_id: iced::window::Id, status: String) {
+        let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id) else {
+            return;
+        };
+        state.sending = false;
+        state.status = Some(status);
+        let saved_draft = state
+            .from_account
+            .as_ref()
+            .map(|account| (account.id.clone(), state.draft_id.clone()));
+        if let Some((account_id, draft_id)) = saved_draft {
+            self.show_local_draft_again(&account_id, &draft_id);
         }
     }
 }

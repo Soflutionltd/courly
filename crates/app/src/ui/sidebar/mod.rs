@@ -96,6 +96,13 @@ pub enum SidebarMessage {
     OpenAccountMenu(String),
     /// Right-click anywhere else in the sidebar, at this window position.
     OpenBackgroundMenu(iced::Point),
+    /// Right-click on a smart folder or a label.
+    OpenItemMenu(crate::sidebar_sections::HiddenItem),
+    /// Right-click on the Smart Folders or Labels section, outside its rows.
+    OpenSectionMenu(crate::sidebar_sections::SidebarSection),
+    /// Hide a smart folder or a label from its section (`false`), or show
+    /// it there again.
+    SetItemShown(crate::sidebar_sections::HiddenItem, bool),
     CloseRowMenu,
     AddSeparatorBelow(ViewScope, usize),
     RemoveSeparator(ViewScope, u32),
@@ -151,6 +158,11 @@ pub enum FolderCommand {
         account_id: String,
         folder_id: String,
         name: String,
+    },
+    /// List this folder as conversations, or one row per message.
+    ShowConversations {
+        folder_id: String,
+        conversations: bool,
     },
 }
 
@@ -253,6 +265,9 @@ pub enum SidebarEvent {
     /// Account sections were dragged into a new order: `(id, sort_order)`.
     AccountsReordered(Vec<(String, i64)>),
     Folder(FolderCommand),
+    /// What the column hides changed from a right-click menu: the App keeps
+    /// it with the settings and stores it.
+    HiddenChanged(crate::sidebar_sections::HiddenSections),
 }
 
 // ── State ──────────────────────────────────────────────
@@ -302,6 +317,14 @@ pub struct Sidebar {
     pub text_size: SidebarTextSize,
     /// Row density chosen in settings, copied by the App after each message.
     pub density: Density,
+    /// The account of each sent message that has not left yet (in its undo
+    /// delay, or being sent), set by the App whenever one enters or leaves
+    /// the outbox. The database does not know them; the outbox count adds
+    /// them.
+    pub held_sends: Vec<String>,
+    /// Where the list shows conversations, copied by the App when it
+    /// changes: the folder menu offers the other choice.
+    pub message_grouping: crate::message_grouping::MessageGrouping,
 }
 
 /// The sidebar's text size setting, as an offset from the default sizes.
@@ -371,6 +394,10 @@ pub enum RowMenuAnchor {
     Account(String),
     /// Empty space or a non-folder row, at the clicked window position.
     Background(iced::Point),
+    /// A smart folder or a label.
+    Item(crate::sidebar_sections::HiddenItem),
+    /// The Smart Folders or Labels section, which lists what it hides.
+    Section(crate::sidebar_sections::SidebarSection),
 }
 
 impl Sidebar {
@@ -403,7 +430,24 @@ impl Sidebar {
             hovered_folder: None,
             text_size: SidebarTextSize::default(),
             density: Density::default(),
+            held_sends: Vec::new(),
+            message_grouping: crate::message_grouping::MessageGrouping::default(),
         }
+    }
+
+    /// How many sent messages that have not left yet the outbox of `scope`
+    /// counts: every one for all accounts, those of the account otherwise.
+    pub(super) fn held_send_count(&self, scope: &ViewScope) -> i64 {
+        let count = match scope {
+            ViewScope::AllAccounts => self.held_sends.len(),
+            ViewScope::Account(account_id) => self
+                .held_sends
+                .iter()
+                .filter(|held| *held == account_id)
+                .count(),
+            _ => 0,
+        };
+        i64::try_from(count).unwrap_or(i64::MAX)
     }
 
     /// Messages from these accounts start moving over the sidebar.
@@ -799,6 +843,24 @@ impl Component for Sidebar {
                 self.row_menu = Some(RowMenuAnchor::Background(point));
                 (Task::none(), None)
             }
+            SidebarMessage::OpenItemMenu(item) => {
+                self.drag = None;
+                self.row_menu = Some(RowMenuAnchor::Item(item));
+                (Task::none(), None)
+            }
+            SidebarMessage::OpenSectionMenu(section) => {
+                self.drag = None;
+                self.row_menu = Some(RowMenuAnchor::Section(section));
+                (Task::none(), None)
+            }
+            SidebarMessage::SetItemShown(item, shown) => {
+                self.row_menu = None;
+                self.hidden_sections.set_item_shown(&item, shown);
+                (
+                    Task::none(),
+                    Some(SidebarEvent::HiddenChanged(self.hidden_sections.clone())),
+                )
+            }
             SidebarMessage::CloseRowMenu => {
                 self.row_menu = None;
                 (Task::none(), None)
@@ -1128,8 +1190,17 @@ mod tests {
     fn the_exchange_outbox_shows_in_the_app_language() {
         let outbox = folder("g-out", "Postausgang", "AccountFolder");
         assert_eq!(folder_display_name(&outbox), t!("main.folder.outbox"));
-        let hotel = folder("g-hotel", "Hotel", "AccountFolder");
-        assert_eq!(folder_display_name(&hotel), "Hotel");
+        let devis = folder("g-devis", "Devis", "AccountFolder");
+        assert_eq!(folder_display_name(&devis), "Devis");
+    }
+
+    #[test]
+    fn held_sends_count_in_the_outbox_of_their_account_and_of_all() {
+        let mut sidebar = Sidebar::new();
+        sidebar.held_sends = vec!["a".to_string(), "b".to_string(), "a".to_string()];
+        assert_eq!(sidebar.held_send_count(&ViewScope::AllAccounts), 3);
+        assert_eq!(sidebar.held_send_count(&ViewScope::Account("a".into())), 2);
+        assert_eq!(sidebar.held_send_count(&ViewScope::Account("c".into())), 0);
     }
 
     fn sidebar() -> Sidebar {
@@ -1141,7 +1212,7 @@ mod tests {
                 folder("INBOX", "Inbox", "Universal"),
                 folder("SENT", "Sent", "Universal"),
                 folder("TRASH", "Trash", "Universal"),
-                folder("g-hotel", "Hotel", "AccountFolder"),
+                folder("g-devis", "Devis", "AccountFolder"),
             ],
         });
         sidebar
@@ -1172,10 +1243,10 @@ mod tests {
     #[test]
     fn a_folder_hovered_before_the_drag_starts_is_the_drop_target() {
         let mut sidebar = sidebar();
-        let _ = sidebar.update(SidebarMessage::FolderEnter(acc(), "g-hotel".to_string()));
+        let _ = sidebar.update(SidebarMessage::FolderEnter(acc(), "g-devis".to_string()));
         sidebar.start_message_drop(vec!["acc".to_string()]);
-        assert_eq!(drop_target(&sidebar).as_deref(), Some("g-hotel"));
-        let _ = sidebar.update(SidebarMessage::FolderExit(acc(), "g-hotel".to_string()));
+        assert_eq!(drop_target(&sidebar).as_deref(), Some("g-devis"));
+        let _ = sidebar.update(SidebarMessage::FolderExit(acc(), "g-devis".to_string()));
         assert_eq!(drop_target(&sidebar), None);
     }
 
@@ -1205,7 +1276,7 @@ mod tests {
         assert!(matches!(
             event,
             Some(SidebarEvent::SelectionChanged(SidebarSelection::ProviderFolder(ref id)))
-                if id.as_str() == "g-hotel"
+                if id.as_str() == "g-devis"
         ));
         assert!(sidebar.drag.is_none());
     }
@@ -1213,14 +1284,14 @@ mod tests {
     #[test]
     fn dragging_trash_onto_inbox_moves_it_first_and_saves() {
         let mut sidebar = sidebar();
-        assert_eq!(ids(&sidebar), ["INBOX", "SENT", "TRASH", "g-hotel"]);
+        assert_eq!(ids(&sidebar), ["INBOX", "SENT", "TRASH", "g-devis"]);
         let _ = sidebar.update(SidebarMessage::RowPress(acc(), 2));
         let _ = sidebar.update(SidebarMessage::RowHover(acc(), 1));
         let _ = sidebar.update(SidebarMessage::RowHover(acc(), 0));
         let (_, release) = sidebar.update(SidebarMessage::RowRelease(acc(), 0));
         assert!(release.is_none(), "a drag release must not select");
         let (_, event) = sidebar.update(SidebarMessage::DragEnd);
-        assert_eq!(ids(&sidebar), ["TRASH", "INBOX", "SENT", "g-hotel"]);
+        assert_eq!(ids(&sidebar), ["TRASH", "INBOX", "SENT", "g-devis"]);
         let Some(SidebarEvent::LayoutChanged(json)) = event else {
             panic!("expected LayoutChanged");
         };
@@ -1242,35 +1313,35 @@ mod tests {
         let _ = sidebar.update(SidebarMessage::RowPress(acc(), 1));
         let _ = sidebar.update(SidebarMessage::RowHover(acc(), 1));
         let _ = sidebar.update(SidebarMessage::RowHover(acc(), 2));
-        assert_eq!(shown(&sidebar), ["INBOX", "TRASH", "SENT", "g-hotel"]);
+        assert_eq!(shown(&sidebar), ["INBOX", "TRASH", "SENT", "g-devis"]);
         assert_eq!(
             ids(&sidebar),
-            ["INBOX", "SENT", "TRASH", "g-hotel"],
+            ["INBOX", "SENT", "TRASH", "g-devis"],
             "nothing is saved before release"
         );
 
         let _ = sidebar.update(SidebarMessage::RowHover(acc(), 2));
-        assert_eq!(shown(&sidebar), ["INBOX", "TRASH", "SENT", "g-hotel"]);
+        assert_eq!(shown(&sidebar), ["INBOX", "TRASH", "SENT", "g-devis"]);
 
         let _ = sidebar.update(SidebarMessage::RowHover(acc(), 1));
         let (_, event) = sidebar.update(SidebarMessage::DragEnd);
         assert!(event.is_none(), "back in its own place, nothing to save");
-        assert_eq!(shown(&sidebar), ["INBOX", "SENT", "TRASH", "g-hotel"]);
+        assert_eq!(shown(&sidebar), ["INBOX", "SENT", "TRASH", "g-devis"]);
 
         let _ = sidebar.update(SidebarMessage::RowPress(acc(), 1));
         let _ = sidebar.update(SidebarMessage::RowHover(acc(), 3));
         let (_, event) = sidebar.update(SidebarMessage::DragEnd);
         assert!(matches!(event, Some(SidebarEvent::LayoutChanged(_))));
-        assert_eq!(ids(&sidebar), ["INBOX", "TRASH", "g-hotel", "SENT"]);
+        assert_eq!(ids(&sidebar), ["INBOX", "TRASH", "g-devis", "SENT"]);
     }
 
     #[test]
     fn separators_and_reset_round_trip() {
         let mut sidebar = sidebar();
         let _ = sidebar.update(SidebarMessage::AddSeparatorBelow(acc(), 2));
-        assert_eq!(ids(&sidebar), ["INBOX", "SENT", "TRASH", "sep0", "g-hotel"]);
+        assert_eq!(ids(&sidebar), ["INBOX", "SENT", "TRASH", "sep0", "g-devis"]);
         let _ = sidebar.update(SidebarMessage::RemoveSeparator(acc(), 0));
-        assert_eq!(ids(&sidebar), ["INBOX", "SENT", "TRASH", "g-hotel"]);
+        assert_eq!(ids(&sidebar), ["INBOX", "SENT", "TRASH", "g-devis"]);
         let (_, event) = sidebar.update(SidebarMessage::ResetOrder(acc()));
         assert!(matches!(event, Some(SidebarEvent::LayoutChanged(_))));
         assert_eq!(sidebar.layouts.get("acc"), None);
@@ -1286,13 +1357,13 @@ mod tests {
         };
         let (_, event) = sidebar.update(shift(3, true));
         assert!(matches!(event, Some(SidebarEvent::LayoutChanged(_))));
-        assert_eq!(ids(&sidebar), ["INBOX", "SENT", "g-hotel", "TRASH"]);
+        assert_eq!(ids(&sidebar), ["INBOX", "SENT", "g-devis", "TRASH"]);
         let _ = sidebar.update(shift(0, false));
-        assert_eq!(ids(&sidebar), ["SENT", "INBOX", "g-hotel", "TRASH"]);
+        assert_eq!(ids(&sidebar), ["SENT", "INBOX", "g-devis", "TRASH"]);
         let (_, top) = sidebar.update(shift(0, true));
         let (_, bottom) = sidebar.update(shift(3, false));
         assert!(top.is_none() && bottom.is_none());
-        assert_eq!(ids(&sidebar), ["SENT", "INBOX", "g-hotel", "TRASH"]);
+        assert_eq!(ids(&sidebar), ["SENT", "INBOX", "g-devis", "TRASH"]);
     }
 
     #[test]
@@ -1305,7 +1376,7 @@ mod tests {
         let mut sidebar = sidebar();
         if let Some(nav) = sidebar.nav_state.as_mut() {
             nav.folders.extend([
-                child("g-resa", "Réservations", "g-hotel"),
+                child("g-resa", "Réservations", "g-devis"),
                 child("g-2026", "2026", "g-resa"),
                 folder("g-admin", "Admin", "AccountFolder"),
             ]);
@@ -1319,7 +1390,7 @@ mod tests {
             targets,
             [
                 None,
-                Some("g-hotel".to_string()),
+                Some("g-devis".to_string()),
                 Some("g-admin".to_string())
             ]
         );
@@ -1331,15 +1402,40 @@ mod tests {
         let _ = sidebar.update(SidebarMessage::OpenRowMenu(acc(), 3));
         let (_, event) = sidebar.update(SidebarMessage::Folder(FolderCommand::Delete {
             account_id: "acc".into(),
-            folder_id: "g-hotel".into(),
-            name: "Hotel".into(),
+            folder_id: "g-devis".into(),
+            name: "Devis".into(),
         }));
         assert!(sidebar.row_menu.is_none());
         assert!(matches!(
             event,
             Some(SidebarEvent::Folder(FolderCommand::Delete { ref folder_id, .. }))
-                if folder_id == "g-hotel"
+                if folder_id == "g-devis"
         ));
+    }
+
+    #[test]
+    fn a_label_hidden_from_its_menu_is_shown_again_from_its_section() {
+        use crate::sidebar_sections::{HiddenItem, SidebarSection};
+        let mut sidebar = sidebar();
+        let label = HiddenItem::Label("7".into());
+        let _ = sidebar.update(SidebarMessage::OpenItemMenu(label.clone()));
+        assert_eq!(sidebar.row_menu, Some(RowMenuAnchor::Item(label.clone())));
+
+        let (_, event) = sidebar.update(SidebarMessage::SetItemShown(label.clone(), false));
+        assert!(sidebar.row_menu.is_none());
+        assert!(!sidebar.hidden_sections.shows_item(&label));
+        assert!(matches!(
+            event,
+            Some(SidebarEvent::HiddenChanged(ref hidden)) if !hidden.shows_item(&label)
+        ));
+
+        let _ = sidebar.update(SidebarMessage::OpenSectionMenu(SidebarSection::Labels));
+        assert_eq!(
+            sidebar.row_menu,
+            Some(RowMenuAnchor::Section(SidebarSection::Labels))
+        );
+        let _ = sidebar.update(SidebarMessage::SetItemShown(label.clone(), true));
+        assert!(sidebar.hidden_sections.shows_item(&label));
     }
 
     #[test]
@@ -1384,7 +1480,7 @@ mod tests {
 
     fn tree_sidebar() -> Sidebar {
         let mut sidebar = Sidebar::new();
-        sidebar.accounts = vec![account("antoine", 0), account("villart", 1)];
+        sidebar.accounts = vec![account("camille", 0), account("atelier", 1)];
         sidebar.selected_scope = ViewScope::AllAccounts;
         let universal = || {
             vec![
@@ -1392,18 +1488,18 @@ mod tests {
                 folder("SENT", "Sent", "Universal"),
             ]
         };
-        let mut villart = universal();
-        villart.push(folder("v-hotel", "Hotel", "AccountFolder"));
+        let mut atelier = universal();
+        atelier.push(folder("v-devis", "Devis", "AccountFolder"));
         sidebar.tree = Some(NavigationTree {
             all: nav(AccountScope::All, universal()),
             accounts: vec![
                 (
-                    "antoine".to_string(),
-                    nav(AccountScope::Single("antoine".to_string()), universal()),
+                    "camille".to_string(),
+                    nav(AccountScope::Single("camille".to_string()), universal()),
                 ),
                 (
-                    "villart".to_string(),
-                    nav(AccountScope::Single("villart".to_string()), villart),
+                    "atelier".to_string(),
+                    nav(AccountScope::Single("atelier".to_string()), atelier),
                 ),
             ],
         });
@@ -1414,22 +1510,22 @@ mod tests {
     fn clicking_a_folder_of_another_account_switches_to_that_account() {
         let mut sidebar = tree_sidebar();
         assert!(sidebar.shows_tree());
-        let villart = ViewScope::Account("villart".to_string());
+        let atelier = ViewScope::Account("atelier".to_string());
         assert_eq!(
-            nav::current_order(&sidebar, &villart),
+            nav::current_order(&sidebar, &atelier),
             [
                 SidebarEntry::Folder("INBOX".to_string()),
                 SidebarEntry::Folder("SENT".to_string()),
-                SidebarEntry::Folder("v-hotel".to_string()),
+                SidebarEntry::Folder("v-devis".to_string()),
             ]
         );
-        let _ = sidebar.update(SidebarMessage::RowPress(villart.clone(), 2));
-        let (_, event) = sidebar.update(SidebarMessage::RowRelease(villart.clone(), 2));
+        let _ = sidebar.update(SidebarMessage::RowPress(atelier.clone(), 2));
+        let (_, event) = sidebar.update(SidebarMessage::RowRelease(atelier.clone(), 2));
         assert!(matches!(event, Some(SidebarEvent::AccountSelected(1))));
-        assert_eq!(sidebar.selected_scope, villart);
+        assert_eq!(sidebar.selected_scope, atelier);
         assert!(matches!(
             &sidebar.selection,
-            SidebarSelection::ProviderFolder(id) if id.as_str() == "v-hotel"
+            SidebarSelection::ProviderFolder(id) if id.as_str() == "v-devis"
         ));
         assert!(sidebar.shows_tree(), "the tree stays after the switch");
     }
@@ -1437,31 +1533,31 @@ mod tests {
     #[test]
     fn dragging_an_account_header_reorders_the_accounts() {
         let mut sidebar = tree_sidebar();
-        let _ = sidebar.update(SidebarMessage::SectionPress("villart".to_string()));
-        let _ = sidebar.update(SidebarMessage::SectionHover("antoine".to_string()));
-        let _ = sidebar.update(SidebarMessage::SectionRelease("antoine".to_string()));
+        let _ = sidebar.update(SidebarMessage::SectionPress("atelier".to_string()));
+        let _ = sidebar.update(SidebarMessage::SectionHover("camille".to_string()));
+        let _ = sidebar.update(SidebarMessage::SectionRelease("camille".to_string()));
         let (_, event) = sidebar.update(SidebarMessage::SectionDragEnd);
         let Some(SidebarEvent::AccountsReordered(orders)) = event else {
             panic!("expected AccountsReordered");
         };
         assert_eq!(
             orders,
-            [("villart".to_string(), 0), ("antoine".to_string(), 1)]
+            [("atelier".to_string(), 0), ("camille".to_string(), 1)]
         );
         let ids: Vec<&str> = sidebar.accounts.iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(ids, ["villart", "antoine"]);
+        assert_eq!(ids, ["atelier", "camille"]);
     }
 
     #[test]
     fn clicking_an_account_header_folds_its_section() {
         let mut sidebar = tree_sidebar();
-        let _ = sidebar.update(SidebarMessage::SectionPress("antoine".to_string()));
-        let _ = sidebar.update(SidebarMessage::SectionRelease("antoine".to_string()));
+        let _ = sidebar.update(SidebarMessage::SectionPress("camille".to_string()));
+        let _ = sidebar.update(SidebarMessage::SectionRelease("camille".to_string()));
         let (_, event) = sidebar.update(SidebarMessage::SectionDragEnd);
         assert!(event.is_none());
-        assert!(sidebar.collapsed_sections.contains("antoine"));
-        let _ = sidebar.update(SidebarMessage::SectionPress("antoine".to_string()));
-        let _ = sidebar.update(SidebarMessage::SectionRelease("antoine".to_string()));
-        assert!(!sidebar.collapsed_sections.contains("antoine"));
+        assert!(sidebar.collapsed_sections.contains("camille"));
+        let _ = sidebar.update(SidebarMessage::SectionPress("camille".to_string()));
+        let _ = sidebar.update(SidebarMessage::SectionRelease("camille".to_string()));
+        assert!(!sidebar.collapsed_sections.contains("camille"));
     }
 }

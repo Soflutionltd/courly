@@ -5,6 +5,7 @@
 //! This module is renderer-agnostic - it has no dependency on iced's widget or
 //! paragraph types.
 
+use crate::autolink;
 use crate::document::{
     Block, CellStep, DocPosition, DocSelection, DocSlice, Document, InlineStyle, RunFormat,
     StyledRun, Table, TableChange, text_len,
@@ -103,8 +104,9 @@ pub struct EditorState {
     pub selection: DocSelection,
     /// Undo/redo history.
     pub undo_stack: UndoStack,
-    /// Pending inline style (for typing at a collapsed caret after toggling
-    /// a format shortcut before typing).
+    /// Inline styles toggled at a collapsed caret before typing. Each one
+    /// flips the style the typed text would take from the caret: bold
+    /// toggled inside bold text types plain.
     pub pending_style: InlineStyle,
     /// Pending color, font and size, chosen at a collapsed caret for the
     /// text typed next.
@@ -350,6 +352,32 @@ impl EditorState {
         to_html(&self.document)
     }
 
+    /// The text a translation takes, as HTML: the selection when there is
+    /// one, the whole text otherwise. The flag says which.
+    pub fn translation_source(&self) -> (String, bool) {
+        if self.selection.is_collapsed() {
+            return (to_html(&self.active_document()), false);
+        }
+        let slice = self
+            .active_document()
+            .slice(self.selection.start(), self.selection.end());
+        match slice {
+            Some(slice) => (to_html(&Document::from_blocks(slice.blocks)), true),
+            None => (to_html(&self.active_document()), false),
+        }
+    }
+
+    /// Put `html`, the translation of what [`Self::translation_source`]
+    /// gave, in its place, as one undo step: the selection when
+    /// `selection_only`, the whole text otherwise.
+    pub fn replace_with_translation(&mut self, html: &str, selection_only: bool) {
+        if !selection_only {
+            self.perform(Action::SelectAll);
+        }
+        self.insert_html(html);
+        self.cursor.focus();
+    }
+
     /// Insert parsed HTML at the caret, replacing any selection, as one
     /// undo step. A single paragraph goes inline; anything longer starts and
     /// ends on its own lines when text sits before or after the caret.
@@ -445,6 +473,19 @@ impl EditorState {
             .unwrap_or_default()
     }
 
+    /// The bold, italic, underline and strikethrough a toolbar should show as
+    /// on: those the next typed character takes at a caret, toggles chosen
+    /// beforehand included, or those of the first selected character.
+    pub fn current_style(&self) -> InlineStyle {
+        let document = self.active_document();
+        if self.selection.is_collapsed() {
+            rules::resolve_style_at(&document, self.selection.focus)
+                .symmetric_difference(self.pending_style)
+        } else {
+            rules::style_at_position(&document, self.selection.start())
+        }
+    }
+
     /// The color, font and size a toolbar should show as current: those of
     /// the character before the caret, with any pending choice over them,
     /// or those of the first selected character.
@@ -498,7 +539,13 @@ impl EditorState {
     /// Perform an action (called by the app in its `update` method).
     pub fn perform(&mut self, action: Action) {
         match action {
-            Action::Edit(edit_action) => self.apply_action(edit_action),
+            Action::Edit(edit_action) => {
+                self.apply_action(edit_action);
+                // An edit asked for from outside the text, a toolbar button
+                // above all, hands the keyboard back to the text: typing
+                // goes on at once, in the style just chosen, as in Word.
+                self.cursor.focus();
+            }
             Action::Undo => self.undo(),
             Action::Redo => self.redo(),
             Action::EnterCell(path) => self.enter_cell(path),
@@ -629,6 +676,12 @@ impl EditorState {
             EditAction::InsertText(text) => Some(text_len(text)),
             _ => None,
         };
+        // A space or a line break after an address ends it: it is then
+        // turned into a link.
+        let ends_word = matches!(
+            &action,
+            EditAction::InsertText(text) if text.ends_with(char::is_whitespace)
+        );
 
         let mut ops = rules::resolve(&self.document, self.selection, action, self.pending_style);
 
@@ -724,8 +777,30 @@ impl EditorState {
 
         let cursor_after = self.selection;
 
+        // Where an address may have just been ended: by the space typed, or
+        // by Enter, at the end of the line it split.
+        let word_end = match (ends_word, inserted_len) {
+            (true, Some(len)) => Some((
+                cursor_after.focus.block_index,
+                cursor_after.focus.offset.saturating_sub(len),
+                cursor_after.focus.offset,
+            )),
+            _ => ops.iter().find_map(|op| match op {
+                EditOp::SplitBlock { position } => {
+                    Some((position.block_index, position.offset, position.offset))
+                }
+                _ => None,
+            }),
+        };
+
         // Push to undo stack.
         self.undo_stack.push(ops, cursor_before, cursor_after);
+
+        if let Some(range) = word_end {
+            self.link_addresses(&[range]);
+        } else if inserted_len.is_some() {
+            self.grow_link(cursor_after.focus);
+        }
 
         // Clear pending style after any edit (it's consumed by the insertion).
         self.pending_style = InlineStyle::empty();
@@ -737,6 +812,68 @@ impl EditorState {
         self.cursor.clear_target_column();
 
         entered
+    }
+
+    /// Turn the web and email addresses written in each `(block, start,
+    /// end)` range into links, as an undo step of its own: undoing right
+    /// after keeps the text and drops only the links.
+    fn link_addresses(&mut self, ranges: &[(usize, usize, usize)]) {
+        let mut ops = Vec::new();
+        for &(block_index, start, end) in ranges {
+            let block_ops = autolink::link_ops(&self.document, block_index, start, end);
+            for op in &block_ops {
+                op.apply(&mut self.document);
+            }
+            if !block_ops.is_empty() {
+                normalize_blocks(&mut self.document, &[block_index]);
+            }
+            ops.extend(block_ops);
+        }
+        if ops.is_empty() {
+            return;
+        }
+        let selection = self.selection;
+        self.undo_stack.break_group();
+        self.undo_stack.push(ops, selection, selection);
+        self.undo_stack.break_group();
+    }
+
+    /// Keep the address link the caret at `at` just typed against whole,
+    /// in the same undo step as the typing: undo takes back both.
+    fn grow_link(&mut self, at: DocPosition) {
+        let ops = autolink::grow_ops(&self.document, at.block_index, at.offset);
+        if ops.is_empty() {
+            return;
+        }
+        for op in &ops {
+            op.apply(&mut self.document);
+        }
+        normalize_blocks(&mut self.document, &[at.block_index]);
+        self.undo_stack.extend_last(ops, self.selection);
+    }
+
+    /// Insert `text` at the caret, in place of the selection, as a link to
+    /// `href`, in one undo step. An address given without a scheme gets
+    /// one: `mailto:` for an email address, `https://` otherwise.
+    pub fn insert_link(&mut self, text: &str, href: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let href = autolink::normalize_href(href);
+        self.undo_stack.break_group();
+        self.apply_action(EditAction::InsertText(text.to_owned()));
+        self.in_scope(|state| {
+            let end = state.selection.focus;
+            let start = end.offset.saturating_sub(text_len(text));
+            let ops =
+                autolink::set_link_ops(&state.document, end.block_index, start, end.offset, &href);
+            for op in &ops {
+                op.apply(&mut state.document);
+            }
+            normalize_blocks(&mut state.document, &[end.block_index]);
+            state.undo_stack.extend_last(ops, state.selection);
+        });
+        self.undo_stack.break_group();
     }
 
     /// Paste a structured `DocSlice` into the document, preserving block
@@ -819,19 +956,38 @@ impl EditorState {
     }
 
     fn paste_plain_text(&mut self, text: &str) {
+        let start = self.selection.start();
         if !text.contains('\n') && !text.contains('\r') {
             self.apply_action(EditAction::InsertText(text.to_owned()));
-            return;
+        } else {
+            let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+            let blocks = normalized.split('\n').map(Block::paragraph).collect();
+            let slice = DocSlice {
+                blocks,
+                open_start: false,
+                open_end: false,
+            };
+            self.paste_slice(&slice);
         }
 
-        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-        let blocks = normalized.split('\n').map(Block::paragraph).collect();
-        let slice = DocSlice {
-            blocks,
-            open_start: false,
-            open_end: false,
-        };
-        self.paste_slice(&slice);
+        // The addresses in pasted text become links, as typed ones do.
+        let end = self.selection.focus;
+        let ranges: Vec<(usize, usize, usize)> = (start.block_index..=end.block_index)
+            .map(|block_index| {
+                let from = if block_index == start.block_index {
+                    start.offset
+                } else {
+                    0
+                };
+                let to = if block_index == end.block_index {
+                    end.offset
+                } else {
+                    self.document.block(block_index).map_or(0, Block::char_len)
+                };
+                (block_index, from, to)
+            })
+            .collect();
+        self.link_addresses(&ranges);
     }
 
     /// Paste an inline fragment (single block, both ends open) at `pos`.
@@ -1186,10 +1342,15 @@ impl EditorState {
         self.cursor.reset_blink();
 
         let doc_pos = self.document.clamp_position(doc_pos);
+        // A click where the caret already is keeps the style and format
+        // chosen there for the next typing; a click elsewhere drops them.
+        let same_place = self.selection == DocSelection::caret(doc_pos);
         self.selection = DocSelection::caret(doc_pos);
         self.drag = Some(DragState::start(doc_pos));
-        self.pending_style = InlineStyle::empty();
-        self.pending_format = PendingFormat::default();
+        if !same_place {
+            self.pending_style = InlineStyle::empty();
+            self.pending_format = PendingFormat::default();
+        }
     }
 
     /// Handle a double-click: select the word at the clicked position.
@@ -2284,6 +2445,105 @@ mod tests {
     }
 
     #[test]
+    fn bold_toggled_inside_bold_text_types_plain_and_shows_off() {
+        let mut state = EditorState::from_document(Document::from_blocks(vec![Block::Paragraph {
+            attrs: Default::default(),
+            runs: vec![StyledRun::styled("gras", InlineStyle::BOLD)],
+        }]));
+        state.selection = DocSelection::caret(DocPosition::new(0, 4));
+        assert!(state.current_style().contains(InlineStyle::BOLD));
+
+        state.apply_action(EditAction::ToggleInlineStyle(InlineStyle::BOLD));
+        assert!(!state.current_style().contains(InlineStyle::BOLD));
+        state.apply_action(EditAction::InsertText("x".into()));
+
+        let runs = state.document.block(0).and_then(Block::runs).expect("runs");
+        let typed = runs
+            .iter()
+            .find(|run| run.text.contains('x'))
+            .expect("typed");
+        assert!(!typed.style.contains(InlineStyle::BOLD), "{runs:?}");
+        assert!(!state.current_style().contains(InlineStyle::BOLD));
+    }
+
+    #[test]
+    fn bold_chosen_from_the_toolbar_survives_a_click_back_on_the_caret() {
+        let mut state = EditorState::new();
+        type_chars(&mut state, "texte");
+        // The toolbar button takes the focus with its click, then toggles.
+        state.perform(Action::Blur);
+        state.perform(Action::Edit(EditAction::ToggleInlineStyle(
+            InlineStyle::BOLD,
+        )));
+        assert!(state.is_focused(), "the text gets the keyboard back");
+
+        // A click back where the caret is keeps the bold chosen.
+        state.perform(Action::Click(DocPosition::new(0, 5)));
+        assert!(state.current_style().contains(InlineStyle::BOLD));
+        type_chars(&mut state, " gras");
+        let runs = state.document.block(0).and_then(Block::runs).expect("runs");
+        let typed = runs
+            .iter()
+            .find(|run| run.text.contains("gras"))
+            .expect("typed");
+        assert!(typed.style.contains(InlineStyle::BOLD), "{runs:?}");
+
+        // A click elsewhere drops a choice not yet typed.
+        state.perform(Action::Edit(EditAction::ToggleInlineStyle(
+            InlineStyle::ITALIC,
+        )));
+        state.perform(Action::Click(DocPosition::new(0, 1)));
+        assert!(!state.current_style().contains(InlineStyle::ITALIC));
+    }
+
+    #[test]
+    fn a_selection_shows_the_style_of_its_first_character() {
+        let mut state = EditorState::from_document(Document::from_blocks(vec![Block::Paragraph {
+            attrs: Default::default(),
+            runs: vec![
+                StyledRun::styled("ital", InlineStyle::ITALIC),
+                StyledRun::plain(" plain"),
+            ],
+        }]));
+        state.selection = DocSelection::range(DocPosition::new(0, 0), DocPosition::new(0, 8));
+        assert_eq!(state.current_style(), InlineStyle::ITALIC);
+    }
+
+    #[test]
+    fn a_translation_replaces_the_whole_text_and_undoes_in_one_step() {
+        let mut state = EditorState::from_html("<p>Bonjour</p><p><b>Merci</b></p>");
+        let original = state.to_html();
+        let (source, selection_only) = state.translation_source();
+        assert!(!selection_only);
+        assert!(source.contains("Bonjour") && source.contains("Merci"));
+
+        state.replace_with_translation("<p>Hello</p><p><b>Thanks</b></p>", false);
+        assert_eq!(block_texts(&state), ["Hello", "Thanks"]);
+        assert!(state.is_focused());
+
+        state.perform(Action::Undo);
+        assert_eq!(state.to_html(), original);
+    }
+
+    #[test]
+    fn a_translation_of_a_selection_replaces_only_it() {
+        let mut state = EditorState::from_html("<p>Bonjour Julie</p><p>Merci</p>");
+        state.set_selection(DocSelection::range(
+            DocPosition::new(0, 0),
+            DocPosition::new(0, 7),
+        ));
+        let (source, selection_only) = state.translation_source();
+        assert!(selection_only);
+        assert!(
+            source.contains("Bonjour") && !source.contains("Merci"),
+            "{source}"
+        );
+
+        state.replace_with_translation("<p>Hello</p>", true);
+        assert_eq!(block_texts(&state), ["Hello Julie", "Merci"]);
+    }
+
+    #[test]
     fn pending_style_insert_places_caret_after_text() {
         // Regression: the trailing ToggleInlineStyle fixup op used to mask
         // the InsertText when computing the post-edit caret, leaving the
@@ -2419,6 +2679,167 @@ mod tests {
             .expect("inserted");
         assert_eq!(unlinked.link, None);
         assert!(!unlinked.style.contains(InlineStyle::BOLD));
+    }
+
+    /// The (text, href) of every link in the block, adjacent runs of one
+    /// link joined.
+    fn block_links(state: &EditorState, block_index: usize) -> Vec<(String, String)> {
+        let mut links: Vec<(String, String)> = Vec::new();
+        let runs = state
+            .document
+            .block(block_index)
+            .and_then(Block::runs)
+            .unwrap_or_default();
+        for run in runs {
+            if let Some(href) = &run.link {
+                match links.last_mut() {
+                    Some((text, last)) if last == href => text.push_str(&run.text),
+                    _ => links.push((run.text.clone(), href.clone())),
+                }
+            }
+        }
+        links
+    }
+
+    fn type_chars(state: &mut EditorState, text: &str) {
+        for ch in text.chars() {
+            state.perform(Action::Edit(EditAction::InsertText(ch.to_string())));
+        }
+    }
+
+    #[test]
+    fn an_address_becomes_a_link_when_the_space_after_it_is_typed() {
+        let mut state = EditorState::new();
+        type_chars(&mut state, "voir www.example.com");
+        assert!(block_links(&state, 0).is_empty());
+
+        type_chars(&mut state, " ");
+        assert_eq!(
+            block_links(&state, 0),
+            vec![(
+                "www.example.com".to_owned(),
+                "https://www.example.com".to_owned()
+            )]
+        );
+        assert_eq!(
+            state.selection,
+            DocSelection::caret(DocPosition::new(0, 21))
+        );
+
+        // Text typed after it is not part of the link.
+        type_chars(&mut state, "ok");
+        assert_eq!(block_links(&state, 0).len(), 1);
+        assert_eq!(block_links(&state, 0)[0].0, "www.example.com");
+    }
+
+    #[test]
+    fn letters_typed_after_a_pasted_address_join_its_link() {
+        let mut state = EditorState::new();
+        state.paste_plain_text("https://github.com/example/m");
+        type_chars(&mut state, "emo");
+        let full = "https://github.com/example/memo";
+        assert_eq!(
+            block_links(&state, 0),
+            vec![(full.to_owned(), full.to_owned())]
+        );
+
+        // A blank ends it: what follows is text.
+        type_chars(&mut state, " ok");
+        assert_eq!(
+            block_links(&state, 0),
+            vec![(full.to_owned(), full.to_owned())]
+        );
+
+        // Undo takes back the last letters typed with the growth they made.
+        state.perform(Action::Undo);
+        state.perform(Action::Undo);
+        let shorter = block_links(&state, 0);
+        assert_eq!(shorter.len(), 1);
+        assert_eq!(shorter[0].0, shorter[0].1);
+        assert!(full.starts_with(&shorter[0].0));
+    }
+
+    #[test]
+    fn undo_right_after_drops_the_link_and_keeps_the_text() {
+        let mut state = EditorState::new();
+        type_chars(&mut state, "https://example.com ");
+        assert_eq!(block_links(&state, 0).len(), 1);
+
+        state.perform(Action::Undo);
+        assert!(block_links(&state, 0).is_empty());
+        assert_eq!(block_texts(&state), vec!["https://example.com ".to_owned()]);
+
+        // A later space does not link it again.
+        type_chars(&mut state, "a ");
+        assert!(block_links(&state, 0).is_empty());
+
+        state.perform(Action::Redo);
+        assert!(block_links(&state, 0).is_empty());
+    }
+
+    #[test]
+    fn enter_after_an_address_links_it() {
+        let mut state = EditorState::new();
+        type_chars(&mut state, "jo@example.com");
+        state.perform(Action::Edit(EditAction::SplitBlock));
+        assert_eq!(
+            block_links(&state, 0),
+            vec![(
+                "jo@example.com".to_owned(),
+                "mailto:jo@example.com".to_owned()
+            )]
+        );
+        assert_eq!(state.selection, DocSelection::caret(DocPosition::new(1, 0)));
+    }
+
+    #[test]
+    fn pasted_addresses_become_links() {
+        let mut state = EditorState::new();
+        state.perform(Action::Paste(
+            "lien https://example.com/a\net www.example.org".into(),
+        ));
+        assert_eq!(
+            block_links(&state, 0),
+            vec![(
+                "https://example.com/a".to_owned(),
+                "https://example.com/a".to_owned()
+            )]
+        );
+        assert_eq!(
+            block_links(&state, 1),
+            vec![(
+                "www.example.org".to_owned(),
+                "https://www.example.org".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn insert_link_links_its_text_and_undoes_in_one_step() {
+        let mut state = EditorState::new();
+        type_chars(&mut state, "voir ");
+        state.insert_link("le site", "example.com");
+        assert_eq!(
+            block_links(&state, 0),
+            vec![("le site".to_owned(), "https://example.com".to_owned())]
+        );
+
+        state.perform(Action::Undo);
+        assert!(block_links(&state, 0).is_empty());
+        assert_eq!(block_texts(&state), vec!["voir ".to_owned()]);
+    }
+
+    #[test]
+    fn a_colored_link_stays_a_link() {
+        let mut state = EditorState::new();
+        type_chars(&mut state, "https://example.com ");
+        state.selection = DocSelection::range(DocPosition::new(0, 0), DocPosition::new(0, 19));
+        state.perform(Action::Edit(EditAction::SetFormat(FormatChange::Color(
+            Some(Rgb { r: 0, g: 0, b: 0 }),
+        ))));
+        let runs = state.document.block(0).and_then(Block::runs).expect("runs");
+        assert_eq!(runs[0].link.as_deref(), Some("https://example.com"));
+        assert!(runs[0].format.color.is_some());
     }
 
     #[test]

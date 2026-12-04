@@ -395,12 +395,12 @@ mod tests {
     fn ignores_a_code_of_the_legal_footer() {
         let text = "Bonjour,\n\nPour votre sécurité, retrouvez vos informations dans \
                     l'application.\n\n© 2026 MonApp\nMonApp Bank est une institution de crédit, \
-                    enregistrée sous le numéro d'entreprise 304580906 et le code d'autorisation \
-                    LB002119.";
+                    enregistrée sous le numéro d'entreprise 301234567 et le code d'autorisation \
+                    LB001234.";
         assert_eq!(find(text), None);
         // A code named before the footer is still read.
         let text = "Votre code de vérification est 482913.\n\n© 2026 MonApp, code \
-                    d'autorisation LB002119.";
+                    d'autorisation LB001234.";
         assert_eq!(find(text).as_deref(), Some("482913"));
     }
 

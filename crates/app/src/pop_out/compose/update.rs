@@ -16,11 +16,64 @@ use super::types::{ComposeTokenDrag, ContextMenuKind, RecipientField, TokenConte
 /// this function. If it returns `true`, the caller should call
 /// `handlers::contacts::dispatch_autocomplete_search(db, window_id, state)`
 /// AFTER this function returns, to fire the async DB search.
+/// Put the translation asked for with `request` in place of the text it
+/// was made from, or say why not. An answer to an older request is
+/// dropped; one that finds the text or the selection changed since is not
+/// put in, so nothing typed meanwhile is lost.
+fn finish_translation(
+    state: &mut ComposeState,
+    request: u64,
+    result: Result<String, crate::translate::WritingTranslationError>,
+) {
+    use crate::translate::{WritingTranslationError, writing_language_name};
+
+    let Some(pending) = state
+        .translation
+        .take_if(|pending| pending.request == request)
+    else {
+        return;
+    };
+    let language = writing_language_name(&pending.target);
+    state.status = match result {
+        Ok(_) if state.body.to_html() != pending.text_html => {
+            Some(t!("compose.translate.changed").into_owned())
+        }
+        Ok(_) if pending.selection_only && state.body.selection != pending.selection => {
+            Some(t!("compose.translate.changed").into_owned())
+        }
+        Ok(html) => {
+            state
+                .body
+                .replace_with_translation(&html, pending.selection_only);
+            state.draft_dirty = true;
+            None
+        }
+        Err(WritingTranslationError::Empty) => Some(t!("compose.translate.empty").into_owned()),
+        Err(WritingTranslationError::AlreadyInTarget) => {
+            Some(t!("compose.translate.same", language = language).into_owned())
+        }
+        Err(WritingTranslationError::UnknownLanguage) => {
+            Some(t!("compose.translate.unknown").into_owned())
+        }
+        Err(WritingTranslationError::NeedsDownload) => {
+            Some(t!("compose.translate.needs_download", language = language).into_owned())
+        }
+        Err(WritingTranslationError::Failed(error)) => {
+            log::warn!("translation of the text being written failed: {error}");
+            Some(t!("compose.translate.failed").into_owned())
+        }
+    };
+}
+
 pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
     match msg {
         ComposeMessage::SubjectChanged(s) => {
             state.subject = s;
             state.draft_dirty = true;
+        }
+        // A link in the body is followed with the command key held.
+        ComposeMessage::BodyChanged(RteAction::LinkClicked(url)) => {
+            crate::ui::reading_pane::open_url_in_browser(&url);
         }
         ComposeMessage::BodyChanged(action) => {
             state.body.perform(action);
@@ -72,8 +125,22 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             state.autocomplete.highlighted = None;
             state.discard_confirm_open = !state.discard_confirm_open;
         }
+        ComposeMessage::AutocompleteOfferForget(idx) => {
+            // A group has no address to forget.
+            let person = state
+                .autocomplete
+                .results
+                .get(idx)
+                .is_some_and(|entry| !entry.is_group);
+            state.autocomplete.forget_offer = person.then_some(idx);
+        }
+        ComposeMessage::AutocompleteForget(_) => {
+            // Handled by the pop-out handler: the hidden addresses are the
+            // app's, shared with search.
+        }
         ComposeMessage::AutocompleteResults(generation, Ok(results)) => {
             if state.autocomplete.search_generation.is_current(generation) {
+                state.autocomplete.forget_offer = None;
                 state.autocomplete.results = results;
                 state.autocomplete.highlighted = if state.autocomplete.results.is_empty() {
                     None
@@ -111,6 +178,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                 target.text.clear();
                 state.autocomplete.results.clear();
                 state.autocomplete.highlighted = None;
+                state.autocomplete.forget_offer = None;
                 state.autocomplete.query.clear();
             }
         }
@@ -132,6 +200,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         ComposeMessage::AutocompleteDismiss => {
             state.autocomplete.results.clear();
             state.autocomplete.highlighted = None;
+            state.autocomplete.forget_offer = None;
         }
         ComposeMessage::ShowTokenContextMenu {
             field,
@@ -497,6 +566,27 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             )));
             state.draft_dirty = true;
         }
+        ComposeMessage::ToggleTranslateMenu => {
+            state.translate_menu_open = !state.translate_menu_open;
+            if state.translate_menu_open {
+                state.format_bar.close();
+                state.emoji_picker_open = false;
+            }
+        }
+        ComposeMessage::ReplyLanguageDetected(code) => {
+            state.reply_language_checked = true;
+            state.reply_language = code;
+        }
+        ComposeMessage::TranslateTo(_) => {
+            // Started by the window's dispatcher, which runs the translator.
+        }
+        ComposeMessage::TranslationDone { request, result } => {
+            finish_translation(state, request, result);
+        }
+        // The dispatcher opens the settings; the menu closes here.
+        ComposeMessage::OpenTranslationLanguages => {
+            state.translate_menu_open = false;
+        }
         ComposeMessage::ToggleEmojiPicker => {
             state.emoji_picker_open = !state.emoji_picker_open;
             if !state.emoji_picker_open {
@@ -545,9 +635,8 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                         .body
                         .perform(RteAction::Edit(EditAction::DeleteSelection));
                 }
-                state
-                    .body
-                    .perform(RteAction::Edit(EditAction::InsertText(link_label)));
+                state.body.insert_link(&link_label, &url);
+                state.draft_dirty = true;
             }
             state.link_dialog_open = false;
             state.link_url.clear();
@@ -576,6 +665,16 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             if idx < state.attachments.len() {
                 state.attachments.remove(idx);
             }
+        }
+        ComposeMessage::FileHover(hovering) => {
+            state.file_hover = hovering;
+        }
+        ComposeMessage::FileDropped { file, limit } => {
+            state.file_hover = false;
+            state.rejected_file = accept_dropped_file(&mut state.attachments, file, limit);
+        }
+        ComposeMessage::DismissRejectedFile => {
+            state.rejected_file = None;
         }
         ComposeMessage::SignatureResolved {
             signature_id,
@@ -630,5 +729,97 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             || !state.bcc.tokens.is_empty())
     {
         state.recipients_error = None;
+    }
+}
+
+/// Attach a dropped file when the message can still carry it: `limit`
+/// bytes once encoded, every attachment counted. Otherwise, or when it
+/// could not be read, the reason it was left out, to show the reader.
+fn accept_dropped_file(
+    attachments: &mut Vec<super::ComposeAttachment>,
+    file: super::DroppedFile,
+    limit: usize,
+) -> Option<String> {
+    use super::DroppedFile;
+    use super::types::{encoded_size, megabytes};
+    let limit_label = megabytes(limit);
+    match file {
+        DroppedFile::Read(attachment) => {
+            let carried: usize = attachments.iter().map(|attached| attached.data.len()).sum();
+            let total = encoded_size(carried + attachment.data.len());
+            if total > limit {
+                return Some(
+                    t!(
+                        "compose.drop_too_large",
+                        name = attachment.name,
+                        size = megabytes(attachment.data.len()),
+                        limit = limit_label
+                    )
+                    .into_owned(),
+                );
+            }
+            attachments.push(attachment);
+            None
+        }
+        DroppedFile::TooLarge { name, size } => Some(
+            t!(
+                "compose.drop_too_large",
+                name = name,
+                size = megabytes(usize::try_from(size).unwrap_or(usize::MAX)),
+                limit = limit_label
+            )
+            .into_owned(),
+        ),
+        DroppedFile::Unreadable { name, error } => {
+            Some(t!("compose.drop_unreadable", name = name, error = error).into_owned())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::accept_dropped_file;
+    use crate::pop_out::compose::{ComposeAttachment, DroppedFile};
+
+    const MB: usize = 1024 * 1024;
+
+    fn file(name: &str, bytes: usize) -> DroppedFile {
+        DroppedFile::Read(ComposeAttachment {
+            name: name.to_owned(),
+            mime_type: "application/pdf".to_owned(),
+            data: Arc::new(vec![0; bytes]),
+        })
+    }
+
+    #[test]
+    fn a_dropped_file_is_attached_while_the_message_can_carry_it() {
+        let mut attachments = Vec::new();
+        assert_eq!(
+            accept_dropped_file(&mut attachments, file("a.pdf", 10 * MB), 35 * MB),
+            None
+        );
+        assert_eq!(attachments.len(), 1);
+        // 10 + 20 MB is 40 MB once encoded: over the 35 MB of the account.
+        let refused = accept_dropped_file(&mut attachments, file("b.pdf", 20 * MB), 35 * MB);
+        assert!(refused.is_some_and(|why| why.contains("b.pdf")));
+        assert_eq!(attachments.len(), 1);
+    }
+
+    #[test]
+    fn a_file_too_large_or_unreadable_is_left_out_with_its_reason() {
+        let mut attachments = Vec::new();
+        let too_large = DroppedFile::TooLarge {
+            name: "film.mov".to_owned(),
+            size: 900 * MB as u64,
+        };
+        assert!(accept_dropped_file(&mut attachments, too_large, 25 * MB).is_some());
+        let unreadable = DroppedFile::Unreadable {
+            name: "Folder".to_owned(),
+            error: "is a directory".to_owned(),
+        };
+        assert!(accept_dropped_file(&mut attachments, unreadable, 25 * MB).is_some());
+        assert!(attachments.is_empty());
     }
 }

@@ -44,7 +44,7 @@ impl ReadyApp {
         // sending the lists back to their top and taking the keyboard from
         // the message being written each time the card came or went.
         let mut layers = stack![window];
-        if let Some(banner) = ui::update_banner::view(&self.updater) {
+        if let Some(banner) = ui::update_banner::view(&self.updater, self.settings.auto_update) {
             layers = layers.push(banner.map(Message::Updater));
         }
         layers.into()
@@ -74,9 +74,14 @@ impl ReadyApp {
             area.into()
         };
 
-        if let Some(threads) = self.pending_permanent_delete.as_ref() {
+        if let Some((threads, messages)) = self.pending_permanent_delete.as_ref() {
             use ui::dialog::{DialogAction, alert_dialog};
-            let count = threads.len();
+            // What goes: each message selected, in a list showing one row
+            // per message, or each conversation.
+            let count = threads
+                .iter()
+                .map(|key| messages.get(key).map_or(1, Vec::len))
+                .sum::<usize>();
             let (title, body) = if count == 1 {
                 (
                     t!("main.permanent_delete.title_one"),

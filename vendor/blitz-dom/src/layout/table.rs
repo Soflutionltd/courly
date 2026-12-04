@@ -74,6 +74,10 @@ pub struct TableCell {
     /// measured by its content, or its own width would come back as the
     /// least the column can be.
     width_is_preference: bool,
+    /// The cell has a definite `height`, which is a minimum: the grid item
+    /// carries it as its minimum height, so the cell itself must be
+    /// measured by its content, or its own height would cap it.
+    height_is_minimum: bool,
 }
 
 /// Tracks the current column position while walking the table's cells, so that
@@ -817,6 +821,21 @@ fn collect_table_cells(
                     row.is_constrained = true;
                 }
             }
+            // A cell's `height` is a minimum too, as in browsers: the cell grows
+            // to hold its content. Kept as the cell's own size, it held an
+            // Outlook signature's closing line and the blank lines under it in
+            // a 12px cell, and the next row was laid over them.
+            let height = style.size.height.into_raw();
+            let min_height = match height.tag() {
+                taffy::CompactLength::LENGTH_TAG => Some(style_helpers::length(height.value())),
+                taffy::CompactLength::PERCENT_TAG => Some(style_helpers::percent(height.value())),
+                _ => None,
+            };
+            let height_is_minimum = min_height.is_some();
+            if let Some(min_height) = min_height {
+                style.min_size.height = min_height;
+                style.size.height = style_helpers::auto();
+            }
 
             let width_is_preference =
                 !is_fixed && style.size.width.tag() == taffy::CompactLength::LENGTH_TAG;
@@ -827,6 +846,7 @@ fn collect_table_cells(
                 column: col,
                 style,
                 width_is_preference,
+                height_is_minimum,
             });
 
             cursor.place(colspan, rowspan);
@@ -914,7 +934,9 @@ impl taffy::LayoutPartialTree for TableTreeWrapper<'_, '_> {
     ) -> taffy::LayoutOutput {
         let cell = &self.ctx.cells[usize::from(node_id)];
         let mut inputs = inputs;
-        if cell.width_is_preference && inputs.known_dimensions.width.is_none() {
+        if (cell.width_is_preference && inputs.known_dimensions.width.is_none())
+            || (cell.height_is_minimum && inputs.known_dimensions.height.is_none())
+        {
             inputs.sizing_mode = taffy::SizingMode::ContentSize;
         }
         let node_id = crate::taffy_node_id(cell.node_id);

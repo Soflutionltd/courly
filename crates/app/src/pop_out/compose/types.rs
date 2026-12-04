@@ -52,6 +52,40 @@ impl ComposeAttachment {
     }
 }
 
+/// A file dropped on a message, once looked at.
+#[derive(Debug, Clone)]
+pub enum DroppedFile {
+    /// Read, ready to attach.
+    Read(ComposeAttachment),
+    /// Larger on its own than the sending account takes: not read.
+    TooLarge { name: String, size: u64 },
+    /// It could not be read: a folder, or a file the app may not open.
+    Unreadable { name: String, error: String },
+}
+
+/// What one message can carry for an account of `provider` (the accounts
+/// table's protocol), in bytes once encoded: Gmail takes 25 MB, Exchange
+/// Online 35 MB by default, the most common limit of other servers too.
+pub fn attachment_limit(provider: &str) -> usize {
+    const MB: usize = 1024 * 1024;
+    if provider == "gmail_api" {
+        25 * MB
+    } else {
+        35 * MB
+    }
+}
+
+/// The size of `bytes` once encoded in a message: base64 makes every three
+/// bytes four.
+pub fn encoded_size(bytes: usize) -> usize {
+    bytes.div_ceil(3) * 4
+}
+
+/// A size as the compose shows it, in megabytes.
+pub fn megabytes(bytes: usize) -> String {
+    format!("{:.1}", bytes as f64 / (1024.0 * 1024.0))
+}
+
 /// Which recipient field is currently active for autocomplete.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecipientField {
@@ -72,6 +106,9 @@ pub struct AutocompleteState {
     pub search_generation: rtsk::generation::GenerationCounter<rtsk::generation::Autocomplete>,
     /// Which recipient field is currently active.
     pub active_field: RecipientField,
+    /// The suggestion right-clicked, showing under it the item that stops
+    /// suggesting its address.
+    pub forget_offer: Option<usize>,
 }
 
 impl AutocompleteState {
@@ -82,6 +119,7 @@ impl AutocompleteState {
             highlighted: None,
             search_generation: rtsk::generation::GenerationCounter::new(),
             active_field: RecipientField::To,
+            forget_offer: None,
         }
     }
 }

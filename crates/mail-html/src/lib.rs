@@ -1057,6 +1057,26 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_height_is_a_minimum_its_content_can_grow() {
+        // Outlook writes a small height on the cell holding a signature's
+        // closing line and the blank lines under it. As in every browser,
+        // the cell grows to hold them, and the next row starts below.
+        let mail = render_html(
+            r#"<body style="margin:0"><table cellspacing="0" cellpadding="0"><tr>
+               <td style="padding:0; height:12px"><div style="height:20px"></div>
+               <div style="height:20px"></div><div style="height:20px"></div></td></tr>
+               <tr><td style="padding:0"><a href="https://example.com/x">Next</a></td></tr>
+               </table></body>"#,
+        );
+        let link = &mail.links[0];
+        assert!(
+            link.y >= 59.0,
+            "the next row starts at {} inside the 60px the first one holds",
+            link.y
+        );
+    }
+
+    #[test]
     fn text_positions_match_where_the_text_is_painted() {
         let mail = render_html(
             r#"<body style="margin:0"><table><tr><td style="padding:40px 0 0 120px">
@@ -1217,7 +1237,7 @@ mod tests {
         let table = |address_style: &str| {
             render_html(&format!(
                 r#"<table><tr><td style="width:96pt">+33</td></tr>
-                <tr><td style="font-size:10pt;{address_style}">Chemin notre dame de la serra, 20260 CALVI</td></tr></table>"#
+                <tr><td style="font-size:10pt;{address_style}">Chemin du grand exemple fictif, 00000 CITE</td></tr></table>"#
             ))
         };
         let later = table("width:225pt");

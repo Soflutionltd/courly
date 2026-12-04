@@ -21,12 +21,20 @@ use crate::pop_out::RenderingMode;
 use crate::ui::layout::Density;
 use crate::ui::undoable::UndoableText;
 
+/// What is under way for a translation language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LanguageWork {
+    Downloading,
+    Removing,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Accounts,
     Appearance,
     Notifications,
     Ai,
+    Translator,
     Shortcuts,
     Layout,
     Reading,
@@ -48,6 +56,7 @@ impl Tab {
                 Tab::Appearance,
                 Tab::Notifications,
                 Tab::Ai,
+                Tab::Translator,
                 Tab::Shortcuts,
             ],
         ),
@@ -70,6 +79,7 @@ impl Tab {
             Tab::Appearance => t!("settings.tabs.appearance"),
             Tab::Notifications => t!("settings.tabs.notifications"),
             Tab::Ai => t!("settings.tabs.ai"),
+            Tab::Translator => t!("settings.tabs.translator"),
             Tab::Shortcuts => t!("settings.tabs.shortcuts"),
             Tab::Layout => t!("settings.tabs.layout"),
             Tab::Reading => t!("settings.tabs.reading"),
@@ -88,7 +98,8 @@ impl Tab {
             Tab::Accounts => icon::users(),
             Tab::Appearance => icon::palette(),
             Tab::Notifications => icon::bell(),
-            Tab::Ai => icon::globe(),
+            Tab::Ai => icon::sparkles(),
+            Tab::Translator => icon::globe(),
             Tab::Shortcuts => icon::zap(),
             Tab::Layout => icon::layout_template(),
             Tab::Reading => icon::eye(),
@@ -382,6 +393,10 @@ pub struct Settings {
     pub agent_server: Option<service_api::McpStatusAck>,
     /// Mailing lists of the last months, busiest first.
     pub subscriptions: Vec<Subscription>,
+    /// Translation languages being downloaded or removed, by code.
+    pub language_work: std::collections::HashMap<String, LanguageWork>,
+    /// Why the last download or removal of a language failed.
+    pub language_error: Option<String>,
     pub date_display: DateDisplay,
     pub default_rendering_mode: RenderingMode,
     pub email_body_background: EmailBodyBackground,
@@ -398,6 +413,13 @@ pub struct Settings {
     pub compose_request_read_receipt: bool,
     /// Parts of the folder column taken out of it. Applied as it changes.
     pub sidebar_hidden: crate::sidebar_sections::HiddenSections,
+    /// The smart folders and labels of the folder column, with their names,
+    /// copied by the App whenever the column's folders are read: each can
+    /// be hidden or shown here.
+    pub sidebar_items: Vec<(crate::sidebar_sections::HiddenItem, String)>,
+    /// Where the list shows conversations, and where one row per message.
+    /// Applied as it changes.
+    pub message_grouping: crate::message_grouping::MessageGrouping,
     pub undo_delay: String,
     pub mark_as_read: String,
     // Notifications
@@ -552,6 +574,8 @@ impl Settings {
         self.compose_request_read_receipt = ui.compose_request_read_receipt;
         self.sidebar_hidden =
             crate::sidebar_sections::HiddenSections::parse(ui.sidebar_hidden.as_deref());
+        self.message_grouping =
+            crate::message_grouping::MessageGrouping::parse(ui.message_grouping.as_deref());
         if let Some(seconds) = settings.undo_send_delay_seconds.as_deref()
             && UNDO_SEND_DELAYS.contains(&seconds)
         {
@@ -777,6 +801,8 @@ impl Default for Settings {
             blocked_senders: Vec::new(),
             agent_server: None,
             subscriptions: Vec::new(),
+            language_work: std::collections::HashMap::new(),
+            language_error: None,
             date_display: DateDisplay::RelativeOffset,
             default_rendering_mode: RenderingMode::default(),
             email_body_background: EmailBodyBackground::default(),
@@ -789,6 +815,8 @@ impl Default for Settings {
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
             sidebar_hidden: crate::sidebar_sections::HiddenSections::default(),
+            sidebar_items: Vec::new(),
+            message_grouping: crate::message_grouping::MessageGrouping::default(),
             undo_delay: "5".into(),
             mark_as_read: "After 2 Seconds".into(),
             notifications_enabled: true,
@@ -973,6 +1001,7 @@ mod tests {
             favorite_contacts: None,
             hidden_addresses: None,
             sidebar_hidden: None,
+            message_grouping: None,
         }
     }
 

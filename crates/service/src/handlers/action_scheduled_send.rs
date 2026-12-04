@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use service_api::{
-    DeleteDraftAck, DeleteDraftParams, RescheduleSendParams, ScheduledSendAck,
-    ScheduledSendHandleParams, ServiceError,
+    DeleteDraftAck, DeleteDraftParams, RescheduleSendParams, SaveDraftAck, SaveDraftParams,
+    ScheduledSendAck, ScheduledSendHandleParams, ServiceError,
 };
 
 use crate::boot::BootSharedState;
@@ -84,6 +84,27 @@ pub(super) async fn handle_delete_draft(
             Err(ServiceError::Internal(error.user_message()))
         }
     }
+}
+
+/// `action.save_draft`: upsert the compose draft the UI just wrote to its
+/// WAL into `local_drafts`, then announce the mailbox change so the Drafts
+/// folder lists it. The WAL stays the durability point: a save that fails
+/// here is replayed by the next boot's drain.
+pub(super) async fn handle_save_draft(
+    state: &Arc<BootSharedState>,
+    params: SaveDraftParams,
+) -> Result<Value, ServiceError> {
+    let draft: db::db::queries_extra::SaveLocalDraftParams =
+        serde_json::from_str(&params.draft_json)
+            .map_err(|error| ServiceError::Internal(format!("draft params: {error}")))?;
+    let account_id = draft.account_id.clone();
+    state
+        .write_db_state()?
+        .with_write(move |conn| crate::draft_wal::persist(conn, &draft))
+        .await
+        .map_err(ServiceError::Internal)?;
+    crate::mcp::notify_mailbox_changed(state, &account_id).await;
+    serde_json::to_value(SaveDraftAck).map_err(|error| ServiceError::Internal(error.to_string()))
 }
 
 fn action_context(

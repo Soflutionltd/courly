@@ -99,6 +99,7 @@ impl ReadyApp {
         match draft_wal::append(data_dir, &params) {
             Ok(()) => {
                 state.draft_dirty = false;
+                self.drafts_to_save.push(params);
             }
             Err(e) => {
                 log::error!("Failed to append compose draft to WAL: {e}");
@@ -132,6 +133,7 @@ impl ReadyApp {
         match draft_wal::append(data_dir, &params) {
             Ok(()) => {
                 state.draft_dirty = false;
+                self.drafts_to_save.push(params);
                 true
             }
             Err(e) => {
@@ -139,6 +141,42 @@ impl ReadyApp {
                 false
             }
         }
+    }
+
+    /// Hand the drafts written to the WAL since the last call to the
+    /// Service, which saves them into `local_drafts` and announces the
+    /// change: the Drafts folder lists a draft as soon as it is saved, not
+    /// only after the next boot drains the WAL. Run after every message.
+    ///
+    /// The WAL stays the durability point. A draft the Service could not
+    /// save is replayed by the next boot's drain, so a failure is logged and
+    /// nothing else.
+    pub(crate) fn save_drafts_in_service(&mut self) -> Task<Message> {
+        if self.drafts_to_save.is_empty() {
+            return Task::none();
+        }
+        let Some(client) = self.service_client.clone() else {
+            return Task::none();
+        };
+        // Only the latest state of each draft is worth a write.
+        let mut latest: Vec<SaveLocalDraftParams> = Vec::new();
+        for params in std::mem::take(&mut self.drafts_to_save) {
+            latest.retain(|kept| kept.id != params.id);
+            latest.push(params);
+        }
+        Task::perform(
+            async move {
+                for params in latest {
+                    let draft_json = serde_json::to_string(&params).map_err(|e| e.to_string())?;
+                    client
+                        .save_draft(draft_json)
+                        .await
+                        .map_err(|e| format!("draft {}: {e}", params.id))?;
+                }
+                Ok(())
+            },
+            Message::DraftsSavedInService,
+        )
     }
 
     /// Delete the saved draft `draft_id` of `account_id`: its entries in the
@@ -175,8 +213,14 @@ impl ReadyApp {
             .pop_out_windows
             .iter()
             .filter_map(|(&id, w)| {
+                // A message being sent is no draft any more: saving it would
+                // bring its copy back into Drafts.
                 if let PopOutWindow::Compose(s) = w {
-                    if s.draft_dirty { Some(id) } else { None }
+                    if s.draft_dirty && !s.sending {
+                        Some(id)
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 }

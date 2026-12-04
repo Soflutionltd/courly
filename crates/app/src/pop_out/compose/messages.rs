@@ -6,7 +6,7 @@ use crate::ui::emoji_picker::EmojiCategory;
 use crate::ui::token_input::{TokenId, TokenInputMessage};
 
 use super::quote::ComposePreview;
-use super::types::{AccountInfo, ComposeAttachment, GroupSaveSuccess, RecipientField};
+use super::types::{AccountInfo, ComposeAttachment, DroppedFile, GroupSaveSuccess, RecipientField};
 
 /// How the compose window was opened.
 #[derive(Debug, Clone)]
@@ -65,6 +65,10 @@ pub enum ComposeMessage {
     ),
     /// User selected an autocomplete suggestion.
     AutocompleteSelect(usize),
+    /// Right-click on a suggestion: offer, under it, to forget its address.
+    AutocompleteOfferForget(usize),
+    /// Stop suggesting the address of this suggestion, here and in search.
+    AutocompleteForget(usize),
     /// User navigated the autocomplete list (up/down).
     AutocompleteNavigate(i32),
     /// Dismiss the autocomplete dropdown.
@@ -89,6 +93,23 @@ pub enum ComposeMessage {
     InsertImage,
     /// The picked image as an edit, `Ok(None)` when the picker was cancelled.
     ImagePicked(Result<Option<rte::EditAction>, String>),
+    /// Open or close the menu of the languages the text can be
+    /// translated into.
+    ToggleTranslateMenu,
+    /// The language the message being answered is written in, when it is
+    /// not the interface's: offered first in the translate menu.
+    ReplyLanguageDetected(Option<String>),
+    /// Translate the text being written, or its selection, into the
+    /// language with this code.
+    TranslateTo(String),
+    /// The translation asked for with this request number came back.
+    TranslationDone {
+        request: u64,
+        result: Result<String, crate::translate::WritingTranslationError>,
+    },
+    /// Open the system settings where translation languages are
+    /// downloaded.
+    OpenTranslationLanguages,
     /// Toggle the emoji-picker overlay anchored at the toolbar button.
     ToggleEmojiPicker,
     /// Search-input change inside the emoji picker.
@@ -106,6 +127,16 @@ pub enum ComposeMessage {
     FilesSelected(Vec<ComposeAttachment>),
     /// Remove an attachment by index.
     RemoveAttachment(usize),
+    /// Files are dragged over the message (`true`), or left it.
+    FileHover(bool),
+    /// A file dropped on the message was read. `limit` is what the sending
+    /// account's provider takes in one message, in bytes once encoded.
+    FileDropped {
+        file: DroppedFile,
+        limit: usize,
+    },
+    /// The OK of the message saying a dropped file was not attached.
+    DismissRejectedFile,
     // ── Context menu ──
     /// Show the token context menu at a given position.
     ShowTokenContextMenu {

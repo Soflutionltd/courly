@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use conduit_types::ObjectId;
 use common::types::NamespaceAttribution;
+use conduit_types::ObjectId;
 
 use super::context::ActionContext;
 use super::dispatch_target::{
@@ -726,6 +726,11 @@ async fn op_local_write(
     account_id: &str,
     thread_id: &str,
 ) -> Result<bool, ActionError> {
+    // Aimed at some messages of the thread, from a list showing one row
+    // per message: only those change.
+    if let Some(message_ids) = ctx.only_messages.as_deref() {
+        return super::some_messages::write(ctx, op, account_id, thread_id, message_ids).await;
+    }
     match op {
         MailOperation::Archive => archive::archive_local(ctx, account_id, thread_id).await,
         MailOperation::Trash => trash::trash_local(ctx, account_id, thread_id)

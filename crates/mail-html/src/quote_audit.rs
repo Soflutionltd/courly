@@ -256,6 +256,24 @@ mod tests {
     }
 
     #[test]
+    fn an_orange_webmail_header_that_opens_on_the_date_is_read() {
+        // The Open-Xchange webmail of Orange puts the header inside the
+        // quote, the date first and the sender second.
+        let html = r#"<p>Bonjour,</p><p>merci pour votre retour.</p>
+            <div class="io-ox-signature"><p>Ann Example</p></div>
+            <blockquote type="cite"><p style="font-family: Arial;"><strong>envoyé :</strong> <span>1 décembre 2026 à 13:14</span><br><strong>de :</strong> <span>Bob Example &lt;bob@example.com&gt;</span><br><strong>à :</strong> <span>&quot;ann@example.com&quot; &lt;ann@example.com&gt;</span><br><strong>objet :</strong> <span>Re: Plan</span></p><br><p style="margin: 0;">Bonjour,</p><p style="margin: 0;">Voici le plan.</p></blockquote>"#;
+        let found = audit(html);
+        assert_eq!(found.cards, 1);
+        assert_eq!(found.headers, 1, "headless: {:?}", found.headless);
+
+        let framed = framed(html);
+        let header = framed.cards[0].header.clone().expect("a header");
+        assert_eq!(header.name.as_deref(), Some("Bob Example"));
+        assert_eq!(header.address.as_deref(), Some("bob@example.com"));
+        assert_eq!(header.date.as_deref(), Some("1 décembre 2026 à 13:14"));
+    }
+
+    #[test]
     fn a_forward_sent_without_a_word_is_the_message_not_a_miss() {
         let found = audit(
             "<div>---------- Forwarded message ---------<br>From: Bob Example &lt;bob@example.com&gt;<br>Date: Monday<br>Subject: Plan</div><div>The plan.</div>",

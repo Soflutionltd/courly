@@ -301,7 +301,7 @@ fn editor_view(editor: &Editor) -> Element<'_, TemplatesMessage> {
     let body = container(
         rich_text_editor(&editor.body)
             .on_action(TemplatesMessage::Body)
-            .font(crate::font::text())
+            .font(crate::ui::widgets::mail_font())
             .height(Length::Fixed(TEMPLATE_EDITOR_HEIGHT))
             .width(Length::Fill),
     )
@@ -357,8 +357,14 @@ fn field<'a>(
 
 fn formatting_bar<'a>(editor: &'a Editor) -> Element<'a, TemplatesMessage> {
     let edit = |action| TemplatesMessage::Body(RteAction::Edit(action));
-    let style_tool = |glyph: fn() -> iced::widget::Text<'a>, label, style| {
-        widgets::Tool::icon(glyph, label, edit(EditAction::ToggleInlineStyle(style)))
+    let caret = widgets::CaretContext::of(&editor.body);
+    let style_tool = |glyph: fn() -> iced::widget::Text<'a>, label, style: InlineStyle| {
+        widgets::Tool::toggle(
+            glyph,
+            label,
+            edit(EditAction::ToggleInlineStyle(style)),
+            caret.style.contains(style),
+        )
     };
     let list_tool = |glyph: fn() -> iced::widget::Text<'a>, label, ordered| {
         widgets::Tool::icon(
@@ -369,7 +375,7 @@ fn formatting_bar<'a>(editor: &'a Editor) -> Element<'a, TemplatesMessage> {
     };
     let bar = widgets::format_bar(
         &editor.format_bar,
-        widgets::CaretContext::of(&editor.body),
+        caret,
         TemplatesMessage::ToggleFormatMenu,
         TemplatesMessage::FormatQuery,
         edit,

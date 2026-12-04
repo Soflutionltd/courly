@@ -422,21 +422,16 @@ fn resolve_insert(
     // against the post-delete document, because the deletion can remove the
     // very runs the insertion offset would otherwise inherit from.
     let scratch: Document;
+    // `pending_style` holds the styles toggled at the caret before typing:
+    // each one flips the style the text would take otherwise, so bold
+    // toggled inside bold text types plain.
     let (target_doc, insert_pos, style) = if selection.is_collapsed() {
         let pos = selection.focus;
-        let style = if pending_style.is_empty() {
-            resolve_style_at(doc, pos)
-        } else {
-            pending_style
-        };
+        let style = resolve_style_at(doc, pos).symmetric_difference(pending_style);
         (doc, pos, style)
     } else {
         let pos = post_delete_position(doc, selection);
-        let style = if pending_style.is_empty() {
-            style_at_position(doc, pos)
-        } else {
-            pending_style
-        };
+        let style = style_at_position(doc, pos).symmetric_difference(pending_style);
         let delete_ops = build_delete_selection(doc, selection);
         let mut post_delete = doc.clone();
         for op in &delete_ops {
@@ -487,7 +482,7 @@ fn resolve_insert(
 ///   do NOT inherit the link's style. Only typing strictly inside a link extends it.
 ///   (This function only returns InlineStyle, not link info, so link exclusivity is
 ///   handled separately by the caller.)
-fn resolve_style_at(doc: &Document, pos: DocPosition) -> InlineStyle {
+pub(crate) fn resolve_style_at(doc: &Document, pos: DocPosition) -> InlineStyle {
     let Some(block) = doc.block(pos.block_index) else {
         return InlineStyle::empty();
     };
@@ -535,7 +530,7 @@ fn resolve_style_at(doc: &Document, pos: DocPosition) -> InlineStyle {
 /// selection: the typed text takes on the style of the first character it
 /// replaces, matching mainstream editor behavior. Falls back to the last
 /// run's style past the end of the block.
-fn style_at_position(doc: &Document, pos: DocPosition) -> InlineStyle {
+pub(crate) fn style_at_position(doc: &Document, pos: DocPosition) -> InlineStyle {
     let Some(runs) = doc.block(pos.block_index).and_then(Block::runs) else {
         return InlineStyle::empty();
     };
@@ -2320,11 +2315,13 @@ mod tests {
             runs: vec![StyledRun::styled("hello", InlineStyle::BOLD)],
         }]);
         let sel = DocSelection::caret(DocPosition::new(0, 5));
+        // Italic toggled at the caret: it is added to the bold the caret
+        // is in, which stays.
         let ops = resolve(
             &doc,
             sel,
             EditAction::InsertText("x".into()),
-            InlineStyle::BOLD | InlineStyle::ITALIC,
+            InlineStyle::ITALIC,
         );
         apply_ops(&mut doc, &ops);
         assert_eq!(block_text(&doc, 0), "hellox");

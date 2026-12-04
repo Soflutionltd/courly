@@ -91,7 +91,7 @@ Server-synced drafts (the other half of the Drafts list) arrive through the norm
 
 ## Count semantics
 
-Universal-folder pills in the sidebar match Outlook, which users compare Courly against folder by folder. They count synced messages in the folder (`message_folders`), not threads: Inbox, Sent, Trash and Archive count the unread ones, Drafts and Spam count every message. A conversation with one unread reply therefore counts once in the Inbox and not in Sent, where the user's own message sits. The All-Accounts Inbox pill is the sum of the accounts' Inboxes. No pill is capped.
+Universal-folder pills in the sidebar match Outlook, which users compare Courly against folder by folder. They count synced messages in the folder (`message_folders`), not threads: Inbox, Trash and Archive count the unread ones, Drafts and Spam count every message. Sent shows no pill: what left waits for nothing. The outbox counts every message that has not left, read or not, plus the sent messages the app still holds (in their undo delay, or being sent), which are not in the database. The All-Accounts Inbox pill is the sum of the accounts' Inboxes. No pill is capped.
 
 `get_draft_count_with_local` still exists for callers that want synced and local drafts together (pane headers, compose-pane indicators) but is not routed to the sidebar pill.
 

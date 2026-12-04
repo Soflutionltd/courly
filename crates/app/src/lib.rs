@@ -54,6 +54,7 @@ mod main_view;
 #[cfg(target_os = "macos")]
 mod menu_bar;
 mod message;
+mod message_grouping;
 mod new_mail;
 pub mod notification_queue;
 mod pop_out;
@@ -66,6 +67,8 @@ mod signature_html;
 mod subject;
 mod subscription;
 mod translate;
+mod translation_cache;
+mod translation_models;
 mod ui;
 mod unsubscribe;
 mod update;

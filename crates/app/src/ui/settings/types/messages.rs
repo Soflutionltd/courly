@@ -36,6 +36,10 @@ pub enum SettingsMessage {
     ToggleComposeRequestReadReceipt(bool),
     /// Show or hide a part of the folder column.
     ToggleSidebarSection(crate::sidebar_sections::SidebarSection, bool),
+    /// Show a smart folder or a label in the folder column, or hide it.
+    ToggleSidebarItem(crate::sidebar_sections::HiddenItem, bool),
+    /// Show every folder as conversations, or one row per message.
+    ToggleConversations(bool),
     MailCheckIntervalChanged(String),
     ToggleSelect(SelectField),
     // About
@@ -67,6 +71,13 @@ pub enum SettingsMessage {
     // Subscriptions
     /// The user asked to leave the list whose latest message has this id.
     LeaveList(String),
+    // Translator
+    /// Download the translation models of the language with this code.
+    DownloadLanguage(String),
+    /// Remove the translation models of the language with this code.
+    RemoveLanguage(String),
+    /// A download or removal of the language with this code ended.
+    LanguageWorkDone(String, Result<(), String>),
     // AI
     AiProviderChanged(String),
     AiModelChanged(String),
@@ -366,6 +377,8 @@ pub enum SettingsEvent {
     ReorderLabelGroups(Vec<(i64, i64)>),
     /// The parts shown in the folder column changed: apply and persist.
     SidebarSectionsChanged(crate::sidebar_sections::HiddenSections),
+    /// Where the list shows conversations changed: store it and list again.
+    MessageGroupingChanged(crate::message_grouping::MessageGrouping),
     /// Create (`label_id: None`, one write per account) or update one
     /// provider label. `color` is `(bg, fg)`; `None` keeps the provider's.
     SaveLabel {

@@ -358,6 +358,24 @@ fn sidebar_section(state: &Settings) -> Element<'_, SettingsMessage> {
                 "settings.sidebar.labels",
                 "settings.sidebar.labels_description",
             ),
-        ],
+        ]
+        .into_iter()
+        // Then each smart folder and label on its own, as its right-click
+        // menu hides it and its section's menu shows it again.
+        .chain(state.sidebar_items.iter().map(|(item, name)| {
+            use crate::sidebar_sections::HiddenItem;
+            let kind = match item {
+                HiddenItem::SmartFolder(_) => t!("settings.sidebar.item_smart_folder"),
+                HiddenItem::Label(_) => t!("settings.sidebar.item_label"),
+            };
+            let item = item.clone();
+            toggle_row(
+                name.as_str(),
+                kind,
+                state.sidebar_hidden.shows_item(&item),
+                move |shown| SettingsMessage::ToggleSidebarItem(item.clone(), shown),
+            )
+        }))
+        .collect(),
     )
 }

@@ -345,7 +345,7 @@ fn signature_body(editor: &SignatureEditorState) -> Element<'_, SettingsMessage>
                 rich_text_editor(&editor.body_editor)
                     .on_action(SettingsMessage::SignatureEditorAction)
                     .on_paste_html(SettingsMessage::SignatureEditorPasteHtml)
-                    .font(crate::font::text())
+                    .font(crate::ui::widgets::mail_font())
                     // Grows with the signature so it is seen whole, without
                     // an inner scroll; the sheet itself scrolls if needed.
                     .height(Length::Shrink.min(SIGNATURE_EDITOR_MIN_HEIGHT))
@@ -418,17 +418,23 @@ fn signature_account_row<'a>(
 fn signature_formatting_toolbar<'a>(
     editor: &'a SignatureEditorState,
 ) -> Element<'a, SettingsMessage> {
+    let caret = crate::ui::widgets::CaretContext::of(&editor.body_editor);
     let bar = crate::ui::widgets::format_bar(
         &editor.format_bar,
-        crate::ui::widgets::CaretContext::of(&editor.body_editor),
+        caret,
         SettingsMessage::SignatureEditorToggleFormatMenu,
         SettingsMessage::SignatureEditorFormatQuery,
         |action| SettingsMessage::SignatureEditorAction(RteAction::Edit(action)),
     );
 
     let edit = |action| SettingsMessage::SignatureEditorAction(RteAction::Edit(action));
-    let inline_tool = |glyph: fn() -> iced::widget::Text<'a>, label, style_bit| {
-        Tool::icon(glyph, label, edit(EditAction::ToggleInlineStyle(style_bit)))
+    let inline_tool = |glyph: fn() -> iced::widget::Text<'a>, label, style_bit: InlineStyle| {
+        Tool::toggle(
+            glyph,
+            label,
+            edit(EditAction::ToggleInlineStyle(style_bit)),
+            caret.style.contains(style_bit),
+        )
     };
     let list_tool = |glyph: fn() -> iced::widget::Text<'a>, label, ordered| {
         Tool::icon(

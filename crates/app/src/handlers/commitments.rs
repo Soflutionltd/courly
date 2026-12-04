@@ -116,9 +116,26 @@ impl ReadyApp {
         text: &str,
         direction: Direction,
     ) -> Task<Message> {
-        let Some(message) = self.reading_pane.thread_messages.get(message_index) else {
+        let Some(message) = self
+            .reading_pane
+            .thread_messages
+            .get(message_index)
+            .cloned()
+        else {
             return Task::none();
         };
+        self.note_commitment_on(&message, text, direction)
+    }
+
+    /// Open the dialog on `text`, a commitment drawn from `message`. A
+    /// message rebuilt from a quote the mailbox no longer holds has no id:
+    /// the commitment then points at no message.
+    pub(crate) fn note_commitment_on(
+        &mut self,
+        message: &crate::db::ThreadMessage,
+        text: &str,
+        direction: Direction,
+    ) -> Task<Message> {
         // The other person: whoever wrote the mail, or the first one it
         // was written to when the reader wrote it.
         let (person_name, person_address) = if message.is_own_message {
@@ -141,8 +158,8 @@ impl ReadyApp {
             person_name,
             person_address,
             due_date: None,
-            thread_id: Some(message.thread_id.clone()),
-            message_id: Some(message.id.clone()),
+            thread_id: Some(message.thread_id.clone()).filter(|id| !id.is_empty()),
+            message_id: Some(message.id.clone()).filter(|id| !id.is_empty()),
             done: false,
         };
         self.commitment_dialog = Some(CommitmentDialog::new(draft, jiff::Zoned::now().date()));

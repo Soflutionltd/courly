@@ -30,6 +30,8 @@ mod server;
 mod token;
 mod tools;
 
+pub(crate) use tools::notify_mailbox_changed;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 

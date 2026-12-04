@@ -715,6 +715,46 @@ pub struct ActionExecutionPlan {
     pub hidden: HiddenThreads,
     /// How this plan can be performed again once undone.
     pub replay: Replay,
+    /// The messages each target thread's operation is aimed at, when the
+    /// list shows one row per message and the operation can reach single
+    /// messages. A thread absent from it is acted on whole.
+    pub messages: MessageTargets,
+}
+
+/// The messages an action is aimed at, by `(account id, thread id)`: a
+/// list showing one row per message acts on the messages of the rows
+/// selected, not on their whole conversations.
+pub type MessageTargets = std::collections::BTreeMap<(String, String), Vec<String>>;
+
+/// Whether `op` can be aimed at some messages of a conversation. Labels,
+/// pin, mute and snooze belong to the conversation itself.
+pub fn aims_at_messages(op: &MailOperation) -> bool {
+    match op {
+        MailOperation::Archive
+        | MailOperation::Trash
+        | MailOperation::PermanentDelete
+        | MailOperation::SetSpam { .. }
+        | MailOperation::SetStarred { .. }
+        | MailOperation::SetRead { .. }
+        | MailOperation::MoveToFolder { .. } => true,
+        MailOperation::SetPinned { .. }
+        | MailOperation::SetMuted { .. }
+        | MailOperation::AddLabel { .. }
+        | MailOperation::RemoveLabel { .. }
+        | MailOperation::ApplyLabelGroup { .. }
+        | MailOperation::RemoveLabelGroup { .. }
+        | MailOperation::Snooze { .. }
+        | MailOperation::Unsnooze => false,
+    }
+}
+
+/// `messages` limited to the threads of one account.
+pub fn messages_of_account(messages: &MessageTargets, account_id: &str) -> MessageTargets {
+    messages
+        .iter()
+        .filter(|((account, _), _)| account == account_id)
+        .map(|(key, ids)| (key.clone(), ids.clone()))
+        .collect()
 }
 
 /// What redo needs: the intent as the user gave it and the threads it was
@@ -724,6 +764,17 @@ pub struct ActionExecutionPlan {
 pub struct RedoAction {
     pub intent: MailActionIntent,
     pub threads: Vec<(String, String)>,
+    /// The messages of those threads the action was aimed at.
+    pub messages: MessageTargets,
+}
+
+/// What an undo entry keeps besides its inverse payloads.
+#[derive(Debug, Clone, Default)]
+pub struct UndoContext {
+    /// The intent that performs the action again once undone.
+    pub redo: Option<RedoAction>,
+    /// The messages the action was aimed at: its inverse aims at them too.
+    pub messages: MessageTargets,
 }
 
 /// Whether a plan can be redone after its undo, and whether it is itself a
@@ -752,6 +803,7 @@ impl Replay {
                 .filter(|(account, _)| account == account_id)
                 .cloned()
                 .collect(),
+            messages: messages_of_account(&action.messages, account_id),
         };
         match self {
             Self::None => Self::None,
@@ -878,17 +930,25 @@ pub fn resolve_intent(intent: MailActionIntent, ctx: &UiContext) -> ResolveOutco
 pub fn build_execution_plan(
     outcome: ResolveOutcome,
     threads: &[(String, String)],
+    messages: &MessageTargets,
     thread_list: &mut crate::ui::thread_list::ThreadList,
 ) -> Option<ActionExecutionPlan> {
     match outcome {
         ResolveOutcome::Resolved(resolved) => {
             let behavior = completion_behavior(&resolved.operation);
+            // The messages go with the operation only when it can reach
+            // single messages; otherwise it takes their conversations.
+            let messages = if aims_at_messages(&resolved.operation) {
+                messages.clone()
+            } else {
+                MessageTargets::new()
+            };
             let operations = threads
                 .iter()
                 .map(|(a, t)| (a.clone(), t.clone(), resolved.operation.clone()))
                 .collect();
             let hidden = if behavior.view_effect == ViewEffect::LeavesCurrentView {
-                thread_list.hide_threads(threads)
+                thread_list.hide_rows(threads, &messages)
             } else {
                 HiddenThreads::default()
             };
@@ -899,6 +959,7 @@ pub fn build_execution_plan(
                 optimistic: vec![],
                 hidden,
                 replay: Replay::None,
+                messages,
             })
         }
         ResolveOutcome::PerThreadToggle {
@@ -907,16 +968,28 @@ pub fn build_execution_plan(
         } => {
             // C1: to value doesn't affect behavior class
             let behavior = completion_behavior(&toggle_to_operation(field, true));
+            let messages = if aims_at_messages(&toggle_to_operation(field, true)) {
+                messages.clone()
+            } else {
+                MessageTargets::new()
+            };
             let mut operations = Vec::with_capacity(threads.len());
             let mut optimistic = Vec::with_capacity(threads.len());
 
             for (account_id, thread_id) in threads {
-                let thread = thread_list
-                    .threads
-                    .iter_mut()
-                    .find(|t| t.account_id == *account_id && t.id == *thread_id);
+                let key = (account_id.clone(), thread_id.clone());
+                let only = messages.get(&key);
+                // The rows the toggle flips: every row of the thread, or
+                // the rows of the messages it is aimed at.
+                let mut rows = thread_list.threads.iter_mut().filter(|t| {
+                    t.account_id == *account_id
+                        && t.id == *thread_id
+                        && only.is_none_or(|ids| {
+                            t.message_id.as_ref().is_some_and(|id| ids.contains(id))
+                        })
+                });
 
-                if let Some(t) = thread {
+                if let Some(t) = rows.next() {
                     // I2: strict ordering - read prior, compute op, record mutation, flip UI
                     let previous = read_toggle_field(field, t);
                     let new_value = !previous;
@@ -932,6 +1005,9 @@ pub fn build_execution_plan(
                         previous,
                     ));
                     write_toggle_field(field, t, new_value);
+                    for t in rows {
+                        write_toggle_field(field, t, new_value);
+                    }
                 } else {
                     // Thread not in list (concurrent removal). Skip entirely -
                     // don't fabricate an operation or mutation. operations and
@@ -941,6 +1017,12 @@ pub fn build_execution_plan(
                     );
                 }
             }
+            // A pinned mail goes up to the pinned group at the click, an
+            // unpinned one back among the others, without waiting for the
+            // list to reload.
+            if matches!(field, ToggleField::Pin) {
+                thread_list.reorder_pins();
+            }
 
             Some(ActionExecutionPlan {
                 operations,
@@ -949,6 +1031,7 @@ pub fn build_execution_plan(
                 optimistic,
                 hidden: HiddenThreads::default(),
                 replay: Replay::None,
+                messages,
             })
         }
         ResolveOutcome::NoOp => None,
@@ -1038,8 +1121,8 @@ mod tests {
             from("SENT")
         );
         assert_eq!(
-            trash_from(SidebarSelection::ProviderFolder(FolderId::from("g-hotel"))),
-            from("g-hotel")
+            trash_from(SidebarSelection::ProviderFolder(FolderId::from("g-devis"))),
+            from("g-devis")
         );
         // It still reads as a deletion, and its undo as one.
         let behavior = completion_behavior(&from("INBOX"));
@@ -1068,6 +1151,10 @@ mod tests {
                 ("b".to_owned(), "t2".to_owned()),
                 ("a".to_owned(), "t3".to_owned()),
             ],
+            messages: MessageTargets::from([
+                (("a".to_owned(), "t1".to_owned()), vec!["m1".to_owned()]),
+                (("b".to_owned(), "t2".to_owned()), vec!["m2".to_owned()]),
+            ]),
         });
         let Replay::Fresh(limited) = replay.for_account("a") else {
             panic!("a fresh replay stays fresh");
@@ -1078,6 +1165,10 @@ mod tests {
                 ("a".to_owned(), "t1".to_owned()),
                 ("a".to_owned(), "t3".to_owned())
             ]
+        );
+        assert_eq!(
+            limited.messages,
+            MessageTargets::from([(("a".to_owned(), "t1".to_owned()), vec!["m1".to_owned()])])
         );
         assert!(matches!(Replay::None.for_account("a"), Replay::None));
     }
@@ -1098,6 +1189,7 @@ mod tests {
             optimistic: Vec::new(),
             hidden: HiddenThreads::default(),
             replay: Replay::None,
+            messages: MessageTargets::new(),
         };
         let outcomes = [service_api::actions::ActionOutcome::Success];
         let payloads = build_undo_payloads(&plan, &outcomes);

@@ -18,3 +18,9 @@ Soflution Ltd with their changes:
 
 Third-party libraries keep their own licenses, listed in
 THIRD-PARTY-LICENSES.html inside the application.
+
+Mails are translated by Lingojet (https://github.com/Soflutionltd/lingojet),
+licensed under the Mozilla Public License 2.0 (its text is in
+THIRD-PARTY-LICENSES.html inside the application). The translation models
+it runs are downloaded from Mozilla at the reader's request and are not
+part of the application.

@@ -1058,6 +1058,21 @@ pub struct DeleteDraftParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeleteDraftAck;
 
+/// `action.save_draft`: upsert a compose draft into `local_drafts` as soon
+/// as the UI has made it durable in its draft WAL, so the Drafts folder
+/// shows it without waiting for the next boot's WAL drain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveDraftParams {
+    /// The draft as one WAL entry's `params` object, in the JSON shape
+    /// pinned by `DRAFT_WAL_GOLDEN_FIXTURE_JSON`. Kept as text so this
+    /// crate does not depend on the database crate that owns the type.
+    pub draft_json: String,
+}
+
+/// `action.save_draft` ack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveDraftAck;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RequestParams {
     HealthPing,
@@ -1151,6 +1166,10 @@ pub enum RequestParams {
     /// Delete a saved draft, locally and on the server when it was synced.
     ActionDeleteDraft {
         params: DeleteDraftParams,
+    },
+    /// Save a compose draft into `local_drafts` right after its WAL append.
+    ActionSaveDraft {
+        params: SaveDraftParams,
     },
     /// Phase 3 plan scope item 1: kick a sync run for the given account.
     /// The handler returns within microseconds (acquires the per-account
@@ -1810,6 +1829,7 @@ impl RequestParams {
             Self::ActionCancelScheduledSend { .. } => "action.cancel_scheduled_send",
             Self::ActionRescheduleSend { .. } => "action.reschedule_send",
             Self::ActionDeleteDraft { .. } => "action.delete_draft",
+            Self::ActionSaveDraft { .. } => "action.save_draft",
             Self::SyncStartAccount { .. } => "sync.start_account",
             Self::SyncCancelAccount { .. } => "sync.cancel_account",
             Self::SyncResumeAccount { .. } => "sync.resume_account",
@@ -1951,7 +1971,8 @@ impl RequestParams {
             Self::ActionSend { .. } => RequestTimeoutKind::Finite(Duration::from_secs(30)),
             Self::ActionCancelScheduledSend { .. }
             | Self::ActionRescheduleSend { .. }
-            | Self::ActionDeleteDraft { .. } => RequestTimeoutKind::Finite(Duration::from_secs(30)),
+            | Self::ActionDeleteDraft { .. }
+            | Self::ActionSaveDraft { .. } => RequestTimeoutKind::Finite(Duration::from_secs(30)),
             // Phase 6d-A: provider HTTPS round-trip dominates. Same
             // shape as ActionSend - the local DB leg is sub-ms; the
             // upstream call is the slow part.
@@ -2186,6 +2207,8 @@ impl RequestParams {
             | Self::SenderUnblock { .. }
             // Deleting a draft that is already gone is a no-op.
             | Self::ActionDeleteDraft { .. }
+            // Saving the same draft again writes the same row.
+            | Self::ActionSaveDraft { .. }
             | Self::LabelGroupReorder { .. }
             | Self::PinnedSearchUpdate { .. }
             | Self::PinnedSearchDelete { .. }
@@ -2287,6 +2310,7 @@ impl RequestParams {
             Self::ActionCancelScheduledSend { params } => serde_json::json!({ "params": params }),
             Self::ActionRescheduleSend { params } => serde_json::json!({ "params": params }),
             Self::ActionDeleteDraft { params } => serde_json::json!({ "params": params }),
+            Self::ActionSaveDraft { params } => serde_json::json!({ "params": params }),
             Self::SyncStartAccount { params } => serde_json::json!({ "params": params }),
             Self::SyncCancelAccount { params } => serde_json::json!({ "params": params }),
             Self::SyncResumeAccount { params } => serde_json::json!({ "params": params }),
@@ -2504,6 +2528,15 @@ impl RequestParams {
                 let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
                     .map_err(|e| format!("action.delete_draft params: {e}"))?;
                 Ok(Self::ActionDeleteDraft { params: p.params })
+            }
+            "action.save_draft" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: SaveDraftParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("action.save_draft params: {e}"))?;
+                Ok(Self::ActionSaveDraft { params: p.params })
             }
             "sync.start_account" => {
                 #[derive(Deserialize)]
@@ -3419,6 +3452,7 @@ mod tests {
                     dest: WireFolderId("inbox".into()),
                     source: Some(WireFolderId("archive".into())),
                 },
+                message_ids: None,
             }],
         };
         let original = RequestParams::ActionExecutePlan { plan };
@@ -5461,6 +5495,23 @@ mod tests {
         .expect("parse");
         assert_eq!(parsed, original);
         assert_eq!(original.method_name(), "action.delete_draft");
+        assert_eq!(original.idempotency(), Idempotency::Conditional);
+    }
+
+    #[test]
+    fn save_draft_round_trips_and_may_be_replayed() {
+        let original = RequestParams::ActionSaveDraft {
+            params: SaveDraftParams {
+                draft_json: r#"{"id":"draft-1"}"#.into(),
+            },
+        };
+        let parsed = RequestParams::from_method_params(
+            original.method_name(),
+            Some(original.params_value()),
+        )
+        .expect("parse");
+        assert_eq!(parsed, original);
+        assert_eq!(original.method_name(), "action.save_draft");
         assert_eq!(original.idempotency(), Idempotency::Conditional);
     }
 }

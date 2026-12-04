@@ -93,7 +93,66 @@ impl ReadyApp {
             }
             SidebarEvent::LayoutChanged(json) => self.persist_sidebar_layout(json),
             SidebarEvent::Folder(command) => self.handle_folder_command(command),
+            SidebarEvent::HiddenChanged(hidden) => self.apply_sidebar_hidden(hidden),
         }
+    }
+
+    /// Where the list shows conversations changed, from the settings or a
+    /// folder's menu: keep it, store it, and list the current folder again.
+    pub(crate) fn apply_message_grouping(
+        &mut self,
+        grouping: crate::message_grouping::MessageGrouping,
+    ) -> Task<Message> {
+        let stored = grouping.to_setting();
+        self.sidebar.message_grouping = grouping.clone();
+        self.settings.message_grouping = grouping;
+        let reload = self.load_navigation_and_threads();
+        let Some(client) = self.service_client.as_ref().cloned() else {
+            log::warn!("settings.set: no ServiceClient yet; message grouping not persisted");
+            return reload;
+        };
+        let persist = Task::perform(
+            async move {
+                client
+                    .set_settings(vec![service_api::SettingValue::MessageGrouping(stored)])
+                    .await
+            },
+            |result| {
+                if let Err(e) = result {
+                    log::warn!("settings.set message_grouping failed: {e}");
+                }
+                Message::Noop
+            },
+        );
+        Task::batch([reload, persist])
+    }
+
+    /// What the folder column hides changed, in the settings or from a
+    /// right-click menu: both keep it, and it is stored.
+    pub(crate) fn apply_sidebar_hidden(
+        &mut self,
+        hidden: crate::sidebar_sections::HiddenSections,
+    ) -> Task<Message> {
+        let stored = hidden.to_setting();
+        self.sidebar.hidden_sections = hidden.clone();
+        self.settings.sidebar_hidden = hidden;
+        let Some(client) = self.service_client.as_ref().cloned() else {
+            log::warn!("settings.set: no ServiceClient yet; sidebar parts not persisted");
+            return Task::none();
+        };
+        Task::perform(
+            async move {
+                client
+                    .set_settings(vec![service_api::SettingValue::SidebarHidden(stored)])
+                    .await
+            },
+            |result| {
+                if let Err(e) = result {
+                    log::warn!("settings.set sidebar_hidden failed: {e}");
+                }
+                Message::Noop
+            },
+        )
     }
 
     fn persist_sidebar_layout(&self, json: String) -> Task<Message> {
@@ -188,6 +247,21 @@ impl ReadyApp {
             ThreadListEvent::RowPressed(idx) => {
                 self.start_thread_drag(idx);
                 Task::none()
+            }
+            ThreadListEvent::LoadConversation {
+                account_id,
+                thread_id,
+            } => self.load_conversation_rows(account_id, thread_id),
+            ThreadListEvent::ConversationMessageOpened { index, message_id } => {
+                // The conversation opens scrolled to that message, as a
+                // search result found through it does.
+                if let Some(thread) = self.thread_list.threads.get_mut(index) {
+                    thread.match_message_id = Some(message_id);
+                }
+                Task::batch([
+                    self.handle_select_thread(index),
+                    self.schedule_window_save(),
+                ])
             }
             ThreadListEvent::PressedRowLeft => {
                 self.begin_thread_drag();
@@ -302,6 +376,10 @@ impl ReadyApp {
 
     pub(crate) fn handle_reading_pane_event(&mut self, event: ReadingPaneEvent) -> Task<Message> {
         match event {
+            ReadingPaneEvent::CancelSend(send_id) => self.cancel_held_send(&send_id),
+            ReadingPaneEvent::OpenTranslator => {
+                self.open_settings(crate::ui::settings::Tab::Translator)
+            }
             ReadingPaneEvent::OpenMessagePopOut { message_index } => {
                 self.open_message_view_window(message_index)
             }
@@ -330,6 +408,12 @@ impl ReadyApp {
                     original_subject: self.current_subject(),
                 },
             ),
+            ReadingPaneEvent::ActOnQuote {
+                message_index,
+                position,
+                action,
+            } => self.handle_quote_action(message_index, position, action),
+            ReadingPaneEvent::LookUpQuotes(quotes) => self.look_up_quote_attachments(quotes),
             ReadingPaneEvent::EditContact { email } => {
                 // Open the contact editor in settings for this email.
                 // Find or create the contact, then open settings with editor.
@@ -478,10 +562,21 @@ impl ReadyApp {
 
     /// Create a calendar event pre-filled from the given email message.
     pub(crate) fn create_event_from_email(&mut self, message_index: usize) -> Task<Message> {
-        use crate::ui::calendar::{CalendarEventData, CalendarWorkflow, EditorSession};
+        let Some(msg) = self
+            .reading_pane
+            .thread_messages
+            .get(message_index)
+            .cloned()
+        else {
+            return Task::none();
+        };
+        self.create_event_from_message(&msg)
+    }
 
-        let msg = self.reading_pane.thread_messages.get(message_index);
-        let Some(msg) = msg else { return Task::none() };
+    /// Open the calendar editor on a new event drawn from `msg`: its
+    /// subject, its summary and its account.
+    pub(crate) fn create_event_from_message(&mut self, msg: &db::ThreadMessage) -> Task<Message> {
+        use crate::ui::calendar::{CalendarEventData, CalendarWorkflow, EditorSession};
 
         let title = msg.subject.clone().unwrap_or_default();
         let description = msg.snippet.clone().unwrap_or_default();
@@ -804,6 +899,224 @@ impl ReadyApp {
         self.open_inline_compose(state, mode)
     }
 
+    /// Look for the stored message each quote stands for, in the local
+    /// database only, and hand its attachments to the reading pane: the
+    /// quote's card shows them, as the message's own card would.
+    pub(crate) fn look_up_quote_attachments(
+        &self,
+        quotes: Vec<ui::reading_pane::QuoteLookUp>,
+    ) -> Task<Message> {
+        Task::batch(quotes.into_iter().map(|look_up| {
+            let db = Arc::clone(&self.db);
+            Task::perform(
+                async move {
+                    let found = find_quote_attachments(&db, &look_up).await;
+                    (look_up, found)
+                },
+                |(look_up, found)| match found {
+                    Ok(Some((message_id, attachments))) => {
+                        Message::ReadingPane(ReadingPaneMessage::QuoteOriginalFound {
+                            quoting_id: look_up.quoting_id,
+                            position: look_up.position,
+                            message_id,
+                            attachments,
+                        })
+                    }
+                    Ok(None) => Message::Noop,
+                    Err(error) => {
+                        log::warn!("Looking for a quoted message's attachments failed: {error}");
+                        Message::Noop
+                    }
+                },
+            )
+        }))
+    }
+
+    /// Read the messages of a conversation unfolded in the list, as rows
+    /// each standing for one message. A row names the folder its message is
+    /// filed in when it is not the folder open, as Outlook does for a reply
+    /// in Sent. A conversation that cannot be read folds back.
+    pub(crate) fn load_conversation_rows(
+        &self,
+        account_id: String,
+        thread_id: String,
+    ) -> Task<Message> {
+        let Some(parent) = self
+            .thread_list
+            .threads
+            .iter()
+            .find(|thread| thread.account_id == account_id && thread.id == thread_id)
+            .cloned()
+        else {
+            return Task::none();
+        };
+        let open_folder = self.sidebar.selection.folder_id_for_thread_query();
+        let db = Arc::clone(&self.db);
+        let (read_account, read_thread) = (account_id.clone(), thread_id.clone());
+        Task::perform(
+            async move {
+                db.load_conversation_messages(read_account, read_thread)
+                    .await
+            },
+            move |result| {
+                let messages = match result {
+                    Ok(messages) => messages
+                        .into_iter()
+                        .map(|message| conversation_row(&parent, message, open_folder.as_deref()))
+                        .collect(),
+                    Err(error) => {
+                        log::warn!("Reading an unfolded conversation failed: {error}");
+                        Vec::new()
+                    }
+                };
+                Message::ThreadList(ThreadListMessage::ConversationLoaded {
+                    account_id,
+                    thread_id,
+                    messages,
+                })
+            },
+        )
+    }
+
+    /// Read again every conversation unfolded in the list, after the list
+    /// itself was read: a new message shows under its conversation.
+    pub(crate) fn reload_unfolded_conversations(&self) -> Task<Message> {
+        Task::batch(
+            self.thread_list
+                .unfolded_conversations()
+                .into_iter()
+                .map(|(account_id, thread_id)| self.load_conversation_rows(account_id, thread_id)),
+        )
+    }
+
+    /// Act on a message quoted at the end of another as on a message of the
+    /// conversation, the way Outlook does: the stored message is looked
+    /// for in every folder of every account, by its sender and the date the
+    /// quote gives, and acted on when found. A message the mailbox no
+    /// longer holds is rebuilt from the quote itself.
+    pub(crate) fn handle_quote_action(
+        &mut self,
+        message_index: usize,
+        position: usize,
+        action: crate::ui::widgets::QuoteAction,
+    ) -> Task<Message> {
+        use crate::ui::widgets::QuoteAction;
+        let Some(quote) = self.reading_pane.quoted_original(message_index, position) else {
+            return Task::none();
+        };
+        if let Some(place) = quote.message {
+            return match quote_answer_mode(action, self.current_subject()) {
+                Some(mode) => self.handle_reading_pane_compose(place, mode),
+                None => match action {
+                    QuoteAction::CreateEvent => self.create_event_from_email(place),
+                    QuoteAction::PopOut => self.open_message_view_window(place),
+                    _ => {
+                        let subject = self
+                            .reading_pane
+                            .thread_messages
+                            .get(place)
+                            .and_then(|message| message.subject.clone())
+                            .unwrap_or_else(|| self.current_subject());
+                        self.note_commitment(
+                            place,
+                            &subject,
+                            ui::commitment_dialog::Direction::Owed,
+                        )
+                    }
+                },
+            };
+        }
+        let Some(body_store) = self.body_store.clone() else {
+            return self.act_on_quoted_original(crate::ui::reading_pane::QuoteLookup {
+                quote,
+                action,
+                found: None,
+            });
+        };
+        let db = Arc::clone(&self.db);
+        let inline_images = self.inline_image_store.clone();
+        Task::perform(
+            async move {
+                let found =
+                    match find_quoted_original(&db, &body_store, inline_images.as_ref(), &quote)
+                        .await
+                    {
+                        Ok(found) => found,
+                        Err(error) => {
+                            log::warn!("Looking for a quoted message failed: {error}");
+                            None
+                        }
+                    };
+                crate::ui::reading_pane::QuoteLookup {
+                    quote,
+                    action,
+                    found,
+                }
+            },
+            |lookup| Message::QuotedOriginalLooked(Box::new(lookup)),
+        )
+    }
+
+    /// Carry out a button of a quoted message's card: on the stored message
+    /// when the mailbox held it, otherwise on the quote. An answer to the
+    /// quote goes to the recipients its header names, with its text quoted
+    /// under it; the other actions take the quote as a message of its own.
+    pub(crate) fn act_on_quoted_original(
+        &mut self,
+        lookup: crate::ui::reading_pane::QuoteLookup,
+    ) -> Task<Message> {
+        use crate::ui::widgets::QuoteAction;
+        let subject = lookup
+            .found
+            .as_ref()
+            .and_then(|(message, _)| message.subject.clone())
+            .unwrap_or_else(|| self.current_subject());
+        let Some(mode) = quote_answer_mode(lookup.action, subject.clone()) else {
+            let stored = lookup.found.is_some();
+            let message = match lookup.found {
+                Some((message, _)) => message,
+                None => quoted_thread_message(&lookup.quote, &subject),
+            };
+            return match lookup.action {
+                QuoteAction::CreateEvent => self.create_event_from_message(&message),
+                QuoteAction::PopOut => self.open_message_view_for(&message, stored),
+                _ => self.note_commitment_on(
+                    &message,
+                    &subject,
+                    ui::commitment_dialog::Direction::Owed,
+                ),
+            };
+        };
+        if let Some((message, images)) = lookup.found {
+            // The answer carries the subject of the message it answers,
+            // which may have changed along the conversation.
+            let images = crate::ui::mail_body::inline_image_bytes(&images);
+            let source = pop_out::compose::ReplySource::from_thread_message(
+                &message,
+                Some(&message.thread_id),
+            )
+            .with_inline_images(&images);
+            let state =
+                pop_out::compose::ComposeState::new_reply(&self.sidebar.accounts, &mode, &source);
+            return self.open_inline_compose(state, mode);
+        }
+        let quote = &lookup.quote;
+        let source = pop_out::compose::ReplySource {
+            from_name: quote.name.as_deref(),
+            from_address: quote.address.as_deref(),
+            to_addresses: quote.to.as_deref(),
+            cc_addresses: quote.cc.as_deref(),
+            subject: Some(subject.as_str()),
+            quoted_date: quote.date.as_deref(),
+            body_text: quote.text.as_deref(),
+            account_id: Some(quote.account_id.as_str()),
+            ..pop_out::compose::ReplySource::default()
+        };
+        let state =
+            pop_out::compose::ComposeState::new_reply(&self.sidebar.accounts, &mode, &source);
+        self.open_inline_compose(state, mode)
+    }
+
     pub(crate) fn handle_status_bar(&mut self, msg: StatusBarMessage) -> Task<Message> {
         let (task, event) = self.status_bar.update(msg);
         let mut tasks = vec![task.map(Message::StatusBar)];
@@ -990,27 +1303,10 @@ impl ReadyApp {
                 handlers::labels::load_label_group_members_async(&self.db, group_id)
             }
             SettingsEvent::ReorderLabelGroups(orders) => self.handle_reorder_label_groups(orders),
-            SettingsEvent::SidebarSectionsChanged(hidden) => {
-                let stored = hidden.to_setting();
-                self.sidebar.hidden_sections = hidden;
-                let Some(client) = self.service_client.as_ref().cloned() else {
-                    log::warn!("settings.set: no ServiceClient yet; sidebar parts not persisted");
-                    return Task::none();
-                };
-                Task::perform(
-                    async move {
-                        client
-                            .set_settings(vec![service_api::SettingValue::SidebarHidden(stored)])
-                            .await
-                    },
-                    |result| {
-                        if let Err(e) = result {
-                            log::warn!("settings.set sidebar_hidden failed: {e}");
-                        }
-                        Message::Noop
-                    },
-                )
+            SettingsEvent::MessageGroupingChanged(grouping) => {
+                self.apply_message_grouping(grouping)
             }
+            SettingsEvent::SidebarSectionsChanged(hidden) => self.apply_sidebar_hidden(hidden),
             SettingsEvent::SaveLabel {
                 account_ids,
                 label_id,
@@ -1628,9 +1924,9 @@ impl ReadyApp {
             log::debug!("Thread selected: {}", t.id);
         }
 
-        // A sent message still held reopens in its compose, taken back.
+        // A sent message still held opens to be read; the send goes on.
         if let Some(row_id) = selected_id.as_deref()
-            && let Some(task) = self.reopen_held_send(row_id)
+            && let Some(task) = self.show_held_send(row_id)
         {
             return task;
         }
@@ -1850,6 +2146,7 @@ impl ReadyApp {
         self.settings.hidden_addresses = self.hidden_addresses.addresses().to_vec();
         self.sidebar.hidden_sections =
             crate::sidebar_sections::HiddenSections::parse(ui_snap.sidebar_hidden.as_deref());
+        self.sidebar.message_grouping = self.settings.message_grouping.clone();
         self.sync_sidebar_favorites();
         self.settings.persisted_preferences = Some(self.settings.committed_preferences.clone());
     }
@@ -2051,4 +2348,176 @@ fn managed_account(account: &db::Account) -> ui::settings::ManagedAccount {
             account.is_active,
         ),
     }
+}
+
+/// The row of one message of conversation `parent`, unfolded under it: the
+/// conversation's row, with that message's sender, text, date and state.
+/// Its folder is named when it is not `open_folder`, the folder the list
+/// shows; the canonical system folders take the app's own names, in the
+/// interface's language.
+fn conversation_row(
+    parent: &db::Thread,
+    message: rtsk::db::queries_extra::message_queries::ConversationMessage,
+    open_folder: Option<&str>,
+) -> db::Thread {
+    let folder_name = message
+        .folder
+        .filter(|(folder_id, _)| Some(folder_id.as_str()) != open_folder)
+        .map(|(folder_id, name)| match folder_id.as_str() {
+            "INBOX" => t!("main.folder.inbox").into_owned(),
+            "SENT" => t!("main.folder.sent").into_owned(),
+            "DRAFT" => t!("main.folder.drafts").into_owned(),
+            "archive" => t!("main.folder.archive").into_owned(),
+            "TRASH" => t!("main.folder.trash").into_owned(),
+            "SPAM" => t!("main.folder.spam").into_owned(),
+            _ => name,
+        });
+    db::Thread {
+        message_id: Some(message.id),
+        from_name: message.from_name,
+        from_address: message.from_address,
+        to_addresses: message.to_addresses,
+        subject: message.subject,
+        snippet: message.snippet,
+        last_message_at: Some(message.date),
+        is_read: message.is_read,
+        folder_name,
+        message_count: 1,
+        match_message_id: None,
+        ..parent.clone()
+    }
+}
+
+/// The compose mode of an answer to a quoted message, on `original_subject`:
+/// `None` for an action that writes no mail.
+fn quote_answer_mode(
+    action: ui::widgets::QuoteAction,
+    original_subject: String,
+) -> Option<ComposeMode> {
+    use ui::widgets::QuoteAction;
+    match action {
+        QuoteAction::Reply => Some(ComposeMode::Reply { original_subject }),
+        QuoteAction::ReplyAll => Some(ComposeMode::ReplyAll { original_subject }),
+        QuoteAction::Forward => Some(ComposeMode::Forward { original_subject }),
+        QuoteAction::CreateEvent | QuoteAction::NoteCommitment | QuoteAction::PopOut => None,
+    }
+}
+
+/// A quoted message the mailbox no longer holds, rebuilt from its quote as
+/// a message of the conversation: who wrote it, to whom, on `subject`, with
+/// its text. It has no id, being stored nowhere.
+fn quoted_thread_message(
+    quote: &ui::reading_pane::QuotedOriginal,
+    subject: &str,
+) -> db::ThreadMessage {
+    db::ThreadMessage {
+        id: String::new(),
+        thread_id: String::new(),
+        account_id: quote.account_id.clone(),
+        from_name: quote.name.clone(),
+        from_address: quote.address.clone(),
+        to_addresses: quote.to.clone(),
+        cc_addresses: quote.cc.clone(),
+        date: None,
+        subject: Some(subject.to_owned()),
+        message_id_header: None,
+        snippet: quote.text.clone(),
+        body_html: None,
+        body_text: quote.text.clone(),
+        is_read: true,
+        is_starred: false,
+        is_replied: false,
+        is_forwarded: false,
+        has_meeting_invite: false,
+        meeting_invite_method: None,
+        meeting_invite_uid: None,
+        list_unsubscribe: None,
+        list_unsubscribe_post: None,
+        auth_results: None,
+        is_own_message: false,
+    }
+}
+
+/// Where the stored message a quote stands for is: written by the quoted
+/// sender, before the message quoting it, at the minute and on the day the
+/// quote header gives. `None` when the mailbox no longer holds it. Read
+/// from the local database alone.
+async fn find_quoted_candidate(
+    db: &db::Db,
+    quote: &ui::reading_pane::QuotedOriginal,
+) -> Result<Option<rtsk::db::queries_extra::message_queries::QuotedCandidate>, String> {
+    let Some(before) = quote.quoted_at else {
+        return Ok(None);
+    };
+    let account_id = quote.account_id.clone();
+    let address = quote.address.clone();
+    let name = quote.name.clone();
+    let candidates = db
+        .with_read(move |conn| {
+            rtsk::db::queries_extra::message_queries::quoted_message_candidates(
+                conn,
+                &account_id,
+                address.as_deref(),
+                name.as_deref(),
+                before,
+            )
+        })
+        .await?;
+    Ok(candidates
+        .into_iter()
+        .find(|candidate| ui::widgets::written_then(quote.date.as_deref(), Some(candidate.date))))
+}
+
+/// The attachments of the stored message `look_up` stands for, with that
+/// message's id, as the quote's card shows them. Only a message of the
+/// conversation's own account counts: its attachments are fetched through
+/// that account. `None` when none is found or it carries none.
+async fn find_quote_attachments(
+    db: &db::Db,
+    look_up: &ui::reading_pane::QuoteLookUp,
+) -> Result<Option<(String, Vec<db::ThreadAttachment>)>, String> {
+    let Some(candidate) = find_quoted_candidate(db, &look_up.quote)
+        .await?
+        .filter(|candidate| candidate.account_id == look_up.quote.account_id)
+    else {
+        return Ok(None);
+    };
+    let attachments = db
+        .load_message_visible_attachments(candidate.account_id, candidate.id.clone())
+        .await?;
+    Ok((!attachments.is_empty()).then_some((candidate.id, attachments)))
+}
+
+/// The stored message a quote stands for, with the inline images of its
+/// conversation: written by the quoted sender, before the message quoting
+/// it, at the minute and on the day the quote header gives. `None` when the
+/// mailbox no longer holds it.
+async fn find_quoted_original(
+    db: &db::Db,
+    body_store: &rtsk::body_store::BodyStoreReadState,
+    inline_images: Option<&store::inline_image_store::InlineImageStoreReadState>,
+    quote: &ui::reading_pane::QuotedOriginal,
+) -> Result<
+    Option<(
+        db::ThreadMessage,
+        std::collections::HashMap<String, iced::widget::image::Handle>,
+    )>,
+    String,
+> {
+    let Some(candidate) = find_quoted_candidate(db, quote).await? else {
+        return Ok(None);
+    };
+    let detail = db::threads::load_thread_detail(
+        db,
+        body_store,
+        inline_images,
+        candidate.account_id,
+        candidate.thread_id,
+    )
+    .await?;
+    Ok(detail
+        .messages
+        .into_iter()
+        .find(|message| message.id == candidate.id)
+        .map(|message| (message, detail.inline_images)))
 }

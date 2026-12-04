@@ -1,39 +1,45 @@
 //! Floating card that offers, downloads and installs app updates.
 
-use iced::widget::{Space, button, column, container, opaque, progress_bar, row, text};
+use iced::widget::{Space, button, checkbox, column, container, opaque, progress_bar, row, text};
 use iced::{Alignment, Element, Length};
 use rust_i18n::t;
 
 use crate::ui::layout::{
-    ICON_SM, PAD_BUTTON, PAD_CARD, PAD_CHIP, SPACE_SM, SPACE_XS, SPACE_XXS, TEXT_LG, TEXT_SM,
-    UPDATE_BANNER_BOTTOM_OFFSET, UPDATE_BANNER_WIDTH, UPDATE_PROGRESS_HEIGHT,
+    ICON_SM, PAD_BUTTON, PAD_CARD, PAD_CHIP, RADIO_SIZE, SPACE_SM, SPACE_XS, SPACE_XXS, TEXT_LG,
+    TEXT_SM, UPDATE_BANNER_BOTTOM_OFFSET, UPDATE_BANNER_WIDTH, UPDATE_PROGRESS_HEIGHT,
 };
 use crate::ui::theme;
 use crate::updater::{AUTO_RETRIES, Phase, UpdaterMessage, UpdaterState};
 
 /// The card positioned bottom-center over the window, or `None` when
-/// there is nothing to show.
-pub fn view(state: &UpdaterState) -> Option<Element<'_, UpdaterMessage>> {
+/// there is nothing to show. `automatic` is whether updates install by
+/// themselves, which the offer lets the reader turn on.
+pub fn view(state: &UpdaterState, automatic: bool) -> Option<Element<'_, UpdaterMessage>> {
     // A download in the background shows no card: only the pill, once it
     // is ready.
     let silent = state.silent && matches!(state.phase, Phase::Downloading { .. });
     let content: Element<'_, UpdaterMessage> = match &state.phase {
         Phase::Idle | Phase::Ready { .. } => return None,
         _ if silent => return None,
-        Phase::Available(info) => {
-            let mut body = column![title(
-                t!("updater.available", version = info.version).into_owned()
-            )]
-            .spacing(SPACE_XS);
-            if !info.notes.trim().is_empty() {
-                body = body.push(muted(info.notes.trim().to_string()));
-            }
-            body.push(actions(
+        // The offer says what it is, nothing more: the release notes stay
+        // on the release page.
+        Phase::Available(_) => column![
+            title(t!("updater.title").into_owned()),
+            row![
+                checkbox(automatic)
+                    .on_toggle(UpdaterMessage::SetAutomatic)
+                    .size(RADIO_SIZE),
+                text(t!("updater.automatic").into_owned()).size(TEXT_SM),
+            ]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center),
+            actions(
                 Some((t!("updater.later").into_owned(), UpdaterMessage::Later)),
                 (t!("updater.update").into_owned(), UpdaterMessage::Install),
-            ))
-            .into()
-        }
+            ),
+        ]
+        .spacing(SPACE_SM)
+        .into(),
         Phase::Downloading {
             info,
             downloaded,

@@ -516,6 +516,7 @@ pub(crate) fn build_action_context(
         search,
         encryption_key,
         suppress_pending_enqueue: false,
+        only_messages: None,
         in_flight: Arc::new(Mutex::new(HashSet::new())),
     })
 }
@@ -653,8 +654,20 @@ async fn run_one_mail(
     let wire_op: WireMailOperation = serde_json::from_slice(&op.operation_blob)
         .map_err(|e| format!("deserialize WireMailOperation: {e}"))?;
     let mail_op = wire_to_mail(wire_op);
+    // An op aimed at some messages of the thread carries them down to the
+    // local write and the provider dispatch through the context.
+    let only_messages = op
+        .message_ids
+        .as_deref()
+        .map(serde_json::from_str::<Vec<String>>)
+        .transpose()
+        .map_err(|e| format!("deserialize message ids: {e}"))?;
+    let scoped_ctx = only_messages.map(|ids| ActionContext {
+        only_messages: Some(ids.into()),
+        ..ctx.clone()
+    });
     let outcomes = super::batch_execute(
-        ctx,
+        scoped_ctx.as_ref().unwrap_or(ctx),
         sync_runtime,
         vec![(op.account_id.clone(), op.thread_id.clone(), mail_op)],
     )

@@ -1,10 +1,9 @@
 use iced::widget::{Space, button, column, container, mouse_area, row, text, text_input};
 use iced::{Alignment, Element, Length};
-use rte::rich_text_editor;
+use rte::{InlineStyle, rich_text_editor};
 use rust_i18n::t;
 
 use crate::Message;
-use crate::font;
 use crate::icon;
 use crate::ui::layout::*;
 use crate::ui::theme;
@@ -79,7 +78,35 @@ pub fn view_compose_window<'a>(
         base.into()
     };
 
-    if state.discard_confirm_open {
+    // Files dragged over the message cover it with the drop target, as in
+    // Outlook: dropped anywhere on it, they are attached.
+    let with_context_menu: Element<'a, Message> = if state.file_hover {
+        iced::widget::stack![with_context_menu, file_drop_target()].into()
+    } else {
+        with_context_menu
+    };
+
+    if let Some(reason) = state.rejected_file.as_deref() {
+        let noop = Message::PopOut(window_id, PopOutMessage::Compose(ComposeMessage::Noop));
+        let ok = Message::PopOut(
+            window_id,
+            PopOutMessage::Compose(ComposeMessage::DismissRejectedFile),
+        );
+        crate::ui::modal_overlay::modal_overlay(
+            with_context_menu,
+            crate::ui::dialog::alert_dialog(
+                t!("compose.drop_rejected_title"),
+                reason,
+                vec![crate::ui::dialog::DialogAction::default_action(
+                    t!("compose.drop_ok"),
+                    ok,
+                )],
+                None,
+            ),
+            crate::ui::modal_overlay::ModalSurface::Modal,
+            noop,
+        )
+    } else if state.discard_confirm_open {
         let noop = Message::PopOut(window_id, PopOutMessage::Compose(ComposeMessage::Noop));
         crate::ui::modal_overlay::modal_overlay(
             with_context_menu,
@@ -106,6 +133,25 @@ pub fn view_compose_window<'a>(
     } else {
         with_context_menu
     }
+}
+
+/// What covers the message while files are dragged over it: the theme's
+/// blue, a paperclip and "Attach a file" in its middle.
+fn file_drop_target<'a>() -> Element<'a, Message> {
+    container(
+        column![
+            icon::paperclip().size(ICON_HERO),
+            text(t!("compose.drop_to_attach")).size(TEXT_HEADING),
+        ]
+        .spacing(SPACE_SM)
+        .align_x(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .align_x(Alignment::Center)
+    .align_y(Alignment::Center)
+    .style(theme::ContainerClass::FileDropTarget.style())
+    .into()
 }
 
 fn compose_header<'a>(
@@ -489,9 +535,10 @@ fn formatting_toolbar<'a>(
     state: &'a ComposeState,
 ) -> Element<'a, Message> {
     let compose = move |message| Message::PopOut(window_id, PopOutMessage::Compose(message));
+    let caret = crate::ui::widgets::CaretContext::of(&state.body);
     let bar = crate::ui::widgets::format_bar(
         &state.format_bar,
-        crate::ui::widgets::CaretContext::of(&state.body),
+        caret,
         |menu| compose(ComposeMessage::ToggleFormatMenu(menu)),
         move |query| compose(ComposeMessage::FormatQuery(query)),
         |action| compose(ComposeMessage::FormatEdit(action)),
@@ -499,26 +546,34 @@ fn formatting_toolbar<'a>(
     let tool = |glyph: fn() -> iced::widget::Text<'a>, label, message| {
         Tool::icon(glyph, label, compose(message))
     };
+    // Bold, italic, underline and strikethrough show whether the text at
+    // the caret, or the selection, carries them.
+    let style_tool = |glyph: fn() -> iced::widget::Text<'a>, label, message, style: InlineStyle| {
+        Tool::toggle(glyph, label, compose(message), caret.style.contains(style))
+    };
 
     // Most used first: the bar folds the last ones into its "more" panel
     // when the window is too narrow, so it always holds on one line.
-    let tools = vec![
+    let mut tools = vec![
         bar.font,
         bar.size,
-        tool(
+        style_tool(
             icon::bold,
             t!("compose.format.bold"),
             ComposeMessage::FormatBold,
+            InlineStyle::BOLD,
         ),
-        tool(
+        style_tool(
             icon::italic,
             t!("compose.format.italic"),
             ComposeMessage::FormatItalic,
+            InlineStyle::ITALIC,
         ),
-        tool(
+        style_tool(
             icon::underline,
             t!("compose.format.underline"),
             ComposeMessage::FormatUnderline,
+            InlineStyle::UNDERLINE,
         ),
         bar.color,
         bar.highlight,
@@ -545,10 +600,11 @@ fn formatting_toolbar<'a>(
         ),
         emoji_tool(window_id, state),
         bar.block,
-        tool(
+        style_tool(
             icon::strikethrough,
             t!("compose.format.strikethrough"),
             ComposeMessage::FormatStrikethrough,
+            InlineStyle::STRIKETHROUGH,
         ),
         bar.line_height,
         bar.outdent,
@@ -558,6 +614,7 @@ fn formatting_toolbar<'a>(
         bar.table,
         bar.clear,
     ];
+    tools.push(translate_tool(window_id, state));
 
     container(crate::ui::widgets::toolbar(
         tools,
@@ -567,6 +624,34 @@ fn formatting_toolbar<'a>(
     .padding(PAD_TOOLBAR)
     .width(Length::Fill)
     .into()
+}
+
+/// The translate tool: what was written, or the selection, translated on
+/// this Mac into the language chosen in its menu. While a translation runs,
+/// the button waits.
+fn translate_tool<'a>(window_id: iced::window::Id, state: &'a ComposeState) -> Tool<'a, Message> {
+    let compose = move |message| Message::PopOut(window_id, PopOutMessage::Compose(message));
+    let toggle = compose(ComposeMessage::ToggleTranslateMenu);
+    let tool = Tool::toggle(
+        icon::globe,
+        t!("compose.format.translate"),
+        toggle.clone(),
+        state.translation.is_some(),
+    );
+    if !state.translate_menu_open {
+        return tool;
+    }
+    let menu = crate::ui::widgets::language_menu(
+        &crate::translate::menu_languages(),
+        state
+            .reply_language
+            .as_deref()
+            .map(|code| (code, t!("compose.translate.suggested").into_owned())),
+        None,
+        move |code| compose(ComposeMessage::TranslateTo(code)),
+        compose(ComposeMessage::OpenTranslationLanguages),
+    );
+    tool.with_menu(menu, Some(SIDEBAR_MIN_WIDTH), toggle)
 }
 
 /// The emoji-picker tool, with the picker dropped beneath it when open.
@@ -627,7 +712,8 @@ fn compose_body<'a>(
             )
         })
         .height(editor_height)
-        .font(font::text());
+        // Drawn in the font the mail is sent in.
+        .font(crate::ui::widgets::mail_font());
 
     // The page card stays put and the text scrolls inside it: a scrolled
     // card would get its rounded corners cut square by the viewport. The
@@ -730,6 +816,7 @@ fn quote_cards<'a>(
         quoted.message,
         page,
         None,
+        None,
     ));
     for earlier in quoted.quoted {
         cards = cards.push(widgets::quoted_message_card(
@@ -737,6 +824,7 @@ fn quote_cards<'a>(
             None,
             earlier.body,
             page,
+            None,
             None,
         ));
     }

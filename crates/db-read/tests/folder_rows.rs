@@ -1,5 +1,5 @@
 use db_read::ReadConn;
-use db_read::db::queries_extra::get_threads_scoped;
+use db_read::db::queries_extra::{get_folder_messages_scoped, get_threads_scoped};
 use db_read::db::types::AccountScope;
 
 fn folder_view_db() -> rusqlite::Connection {
@@ -84,4 +84,48 @@ fn sent_rows_carry_the_recipients_of_the_sent_message() {
         Some("Shop <shop@example.com>")
     );
     assert_eq!(threads[0].last_message_at, Some(300));
+}
+
+/// One row per message keeps a pinned conversation on top of the inbox,
+/// as the conversation list does: the list's date headers need pinned rows
+/// first, and only the inbox pins to the top.
+#[test]
+fn message_rows_put_pinned_mail_first_in_the_inbox_only() {
+    let conn = rusqlite::Connection::open_in_memory().expect("in-memory db");
+    conn.execute_batch(
+        "
+        CREATE TABLE threads (
+            id TEXT, account_id TEXT, is_important INTEGER, is_snoozed INTEGER,
+            snooze_until INTEGER, is_pinned INTEGER, is_muted INTEGER,
+            is_flag_complete INTEGER, namespace_kind TEXT, is_chat_thread INTEGER);
+        CREATE TABLE messages (
+            id TEXT, account_id TEXT, thread_id TEXT, subject TEXT, snippet TEXT,
+            date INTEGER, is_read INTEGER, is_starred INTEGER, from_name TEXT,
+            from_address TEXT, to_addresses TEXT, is_replied INTEGER, is_forwarded INTEGER);
+        CREATE TABLE message_folders (account_id TEXT, message_id TEXT, folder_id TEXT);
+        CREATE TABLE attachments (account_id TEXT, message_id TEXT, is_inline INTEGER);
+        INSERT INTO threads VALUES
+            ('new', 'a', 0, 0, NULL, 0, 0, 0, NULL, 0),
+            ('old', 'a', 0, 0, NULL, 1, 0, 0, NULL, 0);
+        INSERT INTO messages VALUES
+            ('m-new', 'a', 'new', 'New', 'new', 300, 1, 0, 'N', 'n@example.com', NULL, 0, 0),
+            ('m-old', 'a', 'old', 'Old', 'old', 100, 1, 0, 'O', 'o@example.com', NULL, 0, 0);
+        INSERT INTO message_folders VALUES
+            ('a', 'm-new', 'INBOX'), ('a', 'm-old', 'INBOX'),
+            ('a', 'm-new', 'archive'), ('a', 'm-old', 'archive');
+        ",
+    )
+    .expect("fixtures");
+    let read = ReadConn::from_raw(&conn);
+    let scope = AccountScope::Single("a".to_owned());
+    let order = |folder: &str| -> Vec<String> {
+        get_folder_messages_scoped(&read, &scope, folder, 10)
+            .expect("message rows")
+            .into_iter()
+            .map(|row| row.message_id)
+            .collect()
+    };
+
+    assert_eq!(order("INBOX"), ["m-old", "m-new"]);
+    assert_eq!(order("archive"), ["m-new", "m-old"]);
 }

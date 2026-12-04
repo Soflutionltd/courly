@@ -675,6 +675,47 @@ fn query_thread_attachments(
     Ok(rows)
 }
 
+/// The attachments a reader sees on message `message_id`: the same rows a
+/// conversation lists for it, inline pictures left out.
+pub fn query_message_attachments(
+    conn: &ReadConn<'_>,
+    account_id: &str,
+    message_id: &str,
+) -> Result<Vec<ThreadAttachment>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT a.id, a.message_id, a.filename, a.mime_type, a.size, \
+                    a.content_id, a.is_inline, a.content_hash, \
+                    a.remote_attachment_id, \
+                    m.from_name, m.from_address, m.date \
+             FROM messages m \
+             CROSS JOIN attachments a ON a.message_id = m.id AND a.account_id = m.account_id \
+             WHERE m.account_id = ?1 AND m.id = ?2 \
+               AND a.is_inline = 0 \
+               AND a.filename IS NOT NULL AND a.filename != ''",
+        )
+        .map_err(|e| format!("prepare message attachments: {e}"))?;
+    stmt.query_map(params![account_id, message_id], |row| {
+        Ok(ThreadAttachment {
+            id: row.get("id")?,
+            message_id: row.get("message_id")?,
+            filename: row.get("filename")?,
+            mime_type: row.get("mime_type")?,
+            size: row.get("size")?,
+            content_id: row.get("content_id")?,
+            is_inline: row.get::<_, i64>("is_inline")? != 0,
+            content_hash: row.get("content_hash")?,
+            remote_attachment_id: row.get("remote_attachment_id")?,
+            from_name: row.get("from_name")?,
+            from_address: row.get("from_address")?,
+            date: row.get("date")?,
+        })
+    })
+    .map_err(|e| format!("query message attachments: {e}"))?
+    .collect::<Result<Vec<_>, _>>()
+    .map_err(|e| format!("map message attachments: {e}"))
+}
+
 // ── Inline CID resolution ───────────────────────────────────
 
 /// Query inline attachment CID-to-content-hash mappings for a thread.

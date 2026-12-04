@@ -14,6 +14,7 @@ pub enum DateGroup {
     LastWeek,
     EarlierThisMonth,
     LastMonth,
+    ThisYear,
     Older,
 }
 
@@ -27,6 +28,7 @@ impl DateGroup {
             Self::LastWeek => t!("main.thread_list.group.last_week"),
             Self::EarlierThisMonth => t!("main.thread_list.group.earlier_this_month"),
             Self::LastMonth => t!("main.thread_list.group.last_month"),
+            Self::ThisYear => t!("main.thread_list.group.this_year"),
             Self::Older => t!("main.thread_list.group.older"),
         }
         .into_owned()
@@ -73,6 +75,8 @@ fn group_for(date: Option<Date>, today: Date) -> DateGroup {
         DateGroup::EarlierThisMonth
     } else if date >= last_month_start {
         DateGroup::LastMonth
+    } else if date.year() == today.year() {
+        DateGroup::ThisYear
     } else {
         DateGroup::Older
     }
@@ -166,6 +170,8 @@ mod tests {
             key(at(date(2026, 10, 3), 8, 0)),
             key(at(date(2026, 9, 30), 8, 0)),
             key(at(date(2026, 8, 31), 8, 0)),
+            key(at(date(2026, 1, 2), 8, 0)),
+            key(at(date(2025, 12, 31), 8, 0)),
         ];
         let groups: Vec<_> = headers_for(&rows);
         assert_eq!(
@@ -179,7 +185,28 @@ mod tests {
                 None,
                 Some(DateGroup::EarlierThisMonth),
                 Some(DateGroup::LastMonth),
+                Some(DateGroup::ThisYear),
+                None,
                 Some(DateGroup::Older),
+            ]
+        );
+    }
+
+    #[test]
+    fn in_january_last_month_is_last_year_and_this_year_is_skipped() {
+        let today = date(2027, 1, 20);
+        let rows = [
+            key(at(date(2027, 1, 2), 8, 0)),
+            key(at(date(2026, 12, 15), 8, 0)),
+            key(at(date(2026, 11, 30), 8, 0)),
+        ];
+        let groups = groups(&rows, today, &paris()).expect("date ordered");
+        assert_eq!(
+            groups,
+            vec![
+                DateGroup::EarlierThisMonth,
+                DateGroup::LastMonth,
+                DateGroup::Older,
             ]
         );
     }

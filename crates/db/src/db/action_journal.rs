@@ -172,6 +172,9 @@ pub struct PlanOpInsert {
     pub thread_id: String,
     /// Serialized `WireMailOperation` payload.
     pub operation_blob: Vec<u8>,
+    /// The messages of the thread the op touches, as a JSON array of ids;
+    /// `None` is the whole thread.
+    pub message_ids: Option<String>,
 }
 
 /// Atomically insert a `mail_plan` job + its ops in a single
@@ -206,14 +209,15 @@ pub fn insert_mail_plan(
     for op in ops {
         tx.execute(
             "INSERT INTO action_job_ops (\
-                 job_id, operation_id, ordinal, thread_id, operation, status\
-             ) VALUES (?1, ?2, ?3, ?4, ?5, 'pending')",
+                 job_id, operation_id, ordinal, thread_id, operation, status, message_ids\
+             ) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6)",
             params![
                 plan_id.as_slice(),
                 op.operation_id,
                 op.ordinal,
                 op.thread_id,
                 op.operation_blob.as_slice(),
+                op.message_ids,
             ],
         )
         .map_err(|e| format!("insert_mail_plan ops: {e}"))?;
@@ -422,6 +426,9 @@ pub struct LeasedOp {
     pub ordinal: u32,
     pub thread_id: String,
     pub operation_blob: Vec<u8>,
+    /// The messages of the thread the op touches, as a JSON array of ids;
+    /// `None` is the whole thread.
+    pub message_ids: Option<String>,
     pub account_id: String,
     pub quiet: bool,
     /// Phase 6c: parent job's `kind` column, parsed into `PerOpJobKind`.
@@ -458,13 +465,23 @@ pub fn lease_next_ready_op(
     lease_duration_ms: i64,
 ) -> Result<Option<LeasedOp>, String> {
     /// `(job_id_bytes, operation_id, ordinal, thread_id, operation_blob,`
-    /// ` account_id, quiet, raw_kind)` destructured into a typed
-    /// `LeasedOp` immediately after the query. Parent fields are
+    /// ` account_id, quiet, raw_kind, message_ids)` destructured into a
+    /// typed `LeasedOp` immediately after the query. Parent fields are
     /// pulled via correlated subqueries in the RETURNING clause so
     /// the lease + parent read commit atomically; nothing today
     /// rewrites `kind` but the structural guarantee removes a
     /// theoretical race for free.
-    type LeaseRow = (Vec<u8>, u32, u32, String, Vec<u8>, String, i64, String);
+    type LeaseRow = (
+        Vec<u8>,
+        u32,
+        u32,
+        String,
+        Vec<u8>,
+        String,
+        i64,
+        String,
+        Option<String>,
+    );
     let row: Option<LeaseRow> = conn
         .query_row(
             "UPDATE action_job_ops SET \
@@ -484,7 +501,8 @@ pub fn lease_next_ready_op(
                  job_id, operation_id, ordinal, thread_id, operation, \
                  (SELECT account_id FROM action_jobs WHERE job_id = action_job_ops.job_id), \
                  (SELECT quiet FROM action_jobs WHERE job_id = action_job_ops.job_id), \
-                 (SELECT kind FROM action_jobs WHERE job_id = action_job_ops.job_id)",
+                 (SELECT kind FROM action_jobs WHERE job_id = action_job_ops.job_id), \
+                 message_ids",
             params![worker_owner.as_slice(), lease_duration_ms],
             |row| {
                 Ok((
@@ -496,6 +514,7 @@ pub fn lease_next_ready_op(
                     row.get::<_, String>(5)?,
                     row.get::<_, i64>(6)?,
                     row.get::<_, String>(7)?,
+                    row.get::<_, Option<String>>(8)?,
                 ))
             },
         )
@@ -510,6 +529,7 @@ pub fn lease_next_ready_op(
         account_id,
         quiet_int,
         raw_kind,
+        message_ids,
     )) = row
     else {
         return Ok(None);
@@ -525,6 +545,7 @@ pub fn lease_next_ready_op(
         ordinal,
         thread_id,
         operation_blob,
+        message_ids,
         account_id,
         quiet: quiet_int != 0,
         kind,
@@ -1292,12 +1313,14 @@ mod tests {
                 ordinal: 0,
                 thread_id: "thr-1".into(),
                 operation_blob: b"op-0-blob".to_vec(),
+                message_ids: None,
             },
             PlanOpInsert {
                 operation_id: 1,
                 ordinal: 1,
                 thread_id: "thr-2".into(),
                 operation_blob: b"op-1-blob".to_vec(),
+                message_ids: None,
             },
         ];
         let now = insert_mail_plan(&write(&conn), &plan_id, "acc-1", false, &ops).expect("insert");
@@ -1331,6 +1354,7 @@ mod tests {
                 ordinal: 0,
                 thread_id: "thr-a".into(),
                 operation_blob: b"a".to_vec(),
+                message_ids: None,
             }],
         )
         .expect("insert a");
@@ -1345,6 +1369,7 @@ mod tests {
                 ordinal: 0,
                 thread_id: "thr-b".into(),
                 operation_blob: b"b".to_vec(),
+                message_ids: None,
             }],
         )
         .expect("insert b");
@@ -1381,6 +1406,7 @@ mod tests {
                 ordinal: 0,
                 thread_id: "thr".into(),
                 operation_blob: b"x".to_vec(),
+                message_ids: None,
             }],
         )
         .expect("insert");
@@ -1409,6 +1435,7 @@ mod tests {
                 ordinal: 0,
                 thread_id: "thr".into(),
                 operation_blob: b"x".to_vec(),
+                message_ids: None,
             }],
         )
         .expect("insert");
@@ -1457,6 +1484,7 @@ mod tests {
                 ordinal: 0,
                 thread_id: "thr".into(),
                 operation_blob: b"x".to_vec(),
+                message_ids: None,
             }],
         )
         .expect("insert");
@@ -1491,18 +1519,21 @@ mod tests {
                     ordinal: 0,
                     thread_id: "t".into(),
                     operation_blob: b"x".to_vec(),
+                    message_ids: None,
                 },
                 PlanOpInsert {
                     operation_id: 1,
                     ordinal: 1,
                     thread_id: "t".into(),
                     operation_blob: b"x".to_vec(),
+                    message_ids: None,
                 },
                 PlanOpInsert {
                     operation_id: 2,
                     ordinal: 2,
                     thread_id: "t".into(),
                     operation_blob: b"x".to_vec(),
+                    message_ids: None,
                 },
             ],
         )
@@ -1536,6 +1567,7 @@ mod tests {
                 ordinal: 0,
                 thread_id: "t".into(),
                 operation_blob: b"a".to_vec(),
+                message_ids: None,
             }],
         )
         .expect("insert active");
@@ -1549,6 +1581,7 @@ mod tests {
                 ordinal: 0,
                 thread_id: "t".into(),
                 operation_blob: b"b".to_vec(),
+                message_ids: None,
             }],
         )
         .expect("insert done");

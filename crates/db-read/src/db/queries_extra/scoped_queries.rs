@@ -255,6 +255,71 @@ pub fn get_outbox_message_count(
         .map_err(|e| e.to_string())
 }
 
+/// One message of a folder listed on its own row.
+#[derive(Debug, Clone)]
+pub struct FolderMessageRow {
+    /// The row: the conversation with the message's own fields.
+    pub thread: DbThread,
+    pub message_id: String,
+    pub is_replied: bool,
+    pub is_forwarded: bool,
+}
+
+/// The messages filed in `folder_id` for the accounts in `scope`, one row
+/// each, newest first, with pinned conversations on top in the inbox as
+/// `get_threads_scoped` orders them. A row carries its
+/// conversation's id and state (pinned, muted, snoozed) with the message's
+/// own subject, preview, date, sender, recipients, read and flag state and
+/// attachments, and counts one message.
+#[cfg_attr(feature = "hotpath", hotpath::measure)]
+pub fn get_folder_messages_scoped(
+    conn: &ReadConn<'_>,
+    scope: &AccountScope,
+    folder_id: &str,
+    limit: i64,
+) -> Result<Vec<FolderMessageRow>, String> {
+    let (scope_clause, scope_params) = account_scope_clause(scope, 1);
+    let folder_idx = scope_params.len() + 1;
+    let limit_idx = folder_idx + 1;
+    let sql = format!(
+        "SELECT t.id, t.account_id, m.subject, m.snippet, m.date AS last_message_at,
+                1 AS message_count,
+                COALESCE(m.is_read, 0) AS is_read, COALESCE(m.is_starred, 0) AS is_starred,
+                t.is_important,
+                EXISTS (SELECT 1 FROM attachments a
+                        WHERE a.account_id = m.account_id AND a.message_id = m.id
+                          AND COALESCE(a.is_inline, 0) = 0) AS has_attachments,
+                t.is_snoozed, t.snooze_until, t.is_pinned, t.is_muted, t.is_flag_complete,
+                m.from_name, m.from_address, m.to_addresses,
+                m.id AS message_id, m.is_replied AS message_replied,
+                m.is_forwarded AS message_forwarded
+         FROM message_folders mf
+         JOIN messages m ON m.account_id = mf.account_id AND m.id = mf.message_id
+         JOIN threads t ON t.account_id = m.account_id AND t.id = m.thread_id
+         WHERE {scope_clause} AND mf.folder_id = ?{folder_idx}
+           AND t.namespace_kind IS NULL AND t.is_chat_thread = 0
+         ORDER BY (t.is_pinned = 1 AND mf.folder_id = 'INBOX') DESC, m.date DESC, m.id DESC
+         LIMIT ?{limit_idx}"
+    );
+    let mut all_params: Vec<Box<dyn rusqlite::types::ToSql>> = scope_params;
+    all_params.push(Box::new(folder_id.to_owned()));
+    all_params.push(Box::new(limit));
+    let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+        all_params.iter().map(AsRef::as_ref).collect();
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    stmt.query_map(param_refs.as_slice(), |row| {
+        Ok(FolderMessageRow {
+            thread: DbThread::from_row(row)?,
+            message_id: row.get("message_id")?,
+            is_replied: row.get::<_, i64>("message_replied")? != 0,
+            is_forwarded: row.get::<_, i64>("message_forwarded")? != 0,
+        })
+    })
+    .map_err(|e| e.to_string())?
+    .collect::<Result<Vec<_>, _>>()
+    .map_err(|e| e.to_string())
+}
+
 /// Like `get_threads` but accepts an `AccountScope` to query across accounts.
 #[cfg_attr(feature = "hotpath", hotpath::measure)]
 pub fn get_threads_scoped(

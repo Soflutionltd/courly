@@ -13,7 +13,7 @@ use crate::ui::label_paint::LabelPaint;
 use crate::ui::layout::{
     AVATAR_MESSAGE_CARD, Density, ICON_SM, ICON_XS, PAD_BADGE, PAD_BODY, PAD_CARD, PAD_HTML_BODY,
     PAD_ICON_BTN, PAD_REMOTE_BANNER, SPACE_SM, SPACE_XS, SPACE_XXS, SPACE_XXXS, TEXT_LG, TEXT_MD,
-    TEXT_SM, TEXT_XS, UNREAD_DOT_GAP, UNREAD_DOT_SIZE,
+    TEXT_SM, TEXT_XS, THREAD_GROUP_CHEVRON_SLOT, UNREAD_DOT_GAP, UNREAD_DOT_SIZE,
 };
 use crate::ui::theme::{self, RowActionTone};
 
@@ -109,10 +109,22 @@ pub struct ThreadCardMarks<'b> {
     pub density: Density,
 }
 
+/// The arrow at the left of a row of a list showing conversations, as in
+/// Outlook. Every row keeps its place so the rows stay aligned; only a
+/// conversation of several messages has the arrow.
+pub enum ConversationFold<M> {
+    /// A conversation of one message: the place stays empty.
+    Single,
+    /// A conversation of several messages: the arrow unfolds them under the
+    /// row, or folds them back when `open`.
+    Toggle { open: bool, on_press: M },
+}
+
 pub fn thread_card<'a, M: Clone + 'a>(
     thread: &'a Thread,
     index: usize,
     selected: bool,
+    fold: Option<ConversationFold<M>>,
     marks: ThreadCardMarks<'_>,
     (on_press, on_release, on_exit): (
         impl Fn(usize) -> M,
@@ -160,21 +172,7 @@ pub fn thread_card<'a, M: Clone + 'a>(
     });
     let snippet = thread.snippet.as_deref().unwrap_or("");
 
-    let date_str = thread
-        .last_message_at
-        .and_then(|ts| {
-            local_dt(ts).map(|dt| {
-                let diff = jiff::Timestamp::now().duration_since(dt.timestamp());
-                if diff.as_hours() < 24 {
-                    crate::i18n::time_of_day(&dt)
-                } else if diff.as_hours() < 24 * 7 {
-                    crate::i18n::weekday_short(dt.weekday().to_monday_zero_offset().unsigned_abs())
-                } else {
-                    short_date(&dt)
-                }
-            })
-        })
-        .unwrap_or_default();
+    let date_str = list_date(thread.last_message_at);
 
     // Unread reads as in Outlook: a blue dot, the sender and subject in
     // bold, the subject and time in the accent color.
@@ -394,8 +392,33 @@ pub fn thread_card<'a, M: Clone + 'a>(
             .into()
     };
 
+    let fold_slot: Option<Element<'a, M>> = fold.map(|fold| {
+        let slot = container(match fold {
+            ConversationFold::Single => Element::from(Space::new()),
+            ConversationFold::Toggle { open, on_press } => {
+                let chevron = if open {
+                    icon::chevron_down()
+                } else {
+                    icon::chevron_right()
+                };
+                button(
+                    chevron
+                        .size(ICON_XS)
+                        .style(theme::TextClass::Tertiary.style()),
+                )
+                .on_press(on_press)
+                .padding(0)
+                .style(theme::ButtonClass::Ghost.style())
+                .into()
+            }
+        })
+        .width(THREAD_GROUP_CHEVRON_SLOT)
+        .align_x(Alignment::Center);
+        slot.into()
+    });
+
     let content = row![
-        row![unread_dot, avatar]
+        row![fold_slot, unread_dot, avatar]
             .spacing(UNREAD_DOT_GAP)
             .align_y(Alignment::Center),
         text_content
@@ -430,6 +453,122 @@ pub fn thread_card<'a, M: Clone + 'a>(
         )
         .width(Length::Fill)
         .into()
+}
+
+/// The date of a row of the mail list: the time today, the day this week,
+/// the date before.
+fn list_date(millis: Option<i64>) -> String {
+    millis
+        .and_then(|ts| {
+            local_dt(ts).map(|dt| {
+                let diff = jiff::Timestamp::now().duration_since(dt.timestamp());
+                if diff.as_hours() < 24 {
+                    crate::i18n::time_of_day(&dt)
+                } else if diff.as_hours() < 24 * 7 {
+                    crate::i18n::weekday_short(dt.weekday().to_monday_zero_offset().unsigned_abs())
+                } else {
+                    short_date(&dt)
+                }
+            })
+        })
+        .unwrap_or_default()
+}
+
+/// One message of a conversation, unfolded under the conversation's row as
+/// in Outlook: smaller, its text aligned with the row's, its sender and
+/// date, the start of its text and, when it is filed in another folder than
+/// the one open, that folder. `message` is a row standing for that message.
+pub fn conversation_message_row<'a, M: Clone + 'a>(
+    message: &'a Thread,
+    selected: bool,
+    density: Density,
+    on_press: M,
+) -> Element<'a, M> {
+    let sender = sender_or_unknown(
+        message.from_name.as_deref(),
+        message.from_address.as_deref(),
+    );
+    let emphasis_font = if message.is_read {
+        font::text()
+    } else {
+        font::text_bold()
+    };
+    let folder = message.folder_name.as_deref().map(|folder| {
+        container(
+            text(folder)
+                .size(TEXT_XS)
+                .style(theme::TextClass::Tertiary.style())
+                .wrapping(text::Wrapping::None),
+        )
+        .padding(PAD_BADGE)
+        .style(theme::ContainerClass::KeyBadge.style())
+    });
+    let top_row = row![
+        container(
+            text(sender.into_owned())
+                .size(TEXT_SM)
+                .font(emphasis_font)
+                .style(text::base)
+                .wrapping(text::Wrapping::None),
+        )
+        .width(Length::Fill)
+        .clip(true),
+        container(
+            text(list_date(message.last_message_at))
+                .size(TEXT_XS)
+                .style(theme::TextClass::Tertiary.style()),
+        ),
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center);
+    let snippet_row = row![
+        container(
+            text(message.snippet.clone().unwrap_or_default())
+                .size(TEXT_SM)
+                .style(text::secondary)
+                .wrapping(text::Wrapping::None),
+        )
+        .width(Length::Fill)
+        .clip(true),
+        folder,
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center);
+
+    // The text starts where the conversation row's text does: after the
+    // arrow, the unread dot and the avatar.
+    let indent = THREAD_GROUP_CHEVRON_SLOT
+        + UNREAD_DOT_GAP
+        + UNREAD_DOT_SIZE
+        + UNREAD_DOT_GAP
+        + density.thread_card_avatar()
+        + SPACE_SM;
+    let card_padding = density.thread_card_padding();
+    button(
+        container(
+            column![top_row, snippet_row]
+                .spacing(SPACE_XXXS)
+                .width(Length::Fill),
+        )
+        .padding(iced::Padding {
+            left: UNREAD_DOT_GAP + indent,
+            top: SPACE_XXS,
+            bottom: SPACE_XXS,
+            ..card_padding
+        })
+        .width(Length::Fill),
+    )
+    .on_press(on_press)
+    .padding(0)
+    .style(
+        theme::ButtonClass::ThreadCard {
+            selected,
+            starred: false,
+        }
+        .style(),
+    )
+    .width(Length::Fill)
+    .into()
 }
 
 /// One of the pin, delete and flag buttons kept visible on every row.
@@ -520,7 +659,10 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     attachments: Option<Element<'a, M>>,
     html_body: Option<crate::ui::mail_body::BodyCards<'a, M>>,
     quoted_senders: Vec<Option<QuotedSender>>,
+    // The attachments of each quoted message, by its position, when known.
+    quoted_attachments: Vec<Option<Element<'a, M>>>,
     body_tone: Option<(bool, M)>,
+    translate: Option<TranslateButton<M>>,
     on_link: impl Fn(String) -> M + 'a,
     on_pop_out: impl Fn(usize) -> M,
     on_reply: impl Fn(usize) -> M,
@@ -530,6 +672,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     on_create_event: impl Fn(usize) -> M,
     on_note_commitment: impl Fn(usize) -> M,
     on_recipients: impl Fn(usize, Option<usize>) -> M,
+    on_quote_action: impl Fn(usize, usize, QuoteAction) -> M,
 ) -> Element<'a, M> {
     let sender_name = sender_or_unknown(msg.from_name.as_deref(), msg.from_address.as_deref());
     let sender_email_str = msg.from_address.as_deref().unwrap_or("");
@@ -563,7 +706,50 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
         let ico = if original { icon::moon() } else { icon::sun() };
         header_icon_button(ico, on_press)
     });
+    let translate_button = translate.map(|translate| {
+        let globe = icon::globe().size(ICON_SM);
+        let globe = if translate.showing_translation {
+            globe.style(theme::TextClass::Accent.style())
+        } else {
+            globe.style(text::secondary)
+        };
+        let pressable = button(globe)
+            .on_press_maybe(translate.on_press)
+            .padding(PAD_ICON_BTN)
+            .style(theme::ButtonClass::Ghost.style());
+        // A right click opens the menu of the other languages. No tooltip:
+        // a click translates and a second click brings the original back.
+        let trigger: Element<'a, M> = match translate.on_right_press {
+            Some(on_right_press) => iced::widget::mouse_area(pressable)
+                .on_right_press(on_right_press)
+                .into(),
+            None => pressable.into(),
+        };
+        match translate.menu {
+            Some(menu) => {
+                let languages = super::format_menus::language_menu(
+                    &crate::translate::menu_languages(),
+                    menu.suggested.as_deref().map(|code| {
+                        (
+                            code,
+                            t!("main.reading_pane.translate_your_language").into_owned(),
+                        )
+                    }),
+                    menu.checked.as_deref(),
+                    move |code| (menu.on_choose)(code),
+                    menu.on_download,
+                );
+                crate::ui::anchored_overlay::anchored_overlay(trigger)
+                    .popup(languages)
+                    .on_dismiss(menu.on_dismiss)
+                    .popup_width(crate::ui::layout::SIDEBAR_MIN_WIDTH)
+                    .into()
+            }
+            None => trigger,
+        }
+    });
     let message_actions = row![
+        translate_button,
         tone_button,
         header_icon_button(icon::reply(), on_reply(index)),
         header_icon_button(icon::reply_all(), on_reply_all(index)),
@@ -688,14 +874,25 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     let shown = quotes_shown(&quoted_senders, quoted.len());
     let mut cards = column![card].spacing(SPACE_XS);
     let mut senders = quoted_senders.into_iter();
+    let mut quoted_attachments = quoted_attachments.into_iter();
     for (position, quoted_message) in quoted.into_iter().enumerate().take(shown) {
         let sender = senders.next().flatten();
+        let attachments = quoted_attachments.next().flatten();
+        let actions = sender.is_some().then(|| QuoteActions {
+            reply: on_quote_action(index, position, QuoteAction::Reply),
+            reply_all: on_quote_action(index, position, QuoteAction::ReplyAll),
+            forward: on_quote_action(index, position, QuoteAction::Forward),
+            create_event: on_quote_action(index, position, QuoteAction::CreateEvent),
+            note_commitment: on_quote_action(index, position, QuoteAction::NoteCommitment),
+            pop_out: on_quote_action(index, position, QuoteAction::PopOut),
+        });
         cards = cards.push(quoted_message_card(
             sender,
-            None,
+            attachments,
             quoted_message.body,
             body_class,
             Some(on_recipients(index, Some(position))),
+            actions,
         ));
     }
     cards.into()
@@ -760,18 +957,45 @@ pub fn message_card_frame<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> 
 /// body on the page colour `body_class` paints. With `on_recipients` the
 /// line naming its recipients opens their full list. `attachments` are the
 /// files that message carried, shown under its header as on a message.
+/// With `actions` its header carries, next to the date, the same buttons as
+/// a message of the conversation.
 pub fn quoted_message_card<'a, M: Clone + 'a>(
     sender: Option<QuotedSender>,
     attachments: Option<Element<'a, M>>,
     body: Element<'a, M>,
     body_class: theme::ContainerClass,
     on_recipients: Option<M>,
+    actions: Option<QuoteActions<M>>,
 ) -> Element<'a, M> {
     let body = container(container(body).padding(PAD_HTML_BODY))
         .width(Length::Fill)
         .style(body_class.style());
-    let header = sender.map(|sender| quoted_header(sender, on_recipients));
+    let header = sender.map(|sender| quoted_header(sender, on_recipients, actions));
     message_card_frame(column![header, attachments, body].spacing(SPACE_XS).into())
+}
+
+/// What a button of a quoted message's card does to that message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuoteAction {
+    Reply,
+    ReplyAll,
+    Forward,
+    /// Create a calendar event from it.
+    CreateEvent,
+    /// Write a commitment down from it.
+    NoteCommitment,
+    /// Open it in a window of its own.
+    PopOut,
+}
+
+/// What each button of a quoted message's card sends.
+pub struct QuoteActions<M> {
+    pub reply: M,
+    pub reply_all: M,
+    pub forward: M,
+    pub create_event: M,
+    pub note_commitment: M,
+    pub pop_out: M,
 }
 
 /// The arrow that stands for the reply or forward marks of a subject, which
@@ -913,10 +1137,11 @@ fn wrote_the_quote(message: &ThreadMessage, header: &mail_html::QuoteHeader) -> 
 
 /// Whether the date a quote header writes, in whatever language and order,
 /// can be the moment `millis` of a stored message: it gives the same minute
-/// of the hour, and the day of the month or one next to it. The hour is
-/// left out, since the header was written in its writer's time zone, which
-/// also moves the day by one at most.
-fn written_then(header_date: Option<&str>, millis: Option<i64>) -> bool {
+/// of the hour, and the day of the month or one next to it, in the year it
+/// writes when it writes one. The hour is left out, since the header was
+/// written in its writer's time zone, which also moves the day by one at
+/// most.
+pub fn written_then(header_date: Option<&str>, millis: Option<i64>) -> bool {
     let (Some(header_date), Some(when)) = (header_date, millis.and_then(local_dt)) else {
         return false;
     };
@@ -927,9 +1152,17 @@ fn written_then(header_date: Option<&str>, millis: Option<i64>) -> bool {
         .split(|c: char| !c.is_ascii_digit())
         .filter_map(|digits| digits.parse().ok())
         .collect();
+    let years: Vec<i64> = numbers
+        .iter()
+        .copied()
+        .filter(|number| (1970..=2200).contains(number))
+        .collect();
     [-1, 0, 1].into_iter().any(|shift| {
         when.checked_add(jiff::Span::new().days(shift))
-            .is_ok_and(|day| numbers.contains(&i64::from(day.day())))
+            .is_ok_and(|day| {
+                numbers.contains(&i64::from(day.day()))
+                    && (years.is_empty() || years.contains(&i64::from(day.year())))
+            })
     })
 }
 
@@ -943,12 +1176,31 @@ fn same_name(left: &str, right: &str) -> bool {
 }
 
 /// The header of a quoted message's card: the same lines as a message of
-/// the conversation. It has no button to answer it: the conversation does
-/// not hold that message, there is nothing to answer.
+/// the conversation, with the same buttons when `actions` is given, laid
+/// out as on that message's card. The conversation does not hold that
+/// message: a button looks for it in the mailbox, and acts on the quote
+/// itself when it is gone.
 fn quoted_header<'a, M: Clone + 'a>(
     sender: QuotedSender,
     on_recipients: Option<M>,
+    actions: Option<QuoteActions<M>>,
 ) -> Element<'a, M> {
+    let actions = actions.map(|actions| {
+        row![
+            row![
+                header_icon_button(icon::reply(), actions.reply),
+                header_icon_button(icon::reply_all(), actions.reply_all),
+                header_icon_button(icon::forward(), actions.forward),
+                header_icon_button(icon::calendar(), actions.create_event),
+                header_icon_button(icon::check(), actions.note_commitment),
+            ]
+            .spacing(SPACE_XXXS)
+            .align_y(Alignment::Center),
+            header_icon_button(icon::external_link(), actions.pop_out),
+        ]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center)
+    });
     let avatar = sender_avatar(&sender.name, sender.address.as_deref(), AVATAR_MESSAGE_CARD);
     let date = sender.date.map(|date| {
         container(
@@ -976,6 +1228,7 @@ fn quoted_header<'a, M: Clone + 'a>(
                     .style(text::base),
                 Space::new().width(Length::Fill),
                 date,
+                actions,
             ]
             .align_y(Alignment::Center)
             .spacing(SPACE_XS),
@@ -1105,43 +1358,35 @@ pub fn verification_code_banner<'a, M: Clone + 'a>(
     .into()
 }
 
-/// The bar above a message written in another language: what it says and,
-/// when there is something to do, the button that does it.
-pub fn translation_banner<'a, M: Clone + 'a>(
-    message: String,
-    action: Option<(String, M)>,
-) -> Element<'a, M> {
-    let action = action.map(|(label, on_press)| {
-        button(text(label).size(TEXT_SM))
-            .on_press(on_press)
-            .padding(PAD_ICON_BTN)
-            .style(theme::ButtonClass::Secondary.style())
-    });
-    container(
-        row![
-            container(
-                icon::globe()
-                    .size(ICON_SM)
-                    .style(theme::TextClass::Muted.style()),
-            )
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center),
-            container(
-                text(message)
-                    .size(TEXT_SM)
-                    .style(theme::TextClass::Muted.style()),
-            )
-            .width(Length::Fill)
-            .align_y(Alignment::Center),
-            action,
-        ]
-        .spacing(SPACE_XS)
-        .align_y(Alignment::Center),
-    )
-    .padding(PAD_REMOTE_BANNER)
-    .width(Length::Fill)
-    .style(theme::ContainerClass::Badge.style())
-    .into()
+/// The translate button in the header of a received message. It sits with
+/// the other message actions, so the bars above a message stay for what the
+/// reader must not miss (leaving a list, a suspect sender).
+pub struct TranslateButton<M> {
+    /// The translation is on screen: the button is tinted, and pressing
+    /// it goes back to the original.
+    pub showing_translation: bool,
+    /// `None` while a translation is running.
+    pub on_press: Option<M>,
+    /// What a right click sends: the menu of the other languages.
+    pub on_right_press: Option<M>,
+    /// The menu of the languages to translate into, dropped under the
+    /// button while open.
+    pub menu: Option<TranslateMenu<M>>,
+}
+
+/// What the menu of languages under a translate button offers and sends.
+pub struct TranslateMenu<M> {
+    /// The language offered first, by its code: the reader's.
+    pub suggested: Option<String>,
+    /// The language ticked, by its code: the one the message is shown in,
+    /// or else the one a click translates into.
+    pub checked: Option<String>,
+    /// A language was picked, by its code.
+    pub on_choose: Box<dyn Fn(String) -> M>,
+    /// The way to the system settings where languages are downloaded.
+    pub on_download: M,
+    /// A click away closes the menu.
+    pub on_dismiss: M,
 }
 
 /// The bar above a message whose sender should not be taken at its word:
@@ -1517,5 +1762,30 @@ mod tests {
     fn local_dt_reads_stored_milliseconds() {
         let dt = local_dt(1_793_308_640_000).expect("stored message timestamp renders");
         assert_eq!(dt.year(), 2026);
+    }
+
+    #[test]
+    fn a_quote_dated_another_year_is_not_the_stored_message() {
+        let millis = 1_793_308_640_000;
+        let when = local_dt(millis).expect("stored message timestamp renders");
+        let header = |year: i16| {
+            format!(
+                "on {} of the month {year} at {:02}:{:02}",
+                when.day(),
+                when.hour(),
+                when.minute()
+            )
+        };
+        assert!(super::written_then(
+            Some(&header(when.year())),
+            Some(millis)
+        ));
+        assert!(!super::written_then(
+            Some(&header(when.year() - 1)),
+            Some(millis)
+        ));
+        // A header without a year still matches on the day and the minute.
+        let no_year = format!("{} at {:02}:{:02}", when.day(), when.hour(), when.minute());
+        assert!(super::written_then(Some(&no_year), Some(millis)));
     }
 }

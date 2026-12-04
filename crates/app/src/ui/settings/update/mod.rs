@@ -1,5 +1,6 @@
 use iced::Task;
 use iced::time::Instant;
+use rust_i18n::t;
 
 use crate::component::Component;
 use crate::db::DateDisplay;
@@ -224,6 +225,53 @@ impl Component for Settings {
                         method: subscription.method.clone(),
                     }),
                 );
+            }
+            SettingsMessage::DownloadLanguage(code) => {
+                if self.language_work.contains_key(&code) {
+                    return (Task::none(), None);
+                }
+                self.language_error = None;
+                self.language_work
+                    .insert(code.clone(), LanguageWork::Downloading);
+                let work = crate::translation_models::download(code.clone());
+                return (
+                    Task::perform(work, move |result| {
+                        SettingsMessage::LanguageWorkDone(code.clone(), result)
+                    }),
+                    None,
+                );
+            }
+            SettingsMessage::RemoveLanguage(code) => {
+                if self.language_work.contains_key(&code) {
+                    return (Task::none(), None);
+                }
+                self.language_error = None;
+                self.language_work
+                    .insert(code.clone(), LanguageWork::Removing);
+                let work = crate::translation_models::remove(code.clone());
+                return (
+                    Task::perform(work, move |result| {
+                        SettingsMessage::LanguageWorkDone(code.clone(), result)
+                    }),
+                    None,
+                );
+            }
+            SettingsMessage::LanguageWorkDone(code, result) => {
+                let work = self.language_work.remove(&code);
+                if let Err(error) = result {
+                    log::warn!("translation language {code}: {error}");
+                    let language = crate::translation_models::language_name(&code);
+                    self.language_error = Some(
+                        match work {
+                            Some(LanguageWork::Removing) => {
+                                t!("settings.translator.remove_failed", language = language)
+                            }
+                            _ => t!("settings.translator.download_failed", language = language),
+                        }
+                        .into_owned(),
+                    );
+                }
+                return (Task::none(), None);
             }
             SettingsMessage::ListDragMove(list_id, point) => {
                 return (self.handle_drag_move(&list_id, point), None);
@@ -470,6 +518,24 @@ impl Component for Settings {
                     Task::none(),
                     Some(SettingsEvent::SidebarSectionsChanged(
                         self.sidebar_hidden.clone(),
+                    )),
+                );
+            }
+            SettingsMessage::ToggleSidebarItem(item, shown) => {
+                self.sidebar_hidden.set_item_shown(&item, shown);
+                return (
+                    Task::none(),
+                    Some(SettingsEvent::SidebarSectionsChanged(
+                        self.sidebar_hidden.clone(),
+                    )),
+                );
+            }
+            SettingsMessage::ToggleConversations(conversations) => {
+                self.message_grouping.set_everywhere(conversations);
+                return (
+                    Task::none(),
+                    Some(SettingsEvent::MessageGroupingChanged(
+                        self.message_grouping.clone(),
                     )),
                 );
             }

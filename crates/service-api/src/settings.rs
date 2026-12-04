@@ -109,6 +109,9 @@ pub enum SettingValue {
     /// Translate a mail written in another language as soon as it opens,
     /// instead of offering to.
     AutoTranslate(bool),
+    /// Whether the mail list shows conversations or one row per message:
+    /// the choice for every folder and the folders set apart, as JSON.
+    MessageGrouping(String),
 }
 
 impl SettingValue {
@@ -151,6 +154,7 @@ impl SettingValue {
             Self::SenderLogos(_) => "sender_logos",
             Self::DomainExpiryAlerts(_) => "domain_expiry_alerts",
             Self::AutoTranslate(_) => "auto_translate",
+            Self::MessageGrouping(_) => "message_grouping",
         }
     }
 
@@ -200,7 +204,8 @@ impl SettingValue {
             | Self::NotificationVipSenders(s)
             | Self::FavoriteContacts(s)
             | Self::HiddenAddresses(s)
-            | Self::SidebarHidden(s) => s.clone(),
+            | Self::SidebarHidden(s)
+            | Self::MessageGrouping(s) => s.clone(),
         }
     }
 }

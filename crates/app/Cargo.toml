@@ -48,6 +48,13 @@ dashmap = "6.2.1"
 mime_guess = "2"
 sha2 = "0.11"
 blake3 = "1"
+# Translation models arrive gzipped from Mozilla, see `translation_models.rs`.
+flate2 = { version = "1", features = ["zlib-rs"], default-features = false }
+# Recognizes the language of a mail, see `translate.rs`.
+whatlang = "0.18"
+# Lingojet, our translation engine (MPL 2.0). Pinned to a commit: the
+# translations it gives are checked against this exact version.
+lingojet = { git = "https://github.com/Soflutionltd/lingojet", rev = "9e33196f2b5948e325fd900cc89b0a8f64bd270f", features = ["threads", "icu-segmenter"] }
 # qoi: rendered mail bodies are kept packed in it, see `ui/mail_body.rs`.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "ico", "gif", "qoi"] }
 resvg = { version = "0.45", default-features = false }

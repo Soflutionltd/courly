@@ -39,6 +39,16 @@ pub enum ReadingPaneMessage {
     ReplyAll(usize),
     /// Forward the message at the given index.
     Forward(usize),
+    /// Act on the message quoted at a position of the message at an index.
+    ActOnQuote(usize, usize, widgets::QuoteAction),
+    /// The stored message a quote stands for was found, with the
+    /// attachments its card shows: the quote's card shows them too.
+    QuoteOriginalFound {
+        quoting_id: String,
+        position: usize,
+        message_id: String,
+        attachments: Vec<ThreadAttachment>,
+    },
     /// Open the inline contact editor popover for the given email address.
     EditContact(String),
     /// Create a calendar event from this message (calendar button).
@@ -96,6 +106,12 @@ pub enum ReadingPaneMessage {
     ShowRecipients(usize, Option<usize>),
     /// The language of the message with this id was recognized.
     LanguageDetected(String, crate::translate::Detection),
+    /// The translation of the message with this id kept on disk was looked
+    /// for: there when it was translated earlier or as it arrived.
+    KeptTranslation(String, Option<String>),
+    /// The message with this id stayed open long enough to be translated
+    /// ahead of a click.
+    PrefetchDue(String),
     /// Show the message with this id in the reader's language.
     Translate(String),
     /// The translated HTML body of the message with this id came back.
@@ -105,6 +121,21 @@ pub enum ReadingPaneMessage {
     ShowUntranslated(String),
     /// Open the system settings where translation languages are downloaded.
     OpenTranslationLanguages,
+    /// Open or close the menu of the languages the message with this id
+    /// can be translated into.
+    ToggleTranslateMenu(String),
+    /// Translate the message with this id into the language with this code.
+    TranslateInto(String, String),
+    /// The translation of the message with this id into a chosen language
+    /// came back, for the request with this number.
+    TranslatedInto(
+        String,
+        u64,
+        Result<String, crate::translate::WritingTranslationError>,
+    ),
+    /// Take back the sent message with this send id, still in its undo
+    /// delay, into its compose.
+    CancelSend(String),
     Noop,
 }
 
@@ -113,17 +144,74 @@ pub enum ReadingPaneMessage {
 enum Translation {
     /// Written in another language, which can be translated.
     Offered(crate::translate::Language),
-    /// Written in a language whose pack is not downloaded on this machine.
+    /// Written in a language whose models were not on this machine when
+    /// the message opened. A click looks again, since the reader may have
+    /// downloaded them since.
     NeedsDownload(crate::translate::Language),
     /// The number is the request in flight: the helper is not stopped when
     /// the reader leaves a conversation, so an answer to an earlier request
-    /// for the same message can still arrive, and is ignored.
+    /// for the same message can still arrive, and is ignored. The whole
+    /// translation shows at once when it comes, never piece by piece.
     Running(crate::translate::Language, u64),
+    /// Being translated ahead of a click, for the request with this
+    /// number, with the original on screen: a click then shows the
+    /// translation at once, or as soon as it is done.
+    Prefetching(crate::translate::Language, u64),
     /// The translated body is on screen.
     Shown(crate::translate::Language, String),
     /// Translated earlier, with the original back on screen.
     SetAside(crate::translate::Language, String),
     Failed(crate::translate::Language),
+    /// In the reader's language, or in one not recognized: it can be
+    /// translated into a language picked from a menu.
+    Choosable,
+    /// Being translated into the language with this code, for the request
+    /// with this number.
+    RunningInto(String, u64),
+    /// Its translation into the language with this code is on screen.
+    ShownInto(String, String),
+}
+
+/// A message quoted at the end of another, as its card shows it: who wrote
+/// it and when, to find it in the mailbox, and its text, to answer the
+/// quote itself when the mailbox no longer holds it.
+#[derive(Debug, Clone, Default)]
+pub struct QuotedOriginal {
+    /// Its place in the conversation, when the conversation holds it.
+    pub message: Option<usize>,
+    pub name: Option<String>,
+    pub address: Option<String>,
+    /// The date as the quote header writes it.
+    pub date: Option<String>,
+    pub to: Option<String>,
+    pub cc: Option<String>,
+    /// It and the older messages it quotes, as text.
+    pub text: Option<String>,
+    /// The account of the message quoting it.
+    pub account_id: String,
+    /// When the message quoting it was written, Unix milliseconds.
+    pub quoted_at: Option<i64>,
+}
+
+/// A quote of the open conversation to look for in the mailbox, for the
+/// attachments of the stored message it stands for.
+#[derive(Debug, Clone)]
+pub struct QuoteLookUp {
+    /// The message quoting it.
+    pub quoting_id: String,
+    /// Its position among that message's quotes.
+    pub position: usize,
+    pub quote: QuotedOriginal,
+}
+
+/// The mailbox searched for a quoted message the reader acts on.
+#[derive(Debug, Clone)]
+pub struct QuoteLookup {
+    pub quote: QuotedOriginal,
+    pub action: widgets::QuoteAction,
+    /// The stored message, with the inline images of its conversation by
+    /// content id, when the mailbox still holds it.
+    pub found: Option<(ThreadMessage, HashMap<String, iced::widget::image::Handle>)>,
 }
 
 /// Events the reading pane emits upward to the App.
@@ -144,6 +232,17 @@ pub enum ReadingPaneEvent {
     /// User clicked Forward on a specific message.
     ForwardMessage {
         message_index: usize,
+    },
+    /// Quotes of the open conversation that its messages do not hold: the
+    /// app looks for the stored message each stands for, to show its
+    /// attachments on the quote's card.
+    LookUpQuotes(Vec<QuoteLookUp>),
+    /// User clicked a button on the card of a message quoted at `position`
+    /// of message `message_index`.
+    ActOnQuote {
+        message_index: usize,
+        position: usize,
+        action: widgets::QuoteAction,
     },
     /// User clicked a sender/recipient to edit their contact info.
     EditContact {
@@ -193,6 +292,10 @@ pub enum ReadingPaneEvent {
     /// User clicked Download on an attachment chip.
     SaveAttachment(crate::handlers::attachments::SaveAttachmentParams),
     SaveAllAttachments(crate::handlers::attachments::SaveAllAttachmentsParams),
+    /// Take back the sent message with this send id into its compose.
+    CancelSend(String),
+    /// Open the settings where translation languages are downloaded.
+    OpenTranslator,
 }
 
 // ── State ──────────────────────────────────────────────
@@ -241,9 +344,24 @@ impl MatchTarget {
 /// relaunch. The mails are drawn later at startup, while the stores open.
 const RESUME_FOLLOW: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// How long a message in another language stays open before it is
+/// translated in the background: long enough to skip the ones only
+/// glanced at, short enough to be done before most clicks.
+const PREFETCH_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+
 pub struct ReadingPane {
     pub thread_messages: Vec<ThreadMessage>,
     pub thread_attachments: Vec<ThreadAttachment>,
+    /// The attachments of messages quoted at the end of the conversation's
+    /// messages but stored outside it, found in the mailbox. Kept apart: a
+    /// reload of the conversation replaces `thread_attachments` alone.
+    quote_attachments: Vec<ThreadAttachment>,
+    /// The stored message each quote stands for, by the id of the message
+    /// quoting it and the quote's position in it.
+    quote_originals: HashMap<(String, usize), String>,
+    /// The quotes already looked for in the mailbox, found or not, by the
+    /// same key: each is looked for once.
+    quotes_looked_up: std::collections::HashSet<(String, usize)>,
     pub thread_labels: Vec<ResolvedLabel>,
     /// Index of the currently focused message (for keyboard navigation).
     pub focused_message: Option<usize>,
@@ -294,6 +412,28 @@ pub struct ReadingPane {
     /// How many translations were asked for: each request takes the next
     /// number, so a late answer is told from the current one.
     translation_requests: u64,
+    /// The translations under way, by message id. Dropping a handle stops
+    /// its translation, so leaving the conversation frees the translator
+    /// for the next one.
+    translation_tasks: HashMap<String, iced::task::Handle>,
+    /// The message whose menu of languages to translate into is open.
+    translate_menu: Option<String>,
+    /// A sent message the app still holds, shown instead of a conversation
+    /// when its outbox row is opened.
+    pub held_send: Option<HeldSendPreview>,
+}
+
+/// A sent message that has not left yet, as the reading pane shows it:
+/// opening it in the outbox reads it, it does not take it back.
+#[derive(Debug, Clone)]
+pub struct HeldSendPreview {
+    pub send_id: String,
+    pub subject: Option<String>,
+    pub to: Option<String>,
+    pub body: String,
+    /// Still in its undo delay: it can be taken back. Once the Service
+    /// sends it, it cannot.
+    pub cancellable: bool,
 }
 
 /// A clicked link waiting for the reader to confirm it.
@@ -342,6 +482,56 @@ enum AttachmentAction {
 }
 
 impl ReadingPane {
+    /// Every attachment the open conversation shows: its messages' own,
+    /// then those of the stored messages its quotes stand for.
+    fn attachments(&self) -> impl Iterator<Item = &ThreadAttachment> {
+        self.thread_attachments
+            .iter()
+            .chain(self.quote_attachments.iter())
+    }
+
+    /// Forget the stored messages found for the quotes of the conversation
+    /// that was open.
+    fn forget_quote_originals(&mut self) {
+        self.quote_attachments.clear();
+        self.quote_originals.clear();
+        self.quotes_looked_up.clear();
+    }
+
+    /// The quotes of message `index` not yet looked for in the mailbox, now
+    /// that its body is drawn and their headers read: those the
+    /// conversation does not hold. Each is marked looked for.
+    fn quotes_to_look_up(&mut self, index: usize) -> Vec<QuoteLookUp> {
+        let Some(quoting) = self.thread_messages.get(index) else {
+            return Vec::new();
+        };
+        let quoting_id = quoting.id.clone();
+        let count = self
+            .html_bodies
+            .get(index)
+            .map_or(0, super::mail_body::HtmlBodyState::quote_count);
+        let mut wanted = Vec::new();
+        for position in 0..count {
+            let key = (quoting_id.clone(), position);
+            if self.quotes_looked_up.contains(&key) {
+                continue;
+            }
+            let Some(quote) = self
+                .quoted_original(index, position)
+                .filter(|quote| quote.message.is_none())
+            else {
+                continue;
+            };
+            self.quotes_looked_up.insert(key);
+            wanted.push(QuoteLookUp {
+                quoting_id: quoting_id.clone(),
+                position,
+                quote,
+            });
+        }
+        wanted
+    }
+
     /// Resolve an attachment id to a `ReadingPaneEvent`. Returns
     /// `None` if there's no current thread (nothing's loaded) or the
     /// id is unknown (defensive - the UI should only emit ids that
@@ -352,10 +542,7 @@ impl ReadingPane {
         action: AttachmentAction,
     ) -> Option<ReadingPaneEvent> {
         let thread = self.current_thread.as_ref()?;
-        let row = self
-            .thread_attachments
-            .iter()
-            .find(|a| a.id == attachment_id)?;
+        let row = self.attachments().find(|a| a.id == attachment_id)?;
         let item = crate::handlers::attachments::AttachmentRef {
             account_id: thread.account_id.clone(),
             message_id: row.message_id.clone(),
@@ -384,8 +571,7 @@ impl ReadingPane {
     fn build_save_all_event(&self, message_id: &str) -> Option<ReadingPaneEvent> {
         let thread = self.current_thread.as_ref()?;
         let items: Vec<_> = self
-            .thread_attachments
-            .iter()
+            .attachments()
             .filter(|attachment| attachment.message_id == message_id)
             .map(|attachment| crate::handlers::attachments::AttachmentRef {
                 account_id: thread.account_id.clone(),
@@ -415,6 +601,32 @@ impl ReadingPane {
     /// The inline images of the open conversation, by content id.
     pub fn inline_images(&self) -> &HashMap<String, mail_html::Bytes> {
         &self.inline_image_bytes
+    }
+
+    /// The message quoted at `position` of the message at `index`, as its
+    /// card shows it: what answering it needs.
+    pub fn quoted_original(&self, index: usize, position: usize) -> Option<QuotedOriginal> {
+        let quoting = self.thread_messages.get(index)?;
+        let state = self.html_bodies.get(index)?;
+        let header = state.quote_header(position)?;
+        let sender = widgets::quoted_sender(
+            &self.thread_messages,
+            index,
+            position,
+            header,
+            self.date_display,
+        );
+        Some(QuotedOriginal {
+            message: sender.message,
+            name: header.name.clone(),
+            address: sender.address,
+            date: header.date.clone(),
+            to: header.to.clone(),
+            cc: header.cc.clone(),
+            text: state.quote_text(position),
+            account_id: quoting.account_id.clone(),
+            quoted_at: quoting.date,
+        })
     }
 
     /// Who the message at `index` was sent and copied to, or the message it
@@ -448,7 +660,9 @@ impl ReadingPane {
         let Some(html) = self.thread_messages.get(index).and_then(|msg| {
             // A translated message is drawn from its translated body.
             match self.translations.get(&msg.id) {
-                Some(Translation::Shown(_, translated)) => Some(translated.clone()),
+                Some(Translation::Shown(_, translated) | Translation::ShownInto(_, translated)) => {
+                    Some(translated.clone())
+                }
                 _ => msg.body_html.clone(),
             }
         }) else {
@@ -494,12 +708,8 @@ impl ReadingPane {
     }
 
     /// Ask which language the message at `index` is written in, once its
-    /// text is on screen. Own messages, and machines without a translator,
-    /// are not asked about.
+    /// text is on screen. Own messages are not asked about.
     fn detect_language(&mut self, index: usize) -> Task<ReadingPaneMessage> {
-        if !crate::translate::is_available() {
-            return Task::none();
-        }
         let Some(msg) = self.thread_messages.get(index) else {
             return Task::none();
         };
@@ -538,28 +748,114 @@ impl ReadingPane {
                 );
                 return self.redraw_body(index);
             }
+            // Already being translated ahead: shown as soon as it is done.
+            Some(Translation::Prefetching(language, request)) => {
+                self.translations.insert(
+                    message_id.to_owned(),
+                    Translation::Running(language, request),
+                );
+                return Task::none();
+            }
             Some(Translation::Offered(language) | Translation::Failed(language)) => language,
+            // Downloaded since the message opened: translated now. Still
+            // missing: the languages to download, in the settings.
+            Some(Translation::NeedsDownload(language)) => {
+                let target = crate::translate::target_language();
+                if crate::translation_models::chain(&language.code, &target).is_err() {
+                    self.translations
+                        .insert(message_id.to_owned(), Translation::NeedsDownload(language));
+                    return Task::done(ReadingPaneMessage::OpenTranslationLanguages);
+                }
+                language
+            }
             Some(other) => {
                 self.translations.insert(message_id.to_owned(), other);
                 return Task::none();
             }
             None => return Task::none(),
         };
+        self.start_translation(message_id, index, language, false)
+    }
+
+    /// Translate the message with this id ahead of a click, if it is still
+    /// open and nothing was asked of it meanwhile.
+    fn prefetch(&mut self, message_id: &str) -> Task<ReadingPaneMessage> {
+        let Some(index) = self
+            .thread_messages
+            .iter()
+            .position(|msg| msg.id == message_id)
+        else {
+            return Task::none();
+        };
+        let Some(Translation::Offered(language)) = self.translations.remove(message_id) else {
+            return Task::none();
+        };
+        self.start_translation(message_id, index, language, true)
+    }
+
+    /// Translate the message at `index` into the reader's language, on
+    /// screen sentence after sentence or, `ahead` of a click, kept aside.
+    fn start_translation(
+        &mut self,
+        message_id: &str,
+        index: usize,
+        language: crate::translate::Language,
+        ahead: bool,
+    ) -> Task<ReadingPaneMessage> {
         let Some(html) = self.thread_messages[index].body_html.clone() else {
+            self.translations
+                .insert(message_id.to_owned(), Translation::Offered(language));
             return Task::none();
         };
         let source = language.code.clone();
         self.translation_requests += 1;
         let request = self.translation_requests;
-        self.translations.insert(
-            message_id.to_owned(),
-            Translation::Running(language, request),
-        );
+        let state = if ahead {
+            Translation::Prefetching(language, request)
+        } else {
+            Translation::Running(language, request)
+        };
+        self.translations.insert(message_id.to_owned(), state);
         let id = message_id.to_owned();
-        Task::perform(
+        let (task, handle) = Task::perform(
             crate::translate::translate_html(html, source),
             move |translated| ReadingPaneMessage::Translated(id.clone(), request, translated),
         )
+        .abortable();
+        self.translation_tasks
+            .insert(message_id.to_owned(), handle.abort_on_drop());
+        task
+    }
+
+    /// Start translating the message with this id into the language with
+    /// this code, the reader's choice from the menu.
+    fn translate_into(&mut self, message_id: &str, target: String) -> Task<ReadingPaneMessage> {
+        self.translate_menu = None;
+        let Some(html) = self
+            .thread_messages
+            .iter()
+            .find(|msg| msg.id == message_id)
+            .and_then(|msg| msg.body_html.clone())
+        else {
+            return Task::none();
+        };
+        self.translation_requests += 1;
+        let request = self.translation_requests;
+        self.translations.insert(
+            message_id.to_owned(),
+            Translation::RunningInto(target.clone(), request),
+        );
+        let id = message_id.to_owned();
+        let (task, handle) = Task::perform(
+            crate::translate::translate_into(html, target),
+            move |translated| ReadingPaneMessage::TranslatedInto(id.clone(), request, translated),
+        )
+        .abortable();
+        // Replaces, and so stops, a translation into the reader's language
+        // made ahead.
+        self.translation_tasks
+            .insert(message_id.to_owned(), handle.abort_on_drop());
+        task
     }
 
     /// Draw the body at `index` again after what it shows changed.
@@ -567,7 +863,7 @@ impl ReadingPane {
         let start = self
             .html_bodies
             .get_mut(index)
-            .is_some_and(super::mail_body::HtmlBodyState::restart);
+            .is_some_and(super::mail_body::HtmlBodyState::swap_content);
         self.start_html_render(index, start)
     }
 
@@ -682,6 +978,9 @@ impl ReadingPane {
         Self {
             thread_messages: Vec::new(),
             thread_attachments: Vec::new(),
+            quote_attachments: Vec::new(),
+            quote_originals: HashMap::new(),
+            quotes_looked_up: std::collections::HashSet::new(),
             thread_labels: Vec::new(),
             focused_message: None,
             date_display: DateDisplay::RelativeOffset,
@@ -705,6 +1004,9 @@ impl ReadingPane {
             translations: HashMap::new(),
             language_asked: std::collections::HashSet::new(),
             translation_requests: 0,
+            translation_tasks: HashMap::new(),
+            translate_menu: None,
+            held_send: None,
         }
     }
 
@@ -718,6 +1020,7 @@ impl ReadingPane {
     }
 
     pub fn set_thread(&mut self, thread: Option<&Thread>) {
+        self.held_send = None;
         self.current_thread = thread.map(|t| ThreadRef {
             account_id: t.account_id.clone(),
             id: t.id.clone(),
@@ -726,6 +1029,7 @@ impl ReadingPane {
         });
         self.thread_messages.clear();
         self.thread_attachments.clear();
+        self.forget_quote_originals();
         self.thread_labels.clear();
         self.focused_message = None;
         self.match_target = None;
@@ -740,7 +1044,9 @@ impl ReadingPane {
         self.deceptive_links.clear();
         self.suspect_link = None;
         self.translations.clear();
+        self.translation_tasks.clear();
         self.language_asked.clear();
+        self.translate_menu = None;
     }
 
     /// Load thread detail from core's get_thread_detail response.
@@ -829,6 +1135,15 @@ impl ReadingPane {
             })
             .collect();
         self.suspect_link = None;
+        // Another conversation: the originals of the last one's quotes go.
+        if self
+            .thread_messages
+            .first()
+            .map(|message| &message.thread_id)
+            != detail.messages.first().map(|message| &message.thread_id)
+        {
+            self.forget_quote_originals();
+        }
         self.thread_messages = detail.messages;
         self.thread_attachments = detail.attachments;
         self.attachment_menu = None;
@@ -1079,6 +1394,14 @@ impl Component for ReadingPane {
                     message_index: index,
                 }),
             ),
+            ReadingPaneMessage::ActOnQuote(index, position, action) => (
+                Task::none(),
+                Some(ReadingPaneEvent::ActOnQuote {
+                    message_index: index,
+                    position,
+                    action,
+                }),
+            ),
             ReadingPaneMessage::ShowRecipients(index, quoted) => {
                 let event = self
                     .recipients_of(index, quoted)
@@ -1270,11 +1593,37 @@ impl Component for ReadingPane {
                     .match_target
                     .as_ref()
                     .is_some_and(|target| target.moved_by(index));
+                // The quotes' headers are read now: those the conversation
+                // does not hold are looked for in the mailbox.
+                let quotes = self.quotes_to_look_up(index);
+                let event = (!quotes.is_empty()).then_some(ReadingPaneEvent::LookUpQuotes(quotes));
                 if follows {
-                    (Task::batch([render, self.scroll_to_match()]), None)
+                    (Task::batch([render, self.scroll_to_match()]), event)
                 } else {
-                    (render, None)
+                    (render, event)
                 }
+            }
+            ReadingPaneMessage::QuoteOriginalFound {
+                quoting_id,
+                position,
+                message_id,
+                attachments,
+            } => {
+                // Found for a conversation that is no longer open: dropped.
+                let still_open = self
+                    .thread_messages
+                    .iter()
+                    .any(|message| message.id == quoting_id);
+                if still_open {
+                    for attachment in attachments {
+                        if !self.attachments().any(|known| known.id == attachment.id) {
+                            self.quote_attachments.push(attachment);
+                        }
+                    }
+                    self.quote_originals
+                        .insert((quoting_id, position), message_id);
+                }
+                (Task::none(), None)
             }
             ReadingPaneMessage::HtmlBodyPreviewed {
                 index,
@@ -1319,29 +1668,129 @@ impl Component for ReadingPane {
             ReadingPaneMessage::LanguageDetected(message_id, detection) => {
                 use crate::translate::Detection;
                 // The conversation changed while the language was looked up.
-                if !self.thread_messages.iter().any(|msg| msg.id == message_id)
-                    || self.translations.contains_key(&message_id)
-                {
+                let Some(account_id) = self
+                    .thread_messages
+                    .iter()
+                    .find(|msg| msg.id == message_id)
+                    .map(|msg| msg.account_id.clone())
+                else {
+                    return (Task::none(), None);
+                };
+                if self.translations.contains_key(&message_id) {
                     return (Task::none(), None);
                 }
                 let task = match detection {
                     Detection::Ready(language) => {
                         self.translations
                             .insert(message_id.clone(), Translation::Offered(language));
-                        if self.auto_translate {
-                            self.translate(&message_id)
-                        } else {
-                            Task::none()
-                        }
+                        // Translated as it arrived, or opened before: the
+                        // translation is on disk.
+                        let lookup = crate::translation_cache::load(
+                            account_id,
+                            message_id.clone(),
+                            crate::translate::target_language(),
+                        );
+                        Task::perform(lookup, move |kept| {
+                            ReadingPaneMessage::KeptTranslation(message_id.clone(), kept)
+                        })
                     }
                     Detection::NeedsDownload(language) => {
                         self.translations
                             .insert(message_id, Translation::NeedsDownload(language));
                         Task::none()
                     }
-                    Detection::Nothing => Task::none(),
+                    // In the reader's language, or not recognized: the
+                    // button is there all the same, to pick a language.
+                    Detection::Nothing => {
+                        self.translations.insert(message_id, Translation::Choosable);
+                        Task::none()
+                    }
                 };
                 (task, None)
+            }
+            ReadingPaneMessage::KeptTranslation(message_id, kept) => {
+                // Only a message still offered, nothing asked of it yet.
+                let Some(Translation::Offered(language)) = self.translations.get(&message_id)
+                else {
+                    return (Task::none(), None);
+                };
+                if let Some(html) = kept {
+                    let language = language.clone();
+                    self.translations
+                        .insert(message_id.clone(), Translation::SetAside(language, html));
+                    let task = if self.auto_translate {
+                        self.translate(&message_id)
+                    } else {
+                        Task::none()
+                    };
+                    return (task, None);
+                }
+                if self.auto_translate {
+                    return (self.translate(&message_id), None);
+                }
+                // Translated in the background once the reader stays on
+                // it, so that a click is instant; a message only scrolled
+                // past is not.
+                let delay = async { tokio::time::sleep(PREFETCH_DELAY).await };
+                let task = Task::perform(delay, move |()| {
+                    ReadingPaneMessage::PrefetchDue(message_id.clone())
+                });
+                (task, None)
+            }
+            ReadingPaneMessage::PrefetchDue(message_id) => (self.prefetch(&message_id), None),
+            ReadingPaneMessage::ToggleTranslateMenu(message_id) => {
+                self.translate_menu = match self.translate_menu.take() {
+                    Some(open) if open == message_id => None,
+                    _ => Some(message_id),
+                };
+                (Task::none(), None)
+            }
+            ReadingPaneMessage::TranslateInto(message_id, target) => {
+                // Into the reader's language, a message whose language is
+                // known goes the usual way: no new recognition, and a
+                // translation made earlier comes back at once.
+                let known_source = matches!(
+                    self.translations.get(&message_id),
+                    Some(
+                        Translation::Offered(_)
+                            | Translation::NeedsDownload(_)
+                            | Translation::Prefetching(..)
+                            | Translation::SetAside(..)
+                            | Translation::Failed(_)
+                    )
+                );
+                if known_source && target == crate::translate::target_language() {
+                    self.translate_menu = None;
+                    return (self.translate(&message_id), None);
+                }
+                (self.translate_into(&message_id, target), None)
+            }
+            ReadingPaneMessage::TranslatedInto(message_id, request, translated) => {
+                // Only the answer to the request in flight counts.
+                let target = match self.translations.get(&message_id) {
+                    Some(Translation::RunningInto(target, running)) if *running == request => {
+                        target.clone()
+                    }
+                    _ => return (Task::none(), None),
+                };
+                self.translation_tasks.remove(&message_id);
+                let index = self
+                    .thread_messages
+                    .iter()
+                    .position(|msg| msg.id == message_id);
+                match (translated, index) {
+                    (Ok(html), Some(index)) => {
+                        self.translations
+                            .insert(message_id, Translation::ShownInto(target, html));
+                        (self.redraw_body(index), None)
+                    }
+                    (Ok(_), None) => (Task::none(), None),
+                    (Err(error), _) => {
+                        log::warn!("mail translation into {target} failed: {error:?}");
+                        self.translations.insert(message_id, Translation::Choosable);
+                        (Task::none(), None)
+                    }
+                }
             }
             ReadingPaneMessage::Translate(message_id) => (self.translate(&message_id), None),
             ReadingPaneMessage::Translated(message_id, request, translated) => {
@@ -1350,34 +1799,86 @@ impl Component for ReadingPane {
                 // for again) leaves the state alone.
                 if !matches!(
                     self.translations.get(&message_id),
-                    Some(Translation::Running(_, running)) if *running == request
+                    Some(Translation::Running(_, running) | Translation::Prefetching(_, running))
+                        if *running == request
                 ) {
                     return (Task::none(), None);
                 }
-                let Some(Translation::Running(language, _)) = self.translations.remove(&message_id)
+                self.translation_tasks.remove(&message_id);
+                let Some(index) = self
+                    .thread_messages
+                    .iter()
+                    .position(|msg| msg.id == message_id)
                 else {
                     return (Task::none(), None);
                 };
-                let index = self
-                    .thread_messages
-                    .iter()
-                    .position(|msg| msg.id == message_id);
-                match (translated, index) {
-                    (Ok(html), Some(index)) => {
-                        self.translations
-                            .insert(message_id, Translation::Shown(language, html));
-                        (self.redraw_body(index), None)
-                    }
-                    (Ok(_), None) => (Task::none(), None),
-                    (Err(error), _) => {
+                let (language, ahead) = match self.translations.remove(&message_id) {
+                    Some(Translation::Running(language, _)) => (language, false),
+                    Some(Translation::Prefetching(language, _)) => (language, true),
+                    _ => return (Task::none(), None),
+                };
+                let html = match translated {
+                    Ok(html) => html,
+                    Err(error) => {
                         log::warn!("mail translation failed: {error}");
-                        self.translations
-                            .insert(message_id, Translation::Failed(language));
-                        (Task::none(), None)
+                        // A failure nobody asked to see stays silent: a
+                        // click tries again.
+                        let state = if ahead {
+                            Translation::Offered(language)
+                        } else {
+                            Translation::Failed(language)
+                        };
+                        self.translations.insert(message_id, state);
+                        return (Task::none(), None);
                     }
+                };
+                let keep = crate::translation_cache::store(
+                    self.thread_messages[index].account_id.clone(),
+                    message_id.clone(),
+                    crate::translate::target_language(),
+                    html.clone(),
+                );
+                let keep = Task::future(keep).discard();
+                if ahead {
+                    // Made ahead: kept until the reader asks for it.
+                    self.translations
+                        .insert(message_id, Translation::SetAside(language, html));
+                    return (keep, None);
                 }
+                self.translations
+                    .insert(message_id, Translation::Shown(language, html));
+                (Task::batch([self.redraw_body(index), keep]), None)
             }
             ReadingPaneMessage::ShowUntranslated(message_id) => {
+                // Still on its way: the original stays, and the translation
+                // goes on aside for the next click.
+                if let Some(Translation::Running(language, request)) =
+                    self.translations.get(&message_id).cloned()
+                {
+                    self.translations
+                        .insert(message_id, Translation::Prefetching(language, request));
+                    return (Task::none(), None);
+                }
+                if let Some(Translation::RunningInto(..)) = self.translations.get(&message_id) {
+                    self.translation_tasks.remove(&message_id);
+                    self.translations.insert(message_id, Translation::Choosable);
+                    return (Task::none(), None);
+                }
+                // A translation into a chosen language is dropped: the
+                // button offers the menu again.
+                if matches!(
+                    self.translations.get(&message_id),
+                    Some(Translation::ShownInto(..))
+                ) {
+                    self.translations
+                        .insert(message_id.clone(), Translation::Choosable);
+                    let index = self
+                        .thread_messages
+                        .iter()
+                        .position(|msg| msg.id == message_id);
+                    let task = index.map_or_else(Task::none, |index| self.redraw_body(index));
+                    return (task, None);
+                }
                 if !matches!(
                     self.translations.get(&message_id),
                     Some(Translation::Shown(..))
@@ -1399,8 +1900,11 @@ impl Component for ReadingPane {
                 (task, None)
             }
             ReadingPaneMessage::OpenTranslationLanguages => {
-                crate::translate::open_language_settings();
-                (Task::none(), None)
+                self.translate_menu = None;
+                (Task::none(), Some(ReadingPaneEvent::OpenTranslator))
+            }
+            ReadingPaneMessage::CancelSend(send_id) => {
+                (Task::none(), Some(ReadingPaneEvent::CancelSend(send_id)))
             }
             ReadingPaneMessage::Noop => (Task::none(), None),
         }
@@ -1432,6 +1936,9 @@ impl ReadingPane {
         binding_table: &BindingTable,
         ctx: &CommandContext,
     ) -> Element<'_, Message> {
+        if let Some(held) = &self.held_send {
+            return held_send_view(held).map(Message::ReadingPane);
+        }
         match self.current_thread.as_ref() {
             None => empty_reading_pane().map(Message::ReadingPane),
             Some(thread_ref) => {
@@ -1481,6 +1988,61 @@ fn thread_view_with_commands<'a>(
 }
 
 // ── View helpers ────────────────────────────────────────
+
+/// A sent message that has not left yet: read only, with the one way to
+/// take it back while its undo delay runs.
+fn held_send_view(held: &HeldSendPreview) -> Element<'_, ReadingPaneMessage> {
+    let subject = held
+        .subject
+        .clone()
+        .unwrap_or_else(|| t!("main.no_subject").into_owned());
+    let to = held.to.clone().unwrap_or_default();
+    let status = if held.cancellable {
+        t!("main.reading_pane.held_send.waiting")
+    } else {
+        t!("main.reading_pane.held_send.leaving")
+    };
+    let mut status_row = row![
+        container(
+            text(status)
+                .size(TEXT_MD)
+                .style(theme::TextClass::Muted.style())
+        )
+        .width(Length::Fill)
+        .align_y(Alignment::Center)
+    ]
+    .spacing(SPACE_SM)
+    .align_y(Alignment::Center);
+    if held.cancellable {
+        status_row = status_row.push(
+            button(text(t!("main.reading_pane.held_send.cancel")).size(TEXT_MD))
+                .on_press(ReadingPaneMessage::CancelSend(held.send_id.clone()))
+                .padding(PAD_BUTTON)
+                .style(theme::ButtonClass::Primary.style()),
+        );
+    }
+    let header = column![
+        text(subject)
+            .size(TEXT_TITLE)
+            .font(crate::font::text_semibold()),
+        text(t!("main.reading_pane.held_send.to", to = to))
+            .size(TEXT_MD)
+            .style(theme::TextClass::Muted.style()),
+        status_row,
+    ]
+    .spacing(SPACE_XS);
+    let body = scrollable(
+        container(text(held.body.as_str()).size(TEXT_LG))
+            .padding(PAD_BODY)
+            .width(Length::Fill),
+    )
+    .height(Length::Fill);
+    container(column![header, body].spacing(SPACE_MD))
+        .padding(PAD_CONTENT)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
 
 fn empty_reading_pane<'a>() -> Element<'a, ReadingPaneMessage> {
     container(widgets::empty_placeholder(
@@ -1628,7 +2190,7 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
                 ReadingPaneMessage::ShowRemoteImages(i),
             )
         });
-        let quoted_senders = html_body
+        let quoted_senders: Vec<Option<widgets::QuotedSender>> = html_body
             .as_ref()
             .map(|cards| {
                 cards
@@ -1689,9 +2251,22 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
                 ));
             }
         }
-        if let Some(translation) = pane.translations.get(&msg.id) {
-            security.push(translation_banner(translation, &msg.id));
-        }
+        let translate = pane.translations.get(&msg.id).map(|translation| {
+            translate_button(
+                translation,
+                &msg.id,
+                pane.translate_menu.as_deref() == Some(msg.id.as_str()),
+            )
+        });
+        // A quote of a message stored outside the conversation shows the
+        // attachments that message carries, as its own card would.
+        let quoted_attachments = (0..quoted_senders.len())
+            .map(|position| {
+                pane.quote_originals
+                    .get(&(msg.id.clone(), position))
+                    .and_then(|original| message_attachments(pane, original))
+            })
+            .collect();
         let card = widgets::expanded_message_card(
             msg,
             i,
@@ -1705,11 +2280,13 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
             message_attachments(pane, &msg.id),
             html_body,
             quoted_senders,
+            quoted_attachments,
             msg.body_html
                 .as_ref()
                 .and(pane.html_bodies.get(i))
                 .and_then(super::mail_body::HtmlBodyState::dark_tone)
                 .map(|original| (original, ReadingPaneMessage::ToggleOriginalTone(i))),
+            translate,
             ReadingPaneMessage::LinkClicked,
             ReadingPaneMessage::PopOut,
             ReadingPaneMessage::Reply,
@@ -1719,6 +2296,7 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
             ReadingPaneMessage::CreateEventFromEmail,
             ReadingPaneMessage::NoteCommitment,
             ReadingPaneMessage::ShowRecipients,
+            ReadingPaneMessage::ActOnQuote,
         );
         // The card carries an id so the view can scroll to this message.
         msg_col = msg_col.push(container(card).id(message_card_id(i)));
@@ -1744,8 +2322,7 @@ fn message_attachments<'a>(
     let mut chips = row![].spacing(SPACE_XS).align_y(Alignment::Center);
     let mut count = 0_usize;
     for attachment in pane
-        .thread_attachments
-        .iter()
+        .attachments()
         .filter(|attachment| attachment.message_id == message_id)
     {
         count += 1;
@@ -1804,57 +2381,61 @@ fn message_attachments<'a>(
     )
 }
 
-/// The bar above a message written in another language: what it is
-/// written in, and the one thing to do about it.
-fn translation_banner<'a>(
+/// The translate button of a message: what its label says, what a click
+/// does and what a right click does.
+///
+/// A click translates into the reader's language, and a second click
+/// brings the original back; a right click opens the menu of the other
+/// languages, `menu_open` saying whether it is open. A message already in
+/// the reader's language has nothing to translate into it, so a click
+/// opens that menu as well.
+fn translate_button(
     translation: &Translation,
     message_id: &str,
-) -> Element<'a, ReadingPaneMessage> {
+    menu_open: bool,
+) -> widgets::TranslateButton<ReadingPaneMessage> {
     let id = || message_id.to_owned();
-    let (message, action) = match translation {
-        Translation::Offered(language) | Translation::SetAside(language, _) => (
-            t!(
-                "main.reading_pane.translate_offer",
-                language = language.name.as_str()
-            ),
-            Some((
-                t!("main.reading_pane.translate_action"),
-                ReadingPaneMessage::Translate(id()),
-            )),
-        ),
-        Translation::NeedsDownload(language) => (
-            t!(
-                "main.reading_pane.translate_needs_download",
-                language = language.name.as_str()
-            ),
-            Some((
-                t!("main.reading_pane.translate_open_settings"),
-                ReadingPaneMessage::OpenTranslationLanguages,
-            )),
-        ),
-        Translation::Running(..) => (t!("main.reading_pane.translate_running"), None),
-        Translation::Shown(language, _) => (
-            t!(
-                "main.reading_pane.translate_done",
-                language = language.name.as_str()
-            ),
-            Some((
-                t!("main.reading_pane.translate_show_original"),
-                ReadingPaneMessage::ShowUntranslated(id()),
-            )),
-        ),
-        Translation::Failed(_) => (
-            t!("main.reading_pane.translate_failed"),
-            Some((
-                t!("main.reading_pane.translate_retry"),
-                ReadingPaneMessage::Translate(id()),
-            )),
-        ),
+    let toggle_menu = ReadingPaneMessage::ToggleTranslateMenu(id());
+    let reader_language = crate::translate::target_language();
+    let into_reader_language = ReadingPaneMessage::TranslateInto(id(), reader_language.clone());
+    let checked = match translation {
+        Translation::ShownInto(target, _) | Translation::RunningInto(target, _) => target.clone(),
+        _ => reader_language.clone(),
     };
-    widgets::translation_banner(
-        message.into_owned(),
-        action.map(|(label, message)| (label.into_owned(), message)),
-    )
+    let menu = menu_open.then(|| {
+        let owner = id();
+        widgets::TranslateMenu {
+            suggested: Some(reader_language.clone()),
+            checked: Some(checked),
+            on_choose: Box::new(move |code| ReadingPaneMessage::TranslateInto(owner.clone(), code))
+                as Box<dyn Fn(String) -> ReadingPaneMessage>,
+            on_download: ReadingPaneMessage::OpenTranslationLanguages,
+            on_dismiss: ReadingPaneMessage::ToggleTranslateMenu(id()),
+        }
+    });
+    let untranslate = Some(ReadingPaneMessage::ShowUntranslated(id()));
+    let (on_press, showing) = match translation {
+        Translation::Offered(_)
+        | Translation::Prefetching(..)
+        | Translation::SetAside(..)
+        | Translation::Failed(_) => (Some(into_reader_language), false),
+        // Downloaded meanwhile or not, the click decides.
+        Translation::NeedsDownload(_) => (Some(ReadingPaneMessage::Translate(id())), false),
+        // Already in the reader's language, or not recognized: a click
+        // picks a language.
+        Translation::Choosable => (Some(toggle_menu.clone()), false),
+        // On screen, or on its way: a click brings the original back.
+        Translation::Shown(..)
+        | Translation::ShownInto(..)
+        | Translation::Running(..)
+        | Translation::RunningInto(..) => (untranslate, true),
+    };
+    widgets::TranslateButton {
+        showing_translation: showing,
+        on_press,
+        on_right_press: Some(toggle_menu),
+        menu,
+    }
 }
 
 /// Open a URL in the system default browser.
@@ -1888,5 +2469,207 @@ pub(crate) fn open_url_in_browser(url: &str) {
         let _ = std::process::Command::new("cmd")
             .args(["/c", "start", url])
             .spawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::translate::{Detection, Language};
+
+    fn english() -> Language {
+        Language {
+            code: "en".to_owned(),
+            name: "anglais".to_owned(),
+        }
+    }
+
+    fn pane_with_one_message() -> ReadingPane {
+        let mut pane = ReadingPane::new();
+        pane.thread_messages.push(ThreadMessage {
+            id: "m1".to_owned(),
+            thread_id: "thread".to_owned(),
+            account_id: "account".to_owned(),
+            from_name: None,
+            from_address: Some("ann@example.com".to_owned()),
+            to_addresses: None,
+            cc_addresses: None,
+            date: None,
+            subject: None,
+            message_id_header: None,
+            snippet: None,
+            body_html: Some("<p>Hello</p>".to_owned()),
+            body_text: None,
+            is_read: true,
+            is_starred: false,
+            is_replied: false,
+            is_forwarded: false,
+            has_meeting_invite: false,
+            meeting_invite_method: None,
+            meeting_invite_uid: None,
+            list_unsubscribe: None,
+            list_unsubscribe_post: None,
+            auth_results: None,
+            is_own_message: false,
+        });
+        let _ = pane.update(ReadingPaneMessage::LanguageDetected(
+            "m1".to_owned(),
+            Detection::Ready(english()),
+        ));
+        pane
+    }
+
+    fn request_of(pane: &ReadingPane) -> u64 {
+        match pane.translations.get("m1") {
+            Some(Translation::Prefetching(_, request) | Translation::Running(_, request)) => {
+                *request
+            }
+            other => panic!("no translation under way: {other:?}"),
+        }
+    }
+
+    fn translated(pane: &mut ReadingPane, request: u64, html: &str) {
+        let _ = pane.update(ReadingPaneMessage::Translated(
+            "m1".to_owned(),
+            request,
+            Ok(html.to_owned()),
+        ));
+    }
+
+    /// Nothing kept on disk: the pane waits, then translates ahead.
+    fn nothing_kept(pane: &mut ReadingPane) {
+        let _ = pane.update(ReadingPaneMessage::KeptTranslation("m1".to_owned(), None));
+    }
+
+    #[test]
+    fn a_translation_made_ahead_shows_at_once_on_click() {
+        let mut pane = pane_with_one_message();
+        assert!(matches!(
+            pane.translations.get("m1"),
+            Some(Translation::Offered(_))
+        ));
+        nothing_kept(&mut pane);
+        let _ = pane.update(ReadingPaneMessage::PrefetchDue("m1".to_owned()));
+        let request = request_of(&pane);
+        assert!(matches!(
+            pane.translations.get("m1"),
+            Some(Translation::Prefetching(..))
+        ));
+        translated(&mut pane, request, "<p>Bonjour</p>");
+        // Kept aside, the original still on screen.
+        assert!(matches!(
+            pane.translations.get("m1"),
+            Some(Translation::SetAside(..))
+        ));
+        let _ = pane.update(ReadingPaneMessage::Translate("m1".to_owned()));
+        assert!(matches!(
+            pane.translations.get("m1"),
+            Some(Translation::Shown(_, html)) if html == "<p>Bonjour</p>"
+        ));
+        // No second translation was asked for.
+        assert_eq!(pane.translation_requests, request);
+    }
+
+    #[test]
+    fn a_click_on_a_language_still_missing_leads_to_the_settings() {
+        let mut pane = pane_with_one_message();
+        pane.translations
+            .insert("m1".to_owned(), Translation::NeedsDownload(english()));
+        // Nothing is downloaded in tests: the models are still missing.
+        let _ = pane.update(ReadingPaneMessage::Translate("m1".to_owned()));
+        assert!(matches!(
+            pane.translations.get("m1"),
+            Some(Translation::NeedsDownload(_))
+        ));
+        assert_eq!(pane.translation_requests, 0);
+    }
+
+    #[test]
+    fn a_translation_kept_on_disk_shows_at_once_on_click() {
+        let mut pane = pane_with_one_message();
+        let _ = pane.update(ReadingPaneMessage::KeptTranslation(
+            "m1".to_owned(),
+            Some("<p>Bonjour</p>".to_owned()),
+        ));
+        let _ = pane.update(ReadingPaneMessage::Translate("m1".to_owned()));
+        assert!(matches!(
+            pane.translations.get("m1"),
+            Some(Translation::Shown(_, html)) if html == "<p>Bonjour</p>"
+        ));
+        assert_eq!(pane.translation_requests, 0);
+    }
+
+    #[test]
+    fn a_click_during_the_translation_ahead_waits_for_it() {
+        let mut pane = pane_with_one_message();
+        nothing_kept(&mut pane);
+        let _ = pane.update(ReadingPaneMessage::PrefetchDue("m1".to_owned()));
+        let request = request_of(&pane);
+        let _ = pane.update(ReadingPaneMessage::Translate("m1".to_owned()));
+        assert!(matches!(
+            pane.translations.get("m1"),
+            Some(Translation::Running(_, running)) if *running == request
+        ));
+        // An answer to an older request changes nothing.
+        translated(&mut pane, request + 1, "<p>Autre</p>");
+        assert!(matches!(
+            pane.translations.get("m1"),
+            Some(Translation::Running(..))
+        ));
+        translated(&mut pane, request, "<p>Bonjour</p>");
+        assert!(matches!(
+            pane.translations.get("m1"),
+            Some(Translation::Shown(..))
+        ));
+        assert_eq!(pane.translation_requests, request);
+    }
+
+    #[test]
+    fn a_second_click_while_translating_keeps_the_original() {
+        let mut pane = pane_with_one_message();
+        let _ = pane.update(ReadingPaneMessage::Translate("m1".to_owned()));
+        let request = request_of(&pane);
+        let _ = pane.update(ReadingPaneMessage::ShowUntranslated("m1".to_owned()));
+        // The original stays; the translation goes on aside.
+        assert!(matches!(
+            pane.translations.get("m1"),
+            Some(Translation::Prefetching(_, running)) if *running == request
+        ));
+        assert!(pane.translation_tasks.contains_key("m1"));
+        translated(&mut pane, request, "<p>Bonjour</p>");
+        let _ = pane.update(ReadingPaneMessage::Translate("m1".to_owned()));
+        assert!(matches!(
+            pane.translations.get("m1"),
+            Some(Translation::Shown(..))
+        ));
+        assert_eq!(pane.translation_requests, request);
+    }
+
+    #[test]
+    fn a_failed_translation_ahead_stays_silent() {
+        let mut pane = pane_with_one_message();
+        nothing_kept(&mut pane);
+        let _ = pane.update(ReadingPaneMessage::PrefetchDue("m1".to_owned()));
+        let request = request_of(&pane);
+        let _ = pane.update(ReadingPaneMessage::Translated(
+            "m1".to_owned(),
+            request,
+            Err("cancelled".to_owned()),
+        ));
+        assert!(matches!(
+            pane.translations.get("m1"),
+            Some(Translation::Offered(_))
+        ));
+    }
+
+    #[test]
+    fn leaving_the_conversation_stops_its_translations() {
+        let mut pane = pane_with_one_message();
+        nothing_kept(&mut pane);
+        let _ = pane.update(ReadingPaneMessage::PrefetchDue("m1".to_owned()));
+        assert!(pane.translation_tasks.contains_key("m1"));
+        // Its handle, dropped here, aborts the translation.
+        pane.set_thread(None);
+        assert!(pane.translation_tasks.is_empty());
     }
 }

@@ -70,7 +70,7 @@
 //   ExecuteParameterized | KeyEvent | Escape | Compose | FocusSearch
 //   FocusSearchBar | SearchBlur | SearchQueryChanged | SearchExecute
 //   SearchCompleted | SearchClear | SearchHistoryLoaded | SearchHere
-//   SaveAsSmartFolder | SmartFolderCreateAck | ShowHelp
+//   SaveAsSmartFolder | SmartFolderCreateAck | ShowHelp | ShowTranslator
 //
 // Pinned-search and snooze messages: dropped while Booting (the periodic
 // timers will fire again after Booting -> Ready):
@@ -341,6 +341,8 @@ pub enum Message {
     ToggleSidebar,
     FocusSearch,
     ShowHelp,
+    /// Open the settings where translation languages are downloaded.
+    ShowTranslator,
     SyncCurrentFolder,
     /// Periodic sync timer tick.
     SyncTick,
@@ -436,6 +438,8 @@ pub enum Message {
     LocalDraftLoaded(Result<Option<rtsk::db::types::DbLocalDraft>, String>),
     /// The Service finished deleting a saved draft.
     DraftDeleted(Result<(), String>),
+    /// The Service finished saving the drafts handed to it.
+    DraftsSavedInService(Result<(), String>),
     /// Session-restore draft load completed for an already-open compose
     /// pop-out. The window opened at boot with default geometry; this
     /// fills the `ComposeState` in place (or closes the window if the
@@ -466,6 +470,8 @@ pub enum Message {
         GenerationToken<ThreadDetail>,
         Result<db::AppThreadDetail, String>,
     ),
+    /// The mailbox was searched for a quoted message the reader answers.
+    QuotedOriginalLooked(Box<crate::ui::reading_pane::QuoteLookup>),
     /// The service answered a reading-pane invite response.
     MeetingInviteResponded {
         message_id: String,
@@ -573,6 +579,10 @@ pub enum Message {
 
     /// A window of the app came to the front.
     WindowFocused(iced::window::Id),
+    /// Files are dragged over a window (`true`), or left it.
+    FilesHovering(iced::window::Id, bool),
+    /// A file was dropped on a window.
+    FileDropped(iced::window::Id, std::path::PathBuf),
     /// A click in the macOS menu bar, with the item id.
     MenuBar(String),
 

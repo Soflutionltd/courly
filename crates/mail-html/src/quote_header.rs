@@ -164,8 +164,21 @@ fn labelled_block(document: &BaseDocument, children: &[NodeId], wrappers: usize)
     let first = lines
         .iter()
         .position(|line| shown(line) && !quote_lines::is_separator(line))?;
-    let label_of = |line: &String| quote_lines::label(line);
-    if !label_of(&lines[first]).is_some_and(|label| FROM.contains(&label.as_str())) {
+    // The block may open on any of its labels: Outlook writes the sender
+    // first, the Open-Xchange webmail of Orange writes the date first
+    // ("envoyé : ..., de : ..., à : ..., objet : ..."). Reading it still
+    // takes a line naming the sender, which `labelled` checks.
+    let known = |line: &String| {
+        quote_lines::label(line).is_some_and(|label| {
+            let label = label.as_str();
+            FROM.contains(&label)
+                || DATE.contains(&label)
+                || TO.contains(&label)
+                || CC.contains(&label)
+                || OTHER.contains(&label)
+        })
+    };
+    if !known(&lines[first]) {
         return None;
     }
     let mut last = first;
@@ -173,15 +186,7 @@ fn labelled_block(document: &BaseDocument, children: &[NodeId], wrappers: usize)
         if !shown(line) {
             continue;
         }
-        let known = label_of(line).is_some_and(|label| {
-            let label = label.as_str();
-            FROM.contains(&label)
-                || DATE.contains(&label)
-                || TO.contains(&label)
-                || CC.contains(&label)
-                || OTHER.contains(&label)
-        });
-        if !known {
+        if !known(line) {
             break;
         }
         last = index;

@@ -42,6 +42,25 @@ fn universal_folders<'a>(sidebar: &'a Sidebar, scope: &ViewScope) -> Vec<&'a Nav
         .collect()
 }
 
+/// The pill of a universal folder row. Sent shows none: what left is not
+/// waiting for anything. The outbox counts every message that has not left,
+/// the ones the app still holds included.
+fn universal_badge(
+    sidebar: &Sidebar,
+    scope: &ViewScope,
+    folder: &NavigationFolder,
+) -> Option<widgets::NavBadge> {
+    match folder.id.as_str() {
+        "SENT" => None,
+        types::outbox::OUTBOX_VIEW_ID => Some(widgets::NavBadge::General(
+            folder.unread_count() + sidebar.held_send_count(scope),
+        )),
+        _ => folder
+            .universal_unread_count()
+            .map(widgets::NavBadge::Universal),
+    }
+}
+
 fn order_for(
     sidebar: &Sidebar,
     scope: &ViewScope,
@@ -136,9 +155,7 @@ pub(super) fn nav_items<'a>(
                         folder_display_name(folder),
                         active,
                         sidebar.text_size.nav(sidebar.density),
-                        folder
-                            .universal_unread_count()
-                            .map(widgets::NavBadge::Universal),
+                        universal_badge(sidebar, scope, folder),
                     );
                     col = col.push(reorderable_row(
                         sidebar,
@@ -169,7 +186,9 @@ pub(super) fn nav_items<'a>(
                             folder_display_name(root.folder),
                             active,
                             sidebar.text_size.nav(sidebar.density),
-                            Some(widgets::NavBadge::General(root.folder.unread_count())),
+                            Some(widgets::NavBadge::General(
+                                root.folder.unread_count() + sidebar.held_send_count(scope),
+                            )),
                         )
                     } else {
                         folder_row_content(
@@ -331,7 +350,7 @@ fn reorderable_row<'a>(
     }
 
     let items = match menu {
-        RowMenu::Folder(menu) => folder_menu_items(scope, menu, index),
+        RowMenu::Folder(menu) => folder_menu_items(sidebar, scope, menu, index),
         RowMenu::Separator(id) => column![menu_item(
             icon::x(),
             t!("main.sidebar.remove_separator"),
@@ -346,6 +365,7 @@ fn reorderable_row<'a>(
 /// then "Add Separator Below" (after the top-level row `menu.root_index`).
 /// `index` is the row's own place, for moving it up or down.
 pub(super) fn folder_menu_items<'a>(
+    sidebar: &Sidebar,
     scope: &ViewScope,
     menu: FolderMenu,
     index: usize,
@@ -357,6 +377,33 @@ pub(super) fn folder_menu_items<'a>(
         SidebarMessage::SearchHere(menu.query_prefix),
     )]
     .spacing(SPACE_XXS);
+
+    // A folder of mail offers the other way of listing it: conversations,
+    // or one row per message. Drafts list one message per row already.
+    let listed_folder = match &menu.folder {
+        MenuFolder::Own { folder_id, .. }
+        | MenuFolder::System {
+            folder_id: Some(folder_id),
+            ..
+        } if folder_id != "DRAFT" => Some(folder_id.clone()),
+        _ => None,
+    };
+    if let Some(folder_id) = listed_folder {
+        let conversations = sidebar.message_grouping.shows_conversations(&folder_id);
+        let label = if conversations {
+            t!("main.sidebar.show_messages")
+        } else {
+            t!("main.sidebar.show_conversations")
+        };
+        items = items.push(menu_item(
+            icon::mail(),
+            label,
+            folder(FolderCommand::ShowConversations {
+                folder_id,
+                conversations: !conversations,
+            }),
+        ));
+    }
 
     match &menu.folder {
         MenuFolder::Own {
@@ -561,7 +608,52 @@ pub(super) fn with_row_menu<'a>(
         .into()
 }
 
-fn menu_item<'a>(
+/// Float a right-click menu of `items` below `row_el`, for a row that is no
+/// folder: a smart folder, a label or their section. No folder-order item
+/// ends it.
+pub(super) fn with_item_menu<'a>(
+    row_el: Element<'a, SidebarMessage>,
+    items: iced::widget::Column<'a, SidebarMessage>,
+) -> Element<'a, SidebarMessage> {
+    crate::ui::anchored_overlay::anchored_overlay(row_el)
+        .popup(
+            container(items)
+                .padding(PAD_DROPDOWN)
+                .style(theme::ContainerClass::SelectMenu.style()),
+        )
+        .popup_width(SIDEBAR_MIN_WIDTH)
+        .position(crate::ui::anchored_overlay::AnchorPosition::Below)
+        .on_dismiss(SidebarMessage::CloseRowMenu)
+        .into()
+}
+
+/// The menu of a Smart Folders or Labels section: one item per row it
+/// hides, each showing it again, or a line saying it hides none.
+pub(super) fn hidden_items_menu<'a>(
+    hidden: Vec<(crate::sidebar_sections::HiddenItem, String)>,
+) -> iced::widget::Column<'a, SidebarMessage> {
+    let mut items = column![].spacing(SPACE_XXS);
+    if hidden.is_empty() {
+        return items.push(
+            container(
+                text(t!("main.sidebar.nothing_hidden"))
+                    .size(TEXT_MD)
+                    .style(theme::TextClass::Tertiary.style()),
+            )
+            .padding(PAD_NAV_ITEM),
+        );
+    }
+    for (item, name) in hidden {
+        items = items.push(menu_item(
+            icon::eye(),
+            t!("main.sidebar.show_item", name = name),
+            SidebarMessage::SetItemShown(item, true),
+        ));
+    }
+    items
+}
+
+pub(super) fn menu_item<'a>(
     ico: iced::widget::Text<'a>,
     label: std::borrow::Cow<'a, str>,
     on_press: SidebarMessage,

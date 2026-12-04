@@ -43,6 +43,9 @@ impl ReadyApp {
             }
             Message::NavigationLoaded(g, _) if !self.nav_generation.is_current(g) => Task::none(),
             Message::NavigationLoaded(_, Ok(nav_state)) => {
+                // The settings list the column's smart folders and labels,
+                // each to hide or show.
+                self.settings.sidebar_items = sidebar_items(&nav_state);
                 self.sidebar.nav_state = Some(nav_state);
                 // The list is named after its folder, read from the
                 // navigation: a folder opened before it loaded (the one a
@@ -85,18 +88,30 @@ impl ReadyApp {
                 let deleting = self
                     .deleting_drafts
                     .iter()
-                    .map(|(account_id, draft_id)| (account_id.as_str(), draft_id.as_str()));
+                    .map(|(account_id, draft_id)| (account_id.as_str(), draft_id.as_str(), None));
                 let view = self.view_key();
                 let in_flight = self
                     .pending_action_plans
                     .values()
                     .flat_map(|pending| &pending.plan.hidden.threads)
-                    .map(|hidden| (hidden.thread.account_id.as_str(), hidden.thread.id.as_str()));
+                    .map(|hidden| {
+                        (
+                            hidden.thread.account_id.as_str(),
+                            hidden.thread.id.as_str(),
+                            hidden.thread.message_id.as_deref(),
+                        )
+                    });
                 let just_removed = self
                     .recently_removed
                     .iter()
                     .filter(|removed| removed.view == view)
-                    .map(|removed| (removed.account_id.as_str(), removed.thread_id.as_str()));
+                    .map(|removed| {
+                        (
+                            removed.account_id.as_str(),
+                            removed.thread_id.as_str(),
+                            removed.message_id.as_deref(),
+                        )
+                    });
                 self.thread_list.pins_on_top = self.current_view_is_an_inbox();
                 self.thread_list.set_threads_keeping_hidden(
                     threads,
@@ -107,7 +122,9 @@ impl ReadyApp {
                 Task::batch([
                     self.select_pending_notified_thread(),
                     self.resume_after_list_loaded(false),
+                    self.open_first_draft_if_none(),
                     self.schedule_window_save(),
+                    self.reload_unfolded_conversations(),
                 ])
             }
             // The logos are read from memory when the rows are drawn: the
@@ -709,10 +726,7 @@ impl ReadyApp {
             Message::UnsubscribeFinished { message_id, result } => {
                 self.handle_unsubscribe_finished(&message_id, result)
             }
-            Message::NewMailLoaded(result) => {
-                self.handle_new_mail_loaded(result);
-                Task::none()
-            }
+            Message::NewMailLoaded(result) => self.handle_new_mail_loaded(result),
             Message::DesktopNotificationClicked(identifier) => {
                 match crate::desktop_notifications::copied_code(&identifier) {
                     Some(code) => iced::clipboard::write(code.to_owned()).discard(),
@@ -728,6 +742,7 @@ impl ReadyApp {
             Message::ToggleSidebar => Task::none(),
             Message::FocusSearch => self.update(Message::FocusSearchBar),
             Message::ShowHelp => self.open_settings(crate::ui::settings::Tab::Shortcuts),
+            Message::ShowTranslator => self.open_settings(crate::ui::settings::Tab::Translator),
             Message::SyncCurrentFolder => {
                 // Manual "sync now" bypasses staleness gates: explicit
                 // request fan-out for both email and calendar.
@@ -989,6 +1004,14 @@ impl ReadyApp {
                 log::error!("Failed to load local draft: {e}");
                 Task::none()
             }
+            Message::DraftsSavedInService(result) => {
+                // The Service announces the change itself; on failure the
+                // next boot replays the WAL.
+                if let Err(error) = result {
+                    log::warn!("Saving drafts in the Service failed: {error}");
+                }
+                Task::none()
+            }
             Message::DraftDeleted(Ok(())) => self.reload_after_server_change(),
             Message::DraftDeleted(Err(error)) => {
                 log::error!("Deleting a draft failed: {error}");
@@ -1012,6 +1035,8 @@ impl ReadyApp {
                 &detail,
                 result,
             ),
+
+            Message::QuotedOriginalLooked(lookup) => self.act_on_quoted_original(*lookup),
 
             // Thread detail via core (replaces separate messages/attachments loads)
             Message::ThreadDetailLoaded(g, _) if !self.thread_generation.is_current(g) => {
@@ -1152,7 +1177,7 @@ impl ReadyApp {
             Message::Undo => {
                 if let Some(entry) = self.undo_stack.pop() {
                     let task = self.dispatch_undo(&entry);
-                    if entry.redo.is_some() {
+                    if entry.redo.redo.is_some() {
                         self.undo_stack.stash_undone(entry);
                     }
                     return task;
@@ -1254,6 +1279,8 @@ impl ReadyApp {
                 self.pending_calendar_reload = None;
                 self.reload_calendar_events()
             }
+            Message::FilesHovering(id, hovering) => self.handle_files_hovering(id, hovering),
+            Message::FileDropped(id, path) => self.handle_file_dropped(id, path),
             Message::WindowFocused(id) => {
                 self.focused_window = id;
                 if matches!(
@@ -1296,4 +1323,25 @@ impl ReadyApp {
             }
         }
     }
+}
+
+/// The smart folders and labels of the folder column, by name, in its
+/// order: what the settings let the reader hide or show one by one.
+fn sidebar_items(
+    nav_state: &rtsk::db::queries_extra::navigation::NavigationState,
+) -> Vec<(crate::sidebar_sections::HiddenItem, String)> {
+    use crate::sidebar_sections::HiddenItem;
+    use rtsk::db::queries_extra::navigation::FolderKind;
+    nav_state
+        .folders
+        .iter()
+        .filter_map(|folder| {
+            let item = match folder.folder_kind {
+                FolderKind::SmartFolder => HiddenItem::SmartFolder(folder.id.clone()),
+                FolderKind::LabelGroup => HiddenItem::Label(folder.id.clone()),
+                _ => return None,
+            };
+            Some((item, folder.name.clone()))
+        })
+        .collect()
 }

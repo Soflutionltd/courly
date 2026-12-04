@@ -1703,6 +1703,12 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for RichTextEditor<'_
         let widget_state = tree.state.downcast_mut::<WidgetState>();
         let bounds = layout.bounds();
 
+        // The editor state asked for the keyboard back (an edit from the
+        // toolbar, which took the focus with its click): the widget takes it.
+        if widget_state.focus.is_none() && self.state.is_focused() {
+            widget_state.focus = Some(FocusState::now());
+        }
+
         Self::handle_window_events(widget_state, event, shell);
         self.handle_keyboard(widget_state, event, on_action, shell);
         self.handle_clipboard(widget_state, event, on_action, shell);

@@ -24,6 +24,9 @@ pub struct ReplySource<'a> {
     pub subject: Option<&'a str>,
     /// Unix milliseconds.
     pub date: Option<i64>,
+    /// The date as a quote header wrote it, for a message answered from
+    /// that quote: the mailbox no longer holds it, its moment is unknown.
+    pub quoted_date: Option<&'a str>,
     pub body_html: Option<&'a str>,
     pub body_text: Option<&'a str>,
     pub snippet: Option<&'a str>,
@@ -49,6 +52,7 @@ impl<'a> ReplySource<'a> {
             cc_addresses: message.cc_addresses.as_deref(),
             subject: message.subject.as_deref(),
             date: message.date,
+            quoted_date: None,
             body_html: message.body_html.as_deref(),
             body_text: message.body_text.as_deref(),
             snippet: message.snippet.as_deref(),
@@ -111,8 +115,10 @@ impl HtmlBlock {
         let text = html_to_text(html);
         let has_image = html.to_ascii_lowercase().contains("<img");
         (has_image || !text.trim().is_empty()).then(|| {
-            // As it is sent: tables free to fit their content, links plain.
+            // As it is sent: tables free to fit their content, blank lines
+            // kept, links plain.
             let html = crate::signature_html::free_measured_table_widths(html);
+            let html = crate::signature_html::keep_blank_lines(&html);
             Self::new(crate::signature_html::plain_links(&html), text)
         })
     }
@@ -167,6 +173,11 @@ impl HtmlBlock {
     }
 }
 
+/// The space always sent between the message and its signature: two blank
+/// lines, each a paragraph with a line break so every mail client gives it
+/// its height.
+const SIGNATURE_GAP: &str = "<p style=\"margin:0\"><br></p><p style=\"margin:0\"><br></p>";
+
 /// HTML and plain text sent to the recipient: the editor content, the
 /// signature, then the quoted original.
 pub fn outgoing_body(
@@ -182,10 +193,23 @@ pub fn outgoing_body(
         crate::signature_html::plain_links(&crate::signature_html::mail_paragraphs(editor_html));
     let mut text = editor_text.trim_end().to_string();
     if let Some(signature) = signature {
+        // A signature never sits right under the last line typed: two
+        // blank lines always keep it apart, whatever the signature holds.
+        // The writer does not set them, and the signature editor does not
+        // show them.
+        html.push_str(SIGNATURE_GAP);
         html.push_str(&format!("<div id=\"Signature\">{}</div>", signature.html));
-        text.push_str("\n\n");
+        text.push_str("\n\n\n");
         text.push_str(signature.text.trim_end());
     }
+    // What the writer wrote reads in the mail's font and size wherever its
+    // text sets none, as the editor showed it; the quoted history keeps
+    // the fonts it came with.
+    let mut html = format!(
+        "<div style=\"font-family:{};font-size:{}px\">{html}</div>",
+        crate::ui::widgets::MAIL_FONT.css(),
+        crate::ui::widgets::MAIL_FONT_SIZE,
+    );
     if let Some(quote) = quote {
         html.push_str("<br>");
         html.push_str(&quote.html);
@@ -253,7 +277,11 @@ fn header_fields(source: &ReplySource<'_>) -> Vec<(String, String)> {
         (None, None) => String::new(),
     };
     fields.push((labels.from, from));
-    if let Some(date) = source.date.and_then(crate::i18n::format_quote_date) {
+    if let Some(date) = source
+        .date
+        .and_then(crate::i18n::format_quote_date)
+        .or_else(|| source.quoted_date.map(str::to_string))
+    {
         fields.push((labels.sent, date));
     }
     if let Some(to) = source.to_addresses.filter(|s| !s.trim().is_empty()) {
@@ -327,9 +355,9 @@ mod tests {
 
     fn source<'a>(html: Option<&'a str>, text: Option<&'a str>) -> ReplySource<'a> {
         ReplySource {
-            from_name: Some("PayByPhone"),
-            from_address: Some("noreply@paybyphone.com"),
-            to_addresses: Some("antoine@pinelli.fr"),
+            from_name: Some("Parking Example"),
+            from_address: Some("noreply@parking.example"),
+            to_addresses: Some("camille@example.com"),
             subject: Some("Votre recu"),
             date: Some(1_793_624_400_000),
             body_html: html,
@@ -349,7 +377,7 @@ mod tests {
         assert!(
             quote
                 .html
-                .contains("PayByPhone &lt;noreply@paybyphone.com&gt;")
+                .contains("Parking Example &lt;noreply@parking.example&gt;")
         );
         assert!(
             quote
@@ -377,17 +405,50 @@ mod tests {
     }
 
     #[test]
+    fn the_signature_keeps_its_blank_lines_as_shown_and_sent() {
+        let html = r#"<table><tr><td><p style="margin:0"></p><p style="margin:0"></p><p style="margin:0">Bien cordialement</p></td></tr></table>"#;
+        let signature = HtmlBlock::signature(html).expect("a signature with text");
+        assert_eq!(
+            signature
+                .html
+                .matches("<p style=\"margin:0\"><br></p>")
+                .count(),
+            2
+        );
+        let (sent, text) = outgoing_body("<p>k</p>", "k", Some(&signature), None);
+        // Its own two blank lines, after the two always put before it.
+        assert_eq!(sent.matches("<p style=\"margin:0\"><br></p>").count(), 4);
+        assert!(sent.contains(&format!("{SIGNATURE_GAP}<div id=\"Signature\">")));
+        assert!(text.starts_with("k\n\n\n"));
+    }
+
+    #[test]
     fn signature_sits_between_text_and_quote() {
-        let signature = HtmlBlock::signature("<p>Antoine</p><img src=\"https://x/logo.png\">");
+        let signature = HtmlBlock::signature("<p>Camille</p><img src=\"https://x/logo.png\">");
         let quote = HtmlBlock::quote(&source(Some("<p>Hi</p>"), None));
         let (html, text) =
             outgoing_body("<p>Reply</p>", "Reply", signature.as_ref(), quote.as_ref());
         let reply = html.find("Reply").expect("reply");
-        let sig = html.find("Antoine").expect("signature");
+        let sig = html.find("Camille").expect("signature");
         let rule = html.find("<hr").expect("rule");
         assert!(reply < sig && sig < rule);
         assert!(!html.contains("appendonsend") && !html.contains(SIGNATURE_MARKER));
-        assert!(text.starts_with("Reply\n\nAntoine"));
+        assert!(text.starts_with("Reply\n\n\nCamille"));
+    }
+
+    #[test]
+    fn what_was_written_is_sent_in_the_mail_font_and_the_quote_keeps_its_own() {
+        let signature = HtmlBlock::signature("<p>Camille</p>");
+        let quote = HtmlBlock::quote(&source(Some("<p>Hi</p>"), None));
+        let (html, _) = outgoing_body("<p>Reply</p>", "Reply", signature.as_ref(), quote.as_ref());
+        let wrapper = "<div style=\"font-family:Arial, Helvetica, sans-serif;font-size:13px\">";
+        assert!(html.starts_with(wrapper), "{html}");
+        let wrapper_end = html
+            .find("</div><br>")
+            .expect("the wrapper closes before the quote");
+        let sig = html.find("Camille").expect("signature");
+        let rule = html.find("<hr").expect("rule");
+        assert!(sig < wrapper_end && wrapper_end < rule);
     }
 
     #[test]
@@ -398,21 +459,21 @@ mod tests {
 
     #[test]
     fn draft_round_trip_restores_every_part() {
-        let signature = HtmlBlock::signature("<p>Antoine</p>");
+        let signature = HtmlBlock::signature("<p>Camille</p>");
         let quote = HtmlBlock::quote(&source(Some("<p>Hi</p>"), None));
         let saved = draft_html("<p>Reply</p>", signature.as_ref(), quote.as_ref());
         let parts = split_draft_html(&saved);
         assert_eq!(parts.editor_html, "<p>Reply</p>");
-        assert_eq!(parts.signature.expect("signature").html, "<p>Antoine</p>");
+        assert_eq!(parts.signature.expect("signature").html, "<p>Camille</p>");
         assert_eq!(parts.quote.expect("quote").html, quote.expect("quote").html);
     }
 
     #[test]
     fn draft_saved_before_the_rename_still_splits() {
-        let saved = format!("<p>Reply</p>{LEGACY_SIGNATURE_MARKER}<p>Antoine</p>");
+        let saved = format!("<p>Reply</p>{LEGACY_SIGNATURE_MARKER}<p>Camille</p>");
         let parts = split_draft_html(&saved);
         assert_eq!(parts.editor_html, "<p>Reply</p>");
-        assert_eq!(parts.signature.expect("signature").html, "<p>Antoine</p>");
+        assert_eq!(parts.signature.expect("signature").html, "<p>Camille</p>");
     }
 
     #[test]
