@@ -1,11 +1,12 @@
 use std::collections::{HashMap, HashSet};
 
-use iced::widget::{Space, button, column, container, row, scrollable, text, text_input};
+use iced::widget::{Space, button, column, container, row, scrollable, text, text_input, tooltip};
 use iced::{Element, Length, Task};
 use rust_i18n::t;
 
 use crate::component::Component;
 use crate::db::Thread;
+use crate::icon;
 use crate::ui::layout::*;
 use crate::ui::theme;
 use crate::ui::thread_date_groups::{DateGroup, GroupKey};
@@ -120,6 +121,8 @@ pub enum ThreadListMessage {
     Deselect,
     /// Widen search scope to "All" accounts.
     WidenSearchScope,
+    /// Show the oldest mail first, or the newest.
+    SetOldestFirst(bool),
     /// Auto-advance after an email action removed the actioned thread(s).
     AutoAdvance,
     /// Navigate typeahead suggestions up or down.
@@ -182,6 +185,8 @@ pub enum ThreadListEvent {
     ThreadDeselected,
     /// User clicked "All" to widen search scope.
     WidenSearchScope,
+    /// The order was switched from the list header: save it and reload.
+    OldestFirstChanged(bool),
     /// Multi-selection changed - App may want to update action availability.
     MultiSelectionChanged(usize),
     /// Auto-advance selected a new thread after action.
@@ -288,6 +293,8 @@ pub struct ThreadList {
     pub typeahead: TypeaheadState,
     /// Show Today / Yesterday / ... headers. Mirrors the user preference.
     pub date_groups: bool,
+    /// The oldest mail is listed first. Mirrors the user preference.
+    pub oldest_first: bool,
     /// Row density. Mirrors the user preference.
     pub density: Density,
     /// Date headers folded by the user, for every folder of the session.
@@ -325,6 +332,7 @@ impl ThreadList {
             auto_advance_direction: AutoAdvanceDirection::Next,
             typeahead: TypeaheadState::default(),
             date_groups: true,
+            oldest_first: false,
             density: Density::default(),
             collapsed_groups: HashSet::new(),
             row_menu: None,
@@ -341,17 +349,22 @@ impl ThreadList {
     }
 
     /// Put the rows back in the order the list loads them in: pinned mail
-    /// first where pins go on top, then newest first. Called as soon as a
-    /// mail is pinned or unpinned, so it moves at the click instead of at
-    /// the next reload. The selection stays on its rows.
+    /// first where pins go on top, then by date in the order chosen. Called
+    /// as soon as a mail is pinned or unpinned, so it moves at the click
+    /// instead of at the next reload. The selection stays on its rows.
     pub fn reorder_pins(&mut self) {
         let pins_on_top = self.pins_on_top;
+        let oldest_first = self.oldest_first;
         let mut threads = self.threads.clone();
-        threads.sort_by_key(|thread| {
-            (
-                !(pins_on_top && thread.is_pinned),
-                std::cmp::Reverse(thread.last_message_at),
-            )
+        threads.sort_by(|a, b| {
+            let by_date = if oldest_first {
+                a.last_message_at.cmp(&b.last_message_at)
+            } else {
+                b.last_message_at.cmp(&a.last_message_at)
+            };
+            (!(pins_on_top && a.is_pinned))
+                .cmp(&!(pins_on_top && b.is_pinned))
+                .then(by_date)
         });
         self.set_threads(threads);
     }
@@ -935,6 +948,16 @@ impl Component for ThreadList {
                 self.clear_multi_select();
                 (Task::none(), Some(ThreadListEvent::ThreadDeselected))
             }
+            ThreadListMessage::SetOldestFirst(oldest_first) => {
+                if oldest_first == self.oldest_first {
+                    return (Task::none(), None);
+                }
+                self.oldest_first = oldest_first;
+                (
+                    Task::none(),
+                    Some(ThreadListEvent::OldestFirstChanged(oldest_first)),
+                )
+            }
             ThreadListMessage::WidenSearchScope => {
                 (Task::none(), Some(ThreadListEvent::WidenSearchScope))
             }
@@ -1150,10 +1173,12 @@ fn thread_list_header<'a>(state: &'a ThreadList) -> Element<'a, ThreadListMessag
                     .size(TEXT_TITLE)
                     .font(crate::font::text_semibold()),
                 Space::new().width(Length::Fill),
+                order_buttons(state.oldest_first),
                 text(scope_name)
                     .size(TEXT_SM)
                     .style(theme::TextClass::Tertiary.style()),
             ]
+            .spacing(SPACE_XS)
             .align_y(iced::Alignment::Center)
             .into(),
             ThreadListMode::Search => {
@@ -1205,6 +1230,50 @@ fn thread_list_header<'a>(state: &'a ThreadList) -> Element<'a, ThreadListMessag
     header_col = header_col.push(context_row);
 
     container(header_col).padding(PAD_PANEL_HEADER).into()
+}
+
+/// The two arrows of the list order: down for the newest mail first, up
+/// for the oldest first. The order shown is lit; the other switches to it.
+fn order_buttons<'a>(oldest_first: bool) -> Element<'a, ThreadListMessage> {
+    let arrow = |glyph: iced::widget::Text<'a>, oldest: bool, tip: String| {
+        let current = oldest == oldest_first;
+        let glyph = glyph.size(ICON_MD).style(if current {
+            theme::TextClass::Accent.style()
+        } else {
+            theme::TextClass::Tertiary.style()
+        });
+        let mut arrow = button(glyph)
+            .padding(PAD_ICON_BTN)
+            .style(theme::ButtonClass::Ghost.style());
+        if !current {
+            arrow = arrow.on_press(ThreadListMessage::SetOldestFirst(oldest));
+        }
+        tooltip(
+            arrow,
+            container(
+                text(tip)
+                    .size(TEXT_XS)
+                    .style(theme::TextClass::OnPrimary.style()),
+            )
+            .padding(PAD_BADGE)
+            .style(theme::ContainerClass::Floating.style()),
+            tooltip::Position::Bottom,
+        )
+    };
+    row![
+        arrow(
+            icon::arrow_down(),
+            false,
+            t!("main.thread_list.newest_first").into_owned()
+        ),
+        arrow(
+            icon::arrow_up(),
+            true,
+            t!("main.thread_list.oldest_first").into_owned()
+        ),
+    ]
+    .align_y(iced::Alignment::Center)
+    .into()
 }
 
 #[cfg_attr(feature = "hotpath", hotpath::measure)]

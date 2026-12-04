@@ -134,6 +134,8 @@ pub enum SettingValue {
     ProofreadLanguage(String),
     /// Words added to the dictionary, one per line, in lower case.
     ProofreadDictionary(String),
+    /// Mail lists show the oldest mail first instead of the newest.
+    ListOldestFirst(bool),
 }
 
 impl SettingValue {
@@ -186,6 +188,7 @@ impl SettingValue {
             Self::ProofreadAutocorrect(_) => "proofread_autocorrect",
             Self::ProofreadLanguage(_) => "proofread_language",
             Self::ProofreadDictionary(_) => "proofread_dictionary",
+            Self::ListOldestFirst(_) => "list_oldest_first",
         }
     }
 
@@ -211,7 +214,8 @@ impl SettingValue {
             | Self::AutoTranslate(v)
             | Self::SearchHistoryEnabled(v)
             | Self::ProofreadEnabled(v)
-            | Self::ProofreadAutocorrect(v) => {
+            | Self::ProofreadAutocorrect(v)
+            | Self::ListOldestFirst(v) => {
                 if *v {
                     "true".to_string()
                 } else {
@@ -332,6 +336,7 @@ mod tests {
             SettingValue::ProofreadAutocorrect(false),
             SettingValue::ProofreadLanguage("auto".to_string()),
             SettingValue::ProofreadDictionary(String::new()),
+            SettingValue::ListOldestFirst(false),
         ];
         let mut keys: Vec<_> = values.iter().map(SettingValue::key).collect();
         keys.sort_unstable();

@@ -1,5 +1,8 @@
 use db_read::ReadConn;
-use db_read::db::queries_extra::{get_folder_messages_scoped, get_threads_scoped};
+use db_read::db::queries_extra::{
+    ListOrder, get_folder_messages_scoped, get_folder_messages_sorted, get_threads_scoped,
+    get_threads_scoped_sorted,
+};
 use db_read::db::types::AccountScope;
 
 fn folder_view_db() -> rusqlite::Connection {
@@ -128,4 +131,44 @@ fn message_rows_put_pinned_mail_first_in_the_inbox_only() {
 
     assert_eq!(order("INBOX"), ["m-old", "m-new"]);
     assert_eq!(order("archive"), ["m-new", "m-old"]);
+
+    let oldest_first = |folder: &str| -> Vec<String> {
+        get_folder_messages_sorted(&read, &scope, folder, 10, ListOrder::OldestFirst)
+            .expect("message rows")
+            .into_iter()
+            .map(|row| row.message_id)
+            .collect()
+    };
+    assert_eq!(oldest_first("archive"), ["m-old", "m-new"]);
+    // m-old is the pinned one: on top of the inbox either way.
+    assert_eq!(oldest_first("INBOX"), ["m-old", "m-new"]);
+}
+
+/// Oldest first takes the oldest rows from the database, so a limit keeps
+/// the very oldest mail, and a pinned conversation stays on top of the inbox.
+#[test]
+fn oldest_first_lists_start_from_the_oldest_mail() {
+    let conn = folder_view_db();
+    let read = ReadConn::from_raw(&conn);
+    let scope = AccountScope::Single("a".to_owned());
+    let ids = |order: ListOrder, limit: i64| -> Vec<String> {
+        get_threads_scoped_sorted(&read, &scope, Some("INBOX"), Some(limit), None, order)
+            .expect("inbox threads")
+            .into_iter()
+            .map(|thread| thread.id)
+            .collect()
+    };
+    assert_eq!(
+        ids(ListOrder::OldestFirst, 10),
+        ["moved", "replied", "fresh"]
+    );
+    assert_eq!(ids(ListOrder::OldestFirst, 1), ["moved"]);
+    assert_eq!(ids(ListOrder::NewestFirst, 1), ["fresh"]);
+
+    conn.execute("UPDATE threads SET is_pinned = 1 WHERE id = 'fresh'", [])
+        .expect("pin");
+    assert_eq!(
+        ids(ListOrder::OldestFirst, 10),
+        ["fresh", "moved", "replied"]
+    );
 }

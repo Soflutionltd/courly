@@ -182,6 +182,8 @@ pub struct UiBootstrapSnapshot {
     pub proofread_language: Option<String>,
     /// Words added to the dictionary, one per line.
     pub proofread_dictionary: Option<String>,
+    /// Mail lists show the oldest mail first.
+    pub list_oldest_first: bool,
 }
 
 const SECURE_SETTING_KEYS: &[&str] = &[
@@ -407,6 +409,7 @@ pub fn get_ui_bootstrap_snapshot(
         proofread_autocorrect: get_bool("proofread_autocorrect", false),
         proofread_language: get("proofread_language"),
         proofread_dictionary: get("proofread_dictionary"),
+        list_oldest_first: get_bool("list_oldest_first", false),
     })
 }
 

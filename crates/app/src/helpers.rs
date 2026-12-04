@@ -8,10 +8,11 @@ use rtsk::db::queries_extra::navigation::{
     NavigationState, get_folder_navigation, get_navigation_state, get_shared_mailbox_navigation,
 };
 use rtsk::db::queries_extra::{
-    get_active_account_ids_sync, get_snoozed_threads, get_starred_threads,
+    ListOrder, get_active_account_ids_sync, get_snoozed_threads, get_starred_threads,
     get_threads_for_label_group, get_threads_for_namespace, get_threads_for_shared_mailbox,
     get_threads_for_shared_mailbox_label_group, get_threads_for_shared_mailbox_snoozed,
-    get_threads_for_shared_mailbox_starred, get_threads_scoped, query_thread_list_decorations,
+    get_threads_for_shared_mailbox_starred, get_threads_scoped_sorted,
+    query_thread_list_decorations,
 };
 use rtsk::db::types::{AccountScope, DbThread};
 use rtsk::generation::{GenerationToken, Nav};
@@ -115,6 +116,11 @@ impl ReadyApp {
         let view_scope = self.sidebar.selected_scope.clone();
         let selection = self.sidebar.selection.clone();
         let grouping = self.settings.message_grouping.clone();
+        let order = if self.settings.list_oldest_first {
+            ListOrder::OldestFirst
+        } else {
+            ListOrder::NewestFirst
+        };
         Task::perform(
             async move {
                 let r = match &view_scope {
@@ -153,6 +159,7 @@ impl ReadyApp {
                                 load_shared_mailbox_threads(db, aid, mid, label_id).await
                             }
                         }
+                        .map(|threads| in_order(threads, order))
                     }
                     ViewScope::PublicFolder {
                         account_id,
@@ -160,11 +167,19 @@ impl ReadyApp {
                     } => {
                         let aid = account_id.clone();
                         let fid = folder_id.clone();
-                        load_namespace_threads(db, aid, NamespaceKind::Public, fid).await
+                        load_namespace_threads(db, aid, NamespaceKind::Public, fid)
+                            .await
+                            .map(|threads| in_order(threads, order))
                     }
                     ViewScope::AllAccounts => {
-                        load_personal_scope_threads(db, AccountScope::All, selection, &grouping)
-                            .await
+                        load_personal_scope_threads(
+                            db,
+                            AccountScope::All,
+                            selection,
+                            &grouping,
+                            order,
+                        )
+                        .await
                     }
                     ViewScope::Account(account_id) => {
                         load_personal_scope_threads(
@@ -172,6 +187,7 @@ impl ReadyApp {
                             AccountScope::Single(account_id.clone()),
                             selection,
                             &grouping,
+                            order,
                         )
                         .await
                     }
@@ -225,13 +241,24 @@ async fn load_navigation(db: Arc<Db>, scope: AccountScope) -> Result<NavigationS
         .await
 }
 
+/// `threads`, loaded newest first, in `order`. The lists sorted by the
+/// database itself are not passed through here: theirs is exact past the
+/// 1000 rows loaded, a reversal is exact only below.
+fn in_order(mut threads: Vec<Thread>, order: ListOrder) -> Vec<Thread> {
+    if order == ListOrder::OldestFirst {
+        threads.reverse();
+    }
+    threads
+}
+
 async fn load_personal_scope_threads(
     db: Arc<Db>,
     scope: AccountScope,
     selection: SidebarSelection,
     grouping: &crate::message_grouping::MessageGrouping,
+    order: ListOrder,
 ) -> Result<Vec<Thread>, String> {
-    match &selection {
+    let newest_first = match &selection {
         SidebarSelection::Bundle(bundle) => load_threads_for_bundle_view(db, scope, *bundle).await,
         SidebarSelection::FeatureView(feature) => load_threads_for_feature_view(*feature).await,
         SidebarSelection::LabelGroup(group_id) => {
@@ -247,7 +274,7 @@ async fn load_personal_scope_threads(
             load_threads_snoozed(db, scope).await
         }
         SidebarSelection::VirtualView(VirtualView::AllMail) => {
-            load_threads_scoped(db, scope, None).await
+            return load_threads_scoped(db, scope, None, order).await;
         }
         // Smart folders are search results, not folder-membership queries.
         // The threads loader cannot resolve them; the search path
@@ -259,7 +286,7 @@ async fn load_personal_scope_threads(
         SidebarSelection::SmartFolder { .. } => Ok(Vec::new()),
         _ => {
             let label_id = selection.folder_id_for_thread_query();
-            match label_id {
+            return match label_id {
                 // Drafts and the outbox list what is not sent yet: each is
                 // one message already, whatever the choice.
                 Some(folder_id)
@@ -267,25 +294,28 @@ async fn load_personal_scope_threads(
                         && folder_id != types::outbox::OUTBOX_VIEW_ID
                         && !grouping.shows_conversations(&folder_id) =>
                 {
-                    load_folder_messages(db, scope, folder_id).await
+                    load_folder_messages(db, scope, folder_id, order).await
                 }
-                label_id => load_threads_scoped(db, scope, label_id).await,
-            }
+                label_id => load_threads_scoped(db, scope, label_id, order).await,
+            };
         }
-    }
+    };
+    newest_first.map(|threads| in_order(threads, order))
 }
 
-/// The messages of one folder, one row each, newest first. A row keeps the
+/// The messages of one folder, one row each, in `order`. A row keeps the
 /// id of its conversation and names its message in `message_id`, so that
 /// opening it shows that message and an action on it touches it alone.
 async fn load_folder_messages(
     db: Arc<Db>,
     scope: AccountScope,
     folder_id: String,
+    order: ListOrder,
 ) -> Result<Vec<Thread>, String> {
     db.with_read(move |conn| {
-        let rows =
-            rtsk::db::queries_extra::get_folder_messages_scoped(conn, &scope, &folder_id, 1000)?;
+        let rows = rtsk::db::queries_extra::get_folder_messages_sorted(
+            conn, &scope, &folder_id, 1000, order,
+        )?;
         let replies: Vec<(bool, bool)> = rows
             .iter()
             .map(|row| (row.is_replied, row.is_forwarded))
@@ -314,6 +344,7 @@ async fn load_threads_scoped(
     db: Arc<Db>,
     scope: AccountScope,
     label_id: Option<String>,
+    order: ListOrder,
 ) -> Result<Vec<Thread>, String> {
     db.with_read(move |conn| {
         // `label_id` here is a real `folders.id` value (or None for All Mail).
@@ -334,11 +365,12 @@ async fn load_threads_scoped(
                 .collect();
             threads.extend(local_threads);
             threads.sort_by_key(|t| std::cmp::Reverse(t.last_message_at));
+            let mut threads = in_order(threads, order);
             apply_thread_decorations(conn, &mut threads)?;
             return Ok(threads);
         }
 
-        let db_threads = get_threads_scoped(conn, &scope, label, Some(1000), None)?;
+        let db_threads = get_threads_scoped_sorted(conn, &scope, label, Some(1000), None, order)?;
         let mut threads: Vec<Thread> = db_threads
             .into_iter()
             .map(db_thread_to_app_thread)

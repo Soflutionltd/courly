@@ -315,6 +315,9 @@ impl ReadyApp {
             ThreadListEvent::WidenSearchScope => {
                 self.set_search_scope(crate::ui::search_scope::SearchScopeChoice::AllMailboxes)
             }
+            ThreadListEvent::OldestFirstChanged(oldest_first) => {
+                self.set_list_oldest_first(oldest_first)
+            }
             ThreadListEvent::TypeaheadQuery { .. } => Task::none(),
             ThreadListEvent::TypeaheadSelected(idx) => self.handle_typeahead_select(idx),
             ThreadListEvent::MultiSelectionChanged(_count) => {
@@ -1719,6 +1722,34 @@ impl ReadyApp {
             },
             |result| Message::LabelOp(handlers::LabelOp::ReorderAck(result)),
         )
+    }
+
+    /// Every mail list now shows its oldest mail first, or its newest:
+    /// kept across launches, and the list on screen loads again that way.
+    fn set_list_oldest_first(&mut self, oldest_first: bool) -> Task<Message> {
+        self.settings.list_oldest_first = oldest_first;
+        let token = self.nav_generation.next();
+        let reload = self.load_threads_for_current_view(token);
+        let Some(client) = self.service_client.as_ref().cloned() else {
+            log::warn!("settings.set: no ServiceClient yet; list order not persisted");
+            return reload;
+        };
+        let save = Task::perform(
+            async move {
+                client
+                    .set_settings(vec![service_api::SettingValue::ListOldestFirst(
+                        oldest_first,
+                    )])
+                    .await
+            },
+            |result| {
+                if let Err(e) = result {
+                    log::warn!("settings.set list_oldest_first failed: {e}");
+                }
+                Message::Noop
+            },
+        );
+        Task::batch([reload, save])
     }
 
     pub(crate) fn handle_reorder_accounts(&mut self, orders: Vec<(String, i64)>) -> Task<Message> {

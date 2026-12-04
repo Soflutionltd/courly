@@ -1170,6 +1170,7 @@ impl App {
             App::Ready(ready) => {
                 let task = ready.update(message);
                 ready.thread_list.date_groups = ready.settings.thread_date_groups;
+                ready.thread_list.oldest_first = ready.settings.list_oldest_first;
                 ready.sidebar.text_size =
                     crate::ui::sidebar::SidebarTextSize::from_setting(&ready.settings.font_size);
                 let density = crate::ui::layout::Density::from_setting(&ready.settings.density);

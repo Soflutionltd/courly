@@ -449,6 +449,9 @@ pub struct Settings {
     /// Words added to the dictionary from the compose menu, in lower case.
     /// Saved by the App as they are added.
     pub proofread_dictionary: std::collections::HashSet<String>,
+    /// Mail lists show the oldest mail first. Toggled from the list header
+    /// and saved by the App as it changes.
+    pub list_oldest_first: bool,
     /// The open menu of the writing font row. The font and size it shows
     /// are the app-wide mail defaults, saved by the App as they change.
     pub mail_font_bar: crate::ui::widgets::FormatBarState,
@@ -614,6 +617,7 @@ impl Settings {
         {
             self.proofread_language = language.into();
         }
+        self.list_oldest_first = ui.list_oldest_first;
         self.proofread_dictionary = ui
             .proofread_dictionary
             .as_deref()
@@ -887,6 +891,7 @@ impl Default for Settings {
             proofread_autocorrect: false,
             proofread_language: PROOFREAD_AUTO.into(),
             proofread_dictionary: std::collections::HashSet::new(),
+            list_oldest_first: false,
             mail_font_bar: crate::ui::widgets::FormatBarState::default(),
             sidebar_hidden: crate::sidebar_sections::HiddenSections::default(),
             sidebar_items: Vec::new(),
@@ -1076,6 +1081,7 @@ mod tests {
             proofread_autocorrect: false,
             proofread_language: None,
             proofread_dictionary: None,
+            list_oldest_first: false,
         }
     }
 
