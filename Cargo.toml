@@ -23,6 +23,7 @@ members = [
 "crates/sync",
 "crates/system-fonts",
 "crates/rte",
+"crates/proofread",
 "crates/iced-drop",
 "crates/import",
 "crates/dev-seed",

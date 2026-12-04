@@ -1,0 +1,21 @@
+[package]
+name = "proofread"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Local spelling and grammar checking for the composer"
+
+[dependencies]
+# Grammar: Soflution's fork of nlprule, which adds French and re-inflected
+# suggestions. The data in `data/` was built from this exact revision; a new
+# revision needs the binaries rebuilt (see data/README.md).
+nlprule = { git = "https://github.com/Soflutionltd/nlprule", rev = "f761fd50f260758e356c2e7fa5b63bf2734072c5", default-features = false, features = ["regex-fancy"] }
+# Spelling: Hunspell dictionaries in pure Rust.
+spellbook = "0.4.2"
+flate2 = "1.1"
+thiserror.workspace = true
+
+[lints]
+workspace = true
