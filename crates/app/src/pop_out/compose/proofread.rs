@@ -17,11 +17,10 @@ use rte::{DocPosition, EditorState, Mark};
 /// How long typing pauses before the text is checked.
 pub const CHECK_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
 
-/// Underline of a misspelled word, of a grammar mistake, and of a word just
-/// fixed by itself.
+/// Underline of a misspelled word and of a grammar mistake. A mistake fixed
+/// by itself is not marked: it is gone.
 const SPELLING_COLOR: Color = Color::from_rgb(0.90, 0.22, 0.21);
 const GRAMMAR_COLOR: Color = Color::from_rgb(0.15, 0.47, 0.93);
-const CORRECTED_COLOR: Color = Color::from_rgb(0.20, 0.66, 0.33);
 
 /// The characters after which the word just typed is fixed by itself.
 fn ends_word(c: char) -> bool {
@@ -171,8 +170,12 @@ pub struct ProofreadState {
     /// The caret right after the last typing: a mistake is fixed by itself
     /// only there, so that moving the caret, or undoing a fix, sets none off.
     pub typed_at: Option<DocPosition>,
-    /// The word just fixed by itself, marked until the next edit.
-    pub corrected: Option<(usize, Range<usize>)>,
+    /// The words as typed of the fixes just made by themselves, until the
+    /// next edit: an Undo right after them turns them down.
+    last_fixed: Vec<String>,
+    /// Words whose fix was undone: they are left as typed in this message,
+    /// still marked.
+    declined: HashSet<String>,
     pub menu: Option<BodyMenu>,
     /// The checker could not be loaded: this window stops asking.
     pub unavailable: bool,
@@ -186,7 +189,7 @@ impl ProofreadState {
         self.marks.clear();
         self.checker = None;
         self.language = None;
-        self.corrected = None;
+        self.last_fixed.clear();
     }
 
     /// The paragraphs of `body` not checked yet, each once.
@@ -242,13 +245,6 @@ impl ProofreadState {
                 });
             }
         }
-        if let Some((block_index, range)) = &self.corrected {
-            marks.push(Mark {
-                block_index: *block_index,
-                range: range.clone(),
-                color: CORRECTED_COLOR,
-            });
-        }
         self.marks = marks;
     }
 
@@ -281,52 +277,114 @@ impl ProofreadState {
         self.ignored.insert(word);
     }
 
-    /// Fixes the mistake just typed when its fix cannot be wrong: the one
-    /// ending right before the space or punctuation the caret follows.
-    /// Returns whether the text changed.
-    pub fn autocorrect(&mut self, body: &mut EditorState) -> bool {
-        let Some(checker) = self.checker.clone() else {
-            return false;
-        };
+    /// Called on every edit: an Undo right after fixes made by themselves
+    /// turns them down, any other edit keeps them.
+    pub fn after_edit(&mut self, undone: bool) {
+        if undone {
+            self.declined.extend(self.last_fixed.drain(..));
+        } else {
+            self.last_fixed.clear();
+        }
+    }
+
+    /// The caret, with the text of its paragraph, while it stays where the
+    /// last typing left it in the message's own text.
+    fn typing_caret(&self, body: &EditorState) -> Option<(DocPosition, String)> {
         let caret = body.selection.focus;
         if !body.selection.is_collapsed()
             || !body.scope().is_empty()
             || self.typed_at != Some(caret)
-            || caret.offset == 0
         {
-            return false;
+            return None;
         }
-        let Some(text) = body
-            .document
+        body.document
             .blocks
             .get(caret.block_index)
             .filter(|block| block.is_inline_block())
-            .map(|block| block.flattened_text())
+            .map(|block| (caret, block.flattened_text()))
+    }
+
+    /// The typing caret, when the last edit typed the space or punctuation
+    /// that ends a word right before it.
+    fn caret_after_word(&self, body: &EditorState) -> Option<(DocPosition, String)> {
+        self.typing_caret(body).filter(|(caret, text)| {
+            caret
+                .offset
+                .checked_sub(1)
+                .and_then(|last| text.chars().nth(last))
+                .is_some_and(ends_word)
+        })
+    }
+
+    /// Whether the last edit ended a word: the time to check at once.
+    pub fn word_just_ended(&self, body: &EditorState) -> bool {
+        self.caret_after_word(body).is_some()
+    }
+
+    /// Fixes the misspelled word the space or punctuation just typed ends,
+    /// at once, when its fix cannot be wrong. Returns whether the text
+    /// changed.
+    pub fn fix_word_just_typed(&mut self, body: &mut EditorState, known: &HashSet<String>) -> bool {
+        let Some(checker) = self.checker.clone() else {
+            return false;
+        };
+        let Some((caret, text)) = self.caret_after_word(body) else {
+            return false;
+        };
+        let Some((range, fix)) = checker.0.fix_word_ending_at(&text, caret.offset - 1, known)
         else {
             return false;
         };
-        if !text.chars().nth(caret.offset - 1).is_some_and(ends_word) {
+        let typed = word_of(&text, &range);
+        if self.declined.contains(&typed) || self.ignored.contains(&typed) {
             return false;
         }
-        let Some(fix) = self.found.get(&text).and_then(|issues| {
-            issues
-                .iter()
-                .filter(|issue| issue.range.end + 1 == caret.offset)
-                .find_map(|issue| {
-                    checker
-                        .0
-                        .automatic_replacement(issue, &text)
-                        .map(|replacement| (issue.range.clone(), replacement.to_owned()))
-                })
-        }) else {
+        if !body.replace_range(caret.block_index, range, &fix) {
+            return false;
+        }
+        self.last_fixed.push(typed);
+        self.typed_at = Some(body.selection.focus);
+        true
+    }
+
+    /// Fixes, in the paragraph being typed, every mistake found before the
+    /// caret whose fix cannot be wrong: a verb agreement found once the
+    /// sentence goes on, a word typed too fast to be fixed at its space.
+    /// The word still being typed is left. Returns whether the text changed.
+    pub fn autocorrect(&mut self, body: &mut EditorState) -> bool {
+        let Some((caret, text)) = self.typing_caret(body) else {
             return false;
         };
-        let (range, replacement) = fix;
-        if !body.replace_range(caret.block_index, range.clone(), &replacement) {
+        let Some(issues) = self.found.get(&text) else {
+            return false;
+        };
+        let mut fixes: Vec<(Range<usize>, String, String)> = issues
+            .iter()
+            .filter(|issue| issue.range.end < caret.offset)
+            .filter_map(|issue| {
+                let typed = word_of(&text, &issue.range);
+                let fix = issue.automatic_fix()?;
+                (!self.declined.contains(&typed) && !self.ignored.contains(&typed))
+                    .then(|| (issue.range.clone(), fix.to_owned(), typed))
+            })
+            .collect();
+        // From the end, so that each range still points at its text.
+        fixes.sort_by_key(|(range, _, _)| std::cmp::Reverse(range.start));
+        let mut fixed = Vec::new();
+        let mut before = usize::MAX;
+        for (range, fix, typed) in fixes {
+            if range.end > before {
+                continue;
+            }
+            if body.replace_range(caret.block_index, range.clone(), &fix) {
+                before = range.start;
+                fixed.push(typed);
+            }
+        }
+        if fixed.is_empty() {
             return false;
         }
-        let end = range.start + replacement.chars().count();
-        self.corrected = Some((caret.block_index, range.start..end));
+        self.last_fixed.extend(fixed);
         self.typed_at = None;
         true
     }
@@ -347,6 +405,7 @@ mod tests {
             message: String::new(),
             replacements: vec!["très".to_owned()],
             rule: None,
+            automatic: true,
         }
     }
 
@@ -381,6 +440,70 @@ mod tests {
         state.ignore("tres".to_owned());
         state.refresh_marks(&body, &HashSet::new());
         assert!(state.marks.is_empty());
+    }
+
+    fn checked(text: &str, issues: Vec<Issue>) -> (EditorState, ProofreadState) {
+        let mut body = body(text);
+        let caret = DocPosition {
+            block_index: 0,
+            offset: text.chars().count(),
+        };
+        body.set_selection(rte::DocSelection::caret(caret));
+        let mut state = ProofreadState {
+            language: Some(Language::French),
+            typed_at: Some(caret),
+            ..ProofreadState::default()
+        };
+        state.take_result(
+            CheckResult {
+                language: Language::French,
+                checker: Err("not loaded in this test".to_owned()),
+                paragraphs: vec![(text.to_owned(), issues)],
+            },
+            &body,
+        );
+        (body, state)
+    }
+
+    fn fixable(range: Range<usize>, kind: IssueKind, fix: &str) -> Issue {
+        Issue {
+            replacements: vec![fix.to_owned()],
+            ..issue(range, kind)
+        }
+    }
+
+    #[test]
+    fn mistakes_behind_the_caret_are_fixed_but_not_the_word_being_typed() {
+        let text = "Ils mange du pai";
+        let (mut body, mut state) = checked(
+            text,
+            vec![
+                fixable(4..9, IssueKind::Grammar, "mangent"),
+                fixable(13..16, IssueKind::Spelling, "pain"),
+            ],
+        );
+        assert!(state.autocorrect(&mut body));
+        assert_eq!(body.document.flattened_text(), "Ils mangent du pai");
+        assert_eq!(body.selection.focus.offset, 18);
+
+        // Undone right away: the fix is turned down for this message.
+        state.after_edit(true);
+        let (mut body, mut again) =
+            checked(text, vec![fixable(4..9, IssueKind::Grammar, "mangent")]);
+        again.declined = state.declined.clone();
+        assert!(!again.autocorrect(&mut body));
+        assert_eq!(body.document.flattened_text(), text);
+    }
+
+    #[test]
+    fn no_fix_once_the_caret_left_where_typing_stopped() {
+        let (mut body, mut state) = checked(
+            "Ils mange du pain ",
+            vec![fixable(4..9, IssueKind::Grammar, "mangent")],
+        );
+        state.typed_at = None;
+        assert!(!state.autocorrect(&mut body));
+        assert!(!state.word_just_ended(&body));
     }
 
     #[test]

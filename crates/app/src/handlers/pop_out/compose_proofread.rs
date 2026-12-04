@@ -21,7 +21,9 @@ pub(super) enum TextChange {
     Unchanged,
     /// Typed, pasted or cut: a mistake just typed may be fixed by itself.
     Typed,
-    /// Changed otherwise: undone, redone, a suggestion or an emoji put in.
+    /// Undone: fixes made by themselves just before are turned down.
+    Undone,
+    /// Changed otherwise: redone, a suggestion or an emoji put in.
     Changed,
     /// The text is first focused: what a draft holds is checked at once.
     FirstFocus,
@@ -36,7 +38,8 @@ pub(super) fn text_change(state: &ComposeState, msg: &ComposeMessage) -> TextCha
         ComposeMessage::BodyChanged(RteAction::Focus) if state.proofread.generation == 0 => {
             TextChange::FirstFocus
         }
-        ComposeMessage::BodyChanged(RteAction::Undo | RteAction::Redo)
+        ComposeMessage::BodyChanged(RteAction::Undo) => TextChange::Undone,
+        ComposeMessage::BodyChanged(RteAction::Redo)
         | ComposeMessage::EmojiPickerSelected(_)
         | ComposeMessage::LinkInsert
         | ComposeMessage::TranslationDone { .. } => TextChange::Changed,
@@ -69,8 +72,9 @@ impl ReadyApp {
         }
     }
 
-    /// After the text of a compose window changed: redraw its marks from
-    /// what is known, and check it once typing pauses.
+    /// After the text of a compose window changed: fix the word a space
+    /// just ended when that cannot be wrong, redraw the marks from what is
+    /// known, and check the text once a word ends or typing pauses.
     pub(super) fn after_text_change(
         &mut self,
         window_id: iced::window::Id,
@@ -80,6 +84,8 @@ impl ReadyApp {
             return Task::none();
         }
         let enabled = self.settings.proofread_enabled;
+        let autocorrect = self.settings.proofread_autocorrect;
+        let known = &self.settings.proofread_dictionary;
         let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id) else {
             return Task::none();
         };
@@ -89,11 +95,17 @@ impl ReadyApp {
             proofread.reset();
             return Task::none();
         }
+        proofread.after_edit(change == TextChange::Undone);
         proofread.generation += 1;
-        proofread.corrected = None;
         proofread.typed_at = (change == TextChange::Typed).then_some(state.body.selection.focus);
-        proofread.refresh_marks(&state.body, &self.settings.proofread_dictionary);
-        let delay = if change == TextChange::FirstFocus {
+        let word_ended = proofread.word_just_ended(&state.body);
+        if autocorrect && word_ended && proofread.fix_word_just_typed(&mut state.body, known) {
+            state.draft_dirty = true;
+        }
+        proofread.refresh_marks(&state.body, known);
+        // A word just ended is checked at once, for its verb or agreement to
+        // be fixed before the next one is typed.
+        let delay = if change == TextChange::FirstFocus || word_ended {
             Duration::ZERO
         } else {
             proofreading::CHECK_DELAY
@@ -134,8 +146,7 @@ impl ReadyApp {
                     return Task::none();
                 }
                 state.draft_dirty = true;
-                // The fixed paragraph is new text: it is checked in turn,
-                // and the fix stays marked until the next edit.
+                // The fixed paragraph is new text: it is checked in turn.
                 state.proofread.generation += 1;
                 state.proofread.refresh_marks(&state.body, known);
                 self.start_check(window_id, generation + 1)
