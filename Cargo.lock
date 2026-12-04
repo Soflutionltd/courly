@@ -5133,7 +5133,7 @@ dependencies = [
 
 [[package]]
 name = "mobile_bridge"
-version = "0.2.18"
+version = "0.2.23"
 dependencies = [
  "base64 0.23.1",
  "common",

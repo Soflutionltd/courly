@@ -20,6 +20,8 @@ fn run_on_thread(
             account_id,
             thread_id,
             operation,
+            // The phone acts on whole conversations.
+            message_ids: None,
         }],
     };
     let ack: ActionPlanAck = super::engine::call(RequestParams::ActionExecutePlan { plan })?;
