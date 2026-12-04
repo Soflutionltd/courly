@@ -16,14 +16,68 @@ use spellbook::Dictionary;
 /// How many spelling suggestions an issue offers at most.
 const MAX_SPELLING_SUGGESTIONS: usize = 5;
 
-/// Grammar rules whose single suggestion is safe to apply without asking:
-/// elisions, and agreements whose correction is fully determined.
+/// Grammar rules whose single suggestion is safe to apply without asking,
+/// chosen on the French corpus in `tests/french_corpus.rs`: an entry ending
+/// in `/` covers a whole rule group, any other entry one rule exactly.
+///
+/// Left out on purpose: the `nous` and `vous` agreements (10 to 13), since
+/// both words are object pronouns too and `nous somme` would become
+/// `nous sommons`; `à` written `a` after a verb (`ce que vous proposez a du
+/// sens`); `a` written `à` before a participle (`un compte à découvert`);
+/// `A` opening a sentence (`A et B`), which `SOF_A_MAJUSCULE` fixes only
+/// before the words that usually follow `À`.
 const AUTO_GRAMMAR_RULES: &[&str] = &[
     "CAT_ELISION/",
-    "CAT_GRAMMAIRE/ACCORD_R_PERS_VERBE/",
+    "CAT_GRAMMAIRE/ACCORD_R_PERS_VERBE/0",
+    "CAT_GRAMMAIRE/ACCORD_R_PERS_VERBE/1",
+    "CAT_GRAMMAIRE/ACCORD_R_PERS_VERBE/2",
+    "CAT_GRAMMAIRE/ACCORD_R_PERS_VERBE/3",
+    "CAT_GRAMMAIRE/ACCORD_R_PERS_VERBE/4",
+    "CAT_GRAMMAIRE/ACCORD_R_PERS_VERBE/5",
+    "CAT_GRAMMAIRE/ACCORD_R_PERS_VERBE/6",
+    "CAT_GRAMMAIRE/ACCORD_R_PERS_VERBE/7",
+    "CAT_GRAMMAIRE/ACCORD_R_PERS_VERBE/8",
+    "CAT_GRAMMAIRE/ACCORD_R_PERS_VERBE/9",
+    "CAT_GRAMMAIRE/ACCORD_R_PERS_VERBE/14",
+    "CAT_GRAMMAIRE/ACCORD_R_PERS_VERBE/15",
+    "CAT_GRAMMAIRE/ACCORD_R_PERS_VERBE/16",
+    "CAT_GRAMMAIRE/ACCORD_R_PERS_VERBE/17",
+    "CAT_HOMONYMES_PARONYMES/SA_CA/0",
+    "CAT_HOMONYMES_PARONYMES/CE_SE/",
+    "CAT_HOMONYMES_PARONYMES/ON_ONT/1",
+    "CAT_HOMONYMES_PARONYMES/ON_ONT/2",
     "CAT_ACCORDS_SOFLUTION/SOF_DET_PLURIEL_NOM_SINGULIER/",
     "CAT_ACCORDS_SOFLUTION/SOF_PRONOM_CLITIQUES_VERBE/",
+    "CAT_ACCORDS_SOFLUTION/SOF_AVOIR_INFINITIF/",
+    "CAT_ACCORDS_SOFLUTION/SOF_ETRE_INFINITIF/",
+    "CAT_ACCORDS_SOFLUTION/SOF_SA_CA/",
+    "CAT_ACCORDS_SOFLUTION/SOF_PRONOM_CE_SE/",
+    "CAT_ACCORDS_SOFLUTION/SOF_ON_ONT/",
+    "CAT_ACCORDS_SOFLUTION/SOF_CES_CEST/",
+    "CAT_ACCORDS_SOFLUTION/SOF_ET_EST/",
+    "CAT_ACCORDS_SOFLUTION/SOF_JE_VERBE/",
+    "CAT_ACCORDS_SOFLUTION/SOF_PRONOM_A_ACCENT/",
+    "CAT_ACCORDS_SOFLUTION/SOF_A_MAJUSCULE/",
 ];
+
+/// Whether the grammar rule `source` is in [`AUTO_GRAMMAR_RULES`].
+fn is_automatic_rule(source: &str) -> bool {
+    AUTO_GRAMMAR_RULES
+        .iter()
+        .any(|entry| source == *entry || (entry.ends_with('/') && source.starts_with(entry)))
+}
+
+/// Whether `issue` should replace `kept`, flagged on the same words.
+fn outranks(issue: &Issue, kept: &Issue) -> bool {
+    let rank = |issue: &Issue| {
+        (
+            issue.automatic,
+            !issue.replacements.is_empty(),
+            std::cmp::Reverse(issue.replacements.len()),
+        )
+    };
+    rank(issue) > rank(kept)
+}
 
 /// French words that end in an elided apostrophe and are checked apart from
 /// the word they are glued to (`l’arbre` checks `arbre`).
@@ -333,22 +387,28 @@ impl Proofreader {
         })
     }
 
+    /// The grammar mistakes in `text`. Where two rules flag the same words,
+    /// only one issue is kept: the automatic one, else the one with the
+    /// fewest suggestions.
     fn grammar_issues(&self, text: &str) -> Vec<Issue> {
-        self.rules
-            .suggest(text, &self.tokenizer)
-            .into_iter()
-            .map(|suggestion| Issue {
+        let mut issues: Vec<Issue> = Vec::new();
+        for suggestion in self.rules.suggest(text, &self.tokenizer) {
+            let issue = Issue {
                 range: suggestion.span().char().clone(),
                 kind: IssueKind::Grammar,
                 message: suggestion.message().to_string(),
                 replacements: suggestion.replacements().to_vec(),
                 automatic: suggestion.replacements().len() == 1
-                    && AUTO_GRAMMAR_RULES
-                        .iter()
-                        .any(|prefix| suggestion.source().starts_with(prefix)),
+                    && is_automatic_rule(suggestion.source()),
                 rule: Some(suggestion.source().to_string()),
-            })
-            .collect()
+            };
+            match issues.iter_mut().find(|kept| kept.range == issue.range) {
+                Some(kept) if outranks(&issue, kept) => *kept = issue,
+                Some(_) => {}
+                None => issues.push(issue),
+            }
+        }
+        issues
     }
 
     fn is_correct(&self, word: &str) -> bool {
