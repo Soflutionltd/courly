@@ -32,6 +32,10 @@ pub enum ReadingPaneMessage {
     SaveAttachment(String),
     /// Save every attachment of the message with this id into one folder.
     SaveAllAttachments(String),
+    /// The attachment with this id is being dragged out of the window.
+    DragAttachment(String),
+    /// The button that started an attachment drag came up.
+    ReleaseAttachmentDrag,
     PopOut(usize),
     /// Reply to the message at the given index.
     Reply(usize),
@@ -292,6 +296,10 @@ pub enum ReadingPaneEvent {
     /// User clicked Download on an attachment chip.
     SaveAttachment(crate::handlers::attachments::SaveAttachmentParams),
     SaveAllAttachments(crate::handlers::attachments::SaveAllAttachmentsParams),
+    /// User started dragging an attachment chip out of the window.
+    DragAttachment(crate::handlers::attachments::OpenAttachmentParams),
+    /// The button that started an attachment drag came up.
+    ReleaseAttachmentDrag,
     /// Take back the sent message with this send id into its compose.
     CancelSend(String),
     /// Open the settings where translation languages are downloaded.
@@ -479,6 +487,7 @@ enum AttachmentAction {
     Preview,
     Open,
     Save,
+    Drag,
 }
 
 impl ReadingPane {
@@ -555,6 +564,9 @@ impl ReadingPane {
                 crate::handlers::attachments::OpenAttachmentParams { item },
             ),
             AttachmentAction::Open => ReadingPaneEvent::OpenAttachment(
+                crate::handlers::attachments::OpenAttachmentParams { item },
+            ),
+            AttachmentAction::Drag => ReadingPaneEvent::DragAttachment(
                 crate::handlers::attachments::OpenAttachmentParams { item },
             ),
             AttachmentAction::Save => ReadingPaneEvent::SaveAttachment(
@@ -1369,6 +1381,14 @@ impl Component for ReadingPane {
             ReadingPaneMessage::SaveAllAttachments(message_id) => {
                 self.attachment_menu = None;
                 (Task::none(), self.build_save_all_event(&message_id))
+            }
+            ReadingPaneMessage::DragAttachment(att_id) => {
+                self.attachment_menu = None;
+                let event = self.build_attachment_event(&att_id, AttachmentAction::Drag);
+                (Task::none(), event)
+            }
+            ReadingPaneMessage::ReleaseAttachmentDrag => {
+                (Task::none(), Some(ReadingPaneEvent::ReleaseAttachmentDrag))
             }
             ReadingPaneMessage::PopOut(index) => {
                 let event = ReadingPaneEvent::OpenMessagePopOut {
@@ -2336,6 +2356,10 @@ fn message_attachments<'a>(
                 on_save: ReadingPaneMessage::SaveAttachment(id.clone()),
                 on_toggle_menu: ReadingPaneMessage::ToggleAttachmentMenu(id.clone()),
                 on_close_menu: ReadingPaneMessage::CloseAttachmentMenu,
+                drag: widgets::AttachmentDragActions {
+                    on_drag: ReadingPaneMessage::DragAttachment(id.clone()),
+                    on_release: ReadingPaneMessage::ReleaseAttachmentDrag,
+                },
             },
         ));
     }

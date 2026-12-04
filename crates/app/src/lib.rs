@@ -32,6 +32,7 @@ mod agent_connect;
 mod agent_skills;
 mod app;
 mod appearance;
+mod attachment_drag;
 mod command_dispatch;
 mod command_resolver;
 mod component;

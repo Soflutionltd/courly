@@ -389,6 +389,13 @@ impl ReadyApp {
             ReadingPaneEvent::SaveAllAttachments(params) => {
                 self.handle_save_all_attachments(params)
             }
+            ReadingPaneEvent::DragAttachment(params) => {
+                self.handle_drag_attachment(self.main_window_id, params)
+            }
+            ReadingPaneEvent::ReleaseAttachmentDrag => {
+                self.release_attachment_drag();
+                Task::none()
+            }
             ReadingPaneEvent::ReplyToMessage { message_index } => self.handle_reading_pane_compose(
                 message_index,
                 ComposeMode::Reply {

@@ -233,6 +233,22 @@ impl ReadyApp {
             }
             (
                 PopOutWindow::MessageView(state),
+                PopOutMessage::MessageView(MessageViewMessage::DragAttachment(att_id)),
+            ) => {
+                let Some(params) = build_open_params(state, att_id.as_str()) else {
+                    return Task::none();
+                };
+                self.handle_drag_attachment(window_id, params)
+            }
+            (
+                PopOutWindow::MessageView(_),
+                PopOutMessage::MessageView(MessageViewMessage::ReleaseAttachmentDrag),
+            ) => {
+                self.release_attachment_drag();
+                Task::none()
+            }
+            (
+                PopOutWindow::MessageView(state),
                 PopOutMessage::MessageView(MessageViewMessage::BodyLink(
                     crate::ui::mail_body::LinkAction::Compose(address),
                 )),

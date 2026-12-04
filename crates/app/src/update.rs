@@ -285,6 +285,9 @@ impl ReadyApp {
                 self.handle_subscriptions_loaded(result);
                 Task::none()
             }
+            Message::AttachmentDragReady(key, result) => {
+                self.handle_attachment_drag_ready(key, result)
+            }
             Message::AttachmentSaveFolderRemembered(key, folder) => {
                 self.attachment_last_folders.remember(key, folder);
                 Task::none()

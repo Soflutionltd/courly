@@ -283,6 +283,9 @@ pub struct ReadyApp {
     /// `LastFolderCache` so a long-running session walking many
     /// threads does not accumulate unbounded entries.
     pub(crate) attachment_last_folders: crate::handlers::attachments::LastFolderCache,
+    /// Attachments dragged out of a mail: their files and the drag waiting
+    /// for one.
+    pub(crate) attachment_drags: crate::attachment_drag::AttachmentDrags,
 
     // Service process scaffold
     pub(crate) service_client: Option<Arc<ServiceClient>>,
@@ -617,6 +620,7 @@ impl ReadyApp {
             body_store,
             inline_image_store,
             attachment_last_folders: crate::handlers::attachments::LastFolderCache::new(),
+            attachment_drags: crate::attachment_drag::AttachmentDrags::default(),
             service_client: Some(service_client),
             service_notifications,
             pending_action_plans: std::collections::HashMap::new(),
@@ -1010,6 +1014,7 @@ impl BootingApp {
             | Message::WindowMoved(_, _)
             | Message::Noop
             | Message::AttachmentSaveFolderRemembered(_, _)
+            | Message::AttachmentDragReady(_, _)
             | Message::ModifiersChanged(_) => BootingUpdate::Stay(Task::none()),
             other => {
                 // Take the variant name from the start of the Debug
@@ -1141,7 +1146,7 @@ impl App {
 
         (
             App::Booting(booting),
-            Task::batch([open_task.discard(), spawn_stream]),
+            Task::batch([open_task.then(crate::attachment_drag::init), spawn_stream]),
         )
     }
 

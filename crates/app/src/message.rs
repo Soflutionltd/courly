@@ -228,6 +228,11 @@ pub enum Message {
     /// a chosen folder; remember it for the next Save inside the same
     /// thread. The tuple key is `(account_id, thread_id)`.
     AttachmentSaveFolderRemembered((String, String), std::path::PathBuf),
+    /// The file for an attachment drag was written, or could not be.
+    AttachmentDragReady(
+        crate::attachment_drag::AttachmentKey,
+        Result<std::path::PathBuf, String>,
+    ),
     /// Phase 1 of the two-phase spawn (commit 11). Subprocess is up, the
     /// version-check ping succeeded, and the App can now hold the
     /// ServiceClient so it can subscribe to notifications (esp.

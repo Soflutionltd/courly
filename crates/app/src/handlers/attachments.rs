@@ -454,7 +454,7 @@ fn is_windows_reserved_device(name: &str) -> bool {
 /// (or out-of-space) never leaves a partial file at the user's chosen
 /// path. The tempfile lives in `dest`'s parent so the rename is on
 /// the same filesystem.
-async fn atomic_write(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) async fn atomic_write(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let parent = dest.parent().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,

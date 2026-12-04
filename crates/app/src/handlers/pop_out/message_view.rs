@@ -165,17 +165,19 @@ pub(super) fn handle_message_view_update(
         // `dispatcher.rs::handle_pop_out_message` so they can reach
         // the App-level shared handler. If they arrive here it's a
         // routing regression - log and drop.
-        MessageViewMessage::OpenAttachment(att_id) | MessageViewMessage::SaveAttachment(att_id) => {
+        MessageViewMessage::OpenAttachment(att_id)
+        | MessageViewMessage::SaveAttachment(att_id)
+        | MessageViewMessage::DragAttachment(att_id) => {
             log::warn!(
-                "MessageViewMessage::{{Open,Save}}Attachment({att_id}) reached \
+                "MessageViewMessage::{{Open,Save,Drag}}Attachment({att_id}) reached \
                  message_view.rs - dispatcher routing regression",
             );
             Task::none()
         }
-        MessageViewMessage::SaveAllAttachments => {
+        MessageViewMessage::SaveAllAttachments | MessageViewMessage::ReleaseAttachmentDrag => {
             log::warn!(
-                "MessageViewMessage::SaveAllAttachments reached message_view.rs \
-                 - dispatcher routing regression",
+                "MessageViewMessage::{{SaveAllAttachments,ReleaseAttachmentDrag}} reached \
+                 message_view.rs - dispatcher routing regression",
             );
             Task::none()
         }
