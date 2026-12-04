@@ -37,9 +37,18 @@ impl ReadyApp {
         Task::batch(tasks)
     }
 
+    /// Another folder or account is opened while a message is written in
+    /// the reading pane: the message goes to Drafts when it has content and
+    /// the reading pane shows the place opened, its newest mail on top, the
+    /// way Outlook does. It stays when the draft cannot be saved.
+    fn leave_compose_for_another_place(&mut self) {
+        self.release_inline_compose();
+    }
+
     pub(crate) fn handle_sidebar_event(&mut self, event: SidebarEvent) -> Task<Message> {
         match event {
             SidebarEvent::AccountSelected(_idx) => {
+                self.leave_compose_for_another_place();
                 self.reset_view_state();
                 Task::batch([
                     self.load_navigation_and_threads(),
@@ -47,6 +56,7 @@ impl ReadyApp {
                 ])
             }
             SidebarEvent::AllAccountsSelected => {
+                self.leave_compose_for_another_place();
                 self.reset_view_state();
                 Task::batch([
                     self.load_navigation_and_threads(),
@@ -54,6 +64,7 @@ impl ReadyApp {
                 ])
             }
             SidebarEvent::SelectionChanged(_sel) => {
+                self.leave_compose_for_another_place();
                 self.reset_view_state();
                 let token = self.nav_generation.next();
                 Task::batch([
