@@ -982,6 +982,12 @@ impl Settings {
                     prefs.smart_notifications = v;
                 }
             }
+            SettingsMessage::ToggleAutoCopyCodes(v) => {
+                self.auto_copy_codes = v;
+                if let Some(ref mut prefs) = self.editing_preferences {
+                    prefs.auto_copy_codes = v;
+                }
+            }
             SettingsMessage::ToggleNotifyCategory(cat) => {
                 if let Some(pos) = self.notify_categories.iter().position(|c| c == &cat) {
                     self.notify_categories.remove(pos);

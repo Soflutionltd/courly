@@ -118,6 +118,12 @@ pub(super) fn notifications_tab(state: &Settings) -> Element<'_, SettingsMessage
                 state.smart_notifications,
                 SettingsMessage::ToggleSmartNotifications,
             ),
+            toggle_row(
+                tr(t!("settings.behavior.auto_copy_codes")),
+                t!("settings.behavior.auto_copy_codes_description"),
+                state.auto_copy_codes,
+                SettingsMessage::ToggleAutoCopyCodes,
+            ),
         ],
     ));
 

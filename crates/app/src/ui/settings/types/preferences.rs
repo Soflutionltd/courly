@@ -179,6 +179,8 @@ pub struct PreferencesState {
     pub mail_check_interval: String,
     pub notifications_enabled: bool,
     pub smart_notifications: bool,
+    /// Codes of verification emails go to the clipboard as they arrive.
+    pub auto_copy_codes: bool,
     /// Subset of `NOTIFY_CATEGORIES`.
     pub notify_categories: Vec<String>,
     /// Lowercased addresses that always notify.

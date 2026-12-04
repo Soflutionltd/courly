@@ -473,5 +473,6 @@ main.side_panel.templates.service_unavailable: "Le service de Courly n'est pas e
 main.menu_bar.side_panel: "Volet de droite"
 main.notifications.new_messages: "%{count} nouveaux messages"
 main.notifications.latest_from: "Dernier de %{sender} : %{subject}"
+main.notifications.code_copied: "Code %{code} copié dans le presse-papiers"
 main.notifications.unknown_sender: "Expéditeur inconnu"
 main.notifications.no_subject: "(Sans objet)"

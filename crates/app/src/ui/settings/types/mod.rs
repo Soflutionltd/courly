@@ -469,6 +469,7 @@ pub struct Settings {
     // Notifications
     pub notifications_enabled: bool,
     pub smart_notifications: bool,
+    pub auto_copy_codes: bool,
     pub notify_categories: Vec<String>,
     pub vip_email_input: UndoableText,
     pub vip_senders: Vec<String>,
@@ -660,6 +661,7 @@ impl Settings {
         }
         self.notifications_enabled = settings.notifications_enabled;
         self.smart_notifications = settings.smart_notifications;
+        self.auto_copy_codes = settings.auto_copy_codes;
         if let Some(categories) = settings.notify_categories.as_deref() {
             self.notify_categories = notify_categories_from_setting(categories);
         }
@@ -761,6 +763,7 @@ impl Settings {
             mail_check_interval: self.mail_check_interval.clone(),
             notifications_enabled: self.notifications_enabled,
             smart_notifications: self.smart_notifications,
+            auto_copy_codes: self.auto_copy_codes,
             notify_categories: self.notify_categories.clone(),
             vip_senders: self.vip_senders.clone(),
         }
@@ -801,6 +804,7 @@ impl Settings {
         self.mail_check_interval = prefs.mail_check_interval.clone();
         self.notifications_enabled = prefs.notifications_enabled;
         self.smart_notifications = prefs.smart_notifications;
+        self.auto_copy_codes = prefs.auto_copy_codes;
         self.notify_categories = prefs.notify_categories.clone();
         self.vip_senders = prefs.vip_senders.clone();
         if let Some(zoom) = email_zoom_factor(&prefs.email_zoom) {
@@ -842,6 +846,7 @@ impl Default for Settings {
             mail_check_interval: DEFAULT_MAIL_CHECK_INTERVAL.into(),
             notifications_enabled: true,
             smart_notifications: true,
+            auto_copy_codes: false,
             notify_categories: vec!["Primary".into()],
             vip_senders: Vec::new(),
         };
@@ -900,6 +905,7 @@ impl Default for Settings {
             mark_as_read: "After 2 Seconds".into(),
             notifications_enabled: true,
             smart_notifications: true,
+            auto_copy_codes: false,
             notify_categories: vec!["Primary".into()],
             vip_email_input: UndoableText::new(),
             vip_senders: Vec::new(),
@@ -1107,6 +1113,7 @@ mod tests {
             ai_writing_style_enabled: true,
             auto_archive_categories: None,
             smart_notifications: true,
+            auto_copy_codes: false,
             notify_categories: None,
             notification_vip_senders: None,
             attachment_cache_max_mb: None,

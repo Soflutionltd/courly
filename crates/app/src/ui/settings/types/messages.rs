@@ -60,6 +60,7 @@ pub enum SettingsMessage {
     // Notifications
     ToggleNotifications(bool),
     ToggleSmartNotifications(bool),
+    ToggleAutoCopyCodes(bool),
     ToggleNotifyCategory(String),
     VipEmailChanged(String),
     AddVipSender,

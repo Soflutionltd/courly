@@ -50,6 +50,12 @@ impl ReadyApp {
             crate::desktop_notifications::request_authorization();
         }
         let new = self.new_mail.take_new(rows);
+        // The newest code goes to the clipboard as it arrives, when asked:
+        // it then pastes straight into the app that awaits it.
+        let copied = prefs
+            .auto_copy_codes
+            .then(|| crate::new_mail::newest_code(&new))
+            .flatten();
         // Mail in another language is translated as it arrives, so that
         // opening it translated is instant.
         let to_translate: Vec<(String, String)> = new
@@ -60,14 +66,16 @@ impl ReadyApp {
             .into_iter()
             .filter(|row| crate::new_mail::should_notify(prefs, row))
             .collect();
-        crate::desktop_notifications::post(&crate::new_mail::banners(&wanted));
-        match self.body_store.clone() {
+        crate::desktop_notifications::post(&crate::new_mail::banners(&wanted, copied.as_deref()));
+        let copy = copied.map_or_else(Task::none, |code| iced::clipboard::write(code).discard());
+        let translate = match self.body_store.clone() {
             Some(body_store) if !to_translate.is_empty() => Task::future(
                 crate::translation_cache::translate_new_mail(body_store, to_translate),
             )
             .discard(),
             _ => Task::none(),
-        }
+        };
+        Task::batch([copy, translate])
     }
 
     /// Show the thread a clicked notification points at: select it when the

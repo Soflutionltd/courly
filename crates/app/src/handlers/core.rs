@@ -793,6 +793,7 @@ impl ReadyApp {
             SettingValue::UndoSendDelaySeconds(prefs.undo_delay.clone()),
             SettingValue::NotificationsEnabled(prefs.notifications_enabled),
             SettingValue::SmartNotifications(prefs.smart_notifications),
+            SettingValue::AutoCopyCodes(prefs.auto_copy_codes),
             SettingValue::NotifyCategories(prefs.notify_categories.join(",")),
             SettingValue::NotificationVipSenders(prefs.vip_senders.join("\n")),
         ];

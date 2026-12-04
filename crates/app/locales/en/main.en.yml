@@ -473,5 +473,6 @@ main.side_panel.templates.service_unavailable: "Courly's service isn't ready yet
 main.menu_bar.side_panel: "Side Panel"
 main.notifications.new_messages: "%{count} new messages"
 main.notifications.latest_from: "Latest from %{sender}: %{subject}"
+main.notifications.code_copied: "Code %{code} copied to the clipboard"
 main.notifications.unknown_sender: "Unknown sender"
 main.notifications.no_subject: "(No subject)"

@@ -136,6 +136,9 @@ pub enum SettingValue {
     ProofreadDictionary(String),
     /// Mail lists show the oldest mail first instead of the newest.
     ListOldestFirst(bool),
+    /// The code of a verification email goes to the clipboard as it
+    /// arrives.
+    AutoCopyCodes(bool),
 }
 
 impl SettingValue {
@@ -189,6 +192,7 @@ impl SettingValue {
             Self::ProofreadLanguage(_) => "proofread_language",
             Self::ProofreadDictionary(_) => "proofread_dictionary",
             Self::ListOldestFirst(_) => "list_oldest_first",
+            Self::AutoCopyCodes(_) => "auto_copy_codes",
         }
     }
 
@@ -215,7 +219,8 @@ impl SettingValue {
             | Self::SearchHistoryEnabled(v)
             | Self::ProofreadEnabled(v)
             | Self::ProofreadAutocorrect(v)
-            | Self::ListOldestFirst(v) => {
+            | Self::ListOldestFirst(v)
+            | Self::AutoCopyCodes(v) => {
                 if *v {
                     "true".to_string()
                 } else {
@@ -337,6 +342,7 @@ mod tests {
             SettingValue::ProofreadLanguage("auto".to_string()),
             SettingValue::ProofreadDictionary(String::new()),
             SettingValue::ListOldestFirst(false),
+            SettingValue::AutoCopyCodes(false),
         ];
         let mut keys: Vec<_> = values.iter().map(SettingValue::key).collect();
         keys.sort_unstable();
