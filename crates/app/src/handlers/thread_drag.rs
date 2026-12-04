@@ -66,7 +66,8 @@ pub(crate) struct CopyJob {
 /// a failure on the way never loses a message.
 pub(crate) struct CrossAccountMove {
     target_account_id: String,
-    target_folder_id: String,
+    /// The folder row the conversations were dropped on.
+    destination: DropFolder,
     pending: VecDeque<CopyJob>,
     /// The one being copied now.
     current: Option<CopyJob>,
@@ -75,6 +76,14 @@ pub(crate) struct CrossAccountMove {
     /// The rows taken out of the list at the drop, put back if their copy
     /// does not happen.
     hidden: HiddenThreads,
+}
+
+/// The conversations of a move into a Microsoft mailbox that has not let
+/// Courly in over IMAP yet, waiting for its sign-in to grant that.
+pub(crate) struct ParkedCrossAccountMove {
+    target_account_id: String,
+    destination: DropFolder,
+    threads: Vec<ThreadKey>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -214,7 +223,7 @@ impl ReadyApp {
         let hidden = self.thread_list.hide_rows(threads, &messages);
         self.cross_account_move = Some(CrossAccountMove {
             target_account_id,
-            target_folder_id: target.folder_id,
+            destination: target,
             total: jobs.len(),
             pending: jobs.into(),
             current: None,
@@ -238,7 +247,7 @@ impl ReadyApp {
             thread_id: job.thread_id.clone(),
             message_id: job.message_id.clone(),
             target_account_id: moving.target_account_id.clone(),
-            target_folder_id: moving.target_folder_id.clone(),
+            target_folder_id: moving.destination.folder_id.clone(),
         };
         moving.current = Some(job);
         self.status_bar.show_confirmation(
@@ -279,8 +288,27 @@ impl ReadyApp {
                 }
                 self.copy_next_conversation()
             }
-            Ok(MessageCopyOutcome::NeedsMailboxAccess) => self
-                .finish_cross_account_move(Some(t!("main.cross_move.needs_access").into_owned())),
+            Ok(MessageCopyOutcome::NeedsMailboxAccess) => {
+                let mut threads: Vec<ThreadKey> = Vec::new();
+                for job in moving.current.iter().chain(&moving.pending) {
+                    let key = (job.account_id.clone(), job.thread_id.clone());
+                    if !threads.contains(&key) {
+                        threads.push(key);
+                    }
+                }
+                let target_account_id = moving.target_account_id.clone();
+                self.parked_cross_account_move = Some(ParkedCrossAccountMove {
+                    target_account_id: target_account_id.clone(),
+                    destination: moving.destination.clone(),
+                    threads,
+                });
+                let finished = self.finish_cross_account_move(Some(
+                    t!("main.cross_move.needs_access").into_owned(),
+                ));
+                // The destination's Microsoft sign-in asks for IMAP access;
+                // the move picks up again once it completes.
+                Task::batch([finished, self.handle_open_reauth_wizard(target_account_id)])
+            }
             Err(error) => {
                 log::warn!("[cross-account move] copy failed: {error}");
                 self.finish_cross_account_move(Some(
@@ -298,6 +326,7 @@ impl ReadyApp {
         };
         self.thread_list
             .restore_threads(left_behind(&moving.hidden, &moving.copied));
+        let completed = stopped.is_none();
         let message = stopped.unwrap_or_else(|| {
             t!(
                 "main.cross_move.done",
@@ -317,7 +346,33 @@ impl ReadyApp {
             }
         }
         let messages = message_targets(&moving.copied);
-        self.run_email_action(MailActionIntent::Trash, &keys, &messages, false)
+        let trash = self.run_email_action(MailActionIntent::Trash, &keys, &messages, false);
+        // Every conversation went: show them where they were dropped, which
+        // also puts that folder on the fast sync cadence so they show soon.
+        let open = if completed {
+            self.sidebar
+                .open_drop_folder(&moving.destination)
+                .map_or_else(Task::none, |event| self.handle_sidebar_event(event))
+        } else {
+            Task::none()
+        };
+        Task::batch([trash, open])
+    }
+
+    /// The destination's sign-in completed: a move parked for want of its
+    /// IMAP access starts again. Another account's sign-in leaves it parked.
+    pub(crate) fn resume_parked_cross_account_move(&mut self, account_id: &str) -> Task<Message> {
+        let Some(parked) = self
+            .parked_cross_account_move
+            .take_if(|parked| parked.target_account_id == account_id)
+        else {
+            return Task::none();
+        };
+        self.start_cross_account_move(
+            &parked.threads,
+            parked.target_account_id,
+            parked.destination,
+        )
     }
 
     fn selected_thread_keys(&self) -> Vec<ThreadKey> {

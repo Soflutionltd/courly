@@ -536,6 +536,16 @@ impl Sidebar {
             }
     }
 
+    /// Open the folder messages were dropped on, the way a click on its
+    /// row does.
+    pub(crate) fn open_drop_folder(&mut self, folder: &DropFolder) -> Option<SidebarEvent> {
+        self.select_in(
+            folder.scope.clone(),
+            universal_folder_selection(&folder.folder_id),
+        )
+        .1
+    }
+
     /// Whether this folder row is where the dragged messages would land.
     pub(super) fn is_drop_target(&self, scope: &ViewScope, folder_id: &str) -> bool {
         self.message_drop
@@ -1348,6 +1358,27 @@ mod tests {
         sidebar.start_message_drop(vec!["acc".to_string(), "other".to_string()]);
         let _ = sidebar.update(SidebarMessage::FolderEnter(acc(), "INBOX".to_string()));
         assert_eq!(drop_target(&sidebar), None);
+    }
+
+    #[test]
+    fn the_drop_folder_opens_like_a_click_on_its_row() {
+        let mut sidebar = sidebar();
+        let event = sidebar.open_drop_folder(&DropFolder {
+            scope: acc(),
+            folder_id: "g-devis".to_string(),
+        });
+        assert!(matches!(
+            event,
+            Some(SidebarEvent::SelectionChanged(SidebarSelection::ProviderFolder(ref id)))
+                if id.as_str() == "g-devis"
+        ));
+        assert!(matches!(
+            sidebar.open_drop_folder(&DropFolder {
+                scope: acc(),
+                folder_id: "INBOX".to_string(),
+            }),
+            Some(SidebarEvent::SelectionChanged(SidebarSelection::Inbox))
+        ));
     }
 
     fn row(id: &str) -> SidebarEntry {

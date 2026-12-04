@@ -155,6 +155,10 @@ pub struct ReadyApp {
     pub(crate) thread_drag: Option<crate::handlers::thread_drag::ThreadDrag>,
     /// Conversations on their way to another account, filed one at a time.
     pub(crate) cross_account_move: Option<crate::handlers::thread_drag::CrossAccountMove>,
+    /// A move stopped for want of Microsoft IMAP access, resumed once the
+    /// destination's sign-in grants it.
+    pub(crate) parked_cross_account_move:
+        Option<crate::handlers::thread_drag::ParkedCrossAccountMove>,
     /// People suggested under the search field.
     pub(crate) search_suggest: crate::ui::search_suggest::SearchSuggest,
     /// The searches run, offered when the empty search field is clicked.
@@ -581,6 +585,7 @@ impl ReadyApp {
             category_menu: None,
             thread_drag: None,
             cross_account_move: None,
+            parked_cross_account_move: None,
             search_suggest: crate::ui::search_suggest::SearchSuggest::default(),
             recent_searches: crate::search_history::SearchHistory::default(),
             pending_row_action: None,
