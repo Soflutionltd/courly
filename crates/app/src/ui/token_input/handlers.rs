@@ -254,9 +254,11 @@ pub(super) fn handle_key_press<M: Clone>(
             }
         }
 
-        // Comma / Semicolon: always tokenize
+        // Comma / Semicolon: always tokenize. Judged on the character typed,
+        // not the key: on a French Mac layout Shift turns the ";" key into
+        // "." and the "," key into "?".
         keyboard::Key::Character(c)
-            if !modifiers.command() && (c.as_str() == "," || c.as_str() == ";") =>
+            if !modifiers.command() && is_separator(text.unwrap_or(c.as_str())) =>
         {
             if !widget.text.is_empty() {
                 let text = widget.text.to_string();
@@ -286,6 +288,11 @@ pub(super) fn handle_key_press<M: Clone>(
 
         _ => {}
     }
+}
+
+/// Whether the character typed ends an address.
+fn is_separator(typed: &str) -> bool {
+    matches!(typed, "," | ";")
 }
 
 fn handle_backspace<M: Clone>(
@@ -416,6 +423,15 @@ fn handle_space<M: Clone>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_typed_comma_or_semicolon_ends_an_address() {
+        assert!(is_separator(","));
+        assert!(is_separator(";"));
+        // Shift on the French Mac ";" and "," keys.
+        assert!(!is_separator("."));
+        assert!(!is_separator("?"));
+    }
 
     fn state_with_caret(offset: usize, length: usize) -> TokenInputState {
         TokenInputState {
