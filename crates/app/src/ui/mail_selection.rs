@@ -20,6 +20,8 @@ const MARK_ALPHA: f32 = 0.45;
 /// for the line nearest to the pointer, so a pointer in a margin picks the
 /// line beside it rather than a closer line above.
 const VERTICAL_WEIGHT: f32 = 4.0;
+/// Most blank lines a copy puts between two blocks, however far apart.
+const MAX_BLANK_LINES: u8 = 3;
 
 /// A caret position: before character `cell` of line `line`, or after the
 /// last character when `cell` equals the line's character count.
@@ -169,17 +171,23 @@ impl Selection {
     }
 
     /// The selected text. Wrapped lines of one block are joined as they
-    /// were written; a new block starts on a new line.
+    /// were written; a new block starts on a new line, after as many blank
+    /// lines as the space above it holds, so paragraphs stay apart.
     pub fn text(self, lines: &[TextLine]) -> String {
         let mut copied = String::new();
-        let mut previous_block = None;
+        let mut previous: Option<&TextLine> = None;
         for (index, from, to) in self.spans(lines) {
             let line = &lines[index];
-            if previous_block.is_some_and(|block| block != line.block) {
+            if let Some(above) = previous
+                && above.block != line.block
+            {
                 copied.truncate(copied.trim_end().len());
                 copied.push('\n');
+                for _ in 0..blank_lines(above, line) {
+                    copied.push('\n');
+                }
             }
-            previous_block = Some(line.block);
+            previous = Some(line);
             copied.push_str(&line.text[line.cells[from].start..line.cells[to - 1].end]);
         }
         copied.truncate(copied.trim_end().len());
@@ -218,6 +226,20 @@ pub fn search_marks(lines: &[TextLine], terms: &[String]) -> Vec<Rectangle> {
                 })
         })
         .collect()
+}
+
+/// How many empty lines the space between `above` and the next block
+/// `below` holds, counted in lines of `above`: an empty paragraph is one, a
+/// paragraph margin of about a line is one, wrapped or side by side
+/// blocks are none.
+fn blank_lines(above: &TextLine, below: &TextLine) -> usize {
+    if above.height <= 0.0 {
+        return 0;
+    }
+    let lines = ((below.y - (above.y + above.height)) / above.height).round();
+    (1..=MAX_BLANK_LINES)
+        .take_while(|count| lines >= f32::from(*count))
+        .count()
 }
 
 fn line_extent(line: &TextLine) -> Option<(f32, f32)> {
@@ -756,7 +778,25 @@ mod tests {
     fn a_new_block_starts_on_a_new_line() {
         let lines = body();
         let selection = Selection::all(&lines).expect("a selection");
-        assert_eq!(selection.text(&lines), "Your code is 482913 today\nThanks");
+        assert_eq!(
+            selection.text(&lines),
+            "Your code is 482913 today\n\nThanks"
+        );
+    }
+
+    #[test]
+    fn paragraphs_keep_their_blank_line_and_close_blocks_do_not() {
+        let lines = vec![
+            line(0, 0.0, 0.0, "Bonjour,"),
+            line(1, 0.0, 20.0, "Merci pour hier."),
+            line(2, 0.0, 60.0, "Bien cordialement"),
+            line(3, 0.0, 120.0, "Antoine"),
+        ];
+        let selection = Selection::all(&lines).expect("a selection");
+        assert_eq!(
+            selection.text(&lines),
+            "Bonjour,\nMerci pour hier.\n\nBien cordialement\n\n\nAntoine"
+        );
     }
 
     #[test]
