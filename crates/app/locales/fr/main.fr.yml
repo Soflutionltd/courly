@@ -75,6 +75,7 @@ main.sidebar.account_paused: "La synchronisation de ce compte est arrêtée. Une
 main.sidebar.search_here: "Rechercher ici"
 main.sidebar.hide_item: "Masquer"
 main.sidebar.show_item: "Afficher « %{name} »"
+main.sidebar.hide_section: "Masquer la section"
 main.sidebar.nothing_hidden: "Aucun élément masqué"
 main.sidebar.add_separator_below: "Ajouter un séparateur dessous"
 main.sidebar.remove_separator: "Supprimer le séparateur"

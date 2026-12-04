@@ -75,6 +75,7 @@ main.sidebar.account_paused: "The sync of this account is stopped. It needs you 
 main.sidebar.search_here: "Search Here"
 main.sidebar.hide_item: "Hide"
 main.sidebar.show_item: "Show \"%{name}\""
+main.sidebar.hide_section: "Hide section"
 main.sidebar.nothing_hidden: "Nothing hidden"
 main.sidebar.add_separator_below: "Add Separator Below"
 main.sidebar.remove_separator: "Remove Separator"

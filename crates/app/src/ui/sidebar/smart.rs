@@ -87,7 +87,10 @@ pub(super) fn smart_folders(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
                 ))
                 .into();
             if menu_open {
-                with_item_menu(header, hidden_items_menu(hidden))
+                with_item_menu(
+                    header,
+                    hidden_items_menu(SidebarSection::SmartFolders, hidden),
+                )
             } else {
                 header
             }

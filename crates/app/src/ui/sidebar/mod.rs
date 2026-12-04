@@ -109,6 +109,8 @@ pub enum SidebarMessage {
     /// Hide a smart folder or a label from its section (`false`), or show
     /// it there again.
     SetItemShown(crate::sidebar_sections::HiddenItem, bool),
+    /// Hide or show a whole section, from its title's menu.
+    SetSectionShown(crate::sidebar_sections::SidebarSection, bool),
     CloseRowMenu,
     AddSeparatorBelow(ViewScope, usize),
     RemoveSeparator(ViewScope, u32),
@@ -891,6 +893,14 @@ impl Component for Sidebar {
                     Some(SidebarEvent::HiddenChanged(self.hidden_sections.clone())),
                 )
             }
+            SidebarMessage::SetSectionShown(section, shown) => {
+                self.row_menu = None;
+                self.hidden_sections.set_shown(section, shown);
+                (
+                    Task::none(),
+                    Some(SidebarEvent::HiddenChanged(self.hidden_sections.clone())),
+                )
+            }
             SidebarMessage::CloseRowMenu => {
                 self.row_menu = None;
                 (Task::none(), None)
@@ -1501,6 +1511,23 @@ mod tests {
         );
         let _ = sidebar.update(SidebarMessage::SetItemShown(label.clone(), true));
         assert!(sidebar.hidden_sections.shows_item(&label));
+    }
+
+    #[test]
+    fn the_labels_section_hides_itself_from_its_title_menu() {
+        use crate::sidebar_sections::SidebarSection;
+        let mut sidebar = sidebar();
+        let _ = sidebar.update(SidebarMessage::OpenSectionMenu(SidebarSection::Labels));
+        let (_, event) = sidebar.update(SidebarMessage::SetSectionShown(
+            SidebarSection::Labels,
+            false,
+        ));
+        assert!(sidebar.row_menu.is_none());
+        assert!(!sidebar.hidden_sections.shows(SidebarSection::Labels));
+        assert!(matches!(
+            event,
+            Some(SidebarEvent::HiddenChanged(ref hidden)) if !hidden.shows(SidebarSection::Labels)
+        ));
     }
 
     #[test]

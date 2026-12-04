@@ -110,7 +110,7 @@ pub(super) fn labels_section(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
                 .on_right_press(SidebarMessage::OpenSectionMenu(SidebarSection::Labels))
                 .into();
             if menu_open {
-                with_item_menu(header, hidden_items_menu(hidden))
+                with_item_menu(header, hidden_items_menu(SidebarSection::Labels, hidden))
             } else {
                 header
             }

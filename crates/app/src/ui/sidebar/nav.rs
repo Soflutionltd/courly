@@ -695,13 +695,15 @@ pub(super) fn with_item_menu<'a>(
 }
 
 /// The menu of a Smart Folders or Labels section: one item per row it
-/// hides, each showing it again, or a line saying it hides none.
+/// hides, each showing it again, or a line saying it hides none, then the
+/// item hiding the whole section (the settings show it again).
 pub(super) fn hidden_items_menu<'a>(
+    section: crate::sidebar_sections::SidebarSection,
     hidden: Vec<(crate::sidebar_sections::HiddenItem, String)>,
 ) -> iced::widget::Column<'a, SidebarMessage> {
     let mut items = column![].spacing(SPACE_XXS);
     if hidden.is_empty() {
-        return items.push(
+        items = items.push(
             container(
                 text(t!("main.sidebar.nothing_hidden"))
                     .size(TEXT_MD)
@@ -717,7 +719,11 @@ pub(super) fn hidden_items_menu<'a>(
             SidebarMessage::SetItemShown(item, true),
         ));
     }
-    items
+    items.push(menu_item(
+        icon::eye_off(),
+        t!("main.sidebar.hide_section"),
+        SidebarMessage::SetSectionShown(section, false),
+    ))
 }
 
 pub(super) fn menu_item<'a>(
