@@ -79,10 +79,11 @@ dev-dependencies = {}
 libc = "0.2"
 
 # Dragging an attachment out of a mail into Finder, Explorer or another app,
-# see `attachment_drag`. The `drag` crate starts the native drag on macOS and
-# Windows; on Linux it needs GTK, so Courly, Wayland only, speaks the Wayland
-# data-device protocol itself.
-[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+# see `attachment_drag`. The `drag` crate starts the native drag on Windows.
+# macOS has its own AppKit session (the crate misplaces the icon in winit's
+# flipped view), and on Linux the crate needs GTK, so Courly, Wayland only,
+# speaks the Wayland data-device protocol itself.
+[target.'cfg(target_os = "windows")'.dependencies]
 drag = "2.1.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]

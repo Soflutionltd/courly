@@ -10,15 +10,17 @@
 //!
 //! The drag itself is the platform's own, so the drop target copies the
 //! file as from any other app:
-//! - macOS and Windows: the `drag` crate (AppKit dragging session, OLE
-//!   `DoDragDrop`), see `native.rs`;
+//! - macOS: an AppKit dragging session, see `macos.rs`;
+//! - Windows: OLE `DoDragDrop` through the `drag` crate, see `windows.rs`;
 //! - Linux: Courly runs on Wayland only, where the drag is the core
 //!   data-device protocol with a `text/uri-list` offer, see `wayland.rs`.
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-mod native;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(target_os = "linux")]
 mod wayland;
+#[cfg(target_os = "windows")]
+mod windows;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -147,9 +149,13 @@ impl ReadyApp {
 /// Start the platform's drag of `path` out of `window_id`, on the main
 /// thread where the window lives.
 fn start(window_id: window::Id, path: PathBuf) -> Task<Message> {
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     {
-        window::run(window_id, move |window| native::start(window, &path)).discard()
+        window::run(window_id, move |window| macos::start(window, &path)).discard()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        window::run(window_id, move |window| windows::start(window, &path)).discard()
     }
     #[cfg(target_os = "linux")]
     {
