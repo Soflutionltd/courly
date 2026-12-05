@@ -36,7 +36,8 @@ impl EmailBodyBackground {
 pub const EMAIL_ZOOM_LEVELS: &[&str] = &[
     "50%", "67%", "75%", "80%", "90%", "100%", "110%", "125%", "150%", "175%", "200%",
 ];
-pub const DEFAULT_EMAIL_ZOOM: &str = "90%";
+/// Mail is read at the size it was written in, as the composer shows it.
+pub const DEFAULT_EMAIL_ZOOM: &str = "100%";
 /// Zoom restored by "Actual Size" (Cmd+0).
 pub const ACTUAL_SIZE_EMAIL_ZOOM: &str = "100%";
 
@@ -196,7 +197,7 @@ mod tests {
         assert_eq!(email_zoom_factor("90%"), Some(0.9));
         assert_eq!(email_zoom_factor("100%"), Some(1.0));
         assert_eq!(email_zoom_factor("93%"), None);
-        assert_eq!(email_zoom_factor(DEFAULT_EMAIL_ZOOM), Some(0.9));
+        assert_eq!(email_zoom_factor(DEFAULT_EMAIL_ZOOM), Some(1.0));
     }
 
     #[test]
@@ -220,6 +221,7 @@ mod tests {
         assert_eq!(step_email_zoom("90%", -1), "80%");
         assert_eq!(step_email_zoom("200%", 1), "200%");
         assert_eq!(step_email_zoom("50%", -1), "50%");
-        assert_eq!(step_email_zoom("junk", 1), "100%");
+        // An unreadable label steps from the default, 100%.
+        assert_eq!(step_email_zoom("junk", 1), "110%");
     }
 }
