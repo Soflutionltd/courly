@@ -85,6 +85,14 @@ pub struct TransferInventory {
     pub entries: Vec<TransferEntry>,
 }
 
+/// The UIDs a folder holds above a given one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferUids {
+    pub uid_validity: u32,
+    /// Ascending.
+    pub uids: Vec<u32>,
+}
+
 /// How a message already filed at the destination is recognized.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransferProbe {
@@ -216,6 +224,53 @@ impl TransferSession {
             uid_validity,
             entries,
         })
+    }
+
+    /// The UIDs of `mailbox` above `after_uid`, under the folder's current
+    /// `UIDVALIDITY`, with no other attribute: what a backup that already
+    /// holds everything up to `after_uid` still has to read. The folder is
+    /// opened read-only.
+    ///
+    /// # Errors
+    ///
+    /// The `EXAMINE` or `SEARCH` failure, or a server that gives the folder
+    /// no `UIDVALIDITY`.
+    pub async fn uids_after(
+        &mut self,
+        mailbox: &str,
+        after_uid: u32,
+    ) -> Result<TransferUids, AccountError> {
+        let operation = AccountOperation::SyncInventory;
+        let selected = self
+            .conn
+            .examine(mailbox, self.timeout)
+            .await
+            .map_err(|error| account_error_with(error, context(operation)))?;
+        self.selected = Some(mailbox.to_owned());
+        let uid_validity = selected
+            .uid_validity
+            .ok_or_else(|| pim_malformed(operation, "the server gave the folder no UIDVALIDITY"))?;
+        if selected.exists == 0 {
+            return Ok(TransferUids {
+                uid_validity,
+                uids: Vec::new(),
+            });
+        }
+        // `UID n:*` always matches the highest UID, even below `n`: the
+        // filter below drops it.
+        let first = after_uid.saturating_add(1);
+        let mut uids: Vec<u32> = self
+            .conn
+            .uid_search(&format!("UID {first}:*"), self.timeout)
+            .await
+            .map_err(|error| account_error_with(error, context(operation)))?
+            .ids
+            .into_iter()
+            .filter(|uid| *uid > after_uid)
+            .collect();
+        uids.sort_unstable();
+        uids.dedup();
+        Ok(TransferUids { uid_validity, uids })
     }
 
     /// The whole message `uid` of `mailbox`, as the server stores it.
