@@ -55,6 +55,10 @@ pub fn starts_sentence(before: &str) -> bool {
 /// Whether the full stop after `before` ends a sentence rather than an
 /// abbreviation, an initial or an ellipsis.
 fn full_stop_ends_sentence(before: &str) -> bool {
+    // ".." or "...": an ellipsis, often inside a sentence in French.
+    if before.ends_with('.') {
+        return false;
+    }
     let word: String = before
         .chars()
         .rev()
@@ -65,8 +69,9 @@ fn full_stop_ends_sentence(before: &str) -> bool {
         .collect();
     let mut letters = word.chars();
     match (letters.next(), letters.next()) {
-        // ".." or "...": an ellipsis, often inside a sentence in French.
-        (None, _) => false,
+        // "Salut ." or "(voir plus bas).": a stop after a space or a
+        // closing mark ends the sentence.
+        (None, _) => true,
         // "J. Dupont", "p. ex.", "e.g.": an initial or a short form.
         (Some(first), None) => first.is_numeric(),
         _ => !ABBREVIATIONS.contains(&word.to_lowercase().as_str()),
@@ -103,6 +108,8 @@ mod tests {
         assert!(starts_sentence("Merci ! "));
         assert!(starts_sentence("Il a dit « Merci. » "));
         assert!(starts_sentence("Rendez-vous en 2026. "));
+        assert!(starts_sentence("Salut . "));
+        assert!(starts_sentence("Voir la pièce jointe (page 2). "));
     }
 
     #[test]
