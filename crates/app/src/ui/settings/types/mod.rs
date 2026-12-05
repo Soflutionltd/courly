@@ -3,6 +3,7 @@ pub mod agents;
 pub mod contacts;
 pub mod import_wizard;
 pub mod messages;
+pub mod backup;
 pub mod migration;
 pub mod preferences;
 pub mod rules;
@@ -13,6 +14,7 @@ pub use agents::*;
 pub use contacts::*;
 pub use import_wizard::*;
 pub use messages::*;
+pub use backup::*;
 pub use migration::*;
 pub use preferences::*;
 pub use rules::*;
@@ -508,6 +510,7 @@ pub struct Settings {
     pub agents: AgentsState,
     /// Mailbox migrations (Settings > Migration).
     pub migration: MigrationState,
+    pub backup: BackupState,
     // Accounts tab
     pub managed_accounts: Vec<ManagedAccount>,
     pub account_drag: Option<AccountDragState>,
@@ -933,6 +936,7 @@ impl Default for Settings {
             rule_editor: None,
             agents: AgentsState::default(),
             migration: MigrationState::default(),
+            backup: BackupState::default(),
             managed_accounts: Vec::new(),
             account_drag: None,
             editing_account: None,

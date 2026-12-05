@@ -1398,8 +1398,11 @@ impl ReadyApp {
                 self.handle_open_reauth_wizard(account_id)
             }
             SettingsEvent::ResyncAccount(account_id) => self.handle_resync_account(account_id),
-            SettingsEvent::LoadMigrations => self.load_migrations(),
+            SettingsEvent::LoadMigrations => {
+                Task::batch([self.load_migrations(), self.load_backup()])
+            }
             SettingsEvent::MigrationCall(call) => self.migration_call(call),
+            SettingsEvent::BackupCall(call) => self.backup_call(call),
         }
     }
 

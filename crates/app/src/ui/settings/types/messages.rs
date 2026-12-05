@@ -1,6 +1,7 @@
 use iced::Point;
 
 use super::agents::AgentsMsg;
+use super::backup::{BackupCall, BackupMsg};
 use super::migration::{MigrationCall, MigrationMsg};
 use super::contacts::{ContactField, ImportContactField};
 use super::import_wizard::ImportResult;
@@ -91,6 +92,7 @@ pub enum SettingsMessage {
     Rules(RulesMsg),
     Agents(AgentsMsg),
     Migration(MigrationMsg),
+    Backup(BackupMsg),
     // Subscriptions
     /// The user asked to leave the list whose latest message has this id.
     LeaveList(String),
@@ -448,6 +450,9 @@ pub enum SettingsEvent {
     LoadMigrations,
     /// Start, file, pause, resume or discard a mailbox migration.
     MigrationCall(MigrationCall),
+    /// Change the recurring backup's settings, run it now or copy its
+    /// password.
+    BackupCall(BackupCall),
 }
 
 /// Settings pages that slide in from the right, covering the settings content.

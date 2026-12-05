@@ -1680,6 +1680,43 @@ impl ServiceClient {
         .await
     }
 
+    /// The recurring backup's settings and last runs via `backup.status`.
+    pub async fn backup_status(&self) -> Result<service_api::BackupStatusAck, ClientError> {
+        self.request(RequestParams::BackupStatus {
+            params: service_api::BackupStatusParams {},
+        })
+        .await
+    }
+
+    /// Replace the backup's settings via `backup.set_config`. Idempotent.
+    pub async fn backup_set_config(
+        &self,
+        config: service_api::BackupConfig,
+    ) -> Result<service_api::BackupAck, ClientError> {
+        self.request(RequestParams::BackupSetConfig {
+            params: service_api::BackupSetConfigParams { config },
+        })
+        .await
+    }
+
+    /// Back every chosen account up now via `backup.run_now`. Ignored while
+    /// a run is under way.
+    pub async fn backup_run_now(&self) -> Result<service_api::BackupAck, ClientError> {
+        self.request(RequestParams::BackupRunNow {
+            params: service_api::BackupRunNowParams {},
+        })
+        .await
+    }
+
+    /// The archives' password via `backup.password`, created on the first
+    /// call.
+    pub async fn backup_password(&self) -> Result<service_api::BackupPasswordAck, ClientError> {
+        self.request(RequestParams::BackupPassword {
+            params: service_api::BackupPasswordParams {},
+        })
+        .await
+    }
+
     /// Delete a template via `template.delete`. Idempotent.
     pub async fn delete_template(&self, id: String) -> Result<(), ClientError> {
         let _ack: TemplateDeleteAck = self

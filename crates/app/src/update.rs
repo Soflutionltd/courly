@@ -276,6 +276,12 @@ impl ReadyApp {
                 Task::none()
             }
             Message::MigrationCallDone(result) => self.handle_migration_call_done(result),
+            Message::BackupLoaded(result) => {
+                self.settings.apply_backup_status(result);
+                Task::none()
+            }
+            Message::BackupCallDone(result) => self.handle_backup_call_done(result),
+            Message::BackupPasswordLoaded(result) => self.handle_backup_password_loaded(result),
             Message::AgentLinksLoaded(links) => {
                 self.settings.agent_links = links;
                 self.migrate_agent_accesses()

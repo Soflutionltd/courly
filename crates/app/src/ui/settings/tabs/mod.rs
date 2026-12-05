@@ -20,6 +20,7 @@ mod general;
 mod groups;
 mod import;
 mod labels;
+mod backup;
 mod migration;
 mod people;
 mod reference;

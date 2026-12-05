@@ -202,6 +202,13 @@ pub enum Message {
     /// The answer to a mailbox migration start, restore, pause, resume or
     /// discard.
     MigrationCallDone(Result<(), String>),
+    /// The recurring backup's settings and last runs as the Service
+    /// reported them.
+    BackupLoaded(Result<service_api::BackupStatusAck, String>),
+    /// The answer to a backup settings change or run-now.
+    BackupCallDone(Result<(), String>),
+    /// The backup archives' password, for the clipboard.
+    BackupPasswordLoaded(Result<service_api::RedactedString, String>),
     /// Which AI assistants are on this machine and which have Courly in
     /// their configuration.
     AgentLinksLoaded(

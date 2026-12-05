@@ -1,6 +1,7 @@
-//! Settings > Migration: move a whole mailbox from one account to another,
-//! through an encrypted backup on this Mac, with each folder counted at the
-//! end.
+//! Settings > Backup and migration, migration half: move a whole mailbox
+//! from one account to another, through an encrypted backup on this Mac,
+//! with each folder counted at the end. The recurring backup's section,
+//! drawn first, lives in `backup.rs`.
 
 use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Element, Length};
@@ -21,7 +22,7 @@ fn one_decimal(bytes: u64, unit: u64) -> String {
     format!("{}.{}", tenths / 10, tenths % 10)
 }
 
-fn size_label(bytes: u64) -> String {
+pub(super) fn size_label(bytes: u64) -> String {
     if bytes >= GIB {
         t!("settings.migration.size_gb", size = one_decimal(bytes, GIB)).into_owned()
     } else {
@@ -29,7 +30,7 @@ fn size_label(bytes: u64) -> String {
     }
 }
 
-fn account_email(accounts: &[ManagedAccount], account_id: &str) -> String {
+pub(super) fn account_email(accounts: &[ManagedAccount], account_id: &str) -> String {
     accounts
         .iter()
         .find(|account| account.id == account_id)
@@ -47,6 +48,7 @@ pub(super) fn migration_tab(state: &Settings) -> Element<'_, SettingsMessage> {
         .spacing(SPACE_LG)
         .width(Length::Fill.max(SETTINGS_CONTENT_MAX_WIDTH));
 
+    col = col.push(super::backup::backup_section(state));
     col = col.push(section_with_subtitle(
         tr(t!("settings.migration.new")),
         tr(t!("settings.migration.new_description")),
@@ -384,7 +386,7 @@ fn folder_row<'a>(folder: &MigrationFolderSummary, phase: MigrationPhase) -> Row
 
 /// How a line of text in a section reads.
 #[derive(Clone, Copy)]
-enum NoteTone {
+pub(super) enum NoteTone {
     Base,
     Muted,
     Warning,
@@ -392,7 +394,7 @@ enum NoteTone {
 }
 
 /// A line of text that wraps, inside a section.
-fn note_row<'a>(note: String, tone: NoteTone) -> RowBuilder<'a> {
+pub(super) fn note_row<'a>(note: String, tone: NoteTone) -> RowBuilder<'a> {
     Box::new(move |_position| {
         let style: fn(&iced::Theme) -> text::Style = match tone {
             NoteTone::Base => text::base,
@@ -412,7 +414,10 @@ fn note_row<'a>(note: String, tone: NoteTone) -> RowBuilder<'a> {
 }
 
 /// A label over a row of buttons, the chosen one highlighted.
-fn choice_row<'a>(label: &'a str, choices: Vec<(String, bool, SettingsMessage)>) -> RowBuilder<'a> {
+pub(super) fn choice_row<'a>(
+    label: &'a str,
+    choices: Vec<(String, bool, SettingsMessage)>,
+) -> RowBuilder<'a> {
     Box::new(move |_position| {
         let mut buttons = row![].spacing(SPACE_XS).align_y(Alignment::Center);
         for (choice, chosen, message) in choices {
@@ -443,7 +448,7 @@ fn choice_row<'a>(label: &'a str, choices: Vec<(String, bool, SettingsMessage)>)
 
 /// A button on the right of its own row; without a message it is shown
 /// disabled.
-fn button_row<'a>(
+pub(super) fn button_row<'a>(
     label: String,
     on_press: Option<SettingsMessage>,
     class: theme::ButtonClass,

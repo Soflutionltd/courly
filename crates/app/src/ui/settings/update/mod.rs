@@ -10,6 +10,7 @@ use crate::ui::settings::types::*;
 
 mod accounts;
 mod agents;
+mod backup;
 mod contacts_groups;
 mod helpers;
 mod list_drag;
@@ -265,6 +266,9 @@ impl Component for Settings {
             }
             SettingsMessage::Migration(message) => {
                 return (Task::none(), self.update_migration(message));
+            }
+            SettingsMessage::Backup(message) => {
+                return self.update_backup(message);
             }
             SettingsMessage::SelectTab(Tab::Migration) => {
                 if self.active_sheet.is_some() && self.any_editor_dirty() {

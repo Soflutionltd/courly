@@ -260,16 +260,19 @@ impl ReadyApp {
             );
         }
 
-        // Settings > Migration follows a running migration once a second.
+        // Settings > Backup and migration follows a running migration or
+        // backup once a second.
         if self.show_settings
             && self.settings.active_tab == crate::ui::settings::Tab::Migration
-            && self.settings.migration.any_running()
+            && (self.settings.migration.any_running() || self.settings.backup.running())
         {
-            subs.push(iced::time::every(std::time::Duration::from_secs(1)).map(|_| {
-                Message::Settings(SettingsMessage::Migration(
-                    crate::ui::settings::MigrationMsg::Refresh,
-                ))
-            }));
+            subs.push(
+                iced::time::every(std::time::Duration::from_secs(1)).map(|_| {
+                    Message::Settings(SettingsMessage::Migration(
+                        crate::ui::settings::MigrationMsg::Refresh,
+                    ))
+                }),
+            );
         }
 
         if self
