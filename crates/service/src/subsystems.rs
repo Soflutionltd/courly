@@ -105,6 +105,7 @@ impl Subsystems {
         drain_prefetch(boot_state).await;
         drain_extract(boot_state).await;
         drain_rebuild(boot_state).await;
+        drain_mailbox_services(boot_state).await;
         // Defensive: clear the slots that handlers may have populated
         // without a runtime ever taking ownership. The takes return
         // Option<...>; dropping them releases the clones.
@@ -235,5 +236,18 @@ async fn abort_and_await(handle: JoinHandle<()>, name: &'static str) {
         && !e.is_cancelled()
     {
         log::warn!("{name} task join error during shutdown: {e}");
+    }
+}
+
+/// Stop the mailbox migrations and the backup run in progress, then drop
+/// both services: they hold the resident engine, and with it a search
+/// handle that keeps the search writer from ever seeing its end.
+async fn drain_mailbox_services(boot_state: &Arc<BootSharedState>) {
+    let (migrations, backups) = boot_state.take_mailbox_services();
+    if let Some(migrations) = migrations {
+        migrations.shutdown().await;
+    }
+    if let Some(backups) = backups {
+        backups.shutdown().await;
     }
 }

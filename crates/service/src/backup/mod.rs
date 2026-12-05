@@ -350,6 +350,28 @@ impl BackupService {
         Ok(())
     }
 
+    /// Stop the run in progress, for the service shutdown. The accounts it
+    /// had not finished stay owed a backup, which the schedule runs again
+    /// after the next launch.
+    pub(crate) async fn shutdown(&self) {
+        let handle = match self.inner.task.lock() {
+            Ok(mut slot) => slot.take(),
+            Err(_) => {
+                log::warn!("backup shutdown: task slot poisoned");
+                return;
+            }
+        };
+        let Some(handle) = handle else {
+            return;
+        };
+        handle.abort();
+        if let Err(error) = handle.await
+            && !error.is_cancelled()
+        {
+            log::warn!("backup task join error during shutdown: {error}");
+        }
+    }
+
     fn spawn(&self, forced: bool) -> Result<(), String> {
         let mut slot = self
             .inner

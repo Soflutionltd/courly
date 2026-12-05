@@ -184,6 +184,26 @@ impl MigrationService {
         Ok(service)
     }
 
+    /// Stop the migrations running, for the service shutdown. Each one
+    /// starts again where its journal left it at the next launch.
+    pub(crate) async fn shutdown(&self) {
+        let handles: Vec<JoinHandle<()>> = match self.tasks() {
+            Ok(mut tasks) => tasks.drain().map(|(_, handle)| handle).collect(),
+            Err(error) => {
+                log::warn!("migration shutdown: {error}");
+                return;
+            }
+        };
+        for handle in handles {
+            handle.abort();
+            if let Err(error) = handle.await
+                && !error.is_cancelled()
+            {
+                log::warn!("migration task join error during shutdown: {error}");
+            }
+        }
+    }
+
     fn tasks(&self) -> Result<std::sync::MutexGuard<'_, HashMap<String, JoinHandle<()>>>, String> {
         self.tasks
             .lock()

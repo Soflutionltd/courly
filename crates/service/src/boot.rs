@@ -789,6 +789,20 @@ impl BootSharedState {
         Ok(service)
     }
 
+    /// Take the mailbox migration and backup services out of their slots,
+    /// for the shutdown drain: both hold the resident engine, whose search
+    /// handle keeps the search writer alive until they are dropped.
+    pub(crate) fn take_mailbox_services(
+        &self,
+    ) -> (
+        Option<Arc<crate::migration::MigrationService>>,
+        Option<crate::backup::BackupService>,
+    ) {
+        let migrations = self.migrations.lock().map_or(None, |mut slot| slot.take());
+        let backups = self.backups.lock().map_or(None, |mut slot| slot.take());
+        (migrations, backups)
+    }
+
     /// Snapshot the active `SyncRuntime` if boot has installed one.
     /// Returns `None` if boot has not reached the sync-runtime
     /// construction step yet (or if a non-sync code path reaches here
