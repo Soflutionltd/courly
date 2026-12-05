@@ -23,7 +23,8 @@ mod types;
 
 pub use account::{
     ImapAccountConfig, import_into_folder_path, ImapAccountFactory, ManageSieveConfig, SmtpSubmissionConfig,
-    SubmissionCredentials, SubmissionTls,
+    FetchedRaw, SubmissionCredentials, SubmissionTls, TransferEntry, TransferInventory, TransferMailbox,
+    TransferProbe, TransferRole, TransferSession,
 };
 pub use connection::ImapConfig;
 pub use types::{AuthPolicy, Credentials};

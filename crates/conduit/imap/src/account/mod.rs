@@ -58,6 +58,10 @@ mod scripted_tests;
 pub(crate) mod sieve;
 mod submission;
 mod targets;
+mod transfer;
+pub use transfer::{
+    FetchedRaw, TransferEntry, TransferInventory, TransferMailbox, TransferProbe, TransferRole, TransferSession,
+};
 #[cfg(test)]
 mod test_support;
 
