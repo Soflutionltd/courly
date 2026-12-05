@@ -271,6 +271,11 @@ impl ReadyApp {
                 Task::none()
             }
             Message::AgentServerStatus(result) => self.handle_agent_server_status(result),
+            Message::MigrationsLoaded(result) => {
+                self.settings.apply_migrations(result);
+                Task::none()
+            }
+            Message::MigrationCallDone(result) => self.handle_migration_call_done(result),
             Message::AgentLinksLoaded(links) => {
                 self.settings.agent_links = links;
                 self.migrate_agent_accesses()

@@ -20,6 +20,7 @@ mod general;
 mod groups;
 mod import;
 mod labels;
+mod migration;
 mod people;
 mod reference;
 mod rules;
@@ -46,6 +47,7 @@ pub(super) fn settings_view(state: &Settings) -> Element<'_, SettingsMessage> {
         Tab::Rules => rules::rules_tab(state),
         Tab::Sync => general::sync_tab(state),
         Tab::People => people::people_tab(state),
+        Tab::Migration => migration::migration_tab(state),
         Tab::About => reference::about_tab(state),
     };
 

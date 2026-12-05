@@ -1619,6 +1619,67 @@ impl ServiceClient {
         self.request(RequestParams::McpAccess { params }).await
     }
 
+    /// Every mailbox migration on this device via `migration.status`.
+    pub async fn migration_status(
+        &self,
+    ) -> Result<service_api::MigrationStatusAck, ClientError> {
+        self.request(RequestParams::MigrationStatus {
+            params: service_api::MigrationStatusParams {},
+        })
+        .await
+    }
+
+    /// Back an account up, or move it straight into another one, via
+    /// `migration.start`. Not idempotent: each call opens a migration.
+    pub async fn migration_start(
+        &self,
+        params: service_api::MigrationStartParams,
+    ) -> Result<service_api::MigrationStartAck, ClientError> {
+        self.request(RequestParams::MigrationStart { params }).await
+    }
+
+    /// File a finished backup into an account via `migration.restore`.
+    pub async fn migration_restore(
+        &self,
+        params: service_api::MigrationRestoreParams,
+    ) -> Result<service_api::MigrationAck, ClientError> {
+        self.request(RequestParams::MigrationRestore { params })
+            .await
+    }
+
+    /// Pause a migration via `migration.pause`. Idempotent.
+    pub async fn migration_pause(
+        &self,
+        migration_id: String,
+    ) -> Result<service_api::MigrationAck, ClientError> {
+        self.request(RequestParams::MigrationPause {
+            params: service_api::MigrationIdParams { migration_id },
+        })
+        .await
+    }
+
+    /// Start a paused or stopped migration again via `migration.resume`.
+    pub async fn migration_resume(
+        &self,
+        migration_id: String,
+    ) -> Result<service_api::MigrationAck, ClientError> {
+        self.request(RequestParams::MigrationResume {
+            params: service_api::MigrationIdParams { migration_id },
+        })
+        .await
+    }
+
+    /// Delete a migration and its backup via `migration.discard`.
+    pub async fn migration_discard(
+        &self,
+        migration_id: String,
+    ) -> Result<service_api::MigrationAck, ClientError> {
+        self.request(RequestParams::MigrationDiscard {
+            params: service_api::MigrationIdParams { migration_id },
+        })
+        .await
+    }
+
     /// Delete a template via `template.delete`. Idempotent.
     pub async fn delete_template(&self, id: String) -> Result<(), ClientError> {
         let _ack: TemplateDeleteAck = self

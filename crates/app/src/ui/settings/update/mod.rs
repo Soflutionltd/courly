@@ -13,6 +13,7 @@ mod agents;
 mod contacts_groups;
 mod helpers;
 mod list_drag;
+mod migration;
 mod rules;
 mod signatures;
 mod undo_redo;
@@ -261,6 +262,20 @@ impl Component for Settings {
             }
             SettingsMessage::Agents(message) => {
                 return (Task::none(), self.update_agents(message));
+            }
+            SettingsMessage::Migration(message) => {
+                return (Task::none(), self.update_migration(message));
+            }
+            SettingsMessage::SelectTab(Tab::Migration) => {
+                if self.active_sheet.is_some() && self.any_editor_dirty() {
+                    self.pending_discard = Some(PendingDiscard::SwitchTab(Tab::Migration));
+                    return (Task::none(), None);
+                }
+                self.active_tab = Tab::Migration;
+                self.hovered_help = None;
+                self.active_sheet = None;
+                self.sheet_anim.go_mut(false, Instant::now());
+                return (Task::none(), Some(SettingsEvent::LoadMigrations));
             }
             SettingsMessage::LeaveList(message_id) => {
                 use crate::unsubscribe::UnsubscribeStatus;

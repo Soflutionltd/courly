@@ -197,6 +197,11 @@ pub enum Message {
     /// The Service reported the local MCP server's state, after a read or
     /// after Settings switched it or replaced its token.
     AgentServerStatus(Result<service_api::McpStatusAck, String>),
+    /// Every mailbox migration as the Service reported them.
+    MigrationsLoaded(Result<Vec<service_api::MigrationSummary>, String>),
+    /// The answer to a mailbox migration start, restore, pause, resume or
+    /// discard.
+    MigrationCallDone(Result<(), String>),
     /// Which AI assistants are on this machine and which have Courly in
     /// their configuration.
     AgentLinksLoaded(

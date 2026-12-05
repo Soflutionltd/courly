@@ -1,6 +1,7 @@
 use iced::Point;
 
 use super::agents::AgentsMsg;
+use super::migration::{MigrationCall, MigrationMsg};
 use super::contacts::{ContactField, ImportContactField};
 use super::import_wizard::ImportResult;
 use super::rules::RulesMsg;
@@ -89,6 +90,7 @@ pub enum SettingsMessage {
     /// Settings > Rules and its editor sheet.
     Rules(RulesMsg),
     Agents(AgentsMsg),
+    Migration(MigrationMsg),
     // Subscriptions
     /// The user asked to leave the list whose latest message has this id.
     LeaveList(String),
@@ -442,6 +444,10 @@ pub enum SettingsEvent {
     ReauthenticateAccount(String),
     /// Request the App to walk every folder of an account again.
     ResyncAccount(String),
+    /// Read every mailbox migration's state from the Service.
+    LoadMigrations,
+    /// Start, file, pause, resume or discard a mailbox migration.
+    MigrationCall(MigrationCall),
 }
 
 /// Settings pages that slide in from the right, covering the settings content.

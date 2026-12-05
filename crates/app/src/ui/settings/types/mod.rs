@@ -3,6 +3,7 @@ pub mod agents;
 pub mod contacts;
 pub mod import_wizard;
 pub mod messages;
+pub mod migration;
 pub mod preferences;
 pub mod rules;
 pub mod signatures;
@@ -12,6 +13,7 @@ pub use agents::*;
 pub use contacts::*;
 pub use import_wizard::*;
 pub use messages::*;
+pub use migration::*;
 pub use preferences::*;
 pub use rules::*;
 pub use signatures::*;
@@ -49,6 +51,7 @@ pub enum Tab {
     Rules,
     Sync,
     People,
+    Migration,
     About,
 }
 
@@ -78,7 +81,10 @@ impl Tab {
                 Tab::Rules,
             ],
         ),
-        ("settings.tabs.data", &[Tab::Sync, Tab::People, Tab::About]),
+        (
+            "settings.tabs.data",
+            &[Tab::Sync, Tab::People, Tab::Migration, Tab::About],
+        ),
     ];
 
     pub(super) fn label(self) -> &'static str {
@@ -98,6 +104,7 @@ impl Tab {
             Tab::Rules => t!("settings.tabs.rules"),
             Tab::Sync => t!("settings.tabs.sync"),
             Tab::People => t!("settings.tabs.people"),
+            Tab::Migration => t!("settings.tabs.migration"),
             Tab::About => t!("settings.tabs.about"),
         })
     }
@@ -120,6 +127,7 @@ impl Tab {
             Tab::Rules => icon::filter(),
             Tab::Sync => icon::refresh(),
             Tab::People => icon::user(),
+            Tab::Migration => icon::refresh(),
             Tab::About => icon::info(),
         }
     }
@@ -498,6 +506,8 @@ pub struct Settings {
     pub rule_editor: Option<RuleEditorState>,
     /// What AI assistants may do, as the Service last answered.
     pub agents: AgentsState,
+    /// Mailbox migrations (Settings > Migration).
+    pub migration: MigrationState,
     // Accounts tab
     pub managed_accounts: Vec<ManagedAccount>,
     pub account_drag: Option<AccountDragState>,
@@ -922,6 +932,7 @@ impl Default for Settings {
             rules: RulesState::default(),
             rule_editor: None,
             agents: AgentsState::default(),
+            migration: MigrationState::default(),
             managed_accounts: Vec::new(),
             account_drag: None,
             editing_account: None,

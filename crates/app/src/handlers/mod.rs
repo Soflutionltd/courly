@@ -20,6 +20,7 @@ mod core;
 mod folders;
 mod fonts;
 mod keyboard;
+mod migration;
 pub mod labels;
 mod move_menu;
 mod navigation;
