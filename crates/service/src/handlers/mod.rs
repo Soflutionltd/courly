@@ -1,16 +1,17 @@
 mod account;
 mod account_verify;
-mod agent;
 mod action;
 mod action_mark_chat_read;
 mod action_mark_thread_read;
 mod action_scheduled_send;
 mod action_send;
 mod action_status;
+mod agent;
 mod attachment;
 mod boot;
 mod cal_action;
 mod calendar;
+mod commitment;
 mod contacts;
 pub(crate) mod extract;
 mod folder;
@@ -19,11 +20,11 @@ mod health;
 mod internal;
 mod label;
 mod mcp;
+mod migration;
 mod oauth;
 mod pending_ops_kick;
 mod pinned_search;
 mod rules;
-mod commitment;
 pub(crate) mod sender;
 mod settings;
 mod signature;
@@ -230,13 +231,27 @@ pub(crate) async fn dispatch(
         RequestParams::AttachmentClearCache { params: _ } => {
             attachment::handle_clear_cache(&boot_state).await
         }
+        RequestParams::MigrationStart { params } => {
+            migration::handle_start(&boot_state, params).await
+        }
+        RequestParams::MigrationRestore { params } => {
+            migration::handle_restore(&boot_state, params).await
+        }
+        RequestParams::MigrationPause { params } => {
+            migration::handle_pause(&boot_state, params).await
+        }
+        RequestParams::MigrationResume { params } => {
+            migration::handle_resume(&boot_state, params).await
+        }
+        RequestParams::MigrationDiscard { params } => {
+            migration::handle_discard(&boot_state, params).await
+        }
+        RequestParams::MigrationStatus { params: _ } => migration::handle_status(&boot_state).await,
         RequestParams::McpStatus { params: _ } => mcp::handle_status(&boot_state).await,
         RequestParams::McpSetEnabled { params } => {
             mcp::handle_set_enabled(&boot_state, params).await
         }
-        RequestParams::McpAccess { params } => {
-            mcp::handle_access(&boot_state, params).await
-        }
+        RequestParams::McpAccess { params } => mcp::handle_access(&boot_state, params).await,
         RequestParams::ExtractStatus { params } => {
             extract::handle_status(&boot_state, params).await
         }

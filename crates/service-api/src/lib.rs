@@ -17,6 +17,7 @@ mod framing;
 mod internal;
 mod label;
 mod mcp;
+mod migration;
 mod notification;
 mod oauth;
 mod pinned_search;
@@ -107,6 +108,11 @@ pub use label::{
 };
 pub use mcp::{
     McpAccess, McpAccessParams, McpServerState, McpSetEnabledParams, McpStatusAck, McpStatusParams,
+};
+pub use migration::{
+    MigrationAck, MigrationErrorKind, MigrationFolderSummary, MigrationIdParams, MigrationPhase,
+    MigrationRestoreParams, MigrationStartAck, MigrationStartParams, MigrationStatusAck,
+    MigrationStatusParams, MigrationSummary,
 };
 pub use rules::{RuleRow, RuleTarget, RulesAck, RulesParams};
 pub use notification::{CoalesceKey, Notification, NotificationClass, WithGeneration};

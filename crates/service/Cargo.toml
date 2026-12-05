@@ -68,6 +68,8 @@ base64.workspace = true
 bytes.workspace = true
 jiff.workspace = true
 fs2 = "0.4"
+# Compresses each message of the mailbox migration backup before it is sealed.
+flate2 = { version = "1", features = ["zlib-rs"], default-features = false }
 log = "0.4"
 # conduit reports through `tracing`; with no subscriber installed, the `log`
 # feature forwards its events to the service log file.

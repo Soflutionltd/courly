@@ -644,6 +644,21 @@ impl ResidentEngine {
         .await
     }
 
+    /// IMAP access to an account for the mailbox migration's long session.
+    pub(crate) async fn mailbox_transfer_access(
+        &self,
+        account_id: &str,
+    ) -> Result<super::factory::MailboxTransferAccess, super::factory::MailboxTransferAccessError>
+    {
+        super::factory::mailbox_transfer_access(
+            &self.inner.read_db,
+            self.inner.write_db.writer_pool(),
+            account_id,
+            self.inner.encryption_key,
+        )
+        .await
+    }
+
     pub async fn detach_account(&self, account_id: &str) -> Result<(), String> {
         let attach_guard = {
             let guards = self.inner.attach_guards.lock().await;

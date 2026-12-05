@@ -7,6 +7,7 @@ use crate::account::{
     AccountUpdateTokensParams, VerifyAccountParams,
 };
 use crate::action::{ActionWirePlan, PlanId, SendWireRequest};
+use crate::agent::AgentParams;
 use crate::attachment::{
     AttachmentCacheSizeParams, AttachmentClearCacheParams, AttachmentFetchParams,
     MessageCopyToAccountParams, MessageSourceParams,
@@ -15,6 +16,7 @@ use crate::cal_action::CalendarActionPlan;
 use crate::calendar::{
     CalendarCancelAccountSyncParams, CalendarSetVisibilityParams, CalendarStartAccountSyncParams,
 };
+use crate::commitment::{CommitmentDeleteParams, CommitmentSaveParams};
 use crate::contacts::{
     ContactDeleteParams, ContactGroupDeleteParams, ContactGroupSaveParams, ContactSaveParams,
 };
@@ -31,19 +33,20 @@ use crate::label::{
     LabelSaveParams,
 };
 use crate::mcp::{McpAccessParams, McpSetEnabledParams, McpStatusParams};
-use crate::agent::AgentParams;
-use crate::rules::RulesParams;
+use crate::migration::{
+    MigrationIdParams, MigrationRestoreParams, MigrationStartParams, MigrationStatusParams,
+};
 use crate::oauth::OauthExchangeCodeParams;
 use crate::pinned_search::{
     PinnedSearchCreateOrUpdateParams, PinnedSearchDeleteAllParams, PinnedSearchDeleteParams,
     PinnedSearchUpdateParams,
 };
+use crate::rules::RulesParams;
+use crate::sender::SenderBlockParams;
 use crate::settings::SettingsSetParams;
 use crate::signature::{
     SignatureCreateParams, SignatureDeleteParams, SignatureReorderParams, SignatureUpdateParams,
 };
-use crate::commitment::{CommitmentDeleteParams, CommitmentSaveParams};
-use crate::sender::SenderBlockParams;
 use crate::smart_folder::SmartFolderCreateParams;
 use crate::sync::{
     SyncCancelAccountParams, SyncFocusFolderParams, SyncResumeAccountParams,
@@ -1636,6 +1639,24 @@ pub enum RequestParams {
     MessageCopyToAccount {
         params: MessageCopyToAccountParams,
     },
+    MigrationStart {
+        params: MigrationStartParams,
+    },
+    MigrationRestore {
+        params: MigrationRestoreParams,
+    },
+    MigrationPause {
+        params: MigrationIdParams,
+    },
+    MigrationResume {
+        params: MigrationIdParams,
+    },
+    MigrationDiscard {
+        params: MigrationIdParams,
+    },
+    MigrationStatus {
+        params: MigrationStatusParams,
+    },
     /// Attachments roadmap Phase 6: settings-UI cache-size readout.
     /// Sums live + tombstoned `attachment_blobs.length` for the
     /// "Cache using X.Y GB" indicator.
@@ -1902,6 +1923,12 @@ impl RequestParams {
             Self::AttachmentFetch { .. } => "attachment.fetch",
             Self::MessageSource { .. } => "message.source",
             Self::MessageCopyToAccount { .. } => "message.copy_to_account",
+            Self::MigrationStart { .. } => "migration.start",
+            Self::MigrationRestore { .. } => "migration.restore",
+            Self::MigrationPause { .. } => "migration.pause",
+            Self::MigrationResume { .. } => "migration.resume",
+            Self::MigrationDiscard { .. } => "migration.discard",
+            Self::MigrationStatus { .. } => "migration.status",
             Self::AttachmentCacheSize { .. } => "attachment.cache_size",
             Self::AttachmentClearCache { .. } => "attachment.clear_cache",
             Self::McpStatus { .. } => "mcp.status",
@@ -2071,6 +2098,15 @@ impl RequestParams {
             Self::MessageCopyToAccount { .. } => {
                 RequestTimeoutKind::Finite(Duration::from_secs(300))
             }
+            // Each migration call only reads or writes the local journal and
+            // starts or stops a background task; the copying itself runs on.
+            // Discard deletes the backup files, which may be many.
+            Self::MigrationStart { .. }
+            | Self::MigrationRestore { .. }
+            | Self::MigrationPause { .. }
+            | Self::MigrationResume { .. }
+            | Self::MigrationStatus { .. } => RequestTimeoutKind::Finite(Duration::from_secs(30)),
+            Self::MigrationDiscard { .. } => RequestTimeoutKind::Finite(Duration::from_secs(300)),
             // Single SQL aggregate over `attachment_blobs`; sub-second
             // on any realistic cache.
             Self::AttachmentCacheSize { .. } => RequestTimeoutKind::Finite(Duration::from_secs(5)),
@@ -2082,9 +2118,7 @@ impl RequestParams {
                 RequestTimeoutKind::Finite(Duration::from_secs(300))
             }
             // Bounded local work; the headroom covers a keychain prompt.
-            Self::McpStatus { .. }
-            | Self::McpSetEnabled { .. }
-            | Self::McpAccess { .. } => {
+            Self::McpStatus { .. } | Self::McpSetEnabled { .. } | Self::McpAccess { .. } => {
                 RequestTimeoutKind::Finite(Duration::from_secs(15))
             }
             Self::Rules { .. } | Self::Agent { .. } => {
@@ -2176,11 +2210,21 @@ impl RequestParams {
             | Self::McpStatus { .. }
             | Self::ExtractStatus { .. }
             | Self::AccountVerify { .. }
+            // Pausing, resuming, discarding or reading a migration twice
+            // lands where once does: the journal makes each a state, not a
+            // step.
+            | Self::MigrationPause { .. }
+            | Self::MigrationResume { .. }
+            | Self::MigrationDiscard { .. }
+            | Self::MigrationStatus { .. }
             | Self::SyncServerSearch { .. } => Idempotency::Idempotent,
 
             Self::Shutdown
             // A replayed copy whose first run landed files the message twice.
             | Self::MessageCopyToAccount { .. }
+            // A replayed start or restore opens a second migration.
+            | Self::MigrationStart { .. }
+            | Self::MigrationRestore { .. }
             | Self::ActionExecutePlan { .. }
             | Self::CalActionExecutePlan { .. }
             | Self::ActionSend { .. }
@@ -2402,6 +2446,12 @@ impl RequestParams {
             Self::AttachmentFetch { params } => serde_json::json!({ "params": params }),
             Self::MessageSource { params } => serde_json::json!({ "params": params }),
             Self::MessageCopyToAccount { params } => serde_json::json!({ "params": params }),
+            Self::MigrationStart { params } => serde_json::json!({ "params": params }),
+            Self::MigrationRestore { params } => serde_json::json!({ "params": params }),
+            Self::MigrationPause { params } => serde_json::json!({ "params": params }),
+            Self::MigrationResume { params } => serde_json::json!({ "params": params }),
+            Self::MigrationDiscard { params } => serde_json::json!({ "params": params }),
+            Self::MigrationStatus { params } => serde_json::json!({ "params": params }),
             Self::AttachmentCacheSize { params } => serde_json::json!({ "params": params }),
             Self::AttachmentClearCache { params } => serde_json::json!({ "params": params }),
             Self::McpStatus { params } => serde_json::json!({ "params": params }),
@@ -3070,6 +3120,54 @@ impl RequestParams {
                     .map_err(|e| format!("message.copy_to_account params: {e}"))?;
                 Ok(Self::MessageCopyToAccount { params: p.params })
             }
+            "migration.start" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: MigrationStartParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("migration.start params: {e}"))?;
+                Ok(Self::MigrationStart { params: p.params })
+            }
+            "migration.restore" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: MigrationRestoreParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("migration.restore params: {e}"))?;
+                Ok(Self::MigrationRestore { params: p.params })
+            }
+            "migration.pause" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: MigrationIdParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("migration.pause params: {e}"))?;
+                Ok(Self::MigrationPause { params: p.params })
+            }
+            "migration.resume" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: MigrationIdParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("migration.resume params: {e}"))?;
+                Ok(Self::MigrationResume { params: p.params })
+            }
+            "migration.discard" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: MigrationIdParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("migration.discard params: {e}"))?;
+                Ok(Self::MigrationDiscard { params: p.params })
+            }
+            "migration.status" => Ok(Self::MigrationStatus {
+                params: MigrationStatusParams::default(),
+            }),
             "attachment.cache_size" => {
                 #[derive(Deserialize, Default)]
                 struct P {
@@ -5476,6 +5574,67 @@ mod tests {
                 original.timeout(),
                 RequestTimeoutKind::Finite(Duration::from_secs(5)),
             );
+        }
+    }
+
+    #[test]
+    fn migration_requests_round_trip_from_method_params() {
+        let id = || MigrationIdParams {
+            migration_id: "m-1".into(),
+        };
+        let cases = [
+            (
+                RequestParams::MigrationStart {
+                    params: MigrationStartParams {
+                        source_account_id: "old".into(),
+                        target_account_id: Some("new".into()),
+                    },
+                },
+                "migration.start",
+                Idempotency::Mutating,
+            ),
+            (
+                RequestParams::MigrationRestore {
+                    params: MigrationRestoreParams {
+                        migration_id: "m-1".into(),
+                        target_account_id: "new".into(),
+                    },
+                },
+                "migration.restore",
+                Idempotency::Mutating,
+            ),
+            (
+                RequestParams::MigrationPause { params: id() },
+                "migration.pause",
+                Idempotency::Idempotent,
+            ),
+            (
+                RequestParams::MigrationResume { params: id() },
+                "migration.resume",
+                Idempotency::Idempotent,
+            ),
+            (
+                RequestParams::MigrationDiscard { params: id() },
+                "migration.discard",
+                Idempotency::Idempotent,
+            ),
+            (
+                RequestParams::MigrationStatus {
+                    params: MigrationStatusParams {},
+                },
+                "migration.status",
+                Idempotency::Idempotent,
+            ),
+        ];
+        for (original, method, idempotency) in cases {
+            assert_eq!(original.method_name(), method);
+            let parsed = RequestParams::from_method_params(
+                original.method_name(),
+                Some(original.params_value()),
+            )
+            .expect("parse");
+            assert_eq!(parsed, original);
+            assert_eq!(original.idempotency(), idempotency);
         }
     }
 

@@ -8173,6 +8173,7 @@ dependencies = [
  "dev-seed",
  "dirs",
  "encoding_rs",
+ "flate2",
  "fs2",
  "futures",
  "futures-util",
