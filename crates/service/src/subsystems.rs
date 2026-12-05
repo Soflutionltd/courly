@@ -59,6 +59,9 @@ pub(crate) struct Subsystems {
     /// on. The listener itself lives in `BootSharedState::mcp` and is
     /// stopped by `drain_runtimes`.
     pub mcp_startup: Option<JoinHandle<()>>,
+    /// Post-ready: resumes half-done mailbox migrations, then checks the
+    /// backup schedule on a timer until shutdown.
+    pub mailbox_startup: Option<JoinHandle<()>>,
     /// Post-ready: imports the Mac's address book, then rereads it on a
     /// timer until shutdown. `None` off macOS.
     pub device_contacts: Option<JoinHandle<()>>,
@@ -170,6 +173,9 @@ impl Subsystems {
         }
         if let Some(handle) = self.mcp_startup.take() {
             abort_and_await(handle, "mcp_startup").await;
+        }
+        if let Some(handle) = self.mailbox_startup.take() {
+            abort_and_await(handle, "mailbox_startup").await;
         }
         if let Some(handle) = self.device_contacts.take() {
             abort_and_await(handle, "device_contacts").await;

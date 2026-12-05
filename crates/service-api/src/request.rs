@@ -33,6 +33,9 @@ use crate::label::{
     LabelSaveParams,
 };
 use crate::mcp::{McpAccessParams, McpSetEnabledParams, McpStatusParams};
+use crate::backup::{
+    BackupPasswordParams, BackupRunNowParams, BackupSetConfigParams, BackupStatusParams,
+};
 use crate::migration::{
     MigrationIdParams, MigrationRestoreParams, MigrationStartParams, MigrationStatusParams,
 };
@@ -1657,6 +1660,18 @@ pub enum RequestParams {
     MigrationStatus {
         params: MigrationStatusParams,
     },
+    BackupStatus {
+        params: BackupStatusParams,
+    },
+    BackupSetConfig {
+        params: BackupSetConfigParams,
+    },
+    BackupRunNow {
+        params: BackupRunNowParams,
+    },
+    BackupPassword {
+        params: BackupPasswordParams,
+    },
     /// Attachments roadmap Phase 6: settings-UI cache-size readout.
     /// Sums live + tombstoned `attachment_blobs.length` for the
     /// "Cache using X.Y GB" indicator.
@@ -1929,6 +1944,10 @@ impl RequestParams {
             Self::MigrationResume { .. } => "migration.resume",
             Self::MigrationDiscard { .. } => "migration.discard",
             Self::MigrationStatus { .. } => "migration.status",
+            Self::BackupStatus { .. } => "backup.status",
+            Self::BackupSetConfig { .. } => "backup.set_config",
+            Self::BackupRunNow { .. } => "backup.run_now",
+            Self::BackupPassword { .. } => "backup.password",
             Self::AttachmentCacheSize { .. } => "attachment.cache_size",
             Self::AttachmentClearCache { .. } => "attachment.clear_cache",
             Self::McpStatus { .. } => "mcp.status",
@@ -2107,6 +2126,13 @@ impl RequestParams {
             | Self::MigrationResume { .. }
             | Self::MigrationStatus { .. } => RequestTimeoutKind::Finite(Duration::from_secs(30)),
             Self::MigrationDiscard { .. } => RequestTimeoutKind::Finite(Duration::from_secs(300)),
+            // The backup reads and writes its own journal and starts its
+            // task; the archives are written in the background. The
+            // password may wait on the keychain asking the user.
+            Self::BackupStatus { .. }
+            | Self::BackupSetConfig { .. }
+            | Self::BackupRunNow { .. }
+            | Self::BackupPassword { .. } => RequestTimeoutKind::Finite(Duration::from_secs(30)),
             // Single SQL aggregate over `attachment_blobs`; sub-second
             // on any realistic cache.
             Self::AttachmentCacheSize { .. } => RequestTimeoutKind::Finite(Duration::from_secs(5)),
@@ -2217,6 +2243,13 @@ impl RequestParams {
             | Self::MigrationResume { .. }
             | Self::MigrationDiscard { .. }
             | Self::MigrationStatus { .. }
+            // Settings are a state; a second run-now while one runs is
+            // ignored, and after it finds nothing new to write; the
+            // password is created once then read back.
+            | Self::BackupStatus { .. }
+            | Self::BackupSetConfig { .. }
+            | Self::BackupRunNow { .. }
+            | Self::BackupPassword { .. }
             | Self::SyncServerSearch { .. } => Idempotency::Idempotent,
 
             Self::Shutdown
@@ -2452,6 +2485,10 @@ impl RequestParams {
             Self::MigrationResume { params } => serde_json::json!({ "params": params }),
             Self::MigrationDiscard { params } => serde_json::json!({ "params": params }),
             Self::MigrationStatus { params } => serde_json::json!({ "params": params }),
+            Self::BackupStatus { params } => serde_json::json!({ "params": params }),
+            Self::BackupSetConfig { params } => serde_json::json!({ "params": params }),
+            Self::BackupRunNow { params } => serde_json::json!({ "params": params }),
+            Self::BackupPassword { params } => serde_json::json!({ "params": params }),
             Self::AttachmentCacheSize { params } => serde_json::json!({ "params": params }),
             Self::AttachmentClearCache { params } => serde_json::json!({ "params": params }),
             Self::McpStatus { params } => serde_json::json!({ "params": params }),
@@ -3167,6 +3204,24 @@ impl RequestParams {
             }
             "migration.status" => Ok(Self::MigrationStatus {
                 params: MigrationStatusParams::default(),
+            }),
+            "backup.status" => Ok(Self::BackupStatus {
+                params: BackupStatusParams::default(),
+            }),
+            "backup.set_config" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: BackupSetConfigParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("backup.set_config params: {e}"))?;
+                Ok(Self::BackupSetConfig { params: p.params })
+            }
+            "backup.run_now" => Ok(Self::BackupRunNow {
+                params: BackupRunNowParams::default(),
+            }),
+            "backup.password" => Ok(Self::BackupPassword {
+                params: BackupPasswordParams::default(),
             }),
             "attachment.cache_size" => {
                 #[derive(Deserialize, Default)]
@@ -5635,6 +5690,56 @@ mod tests {
             .expect("parse");
             assert_eq!(parsed, original);
             assert_eq!(original.idempotency(), idempotency);
+        }
+    }
+
+    #[test]
+    fn backup_requests_round_trip_and_may_be_replayed() {
+        let cases = [
+            (
+                RequestParams::BackupStatus {
+                    params: BackupStatusParams {},
+                },
+                "backup.status",
+            ),
+            (
+                RequestParams::BackupSetConfig {
+                    params: BackupSetConfigParams {
+                        config: crate::backup::BackupConfig {
+                            enabled: true,
+                            accounts: vec![crate::backup::BackupAccount {
+                                account_id: "a-1".into(),
+                                label: "me@example.com".into(),
+                            }],
+                            destination: "/backups".into(),
+                            keep_full: 3,
+                        },
+                    },
+                },
+                "backup.set_config",
+            ),
+            (
+                RequestParams::BackupRunNow {
+                    params: BackupRunNowParams {},
+                },
+                "backup.run_now",
+            ),
+            (
+                RequestParams::BackupPassword {
+                    params: BackupPasswordParams {},
+                },
+                "backup.password",
+            ),
+        ];
+        for (original, method) in cases {
+            assert_eq!(original.method_name(), method);
+            let parsed = RequestParams::from_method_params(
+                original.method_name(),
+                Some(original.params_value()),
+            )
+            .expect("parse");
+            assert_eq!(parsed, original);
+            assert_eq!(original.idempotency(), Idempotency::Idempotent);
         }
     }
 

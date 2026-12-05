@@ -4,6 +4,7 @@ mod agent;
 pub mod agent_links;
 pub mod actions;
 mod attachment;
+mod backup;
 mod boot;
 mod cal_action;
 mod calendar;
@@ -58,6 +59,10 @@ pub use attachment::{
     AttachmentClearCacheParams, AttachmentFetchAck, AttachmentFetchParams, EvictionCompleted,
     GcCompleted, MessageCopyOutcome, MessageCopyToAccountAck, MessageCopyToAccountParams,
     MessageSourceAck, MessageSourceParams,
+};
+pub use backup::{
+    BackupAccount, BackupAck, BackupConfig, BackupKind, BackupPasswordAck, BackupPasswordParams,
+    BackupRun, BackupRunNowParams, BackupSetConfigParams, BackupStatusAck, BackupStatusParams,
 };
 pub use boot::{
     BootClassification, BootExitCode, BootPhase, BootPhaseKind, BootProgress, BootReadyResponse,

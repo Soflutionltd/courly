@@ -8,6 +8,7 @@ mod action_send;
 mod action_status;
 mod agent;
 mod attachment;
+mod backup;
 mod boot;
 mod cal_action;
 mod calendar;
@@ -247,6 +248,12 @@ pub(crate) async fn dispatch(
             migration::handle_discard(&boot_state, params).await
         }
         RequestParams::MigrationStatus { params: _ } => migration::handle_status(&boot_state).await,
+        RequestParams::BackupStatus { params: _ } => backup::handle_status(&boot_state).await,
+        RequestParams::BackupSetConfig { params } => {
+            backup::handle_set_config(&boot_state, params).await
+        }
+        RequestParams::BackupRunNow { params: _ } => backup::handle_run_now(&boot_state).await,
+        RequestParams::BackupPassword { params: _ } => backup::handle_password(&boot_state).await,
         RequestParams::McpStatus { params: _ } => mcp::handle_status(&boot_state).await,
         RequestParams::McpSetEnabled { params } => {
             mcp::handle_set_enabled(&boot_state, params).await

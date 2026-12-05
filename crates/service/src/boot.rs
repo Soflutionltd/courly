@@ -125,6 +125,9 @@ pub(crate) struct BootSharedState {
     /// The mailbox migration service, opened on the first migration call
     /// (its journal and backup live under `<app_data>/migrations/`).
     migrations: Mutex<Option<Arc<crate::migration::MigrationService>>>,
+    /// The recurring mailbox backup, opened on first use (its journal
+    /// lives under `<app_data>/backup/`, its archives where the user chose).
+    backups: Mutex<Option<crate::backup::BackupService>>,
     /// Per-account calendar sync coordinator. Phase 5: installed by the
     /// post-ready runtime task in `dispatch.rs` so calendar handlers
     /// (start/cancel/kick) and the consolidated drain (Phase 5 task 7)
@@ -279,6 +282,7 @@ impl BootSharedState {
             app_data_dir,
             sync_runtime: Mutex::new(None),
             migrations: Mutex::new(None),
+            backups: Mutex::new(None),
             calendar_runtime: Mutex::new(None),
             extract_runtime: Mutex::new(None),
             prefetch_runtime: Mutex::new(None),
@@ -755,6 +759,33 @@ impl BootSharedState {
         .map_err(service_api::ServiceError::Internal)?;
         let service = Arc::new(service);
         *slot = Some(Arc::clone(&service));
+        Ok(service)
+    }
+
+    /// The recurring mailbox backup, opened on first use. Needs boot to
+    /// have installed the sync runtime.
+    pub(crate) fn backup_service(
+        &self,
+    ) -> Result<crate::backup::BackupService, service_api::ServiceError> {
+        let mut slot = self.backups.lock().map_err(|e| {
+            service_api::ServiceError::Internal(format!("backup slot poisoned: {e}"))
+        })?;
+        if let Some(service) = slot.as_ref() {
+            return Ok(service.clone());
+        }
+        let runtime = self.sync_runtime().ok_or_else(|| {
+            service_api::ServiceError::Internal(
+                "sync runtime not installed; UI must wait for boot.ready".into(),
+            )
+        })?;
+        let service = crate::backup::BackupService::open(
+            &self.app_data_dir.join("backup"),
+            &self.app_data_dir,
+            self.config.mcp_token_in_memory,
+            runtime.resident_engine(),
+        )
+        .map_err(service_api::ServiceError::Internal)?;
+        *slot = Some(service.clone());
         Ok(service)
     }
 

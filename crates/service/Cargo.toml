@@ -84,7 +84,7 @@ thiserror.workspace = true
 pdf-extract = "0.12"
 quick-xml.workspace = true
 encoding_rs = "0.8"
-zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+zip = { version = "9.8.2", default-features = false, features = ["deflate", "aes-crypto"] }
 # Local MCP server for AI agents (`src/mcp/`): stateless Streamable HTTP on
 # 127.0.0.1 served by hyper, bearer token compared in constant time.
 rmcp = { version = "3.12.0", default-features = false, features = ["server", "transport-streamable-http-server"] }

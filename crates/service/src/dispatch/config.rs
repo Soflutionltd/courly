@@ -63,9 +63,9 @@ pub struct DispatchConfig {
     /// boot sequence so the harness can observe boot-phase
     /// notifications. None or Some(0) means no delay.
     pub boot_delay_ms: Option<u64>,
-    /// `--test-mcp-memory-token`: keep the MCP bearer token in memory
-    /// instead of the system keychain, so a test never prompts for keychain
-    /// access nor leaves an item behind.
+    /// `--test-mcp-memory-token`: keep the MCP bearer token and the backup
+    /// archives' password in memory instead of the system keychain, so a
+    /// test never prompts for keychain access nor leaves an item behind.
     pub mcp_token_in_memory: bool,
 }
 
