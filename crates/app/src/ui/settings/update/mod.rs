@@ -906,6 +906,13 @@ impl Settings {
                     prefs.proofread_autocorrect = v;
                 }
             }
+            SettingsMessage::ToggleAutoCapitalize(v) => {
+                self.auto_capitalize = v;
+                rte::capitalize::set_enabled(v);
+                if let Some(ref mut prefs) = self.editing_preferences {
+                    prefs.auto_capitalize = v;
+                }
+            }
             SettingsMessage::ProofreadLanguageChanged(v) => {
                 if let Some(ref mut prefs) = self.editing_preferences {
                     prefs.proofread_language.clone_from(&v);

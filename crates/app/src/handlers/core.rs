@@ -783,6 +783,7 @@ impl ReadyApp {
             SettingValue::ComposeRequestReadReceipt(prefs.compose_request_read_receipt),
             SettingValue::ProofreadEnabled(prefs.proofread_enabled),
             SettingValue::ProofreadAutocorrect(prefs.proofread_autocorrect),
+            SettingValue::AutoCapitalize(prefs.auto_capitalize),
             SettingValue::ProofreadLanguage(prefs.proofread_language.clone()),
             SettingValue::MailCheckInterval(prefs.mail_check_interval.clone()),
             SettingValue::EmailBodyBackground(prefs.email_body_background.label().into()),

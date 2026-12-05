@@ -65,6 +65,7 @@ pub mod notification_queue;
 mod pop_out;
 mod print_message;
 mod sender_logos;
+mod sentence_capitals;
 pub mod service_client;
 mod service_subscription;
 mod sidebar_sections;

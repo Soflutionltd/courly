@@ -41,6 +41,7 @@ pub enum SettingsMessage {
     ToggleProofread(bool),
     /// Correct, as one types, the mistakes whose fix cannot be wrong.
     ToggleProofreadAutocorrect(bool),
+    ToggleAutoCapitalize(bool),
     /// The language what one writes is checked in.
     ProofreadLanguageChanged(String),
     /// Show or hide a part of the folder column.

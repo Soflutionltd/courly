@@ -130,6 +130,8 @@ pub enum SettingValue {
     ProofreadEnabled(bool),
     /// Correct, as one types, the mistakes whose fix cannot be wrong.
     ProofreadAutocorrect(bool),
+    /// Sentences typed start with a capital letter.
+    AutoCapitalize(bool),
     /// The language what one writes is checked in: "auto", "fr" or "en".
     ProofreadLanguage(String),
     /// Words added to the dictionary, one per line, in lower case.
@@ -189,6 +191,7 @@ impl SettingValue {
             Self::SearchHistory(_) => "search_history",
             Self::ProofreadEnabled(_) => "proofread_enabled",
             Self::ProofreadAutocorrect(_) => "proofread_autocorrect",
+            Self::AutoCapitalize(_) => "auto_capitalize",
             Self::ProofreadLanguage(_) => "proofread_language",
             Self::ProofreadDictionary(_) => "proofread_dictionary",
             Self::ListOldestFirst(_) => "list_oldest_first",
@@ -219,6 +222,7 @@ impl SettingValue {
             | Self::SearchHistoryEnabled(v)
             | Self::ProofreadEnabled(v)
             | Self::ProofreadAutocorrect(v)
+            | Self::AutoCapitalize(v)
             | Self::ListOldestFirst(v)
             | Self::AutoCopyCodes(v) => {
                 if *v {
@@ -339,6 +343,7 @@ mod tests {
             SettingValue::SearchHistory("[]".to_string()),
             SettingValue::ProofreadEnabled(true),
             SettingValue::ProofreadAutocorrect(false),
+            SettingValue::AutoCapitalize(true),
             SettingValue::ProofreadLanguage("auto".to_string()),
             SettingValue::ProofreadDictionary(String::new()),
             SettingValue::ListOldestFirst(false),
