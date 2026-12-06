@@ -65,7 +65,16 @@ pub fn scope_key(scope: &ViewScope) -> String {
 /// Default order of the universal folders: the mailbox folders first, then
 /// the virtual views. Unknown ids follow in their incoming order.
 const UNIVERSAL_RANK: &[&str] = &[
-    "INBOX", "OUTBOX", "SENT", "DRAFT", "TRASH", "SPAM", "archive", "STARRED", "SNOOZED",
+    "INBOX",
+    "OUTBOX",
+    "SCHEDULED",
+    "SENT",
+    "DRAFT",
+    "TRASH",
+    "SPAM",
+    "archive",
+    "STARRED",
+    "SNOOZED",
     "all-mail",
 ];
 

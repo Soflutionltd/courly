@@ -1176,6 +1176,7 @@ pub(crate) fn folder_display_name(folder: &NavigationFolder) -> Cow<'_, str> {
     match folder.id.as_str() {
         "INBOX" => t!("main.folder.inbox"),
         "OUTBOX" => t!("main.folder.outbox"),
+        "SCHEDULED" => t!("main.folder.scheduled"),
         "STARRED" => t!("main.folder.starred"),
         "SNOOZED" => t!("main.folder.snoozed"),
         "SENT" => t!("main.folder.sent"),

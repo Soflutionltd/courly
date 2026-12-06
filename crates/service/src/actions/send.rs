@@ -488,6 +488,83 @@ async fn scheduled_send_lifecycle(
     remote_message_id: &str,
     scheduled_at: Option<SystemTime>,
 ) -> ActionOutcome {
+    // Handle locally delegated scheduled emails directly in SQLite (no server
+    // round-trip needed for IMAP / Gmail local schedules).
+    let lookup_id = remote_message_id.to_string();
+    let local_row: Option<(String, Option<String>)> = ctx
+        .write_db
+        .with_write(move |conn| {
+            match conn.query_row(
+                "SELECT id, attachment_paths FROM scheduled_emails \
+                 WHERE delegation = 'local' AND status IN ('pending', 'failed') \
+                   AND (id = ?1 OR remote_message_id = ?1) \
+                 LIMIT 1",
+                rusqlite::params![lookup_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            ) {
+                Ok(pair) => Ok(Some(pair)),
+                Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+                Err(e) => Err(format!("lookup local scheduled: {e}")),
+            }
+        })
+        .await
+        .ok()
+        .flatten();
+
+    if let Some((local_id, meta_json)) = local_row {
+        let scheduled_at_unix = match scheduled_at
+            .map(|at| {
+                at.duration_since(SystemTime::UNIX_EPOCH)
+                    .map_err(|e| {
+                        ActionError::invalid_state(format!("scheduled time before epoch: {e}"))
+                    })
+                    .and_then(|d| {
+                        i64::try_from(d.as_secs()).map_err(|e| {
+                            ActionError::invalid_state(format!("scheduled time out of range: {e}"))
+                        })
+                    })
+            })
+            .transpose()
+        {
+            Ok(ts) => ts,
+            Err(error) => return ActionOutcome::Failed { error },
+        };
+        let id_update = local_id.clone();
+        let res = ctx
+            .write_db
+            .with_write(move |conn| {
+                if let Some(ts) = scheduled_at_unix {
+                    conn.execute(
+                        "UPDATE scheduled_emails SET scheduled_at = ?1, status = 'pending', error_message = NULL WHERE id = ?2",
+                        rusqlite::params![ts, id_update],
+                    )
+                } else {
+                    conn.execute(
+                        "UPDATE scheduled_emails SET status = 'canceled' WHERE id = ?1",
+                        rusqlite::params![id_update],
+                    )
+                }
+                .map_err(|e| format!("update local scheduled: {e}"))?;
+                Ok(())
+            })
+            .await;
+        if scheduled_at.is_none()
+            && let Some(json) = meta_json
+            && let Ok(meta) =
+                serde_json::from_str::<crate::scheduled_runner::LocalScheduledMeta>(&json)
+            && let Some(first_att) = meta.attachments.first()
+            && let Some(vault_dir) = first_att.vault_path.parent()
+        {
+            let _ = std::fs::remove_dir_all(vault_dir);
+        }
+        return match res {
+            Ok(()) => ActionOutcome::Success,
+            Err(e) => ActionOutcome::Failed {
+                error: ActionError::db(e),
+            },
+        };
+    }
+
     let Some(sync_runtime) = sync_runtime else {
         return ActionOutcome::Failed {
             error: ActionError::remote_with_kind(

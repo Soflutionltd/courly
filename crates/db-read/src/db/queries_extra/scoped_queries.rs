@@ -255,6 +255,100 @@ pub fn get_outbox_message_count(
         .map_err(|e| e.to_string())
 }
 
+/// Count active scheduled emails (`status IN ('pending', 'delegated')`) in `scope`.
+pub fn get_scheduled_email_count(conn: &ReadConn<'_>, scope: &AccountScope) -> Result<i64, String> {
+    let (scope_clause, scope_params) = account_scope_clause(scope, 1);
+    let clause = scope_clause.replace("t.account_id", "account_id");
+    let sql = format!(
+        "SELECT COUNT(*) AS cnt FROM scheduled_emails \
+         WHERE {clause} AND status IN ('pending', 'delegated')"
+    );
+    let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+        scope_params.iter().map(AsRef::as_ref).collect();
+    conn.query_row(&sql, param_refs.as_slice(), |row| row.get::<_, i64>("cnt"))
+        .map_err(|e| e.to_string())
+}
+
+/// Return active scheduled emails in `scope` as synthetic `DbThread` rows so
+/// the Scheduled view displays them in the standard thread list.
+fn get_scheduled_threads(
+    conn: &ReadConn<'_>,
+    scope: &AccountScope,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<DbThread>, String> {
+    let (scope_clause, scope_params) = account_scope_clause(scope, 1);
+    let clause = scope_clause.replace("t.account_id", "account_id");
+    let lim_idx = scope_params.len() + 1;
+    let off_idx = lim_idx + 1;
+    let sql = format!(
+        "SELECT id, account_id, subject, body_html, scheduled_at, to_addresses, from_email, \
+                remote_message_id, delegation, attachment_paths \
+         FROM scheduled_emails \
+         WHERE {clause} AND status IN ('pending', 'delegated') \
+         ORDER BY scheduled_at ASC \
+         LIMIT ?{lim_idx} OFFSET ?{off_idx}"
+    );
+    let mut all_params: Vec<Box<dyn rusqlite::types::ToSql>> = scope_params;
+    all_params.push(Box::new(limit));
+    all_params.push(Box::new(offset));
+    let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+        all_params.iter().map(AsRef::as_ref).collect();
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    stmt.query_map(param_refs.as_slice(), |row| {
+        let id: String = row.get("id")?;
+        let remote_id: Option<String> = row.get("remote_message_id")?;
+        let handle_id = remote_id.unwrap_or(id);
+        let account_id: String = row.get("account_id")?;
+        let subject: Option<String> = row.get("subject")?;
+        let body_html: String = row.get("body_html")?;
+        let scheduled_at: i64 = row.get("scheduled_at")?;
+        let to_addresses: String = row.get("to_addresses")?;
+        let from_email: Option<String> = row.get("from_email")?;
+        let attachment_paths: Option<String> = row.get("attachment_paths")?;
+        let has_attachments = attachment_paths
+            .as_deref()
+            .is_some_and(|s| s.contains("\"filename\""));
+        // Strip tags for a brief snippet.
+        let mut snippet = String::new();
+        let mut in_tag = false;
+        for ch in body_html.chars() {
+            match ch {
+                '<' => in_tag = true,
+                '>' => in_tag = false,
+                _ if !in_tag => snippet.push(ch),
+                _ => {}
+            }
+        }
+        let snippet_clean: String = snippet.split_whitespace().collect::<Vec<_>>().join(" ");
+        let snippet_opt =
+            (!snippet_clean.is_empty()).then(|| snippet_clean.chars().take(120).collect());
+        Ok(DbThread {
+            id: format!("{}{handle_id}", types::outbox::SCHEDULED_ROW_PREFIX),
+            account_id,
+            subject,
+            snippet: snippet_opt,
+            last_message_at: Some(scheduled_at.saturating_mul(1000)),
+            message_count: 1,
+            is_read: true,
+            is_starred: false,
+            is_important: false,
+            has_attachments,
+            is_snoozed: false,
+            snooze_until: None,
+            is_pinned: false,
+            is_muted: false,
+            is_flag_complete: false,
+            from_name: None,
+            from_address: from_email,
+            to_addresses: Some(to_addresses).filter(|s| !s.is_empty()),
+        })
+    })
+    .map_err(|e| e.to_string())?
+    .collect::<Result<Vec<_>, _>>()
+    .map_err(|e| e.to_string())
+}
+
 /// One message of a folder listed on its own row.
 #[derive(Debug, Clone)]
 pub struct FolderMessageRow {
@@ -386,6 +480,16 @@ pub fn get_threads_scoped_sorted(
         // The outbox holds a handful of messages at most: all of them fit.
         let mut threads = get_outbox_threads(conn, scope, lim, off)?;
         if order == ListOrder::OldestFirst {
+            threads.reverse();
+        }
+        return Ok(threads);
+    }
+
+    if label_id == Some(types::outbox::SCHEDULED_VIEW_ID) {
+        let mut threads = get_scheduled_threads(conn, scope, lim, off)?;
+        if order == ListOrder::NewestFirst {
+            // Scheduled items show soonest first by default.
+        } else {
             threads.reverse();
         }
         return Ok(threads);

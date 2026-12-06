@@ -141,6 +141,15 @@ pub enum ComposeMessage {
     RemoveAttachment(usize),
     /// Toggle shrinking oversized attached photos to 1600 px before sending.
     ToggleShrinkPhotos,
+    // ── Schedule send (Send later) ──
+    /// Toggle the "Send later" picker bar above the footer.
+    ToggleScheduleMenu,
+    /// User picked one of the quick schedule presets.
+    SchedulePresetSelected(super::schedule::SchedulePreset),
+    /// Custom date-time field (`YYYY-MM-DD HH:MM`) changed.
+    ScheduleCustomInputChanged(String),
+    /// User submitted the custom scheduled send date-time.
+    ScheduleCustomSubmit,
     /// Files are dragged over the message (`true`), or left it.
     FileHover(bool),
     /// A file dropped on the message was read. `limit` is what the sending

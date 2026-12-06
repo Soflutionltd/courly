@@ -26,6 +26,7 @@ pub(crate) mod progress;
 pub(crate) mod rebuild;
 pub(crate) mod recent_moves;
 mod rules_runner;
+mod scheduled_runner;
 pub(crate) mod search_writer;
 pub(crate) mod send;
 mod send_vault;

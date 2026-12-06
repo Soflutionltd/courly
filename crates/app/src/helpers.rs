@@ -292,6 +292,7 @@ async fn load_personal_scope_threads(
                 Some(folder_id)
                     if folder_id != "DRAFT"
                         && folder_id != types::outbox::OUTBOX_VIEW_ID
+                        && folder_id != types::outbox::SCHEDULED_VIEW_ID
                         && !grouping.shows_conversations(&folder_id) =>
                 {
                     load_folder_messages(db, scope, folder_id, order).await

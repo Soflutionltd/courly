@@ -302,6 +302,25 @@ impl ReadyApp {
             }
             (
                 PopOutWindow::Compose(_),
+                PopOutMessage::Compose(ComposeMessage::SchedulePresetSelected(preset)),
+            ) => {
+                let when = preset.resolve_now();
+                self.handle_compose_send_scheduled(window_id, when)
+            }
+            (
+                PopOutWindow::Compose(state),
+                PopOutMessage::Compose(ComposeMessage::ScheduleCustomSubmit),
+            ) => match crate::pop_out::compose::schedule::parse_custom_schedule(
+                &state.schedule_custom_input,
+            ) {
+                Ok(when) => self.handle_compose_send_scheduled(window_id, when),
+                Err(msg) => {
+                    state.schedule_error = Some(msg);
+                    Task::none()
+                }
+            },
+            (
+                PopOutWindow::Compose(_),
                 PopOutMessage::Compose(ComposeMessage::ConfirmSendAnyway),
             ) => self.handle_compose_send_confirmed(window_id),
             // Compose manual save - flush draft immediately

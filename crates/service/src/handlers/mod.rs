@@ -4,7 +4,7 @@ mod action;
 mod action_mark_chat_read;
 mod action_mark_thread_read;
 mod action_scheduled_send;
-mod action_send;
+pub(crate) mod action_send;
 mod action_status;
 mod agent;
 mod attachment;
@@ -73,6 +73,9 @@ pub(crate) async fn dispatch(
             thread_id,
         } => action_mark_thread_read::handle(&boot_state, account_id, thread_id).await,
         RequestParams::ActionSend { request } => action_send::handle(&boot_state, *request).await,
+        RequestParams::ActionScheduleLocalSend { request } => {
+            action_scheduled_send::handle_schedule_local(&boot_state, *request).await
+        }
         RequestParams::TestDiscardDraft { params } => {
             test_helpers::discard_draft_handle(&boot_state, params).await
         }

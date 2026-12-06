@@ -146,7 +146,7 @@ pub(super) async fn handle(
 /// serialization. On any failure, removes the partially-populated
 /// vault dir before returning so the caller can surface the error
 /// without leaving filesystem residue.
-fn transfer_attachments(
+pub(crate) fn transfer_attachments(
     app_data_dir: &std::path::Path,
     request: SendWireRequest,
 ) -> Result<JournaledSend, ServiceError> {

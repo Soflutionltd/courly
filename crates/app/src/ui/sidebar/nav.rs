@@ -762,6 +762,7 @@ pub(crate) fn universal_folder_icon<'a>(id: &str) -> iced::widget::Text<'a> {
     match id {
         "INBOX" => icon::inbox(),
         "OUTBOX" => icon::outbox(),
+        "SCHEDULED" => icon::clock(),
         "STARRED" => icon::star(),
         "SNOOZED" => icon::clock(),
         "SENT" => icon::send(),

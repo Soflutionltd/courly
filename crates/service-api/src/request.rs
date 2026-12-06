@@ -12,6 +12,9 @@ use crate::attachment::{
     AttachmentCacheSizeParams, AttachmentClearCacheParams, AttachmentFetchParams,
     MessageCopyToAccountParams, MessageSourceParams,
 };
+use crate::backup::{
+    BackupPasswordParams, BackupRunNowParams, BackupSetConfigParams, BackupStatusParams,
+};
 use crate::cal_action::CalendarActionPlan;
 use crate::calendar::{
     CalendarCancelAccountSyncParams, CalendarSetVisibilityParams, CalendarStartAccountSyncParams,
@@ -33,9 +36,6 @@ use crate::label::{
     LabelSaveParams,
 };
 use crate::mcp::{McpAccessParams, McpSetEnabledParams, McpStatusParams};
-use crate::backup::{
-    BackupPasswordParams, BackupRunNowParams, BackupSetConfigParams, BackupStatusParams,
-};
 use crate::migration::{
     MigrationIdParams, MigrationRestoreParams, MigrationStartParams, MigrationStatusParams,
 };
@@ -1165,6 +1165,11 @@ pub enum RequestParams {
     ActionSend {
         request: Box<SendWireRequest>,
     },
+    /// Queue a scheduled send locally in `scheduled_emails` for accounts whose
+    /// provider has no native server-side delayed send (IMAP, Gmail).
+    ActionScheduleLocalSend {
+        request: Box<SendWireRequest>,
+    },
     ActionCancelScheduledSend {
         params: ScheduledSendHandleParams,
     },
@@ -1879,6 +1884,7 @@ impl RequestParams {
             Self::ActionMarkChatRead { .. } => "action.mark_chat_read",
             Self::ActionMarkThreadRead { .. } => "action.mark_thread_read",
             Self::ActionSend { .. } => "action.send",
+            Self::ActionScheduleLocalSend { .. } => "action.schedule_local_send",
             Self::ActionCancelScheduledSend { .. } => "action.cancel_scheduled_send",
             Self::ActionRescheduleSend { .. } => "action.reschedule_send",
             Self::ActionDeleteDraft { .. } => "action.delete_draft",
@@ -2034,7 +2040,9 @@ impl RequestParams {
             // worker. 30 s comfortably covers the verify step for
             // realistic attachment sizes (gigabyte-class hashes in a
             // few seconds on commodity hardware).
-            Self::ActionSend { .. } => RequestTimeoutKind::Finite(Duration::from_secs(30)),
+            Self::ActionSend { .. } | Self::ActionScheduleLocalSend { .. } => {
+                RequestTimeoutKind::Finite(Duration::from_secs(30))
+            }
             Self::ActionCancelScheduledSend { .. }
             | Self::ActionRescheduleSend { .. }
             | Self::ActionDeleteDraft { .. }
@@ -2261,6 +2269,7 @@ impl RequestParams {
             | Self::ActionExecutePlan { .. }
             | Self::CalActionExecutePlan { .. }
             | Self::ActionSend { .. }
+            | Self::ActionScheduleLocalSend { .. }
             | Self::ActionCancelScheduledSend { .. }
             | Self::ActionRescheduleSend { .. }
             | Self::OauthExchangeCode { .. }
@@ -2415,6 +2424,7 @@ impl RequestParams {
                 thread_id,
             } => serde_json::json!({ "account_id": account_id, "thread_id": thread_id }),
             Self::ActionSend { request } => serde_json::json!({ "request": request }),
+            Self::ActionScheduleLocalSend { request } => serde_json::json!({ "request": request }),
             Self::ActionCancelScheduledSend { params } => serde_json::json!({ "params": params }),
             Self::ActionRescheduleSend { params } => serde_json::json!({ "params": params }),
             Self::ActionDeleteDraft { params } => serde_json::json!({ "params": params }),
@@ -2631,6 +2641,15 @@ impl RequestParams {
                 let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
                     .map_err(|e| format!("action.cancel_scheduled_send params: {e}"))?;
                 Ok(Self::ActionCancelScheduledSend { params: p.params })
+            }
+            "action.schedule_local_send" => {
+                #[derive(Deserialize)]
+                struct P {
+                    request: Box<SendWireRequest>,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("action.schedule_local_send params: {e}"))?;
+                Ok(Self::ActionScheduleLocalSend { request: p.request })
             }
             "action.reschedule_send" => {
                 #[derive(Deserialize)]

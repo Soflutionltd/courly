@@ -126,6 +126,7 @@ impl ReadyApp {
                 | crate::action_resolve::MailActionIntent::PermanentDelete
         );
         let mut local_drafts: Vec<(String, String)> = Vec::new();
+        let mut scheduled_cancels: Vec<(String, String)> = Vec::new();
         let mut selected_threads: Vec<(String, String)> = Vec::new();
         // A list showing one row per message acts on the messages of the
         // rows selected: two rows of one conversation are one target with
@@ -139,6 +140,12 @@ impl ReadyApp {
         {
             // A sent message still held is in no store an action could reach.
             if thread.is_held_send() {
+                continue;
+            }
+            if deletes
+                && let Some(handle_id) = thread.id.strip_prefix(types::outbox::SCHEDULED_ROW_PREFIX)
+            {
+                scheduled_cancels.push((thread.account_id.clone(), handle_id.to_string()));
                 continue;
             }
             let key = (thread.account_id.clone(), thread.id.clone());
@@ -160,6 +167,18 @@ impl ReadyApp {
             .into_iter()
             .map(|(account_id, draft_id)| self.delete_local_draft(account_id, draft_id))
             .collect();
+        for (account_id, handle_id) in scheduled_cancels {
+            if let Some(client) = self.service_client.clone() {
+                tasks.push(Task::perform(
+                    async move {
+                        if let Err(e) = client.cancel_scheduled_send(account_id, handle_id).await {
+                            log::warn!("Cancel scheduled send failed: {e}");
+                        }
+                    },
+                    |()| Message::SnoozeTick,
+                ));
+            }
+        }
 
         if selected_threads.is_empty() {
             return Task::batch(tasks);

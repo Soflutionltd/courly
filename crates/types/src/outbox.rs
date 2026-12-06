@@ -7,6 +7,12 @@
 /// Id of the view that gathers the outbox of every account.
 pub const OUTBOX_VIEW_ID: &str = "OUTBOX";
 
+/// Id of the virtual view listing scheduled outgoing messages.
+pub const SCHEDULED_VIEW_ID: &str = "SCHEDULED";
+
+/// Thread-id prefix used for rows synthesized from `scheduled_emails`.
+pub const SCHEDULED_ROW_PREFIX: &str = "scheduled:";
+
 /// Display names of the Exchange outbox, lowercase.
 const OUTBOX_NAMES: &[&str] = &[
     "outbox",

@@ -9,10 +9,10 @@ use crate::provider::folder_roles::SYSTEM_FOLDER_ROLES;
 use crate::db::from_row::FromRow;
 
 use crate::db::queries_extra::scoped_queries::{
-    get_outbox_message_count, get_unread_counts_by_folder,
+    get_outbox_message_count, get_scheduled_email_count, get_unread_counts_by_folder,
 };
 use crate::db::types::UniversalUnreadCount;
-use types::outbox::OUTBOX_VIEW_ID;
+use types::outbox::{OUTBOX_VIEW_ID, SCHEDULED_VIEW_ID};
 
 // ── Types ───────────────────────────────────────────────────
 
@@ -229,15 +229,20 @@ fn build_universal_folders(
         None
     };
     let outbox_row = outbox.map(|_| (OUTBOX_VIEW_ID, "Outbox"));
+    let scheduled_count = get_scheduled_email_count(conn, scope).unwrap_or(0);
+    let scheduled_row = (scheduled_count > 0).then_some((SCHEDULED_VIEW_ID, "Scheduled"));
 
     let folders = SIDEBAR_UNIVERSAL_FOLDERS
         .iter()
         .take(1)
         .chain(outbox_row.iter())
+        .chain(scheduled_row.iter())
         .chain(SIDEBAR_UNIVERSAL_FOLDERS.iter().skip(1))
         .map(|(id, name)| {
             let unread = if *id == OUTBOX_VIEW_ID {
                 UniversalUnreadCount::from_synced_folder_count(outbox.unwrap_or(0))
+            } else if *id == SCHEDULED_VIEW_ID {
+                UniversalUnreadCount::from_synced_folder_count(scheduled_count)
             } else {
                 counts
                     .iter()

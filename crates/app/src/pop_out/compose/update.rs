@@ -753,6 +753,20 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                 state.populate_shrunk_photos();
             }
         }
+        ComposeMessage::ToggleScheduleMenu => {
+            state.schedule_menu_open = !state.schedule_menu_open;
+            state.schedule_error = None;
+            if state.schedule_menu_open && state.schedule_custom_input.trim().is_empty() {
+                state.schedule_custom_input = super::schedule::default_custom_input();
+            }
+        }
+        ComposeMessage::ScheduleCustomInputChanged(val) => {
+            state.schedule_custom_input = val;
+            state.schedule_error = None;
+        }
+        ComposeMessage::SchedulePresetSelected(_) | ComposeMessage::ScheduleCustomSubmit => {
+            // Handled by the pop-out dispatcher (dispatches scheduled send).
+        }
         ComposeMessage::FileHover(hovering) => {
             state.file_hover = hovering;
         }

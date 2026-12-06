@@ -4,6 +4,7 @@ mod modals;
 pub(crate) mod photo_shrink;
 pub mod proofread;
 mod quote;
+pub(crate) mod schedule;
 mod state;
 mod token_handlers;
 mod types;

@@ -252,6 +252,89 @@ impl ReadyApp {
         self.handle_compose_send_inner(window_id, true)
     }
 
+    /// Schedule the compose message for delivery at `scheduled_at`.
+    ///
+    /// Graph and JMAP accounts delegate scheduling to the server via
+    /// `action.send` (`scheduled_at: Some(...)`); IMAP and Gmail accounts
+    /// persist into `scheduled_emails` (`delegation = 'local'`) via
+    /// `action.schedule_local_send` so the Service's `scheduled_runner`
+    /// dispatches them automatically when due.
+    pub(crate) fn handle_compose_send_scheduled(
+        &mut self,
+        window_id: iced::window::Id,
+        scheduled_at: std::time::SystemTime,
+    ) -> Task<Message> {
+        let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id) else {
+            return Task::none();
+        };
+
+        let send_req = match prepare_compose_send(state, self.settings.compose_send_check, false) {
+            Ok(request) => request,
+            Err(ComposeSendBlock::AlreadySending | ComposeSendBlock::ValidationFailed)
+            | Err(ComposeSendBlock::NeedsConfirmation) => return Task::none(),
+        };
+
+        let account_id = send_req.account_id.clone();
+        let draft_id = state.draft_id.clone();
+        let server_delegated = self
+            .sidebar
+            .accounts
+            .iter()
+            .find(|a| a.id == account_id)
+            .is_some_and(|a| matches!(a.provider.as_str(), "graph" | "jmap"));
+
+        let Some(data_dir) = crate::APP_DATA_DIR.get() else {
+            state.schedule_error = Some(t!("compose.service_not_ready").into_owned());
+            return Task::none();
+        };
+        let Some(client) = self.service_client.clone() else {
+            state.schedule_error = Some(t!("compose.send_unavailable").into_owned());
+            return Task::none();
+        };
+
+        let send_id = service_api::PlanId::new_v7();
+        let mut wire = match stage_and_build_wire(data_dir, send_id, send_req) {
+            Ok(w) => w,
+            Err(err) => {
+                state.schedule_error = Some(err);
+                return Task::none();
+            }
+        };
+        wire.scheduled_at = Some(scheduled_at);
+        wire.message.scheduled_at = Some(scheduled_at);
+
+        let Some(PopOutWindow::Compose(_compose)) = self.pop_out_windows.remove(&window_id) else {
+            return Task::none();
+        };
+        let close = if self.inline_compose == Some(window_id) {
+            self.inline_compose = None;
+            Task::none()
+        } else {
+            iced::window::close(window_id)
+        };
+        let hide = self.hide_local_draft(account_id, draft_id);
+        let when_label =
+            crate::pop_out::compose::schedule::format_scheduled_confirmation(scheduled_at);
+        self.status_bar.show_confirmation(
+            t!("compose.schedule.scheduled_toast", time = when_label).into_owned(),
+        );
+
+        let rpc_task = Task::perform(
+            async move {
+                if server_delegated {
+                    if let Err(e) = client.send_email(wire).await {
+                        log::warn!("Server scheduled send failed: {e}");
+                    }
+                } else if let Err(e) = client.schedule_local_send(wire).await {
+                    log::warn!("Local scheduled send failed: {e}");
+                }
+            },
+            |()| Message::SnoozeTick,
+        );
+
+        Task::batch([close, hide, rpc_task])
+    }
+
     fn handle_compose_send_inner(
         &mut self,
         window_id: iced::window::Id,

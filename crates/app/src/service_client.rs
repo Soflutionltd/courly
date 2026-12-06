@@ -1224,6 +1224,34 @@ impl ServiceClient {
         .await
     }
 
+    /// Queue a locally scheduled send (`action.schedule_local_send`) for
+    /// accounts whose provider lacks native server-side delayed send.
+    pub async fn schedule_local_send(
+        &self,
+        request: service_api::SendWireRequest,
+    ) -> Result<service_api::ScheduledSendAck, ClientError> {
+        self.request(RequestParams::ActionScheduleLocalSend {
+            request: Box::new(request),
+        })
+        .await
+    }
+
+    /// Cancel a scheduled send (`action.cancel_scheduled_send`). Works for
+    /// both server-delegated and locally scheduled messages.
+    pub async fn cancel_scheduled_send(
+        &self,
+        account_id: String,
+        remote_message_id: String,
+    ) -> Result<service_api::ScheduledSendAck, ClientError> {
+        self.request(RequestParams::ActionCancelScheduledSend {
+            params: service_api::ScheduledSendHandleParams {
+                account_id,
+                remote_message_id,
+            },
+        })
+        .await
+    }
+
     /// Send a fire-and-forget UI -> Service notification (Phase 2 plan
     /// scope item 11). No correlation map entry, no oneshot channel,
     /// no timeout. Returns `Ok(())` on successful enqueue into the
@@ -1620,9 +1648,7 @@ impl ServiceClient {
     }
 
     /// Every mailbox migration on this device via `migration.status`.
-    pub async fn migration_status(
-        &self,
-    ) -> Result<service_api::MigrationStatusAck, ClientError> {
+    pub async fn migration_status(&self) -> Result<service_api::MigrationStatusAck, ClientError> {
         self.request(RequestParams::MigrationStatus {
             params: service_api::MigrationStatusParams {},
         })

@@ -162,6 +162,10 @@ async fn run(
         // Triggered by `pending_ops.kick`; same wakeup as the journal
         // / pending-ops drains.
         crate::snooze_runner::drain_due_snoozes(&action_ctx).await;
+        // Locally scheduled emails (IMAP / Gmail) whose `scheduled_at` has
+        // elapsed leave through the standard `send_email` action.
+        crate::scheduled_runner::drain_due_scheduled(&action_ctx, sync_runtime, &app_data_dir)
+            .await;
         // Inbox mail that arrived from a blocked sender goes to Spam
         // through the standard `SetSpam` action on the same wakeup.
         crate::blocked_sender_runner::drain_blocked_senders(&action_ctx, sync_runtime).await;

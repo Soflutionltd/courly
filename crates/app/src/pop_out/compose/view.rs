@@ -17,8 +17,7 @@ use super::messages::ComposeMessage;
 use super::modals::{
     BODY_MENU_WIDTH, attachment_list, autocomplete_dropdown, bcc_nudge_banner, body_menu,
     bulk_paste_banner_view, discard_confirmation, link_dialog, save_as_group_dialog,
-    send_check_confirmation,
-    token_context_menu,
+    send_check_confirmation, token_context_menu,
 };
 use super::quote::{ComposePreview, HtmlBlock};
 use super::state::ComposeState;
@@ -56,6 +55,11 @@ pub fn view_compose_window<'a>(
     if !state.attachments.is_empty() {
         content = content.push(crate::ui::widgets::divider());
         content = content.push(attachment_list(window_id, state));
+    }
+
+    if state.schedule_menu_open {
+        content = content.push(crate::ui::widgets::divider());
+        content = content.push(schedule_picker_bar(window_id, state));
     }
 
     content = content.push(crate::ui::widgets::divider());
@@ -971,8 +975,29 @@ fn compose_footer<'a>(
             .padding(PAD_BUTTON),
         );
     }
+    let schedule_btn = button(
+        row![
+            icon::clock().size(ICON_LG),
+            text(t!("compose.schedule.button")).size(TEXT_LG),
+        ]
+        .spacing(SPACE_XXS)
+        .align_y(Alignment::Center),
+    )
+    .style(if state.schedule_menu_open {
+        theme::ButtonClass::Chip { active: true }.style()
+    } else {
+        theme::ButtonClass::Action.style()
+    })
+    .on_press(Message::PopOut(
+        window_id,
+        PopOutMessage::Compose(ComposeMessage::ToggleScheduleMenu),
+    ))
+    .padding(PAD_BUTTON);
+
     let footer_row = footer_row
         .push(Space::new().width(Length::Fill))
+        .push(schedule_btn)
+        .push(Space::new().width(SPACE_XS))
         .push(send_btn);
 
     container(footer_row)
@@ -982,6 +1007,72 @@ fn compose_footer<'a>(
             bottom: PAD_CONTENT.bottom,
             left: PAD_CONTENT.left - PAD_BUTTON.left,
         })
+        .width(Length::Fill)
+        .into()
+}
+
+fn schedule_picker_bar<'a>(
+    window_id: iced::window::Id,
+    state: &'a ComposeState,
+) -> Element<'a, Message> {
+    let mut presets = row![].spacing(SPACE_XS).align_y(Alignment::Center);
+    for preset in super::schedule::SchedulePreset::ALL {
+        let label = t!(preset.i18n_key()).into_owned();
+        presets = presets.push(
+            button(text(label).size(TEXT_SM))
+                .style(theme::ButtonClass::Secondary.style())
+                .padding(PAD_BADGE)
+                .on_press(Message::PopOut(
+                    window_id,
+                    PopOutMessage::Compose(ComposeMessage::SchedulePresetSelected(preset)),
+                )),
+        );
+    }
+
+    let custom_input = text_input("YYYY-MM-DD HH:MM", &state.schedule_custom_input)
+        .on_input(move |val| {
+            Message::PopOut(
+                window_id,
+                PopOutMessage::Compose(ComposeMessage::ScheduleCustomInputChanged(val)),
+            )
+        })
+        .on_submit(Message::PopOut(
+            window_id,
+            PopOutMessage::Compose(ComposeMessage::ScheduleCustomSubmit),
+        ))
+        .size(TEXT_SM)
+        .padding(PAD_INPUT)
+        .width(Length::Fixed(160.0));
+
+    let confirm_btn = button(
+        text(t!("compose.schedule.confirm"))
+            .size(TEXT_SM)
+            .color(theme::ON_AVATAR),
+    )
+    .style(theme::ButtonClass::Primary.style())
+    .padding(PAD_BADGE)
+    .on_press(Message::PopOut(
+        window_id,
+        PopOutMessage::Compose(ComposeMessage::ScheduleCustomSubmit),
+    ));
+
+    let custom_row = row![
+        text(t!("compose.schedule.custom_label"))
+            .size(TEXT_SM)
+            .style(text::secondary),
+        custom_input,
+        confirm_btn,
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center);
+
+    let mut bar = column![presets, custom_row].spacing(SPACE_XS);
+    if let Some(ref err) = state.schedule_error {
+        bar = bar.push(text(err).size(TEXT_SM).style(text::danger));
+    }
+
+    container(bar)
+        .padding(PAD_CONTENT)
         .width(Length::Fill)
         .into()
 }
