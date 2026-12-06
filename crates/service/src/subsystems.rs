@@ -102,6 +102,11 @@ impl Subsystems {
         crate::mcp::shutdown(boot_state).await;
         drain_calendar(boot_state).await;
         drain_sync(boot_state).await;
+        // Shutdown arriving mid-boot lets `join_boot` finish `SyncRuntime::new`,
+        // which installs a fresh `out_tx` clone in `subscription_watch`'s static
+        // notifier after step 2 already ran `subscription_watch::shutdown()`.
+        // Clear it again here so step 11 (`writer_handle.await`) observes EOF.
+        crate::conduit::subscription_watch::shutdown();
         drain_prefetch(boot_state).await;
         drain_extract(boot_state).await;
         drain_rebuild(boot_state).await;
