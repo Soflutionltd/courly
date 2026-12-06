@@ -52,6 +52,30 @@ impl ReadyApp {
                 status,
                 window_id,
             } => {
+                // Pre-send confirmation dialog takes Escape ("Return to message")
+                // and Cmd+Enter ("Send anyway") for both pop-out and inline compose.
+                let active_compose_id = if window_id != self.main_window_id {
+                    Some(window_id)
+                } else {
+                    self.inline_compose
+                };
+                if let Some(compose_id) = active_compose_id
+                    && let Some(PopOutWindow::Compose(state)) =
+                        self.pop_out_windows.get_mut(&compose_id)
+                    && !state.send_check_warnings.is_empty()
+                {
+                    if key == iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape) {
+                        state.send_check_warnings.clear();
+                        return Task::none();
+                    }
+                    if key == iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter)
+                        && modifiers.command()
+                    {
+                        return self.handle_compose_send_confirmed(compose_id);
+                    }
+                    return Task::none();
+                }
+
                 if key == iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape)
                     && window_id != self.main_window_id
                     && let Some(PopOutWindow::Compose(state)) =

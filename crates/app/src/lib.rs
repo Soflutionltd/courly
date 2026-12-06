@@ -70,6 +70,7 @@ mod new_mail;
 pub mod notification_queue;
 mod pop_out;
 mod print_message;
+mod send_check;
 mod sender_logos;
 pub mod service_client;
 mod service_subscription;

@@ -749,6 +749,7 @@ impl ReadyApp {
             SettingValue::AutoTranslate(prefs.auto_translate),
             SettingValue::ComposeAlwaysShowCc(prefs.compose_always_show_cc),
             SettingValue::ComposeRequestReadReceipt(prefs.compose_request_read_receipt),
+            SettingValue::ComposeSendCheck(prefs.compose_send_check),
             SettingValue::MailCheckInterval(prefs.mail_check_interval.clone()),
             SettingValue::EmailBodyBackground(prefs.email_body_background.label().into()),
             SettingValue::DateDisplay(

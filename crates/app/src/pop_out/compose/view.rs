@@ -16,7 +16,8 @@ use crate::pop_out::PopOutMessage;
 use super::messages::ComposeMessage;
 use super::modals::{
     attachment_list, autocomplete_dropdown, bcc_nudge_banner, bulk_paste_banner_view,
-    discard_confirmation, link_dialog, save_as_group_dialog, token_context_menu,
+    discard_confirmation, link_dialog, save_as_group_dialog, send_check_confirmation,
+    token_context_menu,
 };
 use super::quote::{ComposePreview, HtmlBlock};
 use super::state::ComposeState;
@@ -103,6 +104,14 @@ pub fn view_compose_window<'a>(
                 )],
                 None,
             ),
+            crate::ui::modal_overlay::ModalSurface::Modal,
+            noop,
+        )
+    } else if !state.send_check_warnings.is_empty() {
+        let noop = Message::PopOut(window_id, PopOutMessage::Compose(ComposeMessage::Noop));
+        crate::ui::modal_overlay::modal_overlay(
+            with_context_menu,
+            send_check_confirmation(window_id, &state.send_check_warnings),
             crate::ui::modal_overlay::ModalSurface::Modal,
             noop,
         )

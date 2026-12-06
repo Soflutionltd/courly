@@ -411,6 +411,7 @@ pub struct Settings {
     // Composing
     pub compose_always_show_cc: bool,
     pub compose_request_read_receipt: bool,
+    pub compose_send_check: bool,
     /// Parts of the folder column taken out of it. Applied as it changes.
     pub sidebar_hidden: crate::sidebar_sections::HiddenSections,
     /// The smart folders and labels of the folder column, with their names,
@@ -572,6 +573,7 @@ impl Settings {
         self.auto_translate = ui.auto_translate;
         self.compose_always_show_cc = ui.compose_always_show_cc;
         self.compose_request_read_receipt = ui.compose_request_read_receipt;
+        self.compose_send_check = ui.compose_send_check;
         self.sidebar_hidden =
             crate::sidebar_sections::HiddenSections::parse(ui.sidebar_hidden.as_deref());
         self.message_grouping =
@@ -697,6 +699,7 @@ impl Settings {
             auto_translate: self.auto_translate,
             compose_always_show_cc: self.compose_always_show_cc,
             compose_request_read_receipt: self.compose_request_read_receipt,
+            compose_send_check: self.compose_send_check,
             mark_as_read: self.mark_as_read.clone(),
             undo_delay: self.undo_delay.clone(),
             mail_check_interval: self.mail_check_interval.clone(),
@@ -733,6 +736,7 @@ impl Settings {
         self.auto_translate = prefs.auto_translate;
         self.compose_always_show_cc = prefs.compose_always_show_cc;
         self.compose_request_read_receipt = prefs.compose_request_read_receipt;
+        self.compose_send_check = prefs.compose_send_check;
         self.mark_as_read = prefs.mark_as_read.clone();
         self.undo_delay = prefs.undo_delay.clone();
         self.mail_check_interval = prefs.mail_check_interval.clone();
@@ -770,6 +774,7 @@ impl Default for Settings {
             auto_translate: false,
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
+            compose_send_check: true,
             mark_as_read: "After 2 Seconds".into(),
             undo_delay: "5".into(),
             mail_check_interval: DEFAULT_MAIL_CHECK_INTERVAL.into(),
@@ -814,6 +819,7 @@ impl Default for Settings {
             mail_check_interval: DEFAULT_MAIL_CHECK_INTERVAL.into(),
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
+            compose_send_check: true,
             sidebar_hidden: crate::sidebar_sections::HiddenSections::default(),
             sidebar_items: Vec::new(),
             message_grouping: crate::message_grouping::MessageGrouping::default(),
@@ -992,6 +998,7 @@ mod tests {
             auto_translate: false,
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
+            compose_send_check: true,
             sidebar_layout: None,
             toolbar_layout: None,
             search_scope: None,
@@ -1304,5 +1311,21 @@ mod tests {
         settings.commit_preferences();
         assert!(settings.compose_request_read_receipt);
         assert!(settings.committed_preferences.compose_request_read_receipt);
+    }
+
+    #[test]
+    fn send_check_is_enabled_by_default_and_can_be_toggled() {
+        let mut settings = Settings::default();
+        settings.apply_bootstrap(&empty_ui_snapshot(), &default_settings_snapshot());
+        assert!(settings.compose_send_check);
+
+        settings.begin_editing();
+        let _ = crate::component::Component::update(
+            &mut settings,
+            SettingsMessage::ToggleComposeSendCheck(false),
+        );
+        settings.commit_preferences();
+        assert!(!settings.compose_send_check);
+        assert!(!settings.committed_preferences.compose_send_check);
     }
 }

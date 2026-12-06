@@ -389,18 +389,26 @@ fn blocked_senders_section(state: &Settings) -> iced::Element<'_, SettingsMessag
 pub(super) fn sending_section(state: &Settings) -> iced::Element<'_, SettingsMessage> {
     section(
         tr(t!("settings.general.sending")),
-        vec![setting_row(
-            tr(t!("settings.general.undo_send_delay")),
-            translated_select(
-                UNDO_SEND_DELAYS,
-                &state.undo_delay,
-                option_label,
-                state.open_select == Some(SelectField::UndoDelay),
+        vec![
+            setting_row(
+                tr(t!("settings.general.undo_send_delay")),
+                translated_select(
+                    UNDO_SEND_DELAYS,
+                    &state.undo_delay,
+                    option_label,
+                    state.open_select == Some(SelectField::UndoDelay),
+                    SettingsMessage::ToggleSelect(SelectField::UndoDelay),
+                    SettingsMessage::UndoDelayChanged,
+                ),
                 SettingsMessage::ToggleSelect(SelectField::UndoDelay),
-                SettingsMessage::UndoDelayChanged,
             ),
-            SettingsMessage::ToggleSelect(SelectField::UndoDelay),
-        )],
+            toggle_row(
+                tr(t!("settings.behavior.send_check")),
+                t!("settings.behavior.send_check_description"),
+                state.compose_send_check,
+                SettingsMessage::ToggleComposeSendCheck,
+            ),
+        ],
     )
 }
 

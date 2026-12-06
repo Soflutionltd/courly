@@ -50,6 +50,10 @@ pub enum ComposeMessage {
     CcTokenInput(TokenInputMessage),
     BccTokenInput(TokenInputMessage),
     Send,
+    /// Dismiss the pre-send confirmation dialog and return to editing.
+    DismissSendCheck,
+    /// Proceed with sending after the pre-send confirmation dialog.
+    ConfirmSendAnyway,
     /// Manual save request from the Save button - flushes the current draft
     /// state immediately rather than waiting for the next auto-save tick.
     SaveDraftNow,

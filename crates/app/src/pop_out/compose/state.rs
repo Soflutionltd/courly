@@ -160,6 +160,9 @@ pub struct ComposeState {
     // Send in progress - disables Send button, shows "Sending..." status
     pub sending: bool,
 
+    // Pre-send confirmation warnings (non-empty when the dialog is open)
+    pub send_check_warnings: Vec<crate::send_check::SendWarning>,
+
     // Draft ID for the send path - set on first send attempt, reused on retry
     // so that failed retries update the existing draft row instead of creating
     // a new one.
@@ -230,6 +233,7 @@ impl ComposeState {
             draft_id: uuid::Uuid::new_v4().to_string(),
             draft_dirty: false,
             sending: false,
+            send_check_warnings: Vec::new(),
             send_draft_id: None,
         }
     }
@@ -348,6 +352,7 @@ impl ComposeState {
             draft_id: draft.id.clone(),
             draft_dirty: false,
             sending: false,
+            send_check_warnings: Vec::new(),
             send_draft_id: None,
         }
     }
@@ -420,6 +425,20 @@ impl ComposeState {
         };
         self.from_accounts.insert(0, shared_info.clone());
         self.from_account = Some(shared_info);
+    }
+
+    /// Plain text authored by the user, excluding any signature (both the
+    /// structured signature block and a legacy in-editor signature region)
+    /// and excluding any quoted reply or forward.
+    pub fn authored_plain_text(&self) -> String {
+        let mut document = self.body.document.clone();
+        if let Some(separator) = self.signature_separator_index
+            && matches!(document.block(separator), Some(&rte::Block::HorizontalRule))
+        {
+            let end = rte::compose::find_signature_end(&document, separator);
+            rte::compose::remove_signature(&mut document, separator, Some(end));
+        }
+        document.flattened_text()
     }
 
     /// HTML and plain text sent to the recipient. A signature region left
