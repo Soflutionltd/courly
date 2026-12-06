@@ -18,13 +18,13 @@
 
 use std::collections::HashMap;
 
+use common::folder_roles::is_message_state_label_id;
+use common::types::{FolderKind, MailProviderKind, NamespaceAttribution, SystemFolderId};
 use conduit_sync::SyncEngine;
 use conduit_types::{
     AccountId, Container, ContainerContentClass, ContainerId, ContainerKind, ContainerNamespace,
     CursorScope, FolderRole, ProtocolKind,
 };
-use common::folder_roles::is_message_state_label_id;
-use common::types::{FolderKind, MailProviderKind, NamespaceAttribution, SystemFolderId};
 use db::db::queries_extra::{FolderWriteRow, LabelWriteRow, insert_folders_batch, upsert_labels};
 use db::db::{WriteConn, WriteTxn};
 use service_state::WriteDbState;

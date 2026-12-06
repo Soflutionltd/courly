@@ -6,8 +6,8 @@
 
 use std::collections::BTreeSet;
 
-use conduit_types::{CursorScope, FolderId as ConduitFolderId, ObjectId};
 use common::types::{FolderKind, NamespaceAttribution, SystemFolderId};
+use conduit_types::{CursorScope, FolderId as ConduitFolderId, ObjectId};
 use db::db::WriteTxn;
 use db::db::queries_extra::{recompute_thread_folders_from_messages, replace_message_folder_rows};
 use rusqlite::params;

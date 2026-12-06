@@ -1,15 +1,15 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use common::rfc822::{Rfc822Parsed, parse_rfc822, snippet_from_body};
+use common::types::{
+    FolderKind, ImportanceLevel, LabelKind, MailProviderKind, NamespaceAttribution,
+};
 use conduit_sync::SyncEngine;
 use conduit_types::{
     AccountErrorKind, AccountId, AttachmentSource, BlobHandle, Change, HydrationProjection,
     Importance, Message, MessageAttachment, ObjectChangeKind, ObjectId, ResourceKind,
     ScopeChangeKind, SyncEvent,
-};
-use common::rfc822::{Rfc822Parsed, parse_rfc822, snippet_from_body};
-use common::types::{
-    FolderKind, ImportanceLevel, LabelKind, MailProviderKind, NamespaceAttribution,
 };
 use db::db::queries_extra::{AttachmentInsertRow, MessageInsertRow};
 use futures::StreamExt;
@@ -1530,11 +1530,11 @@ mod tests {
         hydrate_change_to_message_insert_row_offline,
     };
     use crate::conduit::consumer::ConduitProviderKind;
+    use common::types::{FolderKind, ImportanceLevel, LabelKind, SystemFolderId};
     use conduit_types::{
         AccountId, Address, Change, ContainerId, Importance, Message, ObjectChange,
         ObjectChangeKind, ObjectId, ScopeChange, ScopeChangeKind, ThreadId,
     };
-    use common::types::{FolderKind, ImportanceLevel, LabelKind, SystemFolderId};
     use std::collections::{HashMap, HashSet};
     use std::time::UNIX_EPOCH;
 

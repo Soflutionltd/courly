@@ -24,7 +24,7 @@ pub mod token_source;
 
 pub use checkpoint_store::SqliteCheckpointStore;
 pub use consumer::{
-    ConduitConsumerStores, ConduitProviderKind, ChangeStreamConsumer, ConsumerDriveReport,
+    ChangeStreamConsumer, ConduitConsumerStores, ConduitProviderKind, ConsumerDriveReport,
     ConsumerHook, ConsumerHookRegistry, ResidentFlushTelemetry, ResidentFlushTelemetrySnapshot,
 };
 pub use engine::ConduitSyncEngine;

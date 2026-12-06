@@ -39,7 +39,7 @@ use super::hydrate::{
     ConsumerMessageRow, HydratedChange, SyntheticMessage, encode_synthetic_message,
     hydrate_change_to_message_insert_row_offline,
 };
-use super::{ConduitConsumerStores, ConduitProviderKind, ChangeStreamConsumer};
+use super::{ChangeStreamConsumer, ConduitConsumerStores, ConduitProviderKind};
 
 pub(crate) fn state() -> (WriteDbState, tempfile::TempDir) {
     let tmp = tempfile::TempDir::new().unwrap();

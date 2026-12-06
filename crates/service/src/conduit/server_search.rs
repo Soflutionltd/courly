@@ -8,9 +8,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+use common::types::FolderKind;
 use conduit_sync::SyncEngine;
 use conduit_types::{AccountId, Change, ObjectChange, ObjectChangeKind, ObjectId, SearchRequest};
-use common::types::FolderKind;
 
 use super::consumer::hydrate::{ConsumerMessageRow, HydrateBatch};
 use super::consumer::write;

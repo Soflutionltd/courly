@@ -44,6 +44,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use common::types::FolderKind;
 use conduit_sync::CheckpointStore;
 use conduit_sync::backfill::BackfillState;
 use conduit_sync::{Error, PublicationId, SyncEngine};
@@ -53,7 +54,6 @@ use conduit_types::{
     ObjectType, Partition, Protocol, ProtocolErrorKind, RecoveryClass, ServerCause,
     ServerErrorKind, SyncEvent, TransmissionState, WireCause,
 };
-use common::types::FolderKind;
 use service_api::OperationResult;
 use service_state::{
     BodyStoreWriteState, InlineImageStoreWriteState, SearchWriteHandle, WriteDbState,

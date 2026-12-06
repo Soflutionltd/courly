@@ -130,9 +130,9 @@ pub use push::PushEvent;
 pub use redacted::{RedactedBytes, RedactedString};
 pub use request::{
     AiConfigSummary, AiConfigUpdateParams, AiMessageItem, AiRepliesResult, AiTextResult,
-    AiTransformKind, DeleteDraftAck, DeleteDraftParams, RequestParams, RequestTimeoutKind,
-    RescheduleSendParams, SaveDraftAck, SaveDraftParams, ScheduledSendAck,
-    ScheduledSendHandleParams,
+    AiTransformKind, DeleteDraftAck, DeleteDraftParams, MailArchiveImportAck,
+    MailArchiveImportParams, RequestParams, RequestTimeoutKind, RescheduleSendParams, SaveDraftAck,
+    SaveDraftParams, ScheduledSendAck, ScheduledSendHandleParams,
 };
 pub use request::{
     TestConduitArmHookAck, TestConduitArmHookParams, TestConduitAttachAck, TestConduitAttachParams,

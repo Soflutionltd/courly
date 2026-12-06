@@ -17,6 +17,7 @@ mod draft_wal;
 mod eviction;
 mod extract;
 mod gc;
+mod mail_import;
 mod markers;
 mod mcp;
 mod memory_trim;

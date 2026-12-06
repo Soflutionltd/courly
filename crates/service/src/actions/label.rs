@@ -1,7 +1,7 @@
+use common::typed_ids::LabelId;
 use conduit_types::{
     AccountId, CategoryDefinition, ContainerId, ContainerKind, ContainerStyle, ObjectId,
 };
-use common::typed_ids::LabelId;
 use db::db::queries_extra::{LabelWriteRow, upsert_labels};
 use label_colors::preset_colors;
 use types::{LabelKind, MailProviderKind};

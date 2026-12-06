@@ -283,6 +283,12 @@ impl ReadyApp {
             Message::AiComposeTransformDone { window_id, result } => {
                 self.handle_compose_ai_transform_done(window_id, result)
             }
+            Message::MailArchivePathPicked {
+                account_id,
+                folder_id,
+                path,
+            } => self.handle_mail_archive_path_picked(account_id, folder_id, path),
+            Message::MailArchiveImportDone(result) => self.handle_mail_archive_import_done(result),
             Message::MigrationsLoaded(result) => {
                 self.settings.apply_migrations(result);
                 Task::none()

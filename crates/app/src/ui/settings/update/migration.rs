@@ -65,6 +65,78 @@ impl Settings {
                 )))
             }
             MigrationMsg::Refresh => Some(SettingsEvent::LoadMigrations),
+            MigrationMsg::ImportAccountSelected(account_id) => {
+                state.import_target = Some(account_id);
+                state.import_error = None;
+                None
+            }
+            MigrationMsg::ImportFolderSelected(folder_id) => {
+                state.import_folder = folder_id;
+                state.import_error = None;
+                None
+            }
+            MigrationMsg::PickImportFile => {
+                if state.import_running {
+                    return None;
+                }
+                let account_id = state
+                    .import_target
+                    .clone()
+                    .or_else(|| self.managed_accounts.first().map(|a| a.id.clone()))?;
+                let folder_id = if state.import_folder.is_empty() {
+                    "INBOX".to_string()
+                } else {
+                    state.import_folder.clone()
+                };
+                state.import_running = true;
+                state.import_error = None;
+                state.import_result = None;
+                Some(SettingsEvent::MigrationCall(
+                    MigrationCall::PickImportFile {
+                        account_id,
+                        folder_id,
+                    },
+                ))
+            }
+            MigrationMsg::PickImportFolder => {
+                if state.import_running {
+                    return None;
+                }
+                let account_id = state
+                    .import_target
+                    .clone()
+                    .or_else(|| self.managed_accounts.first().map(|a| a.id.clone()))?;
+                let folder_id = if state.import_folder.is_empty() {
+                    "INBOX".to_string()
+                } else {
+                    state.import_folder.clone()
+                };
+                state.import_running = true;
+                state.import_error = None;
+                state.import_result = None;
+                Some(SettingsEvent::MigrationCall(
+                    MigrationCall::PickImportFolder {
+                        account_id,
+                        folder_id,
+                    },
+                ))
+            }
+        }
+    }
+
+    pub fn apply_mail_archive_import(
+        &mut self,
+        result: Result<service_api::MailArchiveImportAck, String>,
+    ) {
+        self.migration.import_running = false;
+        match result {
+            Ok(ack) => {
+                self.migration.import_result = Some(ack);
+                self.migration.import_error = None;
+            }
+            Err(err) => {
+                self.migration.import_error = Some(err);
+            }
         }
     }
 

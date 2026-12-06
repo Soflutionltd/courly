@@ -1107,6 +1107,26 @@ pub struct AiRepliesResult {
     pub replies: Vec<String>,
 }
 
+/// `mail_import.archive`: import local `.eml`, `.emlx`, `mbox`, Apple Mail
+/// `.mbox` bundles, Thunderbird folders, or Maildir directories into an
+/// account folder via the Service's `MessageImporter`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailArchiveImportParams {
+    pub source_path: String,
+    pub account_id: String,
+    pub folder_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailArchiveImportAck {
+    pub scanned: u64,
+    pub imported: u64,
+    pub skipped_duplicates: u64,
+    pub failed: u64,
+    pub needs_mailbox_access: bool,
+    pub first_error: Option<String>,
+}
+
 /// `action.delete_draft`: delete a saved draft from `local_drafts` and, when
 /// it already reached the server, its server copy (best effort).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1256,6 +1276,11 @@ pub enum RequestParams {
     AiTransformText {
         text: String,
         kind: AiTransformKind,
+    },
+    /// Import local mail archives (`.eml`, `.emlx`, `mbox`, Apple Mail,
+    /// Thunderbird, Maildir) into an account folder.
+    MailImportArchive {
+        params: MailArchiveImportParams,
     },
     /// Phase 3 plan scope item 1: kick a sync run for the given account.
     /// The handler returns within microseconds (acquires the per-account
@@ -1967,6 +1992,7 @@ impl RequestParams {
             Self::AiSummarizeThread { .. } => "ai.summarize_thread",
             Self::AiSuggestReplies { .. } => "ai.suggest_replies",
             Self::AiTransformText { .. } => "ai.transform_text",
+            Self::MailImportArchive { .. } => "mail_import.archive",
             Self::SyncStartAccount { .. } => "sync.start_account",
             Self::SyncCancelAccount { .. } => "sync.cancel_account",
             Self::SyncResumeAccount { .. } => "sync.resume_account",
@@ -2130,6 +2156,7 @@ impl RequestParams {
             Self::AiSummarizeThread { .. }
             | Self::AiSuggestReplies { .. }
             | Self::AiTransformText { .. } => RequestTimeoutKind::Finite(Duration::from_secs(90)),
+            Self::MailImportArchive { .. } => RequestTimeoutKind::Finite(Duration::from_secs(600)),
             // Phase 6d-A: provider HTTPS round-trip dominates. Same
             // shape as ActionSend - the local DB leg is sub-ms; the
             // upstream call is the slow part.
@@ -2410,6 +2437,7 @@ impl RequestParams {
             // Saving the same draft again writes the same row.
             | Self::ActionSaveDraft { .. }
             | Self::AiSaveConfig { .. }
+            | Self::MailImportArchive { .. }
             | Self::LabelGroupReorder { .. }
             | Self::PinnedSearchUpdate { .. }
             | Self::PinnedSearchDelete { .. }
@@ -2524,6 +2552,7 @@ impl RequestParams {
             Self::AiTransformText { text, kind } => {
                 serde_json::json!({ "text": text, "kind": kind })
             }
+            Self::MailImportArchive { params } => serde_json::json!({ "params": params }),
             Self::SyncStartAccount { params } => serde_json::json!({ "params": params }),
             Self::SyncCancelAccount { params } => serde_json::json!({ "params": params }),
             Self::SyncResumeAccount { params } => serde_json::json!({ "params": params }),
@@ -2817,6 +2846,15 @@ impl RequestParams {
                     text: p.text,
                     kind: p.kind,
                 })
+            }
+            "mail_import.archive" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: MailArchiveImportParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("mail_import.archive params: {e}"))?;
+                Ok(Self::MailImportArchive { params: p.params })
             }
             "sync.start_account" => {
                 #[derive(Deserialize)]

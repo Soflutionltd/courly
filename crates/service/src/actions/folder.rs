@@ -14,9 +14,9 @@
 
 use std::collections::HashMap;
 
-use conduit_types::{AccountId, ContainerId, ContainerKind};
 use common::typed_ids::FolderId;
 use common::types::FolderKind;
+use conduit_types::{AccountId, ContainerId, ContainerKind};
 use db::db::queries_extra::{FolderWriteRow, insert_folders_batch};
 use rusqlite::OptionalExtension;
 

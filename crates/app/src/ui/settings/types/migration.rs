@@ -21,6 +21,11 @@ pub enum MigrationMsg {
     Discard(String),
     /// Read the Service's state again.
     Refresh,
+    /// Local mail archive import (.eml, .emlx, mbox, Apple Mail, Thunderbird).
+    ImportAccountSelected(String),
+    ImportFolderSelected(String),
+    PickImportFile,
+    PickImportFolder,
 }
 
 /// What the App asks the Service on the Migration tab's behalf.
@@ -37,6 +42,14 @@ pub enum MigrationCall {
     Pause(String),
     Resume(String),
     Discard(String),
+    PickImportFile {
+        account_id: String,
+        folder_id: String,
+    },
+    PickImportFolder {
+        account_id: String,
+        folder_id: String,
+    },
 }
 
 #[derive(Debug, Clone, Default)]
@@ -53,6 +66,12 @@ pub struct MigrationState {
     pub busy: bool,
     /// The last call's failure, shown above the form.
     pub error: Option<String>,
+    /// Local mail archive import state.
+    pub import_target: Option<String>,
+    pub import_folder: String,
+    pub import_running: bool,
+    pub import_result: Option<service_api::MailArchiveImportAck>,
+    pub import_error: Option<String>,
 }
 
 impl MigrationState {

@@ -21,6 +21,7 @@ mod gal;
 mod health;
 mod internal;
 mod label;
+mod mail_import;
 mod mcp;
 mod migration;
 mod oauth;
@@ -105,6 +106,9 @@ pub(crate) async fn dispatch(
         }
         RequestParams::AiTransformText { text, kind } => {
             ai::handle_transform_text(&boot_state, text, kind).await
+        }
+        RequestParams::MailImportArchive { params } => {
+            mail_import::handle_import_archive(&boot_state, params).await
         }
         RequestParams::SyncStartAccount { params } => {
             sync::handle_start_account(&boot_state, params).await

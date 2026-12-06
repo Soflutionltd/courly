@@ -49,6 +49,7 @@ pub(super) fn migration_tab(state: &Settings) -> Element<'_, SettingsMessage> {
         .width(Length::Fill.max(SETTINGS_CONTENT_MAX_WIDTH));
 
     col = col.push(super::backup::backup_section(state));
+    col = col.push(mail_import_section(migration, accounts));
     col = col.push(section_with_subtitle(
         tr(t!("settings.migration.new")),
         tr(t!("settings.migration.new_description")),
@@ -61,6 +62,118 @@ pub(super) fn migration_tab(state: &Settings) -> Element<'_, SettingsMessage> {
         col = col.push(migration_section(summary, migration, accounts));
     }
     col.into()
+}
+
+fn mail_import_section<'a>(
+    migration: &'a MigrationState,
+    accounts: &'a [ManagedAccount],
+) -> Element<'a, SettingsMessage> {
+    let selected_account = migration
+        .import_target
+        .as_deref()
+        .or_else(|| accounts.first().map(|a| a.id.as_str()));
+    let selected_folder = if migration.import_folder.is_empty() {
+        "INBOX"
+    } else {
+        migration.import_folder.as_str()
+    };
+
+    let mut rows: Vec<RowBuilder<'a>> = Vec::new();
+    if accounts.is_empty() {
+        rows.push(note_row(
+            t!("settings.migration.import_no_accounts").into_owned(),
+            NoteTone::Muted,
+        ));
+    } else {
+        rows.push(choice_row(
+            tr(t!("settings.migration.import_account")),
+            accounts
+                .iter()
+                .map(|account| {
+                    (
+                        account.email.clone(),
+                        selected_account == Some(account.id.as_str()),
+                        send(MigrationMsg::ImportAccountSelected(account.id.clone())),
+                    )
+                })
+                .collect(),
+        ));
+        rows.push(choice_row(
+            tr(t!("settings.migration.import_folder")),
+            vec![
+                (
+                    t!("settings.migration.import_folder_inbox").into_owned(),
+                    selected_folder == "INBOX",
+                    send(MigrationMsg::ImportFolderSelected("INBOX".into())),
+                ),
+                (
+                    t!("settings.migration.import_folder_archive").into_owned(),
+                    selected_folder == "ARCHIVE",
+                    send(MigrationMsg::ImportFolderSelected("ARCHIVE".into())),
+                ),
+            ],
+        ));
+        if migration.import_running {
+            rows.push(note_row(
+                t!("settings.migration.import_running").into_owned(),
+                NoteTone::Muted,
+            ));
+        } else {
+            rows.push(action_row(
+                tr(t!("settings.migration.import_pick_file")),
+                Some(tr(t!("settings.migration.import_pick_file_description"))),
+                None,
+                ActionKind::InApp,
+                send(MigrationMsg::PickImportFile),
+            ));
+            rows.push(action_row(
+                tr(t!("settings.migration.import_pick_folder")),
+                Some(tr(t!("settings.migration.import_pick_folder_description"))),
+                None,
+                ActionKind::InApp,
+                send(MigrationMsg::PickImportFolder),
+            ));
+        }
+    }
+
+    if let Some(ref err) = migration.import_error {
+        rows.push(note_row(err.clone(), NoteTone::Danger));
+    } else if let Some(ref ack) = migration.import_result {
+        let summary = if ack.needs_mailbox_access {
+            t!("settings.migration.import_needs_access").into_owned()
+        } else if ack.scanned == 0 {
+            t!("settings.migration.import_empty").into_owned()
+        } else if ack.failed > 0 {
+            let detail = ack.first_error.as_deref().unwrap_or("");
+            t!(
+                "settings.migration.import_summary_with_errors",
+                imported = ack.imported,
+                skipped = ack.skipped_duplicates,
+                failed = ack.failed,
+                error = detail
+            )
+            .into_owned()
+        } else {
+            t!(
+                "settings.migration.import_summary",
+                imported = ack.imported,
+                skipped = ack.skipped_duplicates
+            )
+            .into_owned()
+        };
+        let tone = if ack.failed > 0 || ack.needs_mailbox_access {
+            NoteTone::Danger
+        } else {
+            NoteTone::Muted
+        };
+        rows.push(note_row(summary, tone));
+    }
+
+    section_with_subtitle(
+        tr(t!("settings.migration.import_title")),
+        tr(t!("settings.migration.import_description")),
+        rows,
+    )
 }
 
 fn new_migration_rows<'a>(

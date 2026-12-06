@@ -210,6 +210,12 @@ pub enum Message {
         window_id: iced::window::Id,
         result: Result<String, String>,
     },
+    MailArchivePathPicked {
+        account_id: String,
+        folder_id: String,
+        path: Option<std::path::PathBuf>,
+    },
+    MailArchiveImportDone(Result<service_api::MailArchiveImportAck, String>),
     /// Every mailbox migration as the Service reported them.
     MigrationsLoaded(Result<Vec<service_api::MigrationSummary>, String>),
     /// The answer to a mailbox migration start, restore, pause, resume or

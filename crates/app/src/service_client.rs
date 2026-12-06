@@ -1664,6 +1664,16 @@ impl ServiceClient {
             .await
     }
 
+    /// Import local mail archives (`.eml`, `.emlx`, `mbox`, Apple Mail,
+    /// Thunderbird, Maildir) into an account folder via `mail_import.archive`.
+    pub async fn mail_import_archive(
+        &self,
+        params: service_api::MailArchiveImportParams,
+    ) -> Result<service_api::MailArchiveImportAck, ClientError> {
+        self.request(RequestParams::MailImportArchive { params })
+            .await
+    }
+
     /// Switch the local MCP server on or off via `mcp.set_enabled`. The
     /// answer carries the state that results, port conflict included.
     pub async fn mcp_set_enabled(

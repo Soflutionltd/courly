@@ -13,8 +13,8 @@
 //! candidate. Unmarking the read state would be a worse outcome than a
 //! missing receipt.
 
-use conduit_types::{AccountId, ObjectId};
 use bytes::Bytes;
+use conduit_types::{AccountId, ObjectId};
 use db::db::ReadConn;
 use db::db::queries_extra::mdn::{
     ReadReceiptPolicy, mark_mdn_sent_local, resolve_read_receipt_policy,

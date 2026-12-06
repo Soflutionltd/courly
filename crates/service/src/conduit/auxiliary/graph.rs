@@ -1,8 +1,8 @@
 //! Graph-only auxiliary metadata projection over Conduit's unified engine.
 
+use common::types::{ImportanceLevel, LabelKind};
 use conduit_sync::SyncEngine;
 use conduit_types::{AccountId, CategoryDefinition, MessageReactionState, ObjectId};
-use common::types::{ImportanceLevel, LabelKind};
 use db::db::ReadDbState;
 use db::db::queries_extra::{
     LabelWriteRow, delete_message_reaction, group_ungrouped_labels, upsert_labels,

@@ -1,5 +1,5 @@
-use conduit_types::ObjectId;
 use common::typed_ids::{LabelGroupId, LabelId};
+use conduit_types::ObjectId;
 
 use super::context::ActionContext;
 use super::label;

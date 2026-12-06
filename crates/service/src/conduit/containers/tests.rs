@@ -11,12 +11,12 @@
 //! preservation semantics.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use common::types::{FolderKind, NamespaceAttribution, SystemFolderId};
 use conduit_types::{
     Container, ContainerContentClass, ContainerId, ContainerKind, ContainerNamespace,
     ContainerRights, ContainerStyle, CursorScope, FolderId, FolderRole, MailboxId, ObjectType,
     ProtocolKind, Provenance,
 };
-use common::types::{FolderKind, NamespaceAttribution, SystemFolderId};
 use rusqlite::Connection;
 use service_state::WriteDbState;
 use tempfile::TempDir;

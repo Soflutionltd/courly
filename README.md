@@ -24,7 +24,7 @@
 
 **Courly** is a desktop client for mail, calendar and contacts on macOS, written in Rust. It is a fork of [Ratatoskr](https://github.com/folknor/ratatoskr) by folknor, published by Soflution.
 
-**Status: early, pre-1.0 (0.2.x).** Signed builds for macOS are published on GitHub Releases, often several a day. Microsoft 365 and Outlook.com accounts are the path the maintainer uses. IMAP and JMAP are implemented and covered by automated tests against scripted servers. Several things this project used to announce are not usable yet: sign-in with a Google account, CalDAV calendars, scheduled send and cloud attachments ([What it does](#what-it-does)). The project has one maintainer and has not been audited by a third party.
+**Status: early, pre-1.0 (0.2.x).** Signed builds for macOS are published on GitHub Releases, often several a day. Microsoft 365 and Outlook.com accounts are the path the maintainer uses. IMAP and JMAP are implemented and covered by automated tests against scripted servers. Several things this project used to announce are not usable yet: sign-in with a Google account, CalDAV calendars and cloud attachments ([What it does](#what-it-does)). The project has one maintainer and has not been audited by a third party.
 
 ## Is it for you?
 
@@ -95,17 +95,22 @@ Microsoft mailboxes are polled, every 2 seconds by default. The settings offer 2
 | Snooze, pins, flags | Works. Snooze is local: other mail clients do not see it. |
 | Labels and categories | Applying them works. Creating one on the server is implemented for Gmail labels only. |
 | Rich text editor, signatures, recipient suggestions, attachments | Works |
-| Drafts | Local only. A draft written in Courly is not saved to the server's Drafts folder, so it does not appear on your other devices. |
+| Spelling and grammar proofreading (English and French) | Works on the device while composing |
+| Drafts | Synced to the server's Drafts folder (IMAP, JMAP, Microsoft Graph, Gmail) and cleaned up when sent. Local drafts remain visible offline until synced. |
+| Shrinking photos before sending | Works. Toggle "Shrink photos" in the compose attachment strip to resize photos over 1600 px to JPEG and strip EXIF/GPS metadata, with before/after size preview. |
+| Scheduled send ("Send later") | Works. Presets and custom date/time picker in compose; native scheduling on Microsoft Graph and JMAP, local Service queue on IMAP and Gmail, with a Scheduled sidebar view to review or cancel. |
 | Read receipts | Asking for one works. Courly does not send one back unless you change its policy. |
 | Month, week and day calendar views, invitations answered from the message | Works on Microsoft and JMAP accounts. The invitation must belong to a synced calendar. |
 | Contact import from CSV, Excel (`.xlsx`) and vCard files | Works |
-| Translation of a message | Works on macOS, on the device, through Apple's translation framework |
+| Mail archive import (`.eml`, `.emlx`, `mbox`, Apple Mail, Thunderbird, Maildir) | Works in Settings > Backup and migration, with automatic `Message-ID` deduplication. |
+| Whole-mailbox migration, encrypted ZIP backups, cross-account drag-and-drop | Works |
+| Mail rules engine | Works |
+| Translation of messages and compose text | Works on macOS, on the device, through Apple's translation framework |
+| Built-in AI assistant (thread summaries, suggested replies, compose rewrite) | Works, off by default (Settings > AI). Supports local Ollama/OpenAI-compatible servers as well as OpenAI, Claude and Gemini API keys. |
 | Unsubscribe from the reading pane, phishing warnings, sender logos | Works |
 | Light and dark themes, text size, density | Works |
-| Scheduled send | Not available. The service side exists; the compose window has no way to set a time. |
 | Cloud attachments (OneDrive, Google Drive) | Not available. The compose window does not offer them, and the sign-in does not ask for the file scopes. |
-| Compressing attachments before sending | Not available. Courly can compress its local copies of received attachments, not what you send. |
-| Automatic replies, server-side rules | Not available in the interface, except "block sender" on Microsoft accounts. |
+| Automatic replies | Not available in the interface. |
 | PGP, S/MIME | Not implemented |
 
 Speed has not been benchmarked, so this page makes no claim about it. The interface is drawn with [iced](https://iced.rs) and wgpu, and HTML mail is rendered by [Blitz](https://github.com/DioxusLabs/blitz), not by a browser engine. Printing is the exception: it goes through the system's WebKit.
@@ -183,7 +188,7 @@ The desktop app has no Courly server, no account to create with Soflution, no te
 ### AI
 
 - **Agent server (MCP).** Off by default. Switched on in Settings, it listens on `127.0.0.1:47831` and requires a bearer token. An agent that holds the token can list accounts and folders, search and read every message and attachment, create drafts, move messages (to any folder, the archive or the trash), flag and label them, create folders, and save attachments to a folder. It has no tool to send mail or to delete permanently, but moving to the trash is within its reach, and a server may empty the trash on its own schedule. Whatever the agent reads goes to the model provider of that agent, outside Courly's control. An email can contain text written to mislead an agent: keep the agent's write tools on manual approval.
-- **AI provider settings.** The settings show a provider and API key section (OpenAI, Gemini, Anthropic, GitHub Copilot, a local server). In this version no feature of the app calls those providers.
+- **Built-in AI assistant.** Off by default in Settings > AI. When enabled, you pick either a local server (Ollama, LM Studio or any OpenAI-compatible endpoint) or your own API key for OpenAI, Claude or Gemini (encrypted at rest in `courly.db` with AES-256-GCM). Nothing is sent unless you explicitly click Summarize on a thread or a rewrite action in compose.
 - **Translation** runs on the Mac. Nothing is sent.
 
 ### The web client in `web/`
@@ -193,7 +198,7 @@ The repository also holds an experimental browser client for Microsoft mailboxes
 ## Uninstall
 
 1. Quit Courly and move `/Applications/Courly.app` to the Trash.
-2. Delete the data: `rm -rf ~/Library/Application\ Support/com.soflution.mail ~/Library/Preferences/com.soflution.mail.plist`. This removes the local copy of your mail, the credentials and the key. Mail on your servers is untouched. Drafts written in Courly exist only there and are lost.
+2. Delete the data: `rm -rf ~/Library/Application\ Support/com.soflution.mail ~/Library/Preferences/com.soflution.mail.plist`. This removes the local copy of your mail, the credentials and the key. Mail on your servers is untouched; unsynced local drafts that have not reached the server yet are lost.
 3. If you switched the agent server on: `security delete-generic-password -s com.soflution.mail.mcp`.
 4. Withdraw the access you granted: remove "Courly" from the app permissions of your Microsoft account, and revoke any app password you created for IMAP or JMAP.
 5. Optional: `tccutil reset AddressBook com.soflution.mail` forgets the Contacts permission.
