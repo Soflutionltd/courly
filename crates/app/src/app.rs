@@ -223,6 +223,8 @@ pub struct ReadyApp {
     /// Abort handle for the 5 s background memory-trim timer when all windows
     /// are minimized, hidden, or closed.
     pub(crate) background_trim_task: Option<iced::task::Handle>,
+    /// True while all windows are hidden, minimized, or closed.
+    pub(crate) app_hidden: bool,
     /// True once background caches have been evicted and need on-demand
     /// restoration when a window returns to the foreground.
     pub(crate) caches_trimmed: bool,
@@ -594,6 +596,7 @@ impl ReadyApp {
             pending_notified_thread: None,
             last_focus_sync: None,
             background_trim_task: None,
+            app_hidden: false,
             caches_trimmed: false,
             chat_timeline: None,
             chat_generation: GenerationCounter::new(),

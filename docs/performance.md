@@ -16,6 +16,8 @@
 | Baseline (`origin/main`) | 150.4 / 147.6 (app 80.5/82.7, svc 70.0/65.0) | 150.4 / 140.2 (app 80.4/75.3, svc 70.0/64.9) | baseline | Unmodified `origin/main` (`715f0ad0`) |
 | Step 1: service idle SQLite shrink + malloc relief | 148.3 / 149.2 (app 86.2/79.3, svc 62.1/69.9) | 141.0 / 149.2 (app 78.9/79.3, svc 62.1/69.9) | yes | Mean service -1.5 MiB on small dev-seed DB (dominant service cost is Tantivy 64 MiB writer heap); shrinks 9 open SQLite connections (150 MiB combined cache cap on large mailboxes) |
 | Step 2: app background cache trim (5 s after minimize/hide) | 139.7 / 150.6 (app 82.8/85.8, svc 57.0/64.8) | 134.4 / 145.2 (app 77.4/80.5, svc 56.9/64.7) | yes | Consistent -5.3 to -5.4 MiB app drop on minimize (even before heavy HTML/avatar/logo/translator caches); evicts HTML renders, inline images, avatars, sender logos, font cache, translator models, and 3 UI SQLite caches |
+| Step 3: macOS system memory pressure (`dispatch2` 0.3.1) | - | - | yes | Wires `DISPATCH_SOURCE_TYPE_MEMORYPRESSURE` (`WARN` / `CRITICAL`) in both service and app (reuses `dispatch2` 0.3.1 already in `Cargo.lock`, license `Zlib OR Apache-2.0 OR MIT`); triggers immediate trim even when foregrounded |
+| Step 4: `worker_threads(4)` in service runtime | svc 67.4 / 66.5 vs 73.7 / 65.6 default (mean -2.7 MiB) | - | **no (reverted)** | Gain (-2.7 MiB) below 5 MiB threshold AND initial `dev-seed` indexing slowed from 1915 / 1707 ms to 3273 / 2029 ms |
 
 ## Measurement log
 

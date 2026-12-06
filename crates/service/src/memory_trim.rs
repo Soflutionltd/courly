@@ -99,8 +99,10 @@ pub(crate) fn spawn_idle_trim(boot_state: Arc<BootSharedState>) -> JoinHandle<()
             return;
         }
         let activity = boot_state.idle_activity();
+        let pressure = Arc::new(Notify::new());
+        let _pressure_guard = memory_pressure::register(Arc::clone(&pressure));
         let state = Arc::clone(&boot_state);
-        run_idle_trim_loop(activity, cancel, IDLE_TRIM_DELAY, move || {
+        run_idle_trim_loop(activity, pressure, cancel, IDLE_TRIM_DELAY, move || {
             let state = Arc::clone(&state);
             async move {
                 trim_service_memory(&state).await;
@@ -115,8 +117,11 @@ pub(crate) fn spawn_idle_trim(boot_state: Arc<BootSharedState>) -> JoinHandle<()
 /// Starts armed (so post-boot caches are trimmed once the Service settles),
 /// waits for `delay` without new activity, runs `on_idle` once, and then parks
 /// without polling until `activity.record()` fires again or `cancel` triggers.
+/// A system memory-pressure signal (`pressure`) runs `on_idle` immediately
+/// regardless of whether the timer is armed or parked.
 pub(crate) async fn run_idle_trim_loop<F, Fut>(
     activity: IdleActivity,
+    pressure: Arc<Notify>,
     cancel: CancellationToken,
     delay: Duration,
     mut on_idle: F,
@@ -130,6 +135,10 @@ pub(crate) async fn run_idle_trim_loop<F, Fut>(
             tokio::select! {
                 biased;
                 () = cancel.cancelled() => return,
+                () = pressure.notified() => {
+                    on_idle().await;
+                    deadline = tokio::time::Instant::now() + delay;
+                }
                 () = activity.notified() => {
                     deadline = tokio::time::Instant::now() + delay;
                 }
@@ -140,11 +149,104 @@ pub(crate) async fn run_idle_trim_loop<F, Fut>(
             }
         }
 
-        tokio::select! {
-            biased;
-            () = cancel.cancelled() => return,
-            () = activity.notified() => {}
+        loop {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => return,
+                () = pressure.notified() => {
+                    on_idle().await;
+                }
+                () = activity.notified() => break,
+            }
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod memory_pressure {
+    use std::ffi::c_void;
+    use std::sync::Arc;
+
+    use dispatch2::{
+        _dispatch_source_type_memorypressure, DispatchObject as _, DispatchQueue,
+        DispatchQueueGlobalPriority, DispatchRetained, DispatchSource, GlobalQueueIdentifier,
+        dispatch_source_memorypressure_flags_t,
+    };
+    use tokio::sync::Notify;
+
+    pub(super) struct Guard {
+        source: DispatchRetained<DispatchSource>,
+    }
+
+    // SAFETY: `DispatchSource` is thread-safe for cancellation and release.
+    unsafe impl Send for Guard {}
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            self.source.cancel();
+        }
+    }
+
+    extern "C" fn on_pressure(context: *mut c_void) {
+        if context.is_null() {
+            return;
+        }
+        // SAFETY: `context` is the leaked `Arc<Notify>` pointer installed in
+        // `register`, kept alive until `on_cancel` runs after `source.cancel()`.
+        let notify = unsafe { &*context.cast::<Notify>() };
+        log::info!("macOS memory pressure warning/critical received in service; trimming caches");
+        notify.notify_one();
+    }
+
+    extern "C" fn on_cancel(context: *mut c_void) {
+        if context.is_null() {
+            return;
+        }
+        // SAFETY: matches `Arc::into_raw` in `register`; GCD guarantees the
+        // cancel handler runs once after all event handlers have finished.
+        let _ = unsafe { Arc::from_raw(context.cast::<Notify>()) };
+    }
+
+    pub(super) fn register(notify: Arc<Notify>) -> Guard {
+        let queue = DispatchQueue::global_queue(GlobalQueueIdentifier::Priority(
+            DispatchQueueGlobalPriority::Default,
+        ));
+        let mask = usize::try_from(
+            dispatch_source_memorypressure_flags_t::DISPATCH_MEMORYPRESSURE_WARN.0
+                | dispatch_source_memorypressure_flags_t::DISPATCH_MEMORYPRESSURE_CRITICAL.0,
+        )
+        .unwrap_or(0x6);
+        // SAFETY: `_dispatch_source_type_memorypressure` is a valid GCD source
+        // type with handle 0 and bitmask of `DISPATCH_MEMORYPRESSURE_*` flags.
+        let source = unsafe {
+            DispatchSource::new(
+                std::ptr::addr_of!(_dispatch_source_type_memorypressure).cast_mut(),
+                0,
+                mask,
+                Some(&queue),
+            )
+        };
+        let context = Arc::into_raw(notify).cast_mut().cast::<c_void>();
+        // SAFETY: `context` stays valid until `on_cancel` reclaims it.
+        unsafe {
+            source.set_context(context);
+        }
+        source.set_event_handler_f(on_pressure);
+        source.set_cancel_handler_f(on_cancel);
+        source.resume();
+        Guard { source }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod memory_pressure {
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    pub(super) struct Guard;
+
+    pub(super) fn register(_notify: Arc<Notify>) -> Guard {
+        Guard
     }
 }
 
@@ -156,12 +258,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn activity_resets_timer_and_trim_runs_once_per_idle_period() {
         let activity = IdleActivity::new();
+        let pressure = Arc::new(Notify::new());
         let cancel = CancellationToken::new();
         let trims = Arc::new(AtomicUsize::new(0));
 
         let trims_task = Arc::clone(&trims);
         let handle = tokio::spawn(run_idle_trim_loop(
             activity.clone(),
+            Arc::clone(&pressure),
             cancel.clone(),
             IDLE_TRIM_DELAY,
             move || {
@@ -209,6 +313,54 @@ mod tests {
         // Cancellation exits the loop immediately.
         cancel.cancel();
         handle.await.expect("idle trim task exited cleanly");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn memory_pressure_triggers_trim_immediately_even_when_active() {
+        let activity = IdleActivity::new();
+        let pressure = Arc::new(Notify::new());
+        let cancel = CancellationToken::new();
+        let trims = Arc::new(AtomicUsize::new(0));
+
+        let trims_task = Arc::clone(&trims);
+        let handle = tokio::spawn(run_idle_trim_loop(
+            activity.clone(),
+            Arc::clone(&pressure),
+            cancel.clone(),
+            IDLE_TRIM_DELAY,
+            move || {
+                let trims = Arc::clone(&trims_task);
+                async move {
+                    trims.fetch_add(1, Ordering::SeqCst);
+                }
+            },
+        ));
+
+        tokio::task::yield_now().await;
+        // Fire pressure after only 2 s (well before 10 s idle timeout).
+        tokio::time::advance(Duration::from_secs(2)).await;
+        pressure.notify_one();
+        tokio::task::yield_now().await;
+        assert_eq!(trims.load(Ordering::SeqCst), 1);
+
+        // Wait until idle timer completes and parks, then fire pressure again.
+        tokio::time::advance(Duration::from_secs(10)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(trims.load(Ordering::SeqCst), 2);
+
+        pressure.notify_one();
+        tokio::task::yield_now().await;
+        assert_eq!(trims.load(Ordering::SeqCst), 3);
+
+        cancel.cancel();
+        handle.await.expect("idle trim task exited cleanly");
+    }
+
+    #[test]
+    fn memory_pressure_source_registers_and_cancels_cleanly() {
+        let notify = Arc::new(Notify::new());
+        let guard = memory_pressure::register(notify);
+        drop(guard);
     }
 
     #[test]

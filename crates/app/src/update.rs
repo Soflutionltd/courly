@@ -1314,6 +1314,7 @@ impl ReadyApp {
                 self.trim_app_caches();
                 Task::none()
             }
+            Message::SystemMemoryPressure => self.handle_system_memory_pressure(),
             Message::ContactPhotosReloaded => Task::none(),
             Message::ReadingPaneInlineImagesRestored {
                 account_id,

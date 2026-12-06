@@ -71,11 +71,27 @@ pub(crate) fn visibility_subscription() -> iced::Subscription<AppVisibility> {
     })
 }
 
+/// Subscribe to macOS system memory-pressure warnings (`WARN` / `CRITICAL`).
+pub(crate) fn memory_pressure_subscription() -> iced::Subscription<()> {
+    iced::Subscription::run(|| {
+        iced::stream::channel(8, async |mut output| {
+            let (sender, mut receiver) = iced::futures::channel::mpsc::unbounded();
+            let _guard = platform::register_memory_pressure(sender);
+            while let Some(()) = iced::futures::StreamExt::next(&mut receiver).await {
+                if output.send(()).await.is_err() {
+                    break;
+                }
+            }
+        })
+    })
+}
+
 impl ReadyApp {
     /// Start the 5 s countdown to evict rebuildable caches while all windows
     /// are hidden or minimized. No-op if caches are already trimmed or a timer
     /// is already armed.
     pub(crate) fn schedule_background_trim(&mut self) -> Task<Message> {
+        self.app_hidden = true;
         if self.caches_trimmed || self.background_trim_task.is_some() {
             return Task::none();
         }
@@ -87,9 +103,24 @@ impl ReadyApp {
         task
     }
 
+    /// React to macOS warning/critical memory pressure immediately, even when
+    /// the app is in the foreground.
+    pub(crate) fn handle_system_memory_pressure(&mut self) -> Task<Message> {
+        if let Some(handle) = self.background_trim_task.take() {
+            handle.abort();
+        }
+        self.trim_app_caches();
+        if self.app_hidden {
+            return Task::none();
+        }
+        self.caches_trimmed = false;
+        self.restore_visible_message_bodies()
+    }
+
     /// Cancel any pending trim timer and restore evicted caches on demand when
     /// a window becomes visible or focused again.
     pub(crate) fn handle_app_foregrounded(&mut self) -> Task<Message> {
+        self.app_hidden = false;
         if let Some(handle) = self.background_trim_task.take() {
             handle.abort();
         }
@@ -115,6 +146,13 @@ impl ReadyApp {
         if let Some(chat) = self.chat_timeline.as_mut() {
             chat.refresh_image_handles();
         }
+
+        tasks.push(self.restore_visible_message_bodies());
+        Task::batch(tasks)
+    }
+
+    fn restore_visible_message_bodies(&mut self) -> Task<Message> {
+        let mut tasks = Vec::new();
 
         if let Some((account_id, thread_id)) = self.reading_pane.needs_inline_image_reload() {
             let db = Arc::clone(&self.db);
@@ -391,6 +429,75 @@ mod platform {
 
         ObserverGuard { tokens }
     }
+
+    pub(super) struct MemoryPressureGuard {
+        source: dispatch2::DispatchRetained<dispatch2::DispatchSource>,
+    }
+
+    // SAFETY: `DispatchSource` is thread-safe for cancellation and drop.
+    unsafe impl Send for MemoryPressureGuard {}
+
+    impl Drop for MemoryPressureGuard {
+        fn drop(&mut self) {
+            self.source.cancel();
+        }
+    }
+
+    extern "C" fn on_memory_pressure(context: *mut std::ffi::c_void) {
+        if context.is_null() {
+            return;
+        }
+        // SAFETY: `context` was created with `Box::into_raw` in
+        // `register_memory_pressure` and stays live until `on_pressure_cancel`.
+        let tx = unsafe { &*context.cast::<UnboundedSender<()>>() };
+        log::info!("macOS memory pressure warning/critical received in app; trimming caches");
+        let _ = tx.unbounded_send(());
+    }
+
+    extern "C" fn on_pressure_cancel(context: *mut std::ffi::c_void) {
+        if context.is_null() {
+            return;
+        }
+        // SAFETY: matches `Box::into_raw` in `register_memory_pressure`; GCD
+        // guarantees this runs once after all event handlers complete.
+        let _ = unsafe { Box::from_raw(context.cast::<UnboundedSender<()>>()) };
+    }
+
+    pub(super) fn register_memory_pressure(sender: UnboundedSender<()>) -> MemoryPressureGuard {
+        use dispatch2::{
+            _dispatch_source_type_memorypressure, DispatchObject as _, DispatchQueue,
+            DispatchQueueGlobalPriority, DispatchSource, GlobalQueueIdentifier,
+            dispatch_source_memorypressure_flags_t,
+        };
+
+        let queue = DispatchQueue::global_queue(GlobalQueueIdentifier::Priority(
+            DispatchQueueGlobalPriority::Default,
+        ));
+        let mask = usize::try_from(
+            dispatch_source_memorypressure_flags_t::DISPATCH_MEMORYPRESSURE_WARN.0
+                | dispatch_source_memorypressure_flags_t::DISPATCH_MEMORYPRESSURE_CRITICAL.0,
+        )
+        .unwrap_or(0x6);
+        // SAFETY: `_dispatch_source_type_memorypressure` is a valid GCD source
+        // type with handle 0 and bitmask of `DISPATCH_MEMORYPRESSURE_*` flags.
+        let source = unsafe {
+            DispatchSource::new(
+                std::ptr::addr_of!(_dispatch_source_type_memorypressure).cast_mut(),
+                0,
+                mask,
+                Some(&queue),
+            )
+        };
+        let context = Box::into_raw(Box::new(sender)).cast::<std::ffi::c_void>();
+        // SAFETY: `context` lives until `on_pressure_cancel` frees it.
+        unsafe {
+            source.set_context(context);
+        }
+        source.set_event_handler_f(on_memory_pressure);
+        source.set_cancel_handler_f(on_pressure_cancel);
+        source.resume();
+        MemoryPressureGuard { source }
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -400,11 +507,16 @@ mod platform {
     use super::AppVisibility;
 
     pub(super) struct ObserverGuard;
+    pub(super) struct MemoryPressureGuard;
 
     pub(super) fn register_visibility_observers(
         _sender: &UnboundedSender<AppVisibility>,
     ) -> ObserverGuard {
         ObserverGuard
+    }
+
+    pub(super) fn register_memory_pressure(_sender: UnboundedSender<()>) -> MemoryPressureGuard {
+        MemoryPressureGuard
     }
 }
 

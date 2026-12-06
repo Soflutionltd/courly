@@ -586,6 +586,8 @@ pub enum Message {
     AppVisibilityChanged(crate::memory_trim::AppVisibility),
     /// Fired 5 s after the app became hidden/minimized to release caches.
     BackgroundTrimElapsed,
+    /// macOS reported warning or critical system memory pressure.
+    SystemMemoryPressure,
     /// Contact photos finished reloading from disk after a background trim.
     ContactPhotosReloaded,
     /// Evicted inline CID images finished reloading for the reading pane.
