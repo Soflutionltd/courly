@@ -171,6 +171,7 @@ pub struct PreferencesState {
     pub compose_send_check: bool,
     pub proofread_enabled: bool,
     pub proofread_autocorrect: bool,
+    pub auto_capitalize: bool,
     /// One of `PROOFREAD_LANGUAGES`.
     pub proofread_language: String,
     /// One of `MARK_AS_READ_OPTIONS`.

@@ -454,6 +454,8 @@ pub struct Settings {
     pub proofread_enabled: bool,
     /// Correct, as one types, the mistakes whose fix cannot be wrong.
     pub proofread_autocorrect: bool,
+    /// Sentences typed start with a capital letter.
+    pub auto_capitalize: bool,
     /// The language what one writes is checked in, one of
     /// `PROOFREAD_LANGUAGES`.
     pub proofread_language: String,
@@ -626,6 +628,10 @@ impl Settings {
         self.compose_send_check = ui.compose_send_check;
         self.proofread_enabled = ui.proofread_enabled;
         self.proofread_autocorrect = ui.proofread_autocorrect;
+        self.auto_capitalize = ui
+            .auto_capitalize
+            .unwrap_or_else(crate::sentence_capitals::system_default);
+        rte::capitalize::set_enabled(self.auto_capitalize);
         if let Some(language) = ui
             .proofread_language
             .as_deref()
@@ -773,6 +779,7 @@ impl Settings {
             compose_send_check: self.compose_send_check,
             proofread_enabled: self.proofread_enabled,
             proofread_autocorrect: self.proofread_autocorrect,
+            auto_capitalize: self.auto_capitalize,
             proofread_language: self.proofread_language.clone(),
             mark_as_read: self.mark_as_read.clone(),
             undo_delay: self.undo_delay.clone(),
@@ -815,6 +822,8 @@ impl Settings {
         self.compose_send_check = prefs.compose_send_check;
         self.proofread_enabled = prefs.proofread_enabled;
         self.proofread_autocorrect = prefs.proofread_autocorrect;
+        self.auto_capitalize = prefs.auto_capitalize;
+        rte::capitalize::set_enabled(self.auto_capitalize);
         self.proofread_language = prefs.proofread_language.clone();
         self.mark_as_read = prefs.mark_as_read.clone();
         self.undo_delay = prefs.undo_delay.clone();
@@ -858,6 +867,7 @@ impl Default for Settings {
             compose_send_check: true,
             proofread_enabled: true,
             proofread_autocorrect: false,
+            auto_capitalize: true,
             proofread_language: PROOFREAD_AUTO.into(),
             mark_as_read: "After 2 Seconds".into(),
             undo_delay: "5".into(),
@@ -913,6 +923,7 @@ impl Default for Settings {
             compose_send_check: true,
             proofread_enabled: true,
             proofread_autocorrect: false,
+            auto_capitalize: true,
             proofread_language: PROOFREAD_AUTO.into(),
             proofread_dictionary: std::collections::HashSet::new(),
             list_oldest_first: false,
@@ -1107,6 +1118,7 @@ mod tests {
             search_history: None,
             proofread_enabled: true,
             proofread_autocorrect: false,
+            auto_capitalize: Some(true),
             proofread_language: None,
             proofread_dictionary: None,
             list_oldest_first: false,

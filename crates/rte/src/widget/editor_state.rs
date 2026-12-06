@@ -122,6 +122,9 @@ pub struct EditorState {
     /// document, none when the caret is in the document itself. The
     /// selection is relative to the blocks of that cell.
     scope: Vec<CellStep>,
+    /// Whether this editor capitalizes the start of sentences, overriding
+    /// the app-wide switch in [`crate::capitalize`].
+    sentence_capitals: Option<bool>,
 }
 
 impl EditorState {
@@ -142,6 +145,7 @@ impl EditorState {
             drag: None,
             internal_clipboard: None,
             scope: Vec::new(),
+            sentence_capitals: None,
         }
     }
 
@@ -584,7 +588,23 @@ impl EditorState {
     pub fn perform(&mut self, action: Action) {
         match action {
             Action::Edit(edit_action) => {
+                // A letter typed at the start of a sentence gets its capital
+                // once it is in, as an undo step of its own.
+                let capital = match &edit_action {
+                    EditAction::InsertText(typed)
+                        if self
+                            .sentence_capitals
+                            .unwrap_or_else(crate::capitalize::enabled)
+                            && self.selection.is_collapsed() =>
+                    {
+                        crate::capitalize::capital_of(typed)
+                    }
+                    _ => None,
+                };
                 self.apply_action(edit_action);
+                if let Some(capital) = capital {
+                    self.in_scope(|state| state.capitalize_typed_letter(capital));
+                }
                 // An edit asked for from outside the text, a toolbar button
                 // above all, hands the keyboard back to the text: typing
                 // goes on at once, in the style just chosen, as in Word.
@@ -879,6 +899,49 @@ impl EditorState {
         let selection = self.selection;
         self.undo_stack.break_group();
         self.undo_stack.push(ops, selection, selection);
+        self.undo_stack.break_group();
+    }
+
+    /// Put `capital` in place of the letter just typed before the caret
+    /// when it starts a sentence, as an undo step of its own: undoing right
+    /// after keeps the lowercase letter, as on macOS.
+    fn capitalize_typed_letter(&mut self, capital: char) {
+        let caret = self.selection.focus;
+        if !self.selection.is_collapsed() || caret.offset == 0 {
+            return;
+        }
+        let Some(block) = self.document.block(caret.block_index) else {
+            return;
+        };
+        if block.runs().is_none() {
+            return;
+        }
+        let before: String = block
+            .flattened_text()
+            .chars()
+            .take(caret.offset - 1)
+            .collect();
+        if !crate::capitalize::starts_sentence(&before) {
+            return;
+        }
+        let letter =
+            DocSelection::range(DocPosition::new(caret.block_index, caret.offset - 1), caret);
+        let ops = rules::resolve(
+            &self.document,
+            letter,
+            EditAction::InsertText(capital.to_string()),
+            InlineStyle::empty(),
+        );
+        if ops.is_empty() {
+            return;
+        }
+        for op in &ops {
+            op.apply(&mut self.document);
+        }
+        normalize_blocks(&mut self.document, &[caret.block_index]);
+        self.selection = DocSelection::caret(caret);
+        self.undo_stack.break_group();
+        self.undo_stack.push(ops, self.selection, self.selection);
         self.undo_stack.break_group();
     }
 
@@ -2838,6 +2901,64 @@ mod tests {
         for ch in text.chars() {
             state.perform(Action::Edit(EditAction::InsertText(ch.to_string())));
         }
+    }
+
+    fn capitalizing_editor() -> EditorState {
+        let mut state = EditorState::new();
+        state.sentence_capitals = Some(true);
+        state
+    }
+
+    #[test]
+    fn sentences_typed_start_with_a_capital() {
+        let mut state = capitalizing_editor();
+        type_chars(&mut state, "bonjour. merci ! à demain ? oui");
+        assert_eq!(
+            block_texts(&state),
+            vec!["Bonjour. Merci ! À demain ? Oui".to_owned()]
+        );
+        assert_eq!(
+            state.selection,
+            DocSelection::caret(DocPosition::new(0, 31))
+        );
+
+        state.perform(Action::Edit(EditAction::SplitBlock));
+        type_chars(&mut state, "cordialement");
+        assert_eq!(block_texts(&state)[1], "Cordialement");
+    }
+
+    #[test]
+    fn abbreviations_and_addresses_keep_their_lowercase() {
+        let mut state = capitalizing_editor();
+        type_chars(&mut state, "voir www.example.com, cf. le site, etc. merci");
+        assert_eq!(
+            block_texts(&state),
+            vec!["Voir www.example.com, cf. le site, etc. merci".to_owned()]
+        );
+    }
+
+    #[test]
+    fn undo_right_after_the_capital_keeps_the_lowercase_letter() {
+        let mut state = capitalizing_editor();
+        type_chars(&mut state, "iphone");
+        assert_eq!(block_texts(&state), vec!["Iphone".to_owned()]);
+
+        // The letters typed after it undo first, then the capital alone.
+        state.perform(Action::Undo);
+        assert_eq!(block_texts(&state), vec!["I".to_owned()]);
+        state.perform(Action::Undo);
+        assert_eq!(block_texts(&state), vec!["i".to_owned()]);
+        assert_eq!(state.selection, DocSelection::caret(DocPosition::new(0, 1)));
+        type_chars(&mut state, "phone");
+        assert_eq!(block_texts(&state), vec!["iphone".to_owned()]);
+    }
+
+    #[test]
+    fn without_the_setting_nothing_changes() {
+        let mut state = EditorState::new();
+        state.sentence_capitals = Some(false);
+        type_chars(&mut state, "bonjour. merci");
+        assert_eq!(block_texts(&state), vec!["bonjour. merci".to_owned()]);
     }
 
     #[test]

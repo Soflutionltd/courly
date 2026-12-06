@@ -13,6 +13,7 @@
 //! on iced for rendering, input handling, and cursor management.
 
 pub mod autolink;
+pub mod capitalize;
 pub mod compose;
 pub mod document;
 pub mod html_parse;

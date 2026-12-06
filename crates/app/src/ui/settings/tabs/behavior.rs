@@ -15,21 +15,29 @@ pub(super) fn composing_tab(state: &Settings) -> Element<'_, SettingsMessage> {
 
     col = col.push(section(
         tr(t!("settings.behavior.writing")),
-        vec![setting_row_with_description(
-            tr(t!("settings.behavior.mail_font")),
-            Some(tr(t!("settings.behavior.mail_font_description"))),
-            crate::ui::widgets::mail_font_picker(
-                &state.mail_font_bar,
-                SettingsMessage::MailFontToggleMenu,
-                SettingsMessage::MailFontQuery,
-                SettingsMessage::MailFontChanged,
-                Some(crate::ui::widgets::FontInstall {
-                    from_file: SettingsMessage::InstallFonts,
-                    open_manager: SettingsMessage::OpenFontManager,
-                }),
+        vec![
+            setting_row_with_description(
+                tr(t!("settings.behavior.mail_font")),
+                Some(tr(t!("settings.behavior.mail_font_description"))),
+                crate::ui::widgets::mail_font_picker(
+                    &state.mail_font_bar,
+                    SettingsMessage::MailFontToggleMenu,
+                    SettingsMessage::MailFontQuery,
+                    SettingsMessage::MailFontChanged,
+                    Some(crate::ui::widgets::FontInstall {
+                        from_file: SettingsMessage::InstallFonts,
+                        open_manager: SettingsMessage::OpenFontManager,
+                    }),
+                ),
+                SettingsMessage::MailFontToggleMenu(crate::ui::widgets::FormatMenu::Font),
             ),
-            SettingsMessage::MailFontToggleMenu(crate::ui::widgets::FormatMenu::Font),
-        )],
+            toggle_row(
+                tr(t!("settings.behavior.auto_capitalize")),
+                t!("settings.behavior.auto_capitalize_description"),
+                state.auto_capitalize,
+                SettingsMessage::ToggleAutoCapitalize,
+            ),
+        ],
     ));
     col = col.push(proofreading_section(state));
     col = col.push(super::general::sending_section(state));

@@ -186,6 +186,8 @@ pub struct UiBootstrapSnapshot {
     pub proofread_dictionary: Option<String>,
     /// Mail lists show the oldest mail first.
     pub list_oldest_first: bool,
+    /// Sentences typed start with a capital letter; unset follows macOS.
+    pub auto_capitalize: Option<bool>,
 }
 
 const SECURE_SETTING_KEYS: &[&str] = &[
@@ -414,6 +416,7 @@ pub fn get_ui_bootstrap_snapshot(
         proofread_language: get("proofread_language"),
         proofread_dictionary: get("proofread_dictionary"),
         list_oldest_first: get_bool("list_oldest_first", false),
+        auto_capitalize: get("auto_capitalize").map(|value| value != "false"),
     })
 }
 
