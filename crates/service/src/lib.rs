@@ -127,6 +127,7 @@ pub fn run_service_blocking() -> ! {
     logging::cleanup_stale_logs(&app_data_dir);
 
     let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
         .enable_all()
         .thread_name("courly-service")
         .build()

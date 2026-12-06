@@ -65,9 +65,16 @@ use service_state::search_write::{
 
 use crate::boot_progress::NotificationSender;
 
-/// Heap budget for the Tantivy writer. 64 MB is the same value the
-/// pre-Phase-3 unified `SearchState::init` used.
-const WRITER_HEAP_BYTES: usize = 64 * 1024 * 1024;
+/// Heap budget for the Tantivy writer when actively indexing. Tantivy requires
+/// at least 15,000,000 bytes per indexing thread; 1 thread at 15 MB keeps peak
+/// memory 4x lower than the previous 64 MiB multi-thread arena, and the writer
+/// is released in full after `WRITER_IDLE_RELEASE_DELAY` without writes.
+const WRITER_HEAP_BYTES: usize = 15_000_000;
+const WRITER_NUM_THREADS: usize = 1;
+
+/// How long after the last commit with no pending docs before releasing the
+/// Tantivy `IndexWriter` and returning its heap + worker threads to the OS.
+const WRITER_IDLE_RELEASE_DELAY: Duration = Duration::from_secs(10);
 
 /// Construct + spawn the Service-side search writer task.
 ///
@@ -104,6 +111,22 @@ pub fn spawn_in_index_dir(
     notification_tx: NotificationSender,
     service_generation: u32,
 ) -> Result<(SearchWriteHandle, tokio::task::JoinHandle<()>), String> {
+    spawn_in_index_dir_with_idle_delay(
+        index_dir,
+        db_read,
+        notification_tx,
+        service_generation,
+        WRITER_IDLE_RELEASE_DELAY,
+    )
+}
+
+fn spawn_in_index_dir_with_idle_delay(
+    index_dir: &Path,
+    db_read: ReadDbState,
+    notification_tx: NotificationSender,
+    service_generation: u32,
+    idle_release_delay: Duration,
+) -> Result<(SearchWriteHandle, tokio::task::JoinHandle<()>), String> {
     let handle = tokio::runtime::Handle::try_current()
         .map_err(|_| "search writer requires a tokio runtime".to_string())?;
     if !matches!(
@@ -114,11 +137,7 @@ pub fn spawn_in_index_dir(
     }
 
     let (index, schema) = open_or_create_search_index_at(index_dir)?;
-    let writer: IndexWriter = index
-        .writer(WRITER_HEAP_BYTES)
-        .map_err(|e| format!("create search writer: {e}"))?;
     let fields = Fields::from_schema(&schema);
-    drop(index);
 
     let (tx, rx) = mpsc::channel::<WriterCommand>(COMMAND_QUEUE_CAPACITY);
     // Phase 4 review-pass fix: capture and return the writer task's
@@ -132,99 +151,153 @@ pub fn spawn_in_index_dir(
     // sentinel-before-flush race with no test catching it. Now the
     // drain explicitly observes the writer's exit.
     let task_handle = tokio::spawn(run_writer_task(
-        writer,
+        index,
         fields,
         rx,
         db_read,
         notification_tx,
         service_generation,
+        idle_release_delay,
     ));
     Ok((SearchWriteHandle::from_sender(tx), task_handle))
 }
 
-/// Runner body. Owns the `IndexWriter` and `Fields`; processes
-/// `WriterCommand`s sequentially; commits on cadence triggers.
+struct WriterContext {
+    index: tantivy::Index,
+    writer: Option<IndexWriter>,
+    fields: Fields,
+    pending_docs: u64,
+    first_uncommitted: Option<Instant>,
+    idle_since: Option<Instant>,
+    db_read: ReadDbState,
+    notification_tx: NotificationSender,
+    service_generation: u32,
+}
+
+impl WriterContext {
+    fn ensure_writer(&mut self) -> Result<&mut IndexWriter, String> {
+        if self.writer.is_none() {
+            let created = tokio::task::block_in_place(|| {
+                self.index
+                    .writer_with_num_threads(WRITER_NUM_THREADS, WRITER_HEAP_BYTES)
+                    .map_err(|e| format!("create search writer: {e}"))
+            })?;
+            self.writer = Some(created);
+        }
+        self.idle_since = None;
+        self.writer
+            .as_mut()
+            .ok_or_else(|| "search writer unexpectedly missing".to_string())
+    }
+
+    fn release_idle_writer(&mut self) {
+        if let Some(writer) = self.writer.take() {
+            tokio::task::block_in_place(|| {
+                if let Err(e) = writer.wait_merging_threads() {
+                    log::warn!("search_writer idle release wait_merging_threads failed: {e}");
+                }
+            });
+            let freed = crate::memory_trim::release_allocator_memory();
+            log::info!("search_writer released idle Tantivy IndexWriter (freed={freed}B)");
+        }
+        self.idle_since = None;
+    }
+
+    fn mark_idle_if_open(&mut self) {
+        if self.writer.is_some() && self.pending_docs == 0 && self.idle_since.is_none() {
+            self.idle_since = Some(Instant::now());
+        }
+    }
+}
+
+/// Runner body. Owns the `Index` and lazily opens/releases the `IndexWriter`;
+/// processes `WriterCommand`s sequentially; commits on cadence triggers.
 async fn run_writer_task(
-    mut writer: IndexWriter,
+    index: tantivy::Index,
     fields: Fields,
     mut rx: mpsc::Receiver<WriterCommand>,
     db_read: ReadDbState,
     notification_tx: NotificationSender,
     service_generation: u32,
+    idle_release_delay: Duration,
 ) {
-    let mut pending_docs: u64 = 0;
-    let mut first_uncommitted: Option<Instant> = None;
+    let mut ctx = WriterContext {
+        index,
+        writer: None,
+        fields,
+        pending_docs: 0,
+        first_uncommitted: None,
+        idle_since: None,
+        db_read,
+        notification_tx,
+        service_generation,
+    };
 
     loop {
-        // Sleep deadline: COMMIT_TIME_THRESHOLD past the first
-        // uncommitted doc, or far in the future if nothing is queued.
-        // The "1 hour" sentinel just keeps the select! arm valid; the
-        // recv branch dominates when the queue is idle.
-        let deadline = first_uncommitted
-            .map(|t| t + COMMIT_TIME_THRESHOLD)
-            .unwrap_or_else(|| Instant::now() + Duration::from_secs(3600));
+        // Sleep deadline: COMMIT_TIME_THRESHOLD past the first uncommitted doc,
+        // or idle_release_delay past the last commit while a writer is
+        // still open, or a long sentinel when parked with no writer allocated.
+        let deadline = if let Some(first) = ctx.first_uncommitted {
+            first + COMMIT_TIME_THRESHOLD
+        } else if let Some(idle_since) = ctx.idle_since {
+            idle_since + idle_release_delay
+        } else {
+            Instant::now() + Duration::from_secs(3600)
+        };
 
         tokio::select! {
             cmd = rx.recv() => match cmd {
                 Some(c) => {
-                    notification_tx.record_activity();
-                    apply_command(
-                        &mut writer,
-                        &fields,
-                        c,
-                        &mut pending_docs,
-                        &mut first_uncommitted,
-                        &db_read,
-                        &notification_tx,
-                        service_generation,
-                    )
-                    .await;
+                    ctx.notification_tx.record_activity();
+                    apply_command(&mut ctx, c).await;
+                    ctx.mark_idle_if_open();
                 }
                 None => {
                     // All senders dropped (drain path). Commit any
-                    // straggler docs and exit.
-                    if pending_docs > 0 {
+                    // straggler docs and exit cleanly.
+                    if ctx.pending_docs > 0
+                        && let Some(writer) = ctx.writer.as_mut()
+                    {
                         let _ = commit_and_notify(
-                            &mut writer,
-                            &notification_tx,
-                            service_generation,
+                            writer,
+                            &ctx.notification_tx,
+                            ctx.service_generation,
                         )
                         .await;
                     }
+                    ctx.release_idle_writer();
                     log::info!("Search writer task exiting cleanly");
                     return;
                 }
             },
             () = tokio::time::sleep_until(deadline.into()) => {
-                if pending_docs > 0 {
-                    if let Err(e) = commit_and_notify(
-                        &mut writer,
-                        &notification_tx,
-                        service_generation,
-                    )
-                    .await
+                if ctx.pending_docs > 0 {
+                    if let Some(writer) = ctx.writer.as_mut()
+                        && let Err(e) = commit_and_notify(
+                            writer,
+                            &ctx.notification_tx,
+                            ctx.service_generation,
+                        )
+                        .await
                     {
                         log::warn!("Time-triggered commit failed: {e}");
                     }
-                    pending_docs = 0;
-                    first_uncommitted = None;
+                    ctx.pending_docs = 0;
+                    ctx.first_uncommitted = None;
+                    ctx.mark_idle_if_open();
+                } else if ctx.writer.is_some()
+                    && ctx
+                        .idle_since
+                        .is_some_and(|t| t.elapsed() >= idle_release_delay)
+                {
+                    ctx.release_idle_writer();
                 }
             }
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn apply_command(
-    writer: &mut IndexWriter,
-    fields: &Fields,
-    cmd: WriterCommand,
-    pending_docs: &mut u64,
-    first_uncommitted: &mut Option<Instant>,
-    db_read: &ReadDbState,
-    notification_tx: &NotificationSender,
-    service_generation: u32,
-) {
+async fn apply_command(ctx: &mut WriterContext, cmd: WriterCommand) {
     match cmd {
         WriterCommand::Index { mut docs, ack } => {
             // Phase 7 (C2 fix): writer-side DB enrichment for thin
@@ -241,7 +314,7 @@ async fn apply_command(
             // already joined the same DB tables to build it).
             // `has_attachment == false` means the message has no
             // attachment rows; no DB read needed.
-            enrich_thin_docs(&mut docs, db_read).await;
+            enrich_thin_docs(&mut docs, &ctx.db_read).await;
             // Phase 7 (M6 fix): drop docs whose message_id is no
             // longer in the canonical messages table at apply time.
             // Closes the index-after-delete race: sync emits a Delete
@@ -250,62 +323,83 @@ async fn apply_command(
             // the writer would re-create the just-deleted doc via
             // delete_term + add_document. One batched SELECT per
             // Index command, no per-doc lookup.
-            filter_deleted_messages(&mut docs, db_read).await;
-            let result = tokio::task::block_in_place(|| {
-                for doc in &docs {
-                    let tantivy_doc = build_search_doc(fields, doc);
-                    // Replace any existing doc for this message_id by
-                    // first deleting then adding.
-                    writer.delete_term(Term::from_field_text(fields.message_id, &doc.message_id));
-                    writer
-                        .add_document(tantivy_doc)
-                        .map_err(|e| format!("add document: {e}"))?;
-                }
-                Ok::<(), String>(())
-            });
-            #[allow(clippy::cast_possible_truncation)]
+            filter_deleted_messages(&mut docs, &ctx.db_read).await;
+            if docs.is_empty() {
+                let _ = ack.send(Ok(()));
+                return;
+            }
+            let fields = ctx.fields.clone();
+            let result = match ctx.ensure_writer() {
+                Ok(writer) => tokio::task::block_in_place(|| {
+                    for doc in &docs {
+                        let tantivy_doc = build_search_doc(&fields, doc);
+                        // Replace any existing doc for this message_id by
+                        // first deleting then adding.
+                        writer
+                            .delete_term(Term::from_field_text(fields.message_id, &doc.message_id));
+                        writer
+                            .add_document(tantivy_doc)
+                            .map_err(|e| format!("add document: {e}"))?;
+                    }
+                    Ok::<(), String>(())
+                }),
+                Err(e) => Err(e),
+            };
             if result.is_ok() {
-                *pending_docs += docs.len() as u64;
-                if first_uncommitted.is_none() {
-                    *first_uncommitted = Some(Instant::now());
+                ctx.pending_docs += docs.len() as u64;
+                if ctx.first_uncommitted.is_none() {
+                    ctx.first_uncommitted = Some(Instant::now());
                 }
                 record_search_write("search.index").await;
             }
             let _ = ack.send(result);
         }
         WriterCommand::Delete { ids, ack } => {
-            let result = tokio::task::block_in_place(|| {
-                for id in &ids {
-                    writer.delete_term(Term::from_field_text(fields.message_id, id));
-                }
-                Ok::<(), String>(())
-            });
-            #[allow(clippy::cast_possible_truncation)]
+            if ids.is_empty() {
+                let _ = ack.send(Ok(()));
+                return;
+            }
+            let fields = ctx.fields.clone();
+            let result = match ctx.ensure_writer() {
+                Ok(writer) => tokio::task::block_in_place(|| {
+                    for id in &ids {
+                        writer.delete_term(Term::from_field_text(fields.message_id, id));
+                    }
+                    Ok::<(), String>(())
+                }),
+                Err(e) => Err(e),
+            };
             if result.is_ok() {
-                *pending_docs += ids.len() as u64;
-                if first_uncommitted.is_none() {
-                    *first_uncommitted = Some(Instant::now());
+                ctx.pending_docs += ids.len() as u64;
+                if ctx.first_uncommitted.is_none() {
+                    ctx.first_uncommitted = Some(Instant::now());
                 }
                 record_search_write("search.delete").await;
             }
             let _ = ack.send(result);
         }
         WriterCommand::Clear { ack } => {
-            let result = tokio::task::block_in_place(|| {
-                writer
-                    .delete_all_documents()
-                    .map_err(|e| format!("clear index: {e}"))?;
-                Ok::<(), String>(())
-            });
+            let result = match ctx.ensure_writer() {
+                Ok(writer) => tokio::task::block_in_place(|| {
+                    writer
+                        .delete_all_documents()
+                        .map_err(|e| format!("clear index: {e}"))?;
+                    Ok::<(), String>(())
+                }),
+                Err(e) => Err(e),
+            };
             if result.is_ok() {
-                let commit_result =
-                    commit_and_notify(writer, notification_tx, service_generation).await;
+                let commit_result = if let Some(writer) = ctx.writer.as_mut() {
+                    commit_and_notify(writer, &ctx.notification_tx, ctx.service_generation).await
+                } else {
+                    Ok(())
+                };
                 let final_result = result.and(commit_result);
                 if final_result.is_ok() {
                     record_search_write("search.clear").await;
                 }
-                *pending_docs = 0;
-                *first_uncommitted = None;
+                ctx.pending_docs = 0;
+                ctx.first_uncommitted = None;
                 let _ = ack.send(final_result);
             } else {
                 let _ = ack.send(result);
@@ -313,26 +407,33 @@ async fn apply_command(
             return;
         }
         WriterCommand::FlushNow { ack } => {
-            let commit_result =
-                commit_and_notify(writer, notification_tx, service_generation).await;
+            let commit_result = if let Some(writer) = ctx.writer.as_mut() {
+                commit_and_notify(writer, &ctx.notification_tx, ctx.service_generation).await
+            } else {
+                emit_index_committed(&ctx.notification_tx, ctx.service_generation).await;
+                Ok(())
+            };
             if commit_result.is_ok() {
                 crate::test_counters::delay_if_configured("search.flush").await;
                 crate::test_counters::record("search.flush");
             }
-            *pending_docs = 0;
-            *first_uncommitted = None;
+            ctx.pending_docs = 0;
+            ctx.first_uncommitted = None;
             let _ = ack.send(commit_result);
             return;
         }
     }
 
     // Size-triggered commit, applied uniformly after every Index/Delete.
-    if *pending_docs >= COMMIT_DOC_THRESHOLD {
-        if let Err(e) = commit_and_notify(writer, notification_tx, service_generation).await {
+    if ctx.pending_docs >= COMMIT_DOC_THRESHOLD {
+        if let Some(writer) = ctx.writer.as_mut()
+            && let Err(e) =
+                commit_and_notify(writer, &ctx.notification_tx, ctx.service_generation).await
+        {
             log::warn!("Size-triggered commit failed: {e}");
         }
-        *pending_docs = 0;
-        *first_uncommitted = None;
+        ctx.pending_docs = 0;
+        ctx.first_uncommitted = None;
     }
 }
 
@@ -345,6 +446,22 @@ async fn record_search_write(kind: &str) {
     crate::test_counters::record("search.write");
 }
 
+async fn emit_index_committed(notification_tx: &NotificationSender, service_generation: u32) {
+    let notif = Notification::IndexCommitted(IndexCommitted { service_generation });
+    match tokio::time::timeout(INDEX_COMMITTED_SEND_TIMEOUT, notification_tx.send(notif)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(_)) => {
+            log::warn!("IndexCommitted send: notification queue closed (UI is probably gone)");
+        }
+        Err(_) => {
+            log::warn!(
+                "IndexCommitted send timed out after {} s; UI consumer wedged. Dropping; the next IndexCommitted will catch up.",
+                INDEX_COMMITTED_SEND_TIMEOUT.as_secs(),
+            );
+        }
+    }
+}
+
 async fn commit_and_notify(
     writer: &mut IndexWriter,
     notification_tx: &NotificationSender,
@@ -353,20 +470,7 @@ async fn commit_and_notify(
     let commit_result =
         tokio::task::block_in_place(|| writer.commit().map_err(|e| format!("commit: {e}")));
     if commit_result.is_ok() {
-        let notif = Notification::IndexCommitted(IndexCommitted { service_generation });
-        match tokio::time::timeout(INDEX_COMMITTED_SEND_TIMEOUT, notification_tx.send(notif)).await
-        {
-            Ok(Ok(())) => {}
-            Ok(Err(_)) => {
-                log::warn!("IndexCommitted send: notification queue closed (UI is probably gone)");
-            }
-            Err(_) => {
-                log::warn!(
-                    "IndexCommitted send timed out after {} s; UI consumer wedged. Dropping; the next IndexCommitted will catch up.",
-                    INDEX_COMMITTED_SEND_TIMEOUT.as_secs(),
-                );
-            }
-        }
+        emit_index_committed(notification_tx, service_generation).await;
     }
     commit_result.map(|_| ())
 }
@@ -485,5 +589,112 @@ async fn enrich_thin_docs(docs: &mut [search::SearchDocument], db_read: &ReadDbS
                 extracted_text: r.extracted_text,
             })
             .collect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use search::SearchDocument;
+    use tantivy::collector::Count;
+    use tantivy::query::AllQuery;
+
+    fn sample_doc(id: &str, subject: &str) -> SearchDocument {
+        SearchDocument {
+            message_id: id.to_string(),
+            thread_id: format!("thr-{id}"),
+            account_id: "acc-1".to_string(),
+            subject: Some(subject.to_string()),
+            from_name: Some("Alice".to_string()),
+            from_address: Some("alice@example.com".to_string()),
+            to_addresses: Some("bob@example.com".to_string()),
+            body_text: Some(format!("body for {id}")),
+            snippet: Some(format!("snippet for {id}")),
+            date: 1_700_000_000,
+            is_read: false,
+            is_starred: false,
+            has_attachment: false,
+            attachments: Vec::new(),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn writer_opens_lazily_releases_on_idle_and_reopens_on_next_write() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_write = db::db::open_writer_pool(dir.path()).expect("open_writer_pool");
+        db_write
+            .with_write(|conn| {
+                conn.execute(
+                    "INSERT INTO accounts (id, email, provider, created_at, updated_at) \
+                     VALUES ('acc-1', 'alice@example.com', 'imap', 1, 1)",
+                    [],
+                )
+                .map_err(|e| e.to_string())?;
+                for id in ["msg-1", "msg-2"] {
+                    conn.execute(
+                        "INSERT INTO threads (id, account_id, subject, snippet, last_message_at) \
+                         VALUES (?1, 'acc-1', 'subj', 'snip', 1700000000)",
+                        rusqlite::params![format!("thr-{id}")],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    conn.execute(
+                        "INSERT INTO messages (id, account_id, thread_id, from_address, date, is_read) \
+                         VALUES (?1, 'acc-1', ?2, 'alice@example.com', 1700000000, 0)",
+                        rusqlite::params![id, format!("thr-{id}")],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                Ok::<(), String>(())
+            })
+            .await
+            .expect("seed db");
+        let db_read = db::db::open_reader_pool(dir.path()).expect("open_reader_pool");
+        let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(16);
+        let notif_tx = NotificationSender::new(out_tx);
+        let index_dir = dir.path().join("search_index");
+
+        let (handle, task) = spawn_in_index_dir_with_idle_delay(
+            &index_dir,
+            db_read,
+            notif_tx,
+            1,
+            Duration::from_millis(50),
+        )
+        .expect("spawn writer");
+
+        // Flush on a freshly spawned writer succeeds without opening an IndexWriter
+        // and still emits IndexCommitted.
+        handle.flush_now().await.expect("idle flush_now");
+        assert!(out_rx.try_recv().is_ok(), "expected IndexCommitted frame");
+
+        // First write opens the writer lazily and commits.
+        handle
+            .index_messages_batch(vec![sample_doc("msg-1", "first")])
+            .await
+            .expect("index first");
+        handle.flush_now().await.expect("flush first");
+        assert!(out_rx.try_recv().is_ok());
+
+        // Wait past idle_release_delay so the writer is released back to the OS.
+        tokio::time::sleep(Duration::from_millis(120)).await;
+
+        // Second write re-opens the writer cleanly and commits.
+        handle
+            .index_messages_batch(vec![sample_doc("msg-2", "second")])
+            .await
+            .expect("index second");
+        handle.flush_now().await.expect("flush second");
+        assert!(out_rx.try_recv().is_ok());
+
+        drop(handle);
+        task.await.expect("writer task exits cleanly");
+
+        let (index, _schema) = open_or_create_search_index_at(&index_dir).expect("reopen index");
+        let reader = index.reader().expect("reader");
+        let count = reader
+            .searcher()
+            .search(&AllQuery, &Count)
+            .expect("count docs");
+        assert_eq!(count, 2);
     }
 }

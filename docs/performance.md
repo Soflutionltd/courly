@@ -51,3 +51,11 @@
 | 2026-12-06 | `7a82e217` | Scenario 2 (dock 30s) | 1 | 30.8 | 60.5 | 91.3 | step 5: wgpu default |
 | 2026-12-06 | `7a82e217` | Scenario 1 (idle 60s) | 2 | 31.1 | 66.2 | 97.3 | step 5: wgpu default |
 | 2026-12-06 | `7a82e217` | Scenario 2 (dock 30s) | 2 | 31.2 | 66.2 | 97.4 | step 5: wgpu default |
+| 2026-12-06 | `267bb5a8` | Scenario 1 (idle 60s) | 1 | 31.0 | 58.5 | 89.6 | step6-lazy-tantivy-writer |
+| 2026-12-06 | `267bb5a8` | Scenario 2 (dock 30s) | 1 | 31.1 | 58.5 | 89.6 | step6-lazy-tantivy-writer |
+| 2026-12-06 | `267bb5a8` | Scenario 1 (idle 60s) | 2 | 31.0 | 62.7 | 93.7 | step6-lazy-tantivy-writer |
+| 2026-12-06 | `267bb5a8` | Scenario 2 (dock 30s) | 2 | 31.1 | 62.7 | 93.8 | step6-lazy-tantivy-writer |
+| 2026-12-06 | `267bb5a8` | Scenario 1 (idle 60s) | 1 | 31.3 | 31.9 | 63.2 | step6-piste1a-tantivy-15mb-tokio4 |
+| 2026-12-06 | `267bb5a8` | Scenario 2 (dock 30s) | 1 | 31.3 | 31.9 | 63.3 | step6-piste1a-tantivy-15mb-tokio4 |
+| 2026-12-06 | `267bb5a8` | Scenario 1 (idle 60s) | 2 | 30.9 | 29.1 | 60.0 | step6-piste1a-tantivy-15mb-tokio4 |
+| 2026-12-06 | `267bb5a8` | Scenario 2 (dock 30s) | 2 | 30.9 | 29.1 | 60.0 | step6-piste1a-tantivy-15mb-tokio4 |
