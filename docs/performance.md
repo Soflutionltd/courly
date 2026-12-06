@@ -18,6 +18,14 @@
 | Step 2: app background cache trim (5 s after minimize/hide) | 139.7 / 150.6 (app 82.8/85.8, svc 57.0/64.8) | 134.4 / 145.2 (app 77.4/80.5, svc 56.9/64.7) | yes | Consistent -5.3 to -5.4 MiB app drop on minimize (even before heavy HTML/avatar/logo/translator caches); evicts HTML renders, inline images, avatars, sender logos, font cache, translator models, and 3 UI SQLite caches |
 | Step 3: macOS system memory pressure (`dispatch2` 0.3.1) | - | - | yes | Wires `DISPATCH_SOURCE_TYPE_MEMORYPRESSURE` (`WARN` / `CRITICAL`) in both service and app (reuses `dispatch2` 0.3.1 already in `Cargo.lock`, license `Zlib OR Apache-2.0 OR MIT`); triggers immediate trim even when foregrounded |
 | Step 4: `worker_threads(4)` in service runtime | svc 67.4 / 66.5 vs 73.7 / 65.6 default (mean -2.7 MiB) | - | **no (reverted)** | Gain (-2.7 MiB) below 5 MiB threshold AND initial `dev-seed` indexing slowed from 1915 / 1707 ms to 3273 / 2029 ms |
+| Step 5: `tiny-skia` (`software-render` feature) vs `wgpu` | `tiny-skia` 162.1 / 152.6 (app **94.7/94.7**, svc 67.4/57.9) vs `wgpu` 91.2 / 97.3 occluded (app **30.7/31.1**) or 139.7 / 150.6 active (app **82.8/85.8**) | `tiny-skia` 162.2 / 152.7 (app **94.8/94.8**) vs `wgpu` 134.4 / 145.2 (app **77.4/80.5**) | feature kept opt-in, `wgpu` stays default | On 2x Retina macOS, `tiny-skia` (`softbuffer` + Pixmap) permanently allocates **51 MB Malloc Large + 16 MB CoreAnimation = 67 MB** of CPU pixel buffers before any message opens and does not shrink when minimized; `wgpu` Metal stays lower in every scenario |
+
+## Step 5: `wgpu` vs `tiny-skia` (`software-render`)
+
+| Backend | App `phys_footprint` (idle 60 s) | App `phys_footprint` (minimized 30 s) | Dominant memory regions (`footprint`) | Frame time / CPU / visual notes |
+| --- | --- | --- | --- | --- |
+| `wgpu` (default, Metal) | 30.7 - 31.1 MiB (unrendered) / 82.8 - 85.8 MiB (active newsletter, Step 2) | 77.4 - 80.5 MiB | 19 MB Malloc Small + Metal textures on active render | GPU-composited Metal; drops -5.3 to -5.4 MiB on minimize |
+| `tiny-skia` (`--features software-render`, `ICED_BACKEND=tiny-skia`) | 94.7 - 94.7 MiB (112 MB peak) | 94.8 - 94.8 MiB | **51 MB Malloc Large + 16 MB CoreAnimation** (CPU Retina pixel buffers) + 18 MB Malloc Small | Compiles cleanly without touching iced fork; higher memory than `wgpu` even before opening a message and does not release CPU framebuffers on minimize; interactive fullscreen Retina scroll/FPS/visual inspection not forced to foreground over active desktop |
 
 ## Measurement log
 
@@ -35,3 +43,11 @@
 | 2026-12-06 | `2c78db13` | Scenario 2 (dock 30s) | 1 | 77.4 | 56.9 | 134.4 | step 2: app cache trim on hide/minimize |
 | 2026-12-06 | `2c78db13` | Scenario 1 (idle 60s) | 2 | 85.8 | 64.8 | 150.6 | step 2: app cache trim on hide/minimize |
 | 2026-12-06 | `2c78db13` | Scenario 2 (dock 30s) | 2 | 80.5 | 64.7 | 145.2 | step 2: app cache trim on hide/minimize |
+| 2026-12-06 | `7a82e217` | Scenario 1 (idle 60s) | 1 | 94.7 | 67.4 | 162.1 | step 5: tiny-skia software-render |
+| 2026-12-06 | `7a82e217` | Scenario 2 (dock 30s) | 1 | 94.8 | 67.4 | 162.2 | step 5: tiny-skia software-render |
+| 2026-12-06 | `7a82e217` | Scenario 1 (idle 60s) | 2 | 94.7 | 57.9 | 152.6 | step 5: tiny-skia software-render |
+| 2026-12-06 | `7a82e217` | Scenario 2 (dock 30s) | 2 | 94.8 | 57.9 | 152.7 | step 5: tiny-skia software-render |
+| 2026-12-06 | `7a82e217` | Scenario 1 (idle 60s) | 1 | 30.7 | 60.5 | 91.2 | step 5: wgpu default |
+| 2026-12-06 | `7a82e217` | Scenario 2 (dock 30s) | 1 | 30.8 | 60.5 | 91.3 | step 5: wgpu default |
+| 2026-12-06 | `7a82e217` | Scenario 1 (idle 60s) | 2 | 31.1 | 66.2 | 97.3 | step 5: wgpu default |
+| 2026-12-06 | `7a82e217` | Scenario 2 (dock 30s) | 2 | 31.2 | 66.2 | 97.4 | step 5: wgpu default |

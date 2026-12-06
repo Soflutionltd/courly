@@ -95,6 +95,7 @@ tempfile = "3"
 [features]
 default = ["dev-seed"]
 dev-seed = ["dep:dev-seed"]
+software-render = ["iced/tiny-skia", "rte/software-render"]
 hotpath = [
     "dep:hotpath",
     "hotpath/hotpath",

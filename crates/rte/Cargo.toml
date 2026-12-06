@@ -12,6 +12,7 @@ workspace = true
 [features]
 default = ["widget"]
 widget = ["dep:iced"]
+software-render = ["iced?/tiny-skia"]
 hotpath = ["dep:hotpath", "hotpath/hotpath"]
 hotpath-alloc = ["hotpath", "hotpath/hotpath-alloc"]
 
