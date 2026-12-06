@@ -415,8 +415,57 @@ pub(super) fn attachment_list<'a>(
 ) -> Element<'a, Message> {
     let mut items = column![].spacing(SPACE_XXS);
 
+    let (photo_count, orig_bytes, shrunk_bytes) = state.shrinkable_photo_summary();
+    if photo_count > 0 {
+        let orig_label = super::photo_shrink::format_size_short(orig_bytes);
+        let summary_text = if state.shrink_photos && shrunk_bytes < orig_bytes {
+            let new_label = super::photo_shrink::format_size_short(shrunk_bytes);
+            t!(
+                "compose.shrink_photos_on",
+                count = photo_count,
+                before = orig_label,
+                after = new_label
+            )
+            .into_owned()
+        } else {
+            t!(
+                "compose.shrink_photos_off",
+                count = photo_count,
+                size = orig_label
+            )
+            .into_owned()
+        };
+        let toggle_icon = if state.shrink_photos {
+            icon::check().size(ICON_SM).style(text::primary)
+        } else {
+            icon::image().size(ICON_SM).style(text::secondary)
+        };
+        let shrink_btn = button(
+            row![toggle_icon, text(summary_text).size(TEXT_SM),]
+                .spacing(SPACE_XS)
+                .align_y(Alignment::Center),
+        )
+        .on_press(Message::PopOut(
+            window_id,
+            PopOutMessage::Compose(ComposeMessage::ToggleShrinkPhotos),
+        ))
+        .padding(PAD_BADGE)
+        .style(
+            theme::ButtonClass::ToggleIcon {
+                active: state.shrink_photos,
+            }
+            .style(),
+        );
+        items = items.push(shrink_btn);
+    }
+
     for (idx, att) in state.attachments.iter().enumerate() {
-        let size_label = att.display_size();
+        let effective = state.attachment_bytes(att);
+        let size_label = if effective.len() == att.data.len() {
+            att.display_size()
+        } else {
+            super::photo_shrink::format_size_short(effective.len())
+        };
         let remove_btn = button(icon::x().size(ICON_XS).style(text::secondary))
             .on_press(Message::PopOut(
                 window_id,

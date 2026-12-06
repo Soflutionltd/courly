@@ -186,3 +186,5 @@ compose.send_check_missing_attachment: "Votre message mentionne une pièce joint
 compose.send_check_empty_subject: "Votre message n'a pas de sujet."
 compose.send_check_back: "Revenir au message"
 compose.send_check_send_anyway: "Envoyer quand même"
+compose.shrink_photos_off: "Réduire les photos (%{count}, %{size}, max 1600 px, sans EXIF)"
+compose.shrink_photos_on: "Photos réduites (%{count}\u00A0: %{before} -> %{after})"

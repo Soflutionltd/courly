@@ -139,6 +139,8 @@ pub enum ComposeMessage {
     FilesSelected(Vec<ComposeAttachment>),
     /// Remove an attachment by index.
     RemoveAttachment(usize),
+    /// Toggle shrinking oversized attached photos to 1600 px before sending.
+    ToggleShrinkPhotos,
     /// Files are dragged over the message (`true`), or left it.
     FileHover(bool),
     /// A file dropped on the message was read. `limit` is what the sending

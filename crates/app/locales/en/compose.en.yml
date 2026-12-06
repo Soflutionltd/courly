@@ -186,3 +186,5 @@ compose.send_check_missing_attachment: "Your message mentions an attachment, but
 compose.send_check_empty_subject: "Your message has no subject."
 compose.send_check_back: "Return to message"
 compose.send_check_send_anyway: "Send anyway"
+compose.shrink_photos_off: "Shrink photos (%{count}, %{size}, max 1600 px, no EXIF)"
+compose.shrink_photos_on: "Photos shrunk (%{count}: %{before} -> %{after})"

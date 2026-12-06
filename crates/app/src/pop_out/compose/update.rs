@@ -738,10 +738,19 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         }
         ComposeMessage::FilesSelected(files) => {
             state.attachments.extend(files);
+            if state.shrink_photos {
+                state.populate_shrunk_photos();
+            }
         }
         ComposeMessage::RemoveAttachment(idx) => {
             if idx < state.attachments.len() {
                 state.attachments.remove(idx);
+            }
+        }
+        ComposeMessage::ToggleShrinkPhotos => {
+            state.shrink_photos = !state.shrink_photos;
+            if state.shrink_photos {
+                state.populate_shrunk_photos();
             }
         }
         ComposeMessage::FileHover(hovering) => {
@@ -750,6 +759,9 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         ComposeMessage::FileDropped { file, limit } => {
             state.file_hover = false;
             state.rejected_file = accept_dropped_file(&mut state.attachments, file, limit);
+            if state.shrink_photos {
+                state.populate_shrunk_photos();
+            }
         }
         ComposeMessage::DismissRejectedFile => {
             state.rejected_file = None;

@@ -110,6 +110,11 @@ pub struct ComposeState {
 
     // Attachments
     pub attachments: Vec<ComposeAttachment>,
+    /// When true, oversized attached photos (> 1600 px) are resized and
+    /// stripped of EXIF metadata before sending.
+    pub shrink_photos: bool,
+    /// Cached shrunk bytes keyed by `blake3(original_bytes)`.
+    pub shrunk_photos: std::collections::HashMap<[u8; 32], std::sync::Arc<Vec<u8>>>,
     /// Files are dragged over the message: it is covered by the drop
     /// target that attaches them.
     pub file_hover: bool,
@@ -231,6 +236,8 @@ impl ComposeState {
             bcc_nudges: Vec::new(),
             bulk_paste_banner: None,
             attachments: Vec::new(),
+            shrink_photos: false,
+            shrunk_photos: std::collections::HashMap::new(),
             link_dialog_open: false,
             link_url: String::new(),
             link_text: String::new(),
@@ -352,6 +359,8 @@ impl ComposeState {
             bcc_nudges: Vec::new(),
             bulk_paste_banner: None,
             attachments: Vec::new(),
+            shrink_photos: false,
+            shrunk_photos: std::collections::HashMap::new(),
             link_dialog_open: false,
             link_url: String::new(),
             link_text: String::new(),
@@ -528,6 +537,52 @@ impl ComposeState {
         let body_text = self.body.document.flattened_text();
         let trimmed = body_text.trim();
         !trimmed.is_empty()
+    }
+
+    /// Bytes to send for `attachment`: the shrunk copy when `shrink_photos`
+    /// is enabled and available, otherwise the original bytes.
+    pub fn attachment_bytes(&self, attachment: &ComposeAttachment) -> std::sync::Arc<Vec<u8>> {
+        if self.shrink_photos {
+            let key = super::photo_shrink::photo_cache_key(&attachment.data);
+            if let Some(shrunk) = self.shrunk_photos.get(&key) {
+                return std::sync::Arc::clone(shrunk);
+            }
+        }
+        std::sync::Arc::clone(&attachment.data)
+    }
+
+    /// Shrink any oversized attached photos (> 1600 px) not yet cached.
+    pub fn populate_shrunk_photos(&mut self) {
+        for att in &self.attachments {
+            let key = super::photo_shrink::photo_cache_key(&att.data);
+            if self.shrunk_photos.contains_key(&key) {
+                continue;
+            }
+            if let Some(shrunk) =
+                super::photo_shrink::shrink_photo_bytes(&att.mime_type, &att.name, &att.data)
+            {
+                self.shrunk_photos.insert(key, std::sync::Arc::new(shrunk));
+            }
+        }
+    }
+
+    /// Count of oversized attached photos and their `(original_bytes, shrunk_bytes)` totals.
+    pub fn shrinkable_photo_summary(&self) -> (usize, usize, usize) {
+        let mut count = 0usize;
+        let mut original_total = 0usize;
+        let mut shrunk_total = 0usize;
+        for att in &self.attachments {
+            if super::photo_shrink::is_shrinkable_photo(&att.mime_type, &att.name, &att.data) {
+                count += 1;
+                original_total += att.data.len();
+                let key = super::photo_shrink::photo_cache_key(&att.data);
+                shrunk_total += self
+                    .shrunk_photos
+                    .get(&key)
+                    .map_or(att.data.len(), |s| s.len());
+            }
+        }
+        (count, original_total, shrunk_total)
     }
 }
 

@@ -807,7 +807,7 @@ fn prepare_compose_send(
         .map(|a| SendAttachment {
             filename: a.name.clone(),
             mime_type: a.mime_type.clone(),
-            data: a.data.as_ref().clone().into(),
+            data: state.attachment_bytes(a).as_ref().clone().into(),
             content_id: None,
         })
         .chain(inline_images.into_iter().map(|image| SendAttachment {
