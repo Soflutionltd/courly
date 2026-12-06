@@ -226,6 +226,44 @@ impl Component for Settings {
                     Some(SettingsEvent::SetAgentServerEnabled(enabled)),
                 );
             }
+            SettingsMessage::ToggleAiEnabled(enabled) => {
+                self.ai_enabled = enabled;
+                self.ai_saving = true;
+                self.ai_status_note = None;
+                let params = self.build_ai_config_update();
+                return (Task::none(), Some(SettingsEvent::SaveAiConfig(params)));
+            }
+            SettingsMessage::SetAiProvider(provider) => {
+                let old_default = default_ai_model(&self.ai_provider);
+                self.ai_provider = provider;
+                if self.ai_model.trim().is_empty() || self.ai_model.trim() == old_default {
+                    self.ai_model = default_ai_model(&self.ai_provider).to_string();
+                }
+                self.ai_api_key_input.clear();
+                self.ai_status_note = None;
+                return (Task::none(), None);
+            }
+            SettingsMessage::SetAiModel(model) => {
+                self.ai_model = model;
+                self.ai_status_note = None;
+                return (Task::none(), None);
+            }
+            SettingsMessage::SetAiServerUrl(url) => {
+                self.ai_server_url = url;
+                self.ai_status_note = None;
+                return (Task::none(), None);
+            }
+            SettingsMessage::SetAiApiKey(key) => {
+                self.ai_api_key_input = key;
+                self.ai_status_note = None;
+                return (Task::none(), None);
+            }
+            SettingsMessage::SaveAiConfig => {
+                self.ai_saving = true;
+                self.ai_status_note = None;
+                let params = self.build_ai_config_update();
+                return (Task::none(), Some(SettingsEvent::SaveAiConfig(params)));
+            }
             SettingsMessage::CreateAgentAccess => {
                 self.delete_access_armed = None;
                 return (Task::none(), Some(SettingsEvent::CreateAgentAccess));
@@ -1425,6 +1463,44 @@ impl Settings {
             }
             _ => {}
         }
+    }
+
+    pub fn build_ai_config_update(&self) -> service_api::AiConfigUpdateParams {
+        let api_key = if self.ai_api_key_input.trim().is_empty() {
+            None
+        } else {
+            Some(self.ai_api_key_input.trim().to_string())
+        };
+        service_api::AiConfigUpdateParams {
+            enabled: self.ai_enabled,
+            provider: self.ai_provider.clone(),
+            model: self.ai_model.trim().to_string(),
+            server_url: if self.ai_provider == "ollama" {
+                Some(self.ai_server_url.trim().to_string())
+            } else {
+                None
+            },
+            api_key,
+        }
+    }
+
+    pub fn apply_ai_config(&mut self, summary: service_api::AiConfigSummary) {
+        self.ai_enabled = summary.enabled;
+        self.ai_provider = summary.provider;
+        self.ai_model = summary.model;
+        self.ai_server_url = summary.server_url;
+        self.ai_has_api_key = summary.has_api_key;
+        self.ai_api_key_input.clear();
+        self.ai_saving = false;
+    }
+}
+
+fn default_ai_model(provider: &str) -> &'static str {
+    match provider {
+        "openai" => "gpt-4o-mini",
+        "claude" => "claude-haiku-4-5-20251001",
+        "gemini" => "gemini-2.5-flash",
+        _ => "llama3.2",
     }
 }
 

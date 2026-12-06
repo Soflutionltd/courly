@@ -73,7 +73,12 @@ impl Settings {
             }
             // Label editor fields are plain String today (no UndoableTextInput
             // wrapping yet). Undo is a no-op until we upgrade them.
-            InputField::LabelName | InputField::LabelColorBg | InputField::LabelColorFg => {}
+            InputField::LabelName
+            | InputField::LabelColorBg
+            | InputField::LabelColorFg
+            | InputField::AiModel
+            | InputField::AiServerUrl
+            | InputField::AiApiKey => {}
         }
     }
 
@@ -147,7 +152,12 @@ impl Settings {
                     editor.notes.redo();
                 }
             }
-            InputField::LabelName | InputField::LabelColorBg | InputField::LabelColorFg => {}
+            InputField::LabelName
+            | InputField::LabelColorBg
+            | InputField::LabelColorFg
+            | InputField::AiModel
+            | InputField::AiServerUrl
+            | InputField::AiApiKey => {}
         }
     }
 }

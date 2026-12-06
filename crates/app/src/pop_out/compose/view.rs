@@ -57,6 +57,11 @@ pub fn view_compose_window<'a>(
         content = content.push(attachment_list(window_id, state));
     }
 
+    if state.ai_enabled && state.ai_menu_open {
+        content = content.push(crate::ui::widgets::divider());
+        content = content.push(ai_rewrite_bar(window_id, state));
+    }
+
     if state.schedule_menu_open {
         content = content.push(crate::ui::widgets::divider());
         content = content.push(schedule_picker_bar(window_id, state));
@@ -994,8 +999,29 @@ fn compose_footer<'a>(
     ))
     .padding(PAD_BUTTON);
 
+    let mut footer_row = footer_row.push(Space::new().width(Length::Fill));
+    if state.ai_enabled {
+        let ai_btn = button(
+            row![
+                icon::sparkles().size(ICON_LG),
+                text(t!("compose.ai.button")).size(TEXT_LG),
+            ]
+            .spacing(SPACE_XXS)
+            .align_y(Alignment::Center),
+        )
+        .style(if state.ai_menu_open {
+            theme::ButtonClass::Chip { active: true }.style()
+        } else {
+            theme::ButtonClass::Action.style()
+        })
+        .on_press(Message::PopOut(
+            window_id,
+            PopOutMessage::Compose(ComposeMessage::ToggleAiMenu),
+        ))
+        .padding(PAD_BUTTON);
+        footer_row = footer_row.push(ai_btn).push(Space::new().width(SPACE_XS));
+    }
     let footer_row = footer_row
-        .push(Space::new().width(Length::Fill))
         .push(schedule_btn)
         .push(Space::new().width(SPACE_XS))
         .push(send_btn);
@@ -1007,6 +1033,62 @@ fn compose_footer<'a>(
             bottom: PAD_CONTENT.bottom,
             left: PAD_CONTENT.left - PAD_BUTTON.left,
         })
+        .width(Length::Fill)
+        .into()
+}
+
+fn ai_rewrite_bar<'a>(
+    window_id: iced::window::Id,
+    state: &'a ComposeState,
+) -> Element<'a, Message> {
+    let actions: [(service_api::AiTransformKind, String); 3] = [
+        (
+            service_api::AiTransformKind::Improve,
+            t!("compose.ai.improve").into_owned(),
+        ),
+        (
+            service_api::AiTransformKind::Shorten,
+            t!("compose.ai.shorten").into_owned(),
+        ),
+        (
+            service_api::AiTransformKind::Formalize,
+            t!("compose.ai.formalize").into_owned(),
+        ),
+    ];
+
+    let mut controls = row![icon::sparkles().size(ICON_MD)]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center);
+    for (kind, label) in actions {
+        controls = controls.push(
+            button(text(label).size(TEXT_SM))
+                .style(theme::ButtonClass::Secondary.style())
+                .padding(PAD_BADGE)
+                .on_press_maybe(if state.ai_busy {
+                    None
+                } else {
+                    Some(Message::PopOut(
+                        window_id,
+                        PopOutMessage::Compose(ComposeMessage::RunAiTransform(kind)),
+                    ))
+                }),
+        );
+    }
+    if state.ai_busy {
+        controls = controls.push(
+            text(t!("compose.ai.working"))
+                .size(TEXT_SM)
+                .style(theme::TextClass::Tertiary.style()),
+        );
+    }
+
+    let mut bar = column![controls].spacing(SPACE_XXS).width(Length::Fill);
+    if let Some(err) = &state.ai_error {
+        bar = bar.push(text(err.as_str()).size(TEXT_SM).style(text::danger));
+    }
+
+    container(bar)
+        .padding([SPACE_XS, PAD_CONTENT.right])
         .width(Length::Fill)
         .into()
 }

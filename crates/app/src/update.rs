@@ -271,6 +271,18 @@ impl ReadyApp {
                 Task::none()
             }
             Message::AgentServerStatus(result) => self.handle_agent_server_status(result),
+            Message::AiConfigLoaded(result) => self.handle_ai_config_loaded(result),
+            Message::AiThreadSummaryLoaded { thread_id, result } => {
+                self.reading_pane.apply_ai_summary(&thread_id, result);
+                Task::none()
+            }
+            Message::AiSuggestedRepliesLoaded { thread_id, result } => {
+                self.reading_pane.apply_ai_replies(&thread_id, result);
+                Task::none()
+            }
+            Message::AiComposeTransformDone { window_id, result } => {
+                self.handle_compose_ai_transform_done(window_id, result)
+            }
             Message::MigrationsLoaded(result) => {
                 self.settings.apply_migrations(result);
                 Task::none()

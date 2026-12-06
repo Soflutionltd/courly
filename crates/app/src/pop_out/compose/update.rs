@@ -767,6 +767,13 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         ComposeMessage::SchedulePresetSelected(_) | ComposeMessage::ScheduleCustomSubmit => {
             // Handled by the pop-out dispatcher (dispatches scheduled send).
         }
+        ComposeMessage::ToggleAiMenu => {
+            state.ai_menu_open = !state.ai_menu_open;
+            state.ai_error = None;
+        }
+        ComposeMessage::RunAiTransform(_) => {
+            // Handled by the pop-out dispatcher (dispatches ai.transform_text).
+        }
         ComposeMessage::FileHover(hovering) => {
             state.file_hover = hovering;
         }

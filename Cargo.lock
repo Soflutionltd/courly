@@ -8217,6 +8217,7 @@ dependencies = [
  "label-colors",
  "libc",
  "libmimalloc-sys",
+ "llm",
  "log",
  "mail-parser",
  "objc2 0.6.5",

@@ -1,9 +1,9 @@
 pub mod accounts;
 pub mod agents;
+pub mod backup;
 pub mod contacts;
 pub mod import_wizard;
 pub mod messages;
-pub mod backup;
 pub mod migration;
 pub mod preferences;
 pub mod rules;
@@ -11,10 +11,10 @@ pub mod signatures;
 
 pub use accounts::*;
 pub use agents::*;
+pub use backup::*;
 pub use contacts::*;
 pub use import_wizard::*;
 pub use messages::*;
-pub use backup::*;
 pub use migration::*;
 pub use preferences::*;
 pub use rules::*;
@@ -168,6 +168,10 @@ pub enum InputField {
     ContactPhone,
     ContactCompany,
     ContactNotes,
+    // Built-in AI assistant
+    AiModel,
+    AiServerUrl,
+    AiApiKey,
 }
 
 /// State for an active drag operation.
@@ -409,6 +413,16 @@ pub struct Settings {
     /// The local MCP server as the Service last reported it; `None` until
     /// the Service answered.
     pub agent_server: Option<service_api::McpStatusAck>,
+    /// Built-in AI assistant (thread summary, suggested replies, compose rewrite).
+    /// Off by default (strict opt-in).
+    pub ai_enabled: bool,
+    pub ai_provider: String,
+    pub ai_model: String,
+    pub ai_server_url: String,
+    pub ai_api_key_input: String,
+    pub ai_has_api_key: bool,
+    pub ai_saving: bool,
+    pub ai_status_note: Option<String>,
     /// Each AI assistant and whether Courly is in its configuration, read
     /// from disk when the AI tab's state is loaded.
     pub agent_links: Vec<(
@@ -900,6 +914,14 @@ impl Default for Settings {
             phishing_sensitivity: "Default".into(),
             blocked_senders: Vec::new(),
             agent_server: None,
+            ai_enabled: false,
+            ai_provider: "ollama".into(),
+            ai_model: "llama3.2".into(),
+            ai_server_url: "http://localhost:11434".into(),
+            ai_api_key_input: String::new(),
+            ai_has_api_key: false,
+            ai_saving: false,
+            ai_status_note: None,
             agent_links: Vec::new(),
             connecting_agent: None,
             restart_armed: None,

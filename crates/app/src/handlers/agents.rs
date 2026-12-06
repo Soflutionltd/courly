@@ -39,10 +39,15 @@ impl ReadyApp {
         let Some(client) = self.service_client.clone() else {
             return links;
         };
+        let client_ai = client.clone();
         Task::batch([
             Task::perform(
                 async move { client.mcp_status().await.map_err(|e| e.to_string()) },
                 Message::AgentServerStatus,
+            ),
+            Task::perform(
+                async move { client_ai.ai_get_config().await.map_err(|e| e.to_string()) },
+                Message::AiConfigLoaded,
             ),
             links,
         ])
@@ -256,5 +261,194 @@ impl ReadyApp {
                 self.load_agent_server_status()
             }
         }
+    }
+
+    pub(crate) fn save_ai_config(
+        &mut self,
+        params: service_api::AiConfigUpdateParams,
+    ) -> Task<Message> {
+        let Some(client) = self.service_client.clone() else {
+            self.settings.ai_saving = false;
+            self.settings.ai_status_note = Some(t!("settings.ai.service_unavailable").into_owned());
+            return Task::none();
+        };
+        Task::perform(
+            async move {
+                client
+                    .ai_save_config(params)
+                    .await
+                    .map_err(|e| e.to_string())
+            },
+            Message::AiConfigLoaded,
+        )
+    }
+
+    pub(crate) fn handle_ai_config_loaded(
+        &mut self,
+        result: Result<service_api::AiConfigSummary, String>,
+    ) -> Task<Message> {
+        let was_saving = self.settings.ai_saving;
+        match result {
+            Ok(summary) => {
+                let enabled = summary.enabled;
+                self.settings.apply_ai_config(summary);
+                self.reading_pane.ai_enabled = enabled;
+                for window in self.pop_out_windows.values_mut() {
+                    if let crate::pop_out::PopOutWindow::Compose(compose) = window {
+                        compose.ai_enabled = enabled;
+                    }
+                }
+                if was_saving {
+                    self.settings.ai_status_note =
+                        Some(t!("settings.ai.config_saved").into_owned());
+                }
+            }
+            Err(error) => {
+                self.settings.ai_saving = false;
+                if was_saving {
+                    self.settings.ai_status_note = Some(error);
+                } else {
+                    log::warn!("AI config not loaded: {error}");
+                }
+            }
+        }
+        Task::none()
+    }
+
+    pub(crate) fn handle_summarize_current_thread(&mut self) -> Task<Message> {
+        let Some(thread_id) = self.reading_pane.current_thread_id().map(str::to_string) else {
+            return Task::none();
+        };
+        let Some(client) = self.service_client.clone() else {
+            self.reading_pane.apply_ai_summary(
+                &thread_id,
+                Err(t!("settings.ai.service_unavailable").into_owned()),
+            );
+            return Task::none();
+        };
+
+        let items: Vec<service_api::AiMessageItem> = self
+            .reading_pane
+            .thread_messages
+            .iter()
+            .map(|m| service_api::AiMessageItem {
+                from_name: m.from_name.clone(),
+                from_address: m.from_address.clone(),
+                subject: m.subject.clone(),
+                date: m.date.unwrap_or(0),
+                body_text: m.body_text.clone(),
+                snippet: m.snippet.clone(),
+            })
+            .collect();
+
+        let client_replies = client.clone();
+        let items_replies = items.clone();
+        let tid_summary = thread_id.clone();
+        let tid_replies = thread_id;
+
+        Task::batch([
+            Task::perform(
+                async move {
+                    client
+                        .ai_summarize_thread(items)
+                        .await
+                        .map(|r| r.text)
+                        .map_err(|e| e.to_string())
+                },
+                move |result| Message::AiThreadSummaryLoaded {
+                    thread_id: tid_summary,
+                    result,
+                },
+            ),
+            Task::perform(
+                async move {
+                    client_replies
+                        .ai_suggest_replies(items_replies)
+                        .await
+                        .map(|r| r.replies)
+                        .map_err(|e| e.to_string())
+                },
+                move |result| Message::AiSuggestedRepliesLoaded {
+                    thread_id: tid_replies,
+                    result,
+                },
+            ),
+        ])
+    }
+
+    pub(crate) fn handle_reply_with_suggested_text(&mut self, reply_text: String) -> Task<Message> {
+        let Some(last_idx) = self.reading_pane.thread_messages.len().checked_sub(1) else {
+            return Task::none();
+        };
+        let task = self.handle_reading_pane_compose(
+            last_idx,
+            crate::pop_out::compose::ComposeMode::Reply {
+                original_subject: self.current_subject(),
+            },
+        );
+        if let Some(id) = self.inline_compose
+            && let Some(crate::pop_out::PopOutWindow::Compose(state)) =
+                self.pop_out_windows.get_mut(&id)
+        {
+            state.body.replace_with_translation(&reply_text, false);
+        }
+        task
+    }
+
+    pub(crate) fn handle_compose_ai_transform(
+        &mut self,
+        window_id: iced::window::Id,
+        kind: service_api::AiTransformKind,
+    ) -> Task<Message> {
+        let Some(crate::pop_out::PopOutWindow::Compose(state)) =
+            self.pop_out_windows.get_mut(&window_id)
+        else {
+            return Task::none();
+        };
+        let text = state.body.document.flattened_text();
+        if text.trim().is_empty() {
+            state.ai_error = Some(t!("compose.ai.empty_body").into_owned());
+            return Task::none();
+        }
+        let Some(client) = self.service_client.clone() else {
+            state.ai_error = Some(t!("settings.ai.service_unavailable").into_owned());
+            return Task::none();
+        };
+        state.ai_busy = true;
+        state.ai_error = None;
+        Task::perform(
+            async move {
+                client
+                    .ai_transform_text(text, kind)
+                    .await
+                    .map(|r| r.text)
+                    .map_err(|e| e.to_string())
+            },
+            move |result| Message::AiComposeTransformDone { window_id, result },
+        )
+    }
+
+    pub(crate) fn handle_compose_ai_transform_done(
+        &mut self,
+        window_id: iced::window::Id,
+        result: Result<String, String>,
+    ) -> Task<Message> {
+        let Some(crate::pop_out::PopOutWindow::Compose(state)) =
+            self.pop_out_windows.get_mut(&window_id)
+        else {
+            return Task::none();
+        };
+        state.ai_busy = false;
+        match result {
+            Ok(rewritten) => {
+                state.body.replace_with_translation(&rewritten, false);
+                state.ai_error = None;
+                state.draft_dirty = true;
+            }
+            Err(err) => {
+                state.ai_error = Some(err);
+            }
+        }
+        Task::none()
     }
 }

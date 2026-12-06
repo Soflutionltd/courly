@@ -110,6 +110,12 @@ pub struct ComposeState {
     pub schedule_custom_input: String,
     pub schedule_error: Option<String>,
 
+    // Built-in AI rewrite bar (opt-in via Settings > AI)
+    pub ai_enabled: bool,
+    pub ai_menu_open: bool,
+    pub ai_busy: bool,
+    pub ai_error: Option<String>,
+
     // Autocomplete
     pub autocomplete: AutocompleteState,
 
@@ -235,6 +241,10 @@ impl ComposeState {
             schedule_menu_open: false,
             schedule_custom_input: super::schedule::default_custom_input(),
             schedule_error: None,
+            ai_enabled: false,
+            ai_menu_open: false,
+            ai_busy: false,
+            ai_error: None,
             autocomplete: AutocompleteState::new(),
             file_hover: false,
             rejected_file: None,
@@ -361,6 +371,10 @@ impl ComposeState {
             schedule_menu_open: false,
             schedule_custom_input: super::schedule::default_custom_input(),
             schedule_error: None,
+            ai_enabled: false,
+            ai_menu_open: false,
+            ai_busy: false,
+            ai_error: None,
             autocomplete: AutocompleteState::new(),
             file_hover: false,
             rejected_file: None,

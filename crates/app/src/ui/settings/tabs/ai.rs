@@ -258,6 +258,7 @@ pub(super) fn ai_tab(state: &Settings) -> Element<'_, SettingsMessage> {
         .spacing(SPACE_LG)
         .width(Length::Fill.max(SETTINGS_CONTENT_MAX_WIDTH));
 
+    col = col.push(assistant_section(state));
     col = col.push(agents_section(state));
     if let Some(accesses) = accesses_section(state) {
         col = col.push(accesses);
@@ -267,4 +268,90 @@ pub(super) fn ai_tab(state: &Settings) -> Element<'_, SettingsMessage> {
     }
 
     col.into()
+}
+
+fn assistant_section(state: &Settings) -> Element<'_, SettingsMessage> {
+    let mut rows: Vec<RowBuilder<'_>> = vec![toggle_row(
+        tr(t!("settings.ai.assistant_enable")),
+        t!("settings.ai.assistant_enable_description"),
+        state.ai_enabled,
+        SettingsMessage::ToggleAiEnabled,
+    )];
+
+    if state.ai_enabled {
+        let providers: [(&str, String); 4] = [
+            ("ollama", t!("settings.ai.provider_ollama").into_owned()),
+            ("openai", "OpenAI".to_string()),
+            ("claude", "Claude".to_string()),
+            ("gemini", "Gemini".to_string()),
+        ];
+        let mut provider_row = row![].spacing(SPACE_XS).align_y(Alignment::Center);
+        for (id, label) in providers {
+            let active = state.ai_provider == id;
+            provider_row = provider_row.push(
+                button(text(label).size(TEXT_SM))
+                    .on_press(SettingsMessage::SetAiProvider(id.to_string()))
+                    .padding(PAD_CHIP)
+                    .style(theme::ButtonClass::Chip { active }.style()),
+            );
+        }
+        rows.push(setting_row(
+            tr(t!("settings.ai.provider_label")),
+            provider_row.into(),
+            SettingsMessage::Noop,
+        ));
+
+        rows.push(input_row(
+            "settings-ai-model",
+            &t!("settings.ai.model_label"),
+            &t!("settings.ai.model_placeholder"),
+            &state.ai_model,
+            SettingsMessage::SetAiModel,
+            InputField::AiModel,
+        ));
+
+        if state.ai_provider == "ollama" {
+            rows.push(input_row(
+                "settings-ai-server-url",
+                &t!("settings.ai.server_url_label"),
+                "http://localhost:11434",
+                &state.ai_server_url,
+                SettingsMessage::SetAiServerUrl,
+                InputField::AiServerUrl,
+            ));
+        } else {
+            let key_placeholder = if state.ai_has_api_key {
+                t!("settings.ai.api_key_saved_placeholder")
+            } else {
+                t!("settings.ai.api_key_placeholder")
+            };
+            rows.push(input_row_secure(
+                "settings-ai-api-key",
+                &t!("settings.ai.api_key_label"),
+                &key_placeholder,
+                &state.ai_api_key_input,
+                SettingsMessage::SetAiApiKey,
+                InputField::AiApiKey,
+            ));
+        }
+
+        let save_label = if state.ai_saving {
+            t!("settings.ai.saving")
+        } else {
+            t!("settings.ai.save_config")
+        };
+        rows.push(action_row(
+            tr(save_label),
+            state.ai_status_note.as_deref(),
+            None,
+            ActionKind::InApp,
+            SettingsMessage::SaveAiConfig,
+        ));
+    }
+
+    section_with_subtitle(
+        tr(t!("settings.ai.assistant_title")),
+        tr(t!("settings.ai.assistant_description")),
+        rows,
+    )
 }

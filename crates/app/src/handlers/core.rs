@@ -424,6 +424,10 @@ impl ReadyApp {
                     original_subject: self.current_subject(),
                 },
             ),
+            ReadingPaneEvent::SummarizeThread => self.handle_summarize_current_thread(),
+            ReadingPaneEvent::ReplyWithSuggestedText(reply_text) => {
+                self.handle_reply_with_suggested_text(reply_text)
+            }
             ReadingPaneEvent::ReplyAllToMessage { message_index } => self
                 .handle_reading_pane_compose(
                     message_index,
@@ -1323,6 +1327,7 @@ impl ReadyApp {
                 address,
             } => self.unblock_sender(account_id, address),
             SettingsEvent::SetAgentServerEnabled(enabled) => self.set_agent_server_enabled(enabled),
+            SettingsEvent::SaveAiConfig(params) => self.save_ai_config(params),
             SettingsEvent::CreateAgentAccess => self.create_agent_access(),
             SettingsEvent::DeleteAgentAccess(id) => self.delete_agent_access(id),
             SettingsEvent::ConnectAgent(agent) => self.connect_agent(agent),

@@ -1623,6 +1623,47 @@ impl ServiceClient {
         .await
     }
 
+    /// Read built-in AI assistant settings via `ai.get_config`.
+    pub async fn ai_get_config(&self) -> Result<service_api::AiConfigSummary, ClientError> {
+        self.request(RequestParams::AiGetConfig).await
+    }
+
+    /// Save built-in AI assistant settings via `ai.save_config`.
+    pub async fn ai_save_config(
+        &self,
+        params: service_api::AiConfigUpdateParams,
+    ) -> Result<service_api::AiConfigSummary, ClientError> {
+        self.request(RequestParams::AiSaveConfig { params }).await
+    }
+
+    /// Summarize a thread via `ai.summarize_thread`.
+    pub async fn ai_summarize_thread(
+        &self,
+        messages: Vec<service_api::AiMessageItem>,
+    ) -> Result<service_api::AiTextResult, ClientError> {
+        self.request(RequestParams::AiSummarizeThread { messages })
+            .await
+    }
+
+    /// Suggest short replies for a thread via `ai.suggest_replies`.
+    pub async fn ai_suggest_replies(
+        &self,
+        messages: Vec<service_api::AiMessageItem>,
+    ) -> Result<service_api::AiRepliesResult, ClientError> {
+        self.request(RequestParams::AiSuggestReplies { messages })
+            .await
+    }
+
+    /// Rewrite compose body text via `ai.transform_text`.
+    pub async fn ai_transform_text(
+        &self,
+        text: String,
+        kind: service_api::AiTransformKind,
+    ) -> Result<service_api::AiTextResult, ClientError> {
+        self.request(RequestParams::AiTransformText { text, kind })
+            .await
+    }
+
     /// Switch the local MCP server on or off via `mcp.set_enabled`. The
     /// answer carries the state that results, port conflict included.
     pub async fn mcp_set_enabled(

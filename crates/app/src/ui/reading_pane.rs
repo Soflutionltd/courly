@@ -39,6 +39,12 @@ pub enum ReadingPaneMessage {
     PopOut(usize),
     /// Reply to the message at the given index.
     Reply(usize),
+    /// Summarize the current thread and suggest short replies via built-in AI.
+    SummarizeThread,
+    /// Hide the AI summary card for the current thread.
+    DismissAiSummary,
+    /// Open a reply pre-filled with one of the AI-suggested replies.
+    UseSuggestedReply(String),
     /// Reply All to the message at the given index.
     ReplyAll(usize),
     /// Forward the message at the given index.
@@ -229,6 +235,10 @@ pub enum ReadingPaneEvent {
     ReplyToMessage {
         message_index: usize,
     },
+    /// User asked built-in AI to summarize this thread and suggest replies.
+    SummarizeThread,
+    /// User clicked an AI-suggested reply chip.
+    ReplyWithSuggestedText(String),
     /// User clicked Reply All on a specific message.
     ReplyAllToMessage {
         message_index: usize,
@@ -415,6 +425,12 @@ pub struct ReadingPane {
     /// Translate a message in another language as soon as it opens,
     /// instead of offering to (the setting).
     pub auto_translate: bool,
+    /// Whether the built-in AI assistant is enabled in Settings > AI.
+    pub ai_enabled: bool,
+    ai_summary: Option<String>,
+    ai_replies: Vec<String>,
+    ai_loading: bool,
+    ai_error: Option<String>,
     /// Where the translation of each message stands, by message id. A
     /// message in the reader's language has no entry.
     translations: HashMap<String, Translation>,
@@ -1017,6 +1033,11 @@ impl ReadingPane {
             deceptive_links: Vec::new(),
             suspect_link: None,
             auto_translate: false,
+            ai_enabled: false,
+            ai_summary: None,
+            ai_replies: Vec::new(),
+            ai_loading: false,
+            ai_error: None,
             translations: HashMap::new(),
             language_asked: std::collections::HashSet::new(),
             translation_requests: 0,
@@ -1064,6 +1085,42 @@ impl ReadingPane {
         self.translation_tasks.clear();
         self.language_asked.clear();
         self.translate_menu = None;
+        self.ai_summary = None;
+        self.ai_replies.clear();
+        self.ai_loading = false;
+        self.ai_error = None;
+    }
+
+    /// Return the currently loaded thread id, if any.
+    pub fn current_thread_id(&self) -> Option<&str> {
+        self.current_thread.as_ref().map(|t| t.id.as_str())
+    }
+
+    /// Apply a completed thread summary if this thread is still displayed.
+    pub fn apply_ai_summary(&mut self, thread_id: &str, result: Result<String, String>) {
+        if self.current_thread_id() != Some(thread_id) {
+            return;
+        }
+        self.ai_loading = false;
+        match result {
+            Ok(summary) => {
+                self.ai_summary = Some(summary);
+                self.ai_error = None;
+            }
+            Err(err) => {
+                self.ai_error = Some(err);
+            }
+        }
+    }
+
+    /// Apply suggested replies if this thread is still displayed.
+    pub fn apply_ai_replies(&mut self, thread_id: &str, result: Result<Vec<String>, String>) {
+        if self.current_thread_id() != Some(thread_id) {
+            return;
+        }
+        if let Ok(replies) = result {
+            self.ai_replies = replies;
+        }
     }
 
     /// Load thread detail from core's get_thread_detail response.
@@ -1437,6 +1494,25 @@ impl Component for ReadingPane {
         message: ReadingPaneMessage,
     ) -> (Task<ReadingPaneMessage>, Option<ReadingPaneEvent>) {
         match message {
+            ReadingPaneMessage::SummarizeThread => {
+                if self.ai_loading || self.thread_messages.is_empty() {
+                    return (Task::none(), None);
+                }
+                self.ai_loading = true;
+                self.ai_error = None;
+                (Task::none(), Some(ReadingPaneEvent::SummarizeThread))
+            }
+            ReadingPaneMessage::DismissAiSummary => {
+                self.ai_summary = None;
+                self.ai_replies.clear();
+                self.ai_loading = false;
+                self.ai_error = None;
+                (Task::none(), None)
+            }
+            ReadingPaneMessage::UseSuggestedReply(reply) => (
+                Task::none(),
+                Some(ReadingPaneEvent::ReplyWithSuggestedText(reply)),
+            ),
             ReadingPaneMessage::ToggleAttachmentMenu(att_id) => {
                 self.attachment_menu = if self.attachment_menu.as_deref() == Some(att_id.as_str()) {
                     None
@@ -2066,31 +2142,133 @@ fn thread_view_with_commands<'a>(
 
     // Reply, Reply All and Forward live in each message's header; the
     // conversation-wide actions sit on the thread header's info line.
+    let mut header_actions: Vec<Element<'a, Message>> = Vec::new();
+    if pane.ai_enabled && !pane.thread_messages.is_empty() {
+        let summarize_btn = button(
+            row![
+                icon::sparkles().size(ICON_MD),
+                text(t!("reading.ai_summarize")).size(TEXT_SM),
+            ]
+            .spacing(SPACE_XXS)
+            .align_y(Alignment::Center),
+        )
+        .padding(PAD_CHIP)
+        .style(
+            theme::ButtonClass::Chip {
+                active: pane.ai_summary.is_some() || pane.ai_loading,
+            }
+            .style(),
+        )
+        .on_press_maybe(if pane.ai_loading {
+            None
+        } else {
+            Some(Message::ReadingPane(ReadingPaneMessage::SummarizeThread))
+        });
+        header_actions.push(summarize_btn.into());
+    }
+    header_actions.push(widgets::command_icon_button(
+        CommandId::EmailArchive,
+        icon::archive(),
+        registry,
+        binding_table,
+        ctx,
+    ));
+    header_actions.push(widgets::command_icon_button(
+        CommandId::EmailTrash,
+        icon::trash(),
+        registry,
+        binding_table,
+        ctx,
+    ));
+
     col = col.push(thread_header(
         thread_ref,
         pane,
         ctx.allows_set_keywords(),
         Message::ReadingPane,
-        vec![
-            widgets::command_icon_button(
-                CommandId::EmailArchive,
-                icon::archive(),
-                registry,
-                binding_table,
-                ctx,
-            ),
-            widgets::command_icon_button(
-                CommandId::EmailTrash,
-                icon::trash(),
-                registry,
-                binding_table,
-                ctx,
-            ),
-        ],
+        header_actions,
     ));
+
+    if let Some(card) = ai_summary_card(pane) {
+        col = col.push(card.map(Message::ReadingPane));
+    }
 
     col = col.push(message_list(pane).map(Message::ReadingPane));
     col.into()
+}
+
+fn ai_summary_card(pane: &ReadingPane) -> Option<Element<'_, ReadingPaneMessage>> {
+    if !pane.ai_loading
+        && pane.ai_summary.is_none()
+        && pane.ai_replies.is_empty()
+        && pane.ai_error.is_none()
+    {
+        return None;
+    }
+
+    let header = row![
+        icon::sparkles().size(ICON_MD),
+        text(t!("reading.ai_summary_title"))
+            .size(TEXT_SM)
+            .font(iced::Font {
+                weight: iced::font::Weight::Semibold,
+                ..iced::Font::DEFAULT
+            }),
+        Space::new().width(Length::Fill),
+        button(icon::x().size(ICON_SM))
+            .padding(PAD_ICON_BTN)
+            .style(theme::ButtonClass::BareIcon.style())
+            .on_press(ReadingPaneMessage::DismissAiSummary),
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center);
+
+    let mut body = column![header].spacing(SPACE_XS).width(Length::Fill);
+
+    if pane.ai_loading {
+        body = body.push(
+            text(t!("reading.ai_summarizing"))
+                .size(TEXT_SM)
+                .style(theme::TextClass::Tertiary.style()),
+        );
+    } else if let Some(err) = &pane.ai_error {
+        body = body.push(text(err.as_str()).size(TEXT_SM).style(text::danger));
+    } else if let Some(summary) = &pane.ai_summary {
+        body = body.push(text(summary.as_str()).size(TEXT_MD));
+    }
+
+    if !pane.ai_replies.is_empty() {
+        let mut chips = row![].spacing(SPACE_XS).align_y(Alignment::Center);
+        for reply in pane.ai_replies.iter().take(3) {
+            chips = chips.push(
+                button(text(reply.as_str()).size(TEXT_SM))
+                    .padding(PAD_CHIP)
+                    .style(theme::ButtonClass::Chip { active: false }.style())
+                    .on_press(ReadingPaneMessage::UseSuggestedReply(reply.clone())),
+            );
+        }
+        body = body.push(
+            column![
+                text(t!("reading.ai_suggested_replies"))
+                    .size(TEXT_XS)
+                    .style(theme::TextClass::Tertiary.style()),
+                chips,
+            ]
+            .spacing(SPACE_XXS),
+        );
+    }
+
+    Some(
+        container(
+            container(body)
+                .padding(PAD_CARD)
+                .width(Length::Fill)
+                .style(theme::ContainerClass::Elevated.style()),
+        )
+        .padding([SPACE_XS, SPACE_MD])
+        .width(Length::Fill)
+        .into(),
+    )
 }
 
 // ── View helpers ────────────────────────────────────────

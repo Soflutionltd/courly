@@ -7,6 +7,7 @@ mod action_scheduled_send;
 pub(crate) mod action_send;
 mod action_status;
 mod agent;
+mod ai;
 mod attachment;
 mod backup;
 mod boot;
@@ -93,6 +94,17 @@ pub(crate) async fn dispatch(
         }
         RequestParams::ActionSaveDraft { params } => {
             action_scheduled_send::handle_save_draft(&boot_state, params).await
+        }
+        RequestParams::AiGetConfig => ai::handle_get_config(&boot_state).await,
+        RequestParams::AiSaveConfig { params } => ai::handle_save_config(&boot_state, params).await,
+        RequestParams::AiSummarizeThread { messages } => {
+            ai::handle_summarize_thread(&boot_state, messages).await
+        }
+        RequestParams::AiSuggestReplies { messages } => {
+            ai::handle_suggest_replies(&boot_state, messages).await
+        }
+        RequestParams::AiTransformText { text, kind } => {
+            ai::handle_transform_text(&boot_state, text, kind).await
         }
         RequestParams::SyncStartAccount { params } => {
             sync::handle_start_account(&boot_state, params).await

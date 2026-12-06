@@ -1053,6 +1053,60 @@ pub struct ScheduledSendAck {
     pub ok: bool,
 }
 
+/// Message excerpt sent to built-in AI features (`ai.summarize_thread`,
+/// `ai.suggest_replies`). Plain text only; never includes raw credentials.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMessageItem {
+    pub from_name: Option<String>,
+    pub from_address: Option<String>,
+    pub subject: Option<String>,
+    pub date: i64,
+    pub body_text: Option<String>,
+    pub snippet: Option<String>,
+}
+
+/// Text rewrite mode for `ai.transform_text`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiTransformKind {
+    Improve,
+    Shorten,
+    Formalize,
+}
+
+/// Current built-in AI configuration returned to Settings > AI (never leaks
+/// the stored API key).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiConfigSummary {
+    pub enabled: bool,
+    pub provider: String,
+    pub model: String,
+    pub server_url: String,
+    pub has_api_key: bool,
+}
+
+/// Settings update for built-in AI (`ai.save_config`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiConfigUpdateParams {
+    pub enabled: bool,
+    pub provider: String,
+    pub model: String,
+    pub server_url: Option<String>,
+    /// `None` keeps any stored API key; `Some("")` clears it; non-empty is
+    /// encrypted by the Service before persistence.
+    pub api_key: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiTextResult {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiRepliesResult {
+    pub replies: Vec<String>,
+}
+
 /// `action.delete_draft`: delete a saved draft from `local_drafts` and, when
 /// it already reached the server, its server copy (best effort).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1183,6 +1237,25 @@ pub enum RequestParams {
     /// Save a compose draft into `local_drafts` right after its WAL append.
     ActionSaveDraft {
         params: SaveDraftParams,
+    },
+    /// Read built-in AI settings (provider, model, enabled state; never raw key).
+    AiGetConfig,
+    /// Save built-in AI settings (encrypting any supplied API key Service-side).
+    AiSaveConfig {
+        params: AiConfigUpdateParams,
+    },
+    /// Summarize a thread's messages using the configured AI provider.
+    AiSummarizeThread {
+        messages: Vec<AiMessageItem>,
+    },
+    /// Generate short suggested replies for a thread.
+    AiSuggestReplies {
+        messages: Vec<AiMessageItem>,
+    },
+    /// Rewrite compose text (improve, shorten, formalize).
+    AiTransformText {
+        text: String,
+        kind: AiTransformKind,
     },
     /// Phase 3 plan scope item 1: kick a sync run for the given account.
     /// The handler returns within microseconds (acquires the per-account
@@ -1889,6 +1962,11 @@ impl RequestParams {
             Self::ActionRescheduleSend { .. } => "action.reschedule_send",
             Self::ActionDeleteDraft { .. } => "action.delete_draft",
             Self::ActionSaveDraft { .. } => "action.save_draft",
+            Self::AiGetConfig => "ai.get_config",
+            Self::AiSaveConfig { .. } => "ai.save_config",
+            Self::AiSummarizeThread { .. } => "ai.summarize_thread",
+            Self::AiSuggestReplies { .. } => "ai.suggest_replies",
+            Self::AiTransformText { .. } => "ai.transform_text",
             Self::SyncStartAccount { .. } => "sync.start_account",
             Self::SyncCancelAccount { .. } => "sync.cancel_account",
             Self::SyncResumeAccount { .. } => "sync.resume_account",
@@ -2046,7 +2124,12 @@ impl RequestParams {
             Self::ActionCancelScheduledSend { .. }
             | Self::ActionRescheduleSend { .. }
             | Self::ActionDeleteDraft { .. }
-            | Self::ActionSaveDraft { .. } => RequestTimeoutKind::Finite(Duration::from_secs(30)),
+            | Self::ActionSaveDraft { .. }
+            | Self::AiGetConfig
+            | Self::AiSaveConfig { .. } => RequestTimeoutKind::Finite(Duration::from_secs(30)),
+            Self::AiSummarizeThread { .. }
+            | Self::AiSuggestReplies { .. }
+            | Self::AiTransformText { .. } => RequestTimeoutKind::Finite(Duration::from_secs(90)),
             // Phase 6d-A: provider HTTPS round-trip dominates. Same
             // shape as ActionSend - the local DB leg is sub-ms; the
             // upstream call is the slow part.
@@ -2326,6 +2409,7 @@ impl RequestParams {
             | Self::ActionDeleteDraft { .. }
             // Saving the same draft again writes the same row.
             | Self::ActionSaveDraft { .. }
+            | Self::AiSaveConfig { .. }
             | Self::LabelGroupReorder { .. }
             | Self::PinnedSearchUpdate { .. }
             | Self::PinnedSearchDelete { .. }
@@ -2336,6 +2420,10 @@ impl RequestParams {
             | Self::IndexRebuild { .. } => Idempotency::Conditional,
 
             Self::TestPanic
+            | Self::AiGetConfig
+            | Self::AiSummarizeThread { .. }
+            | Self::AiSuggestReplies { .. }
+            | Self::AiTransformText { .. }
             | Self::TestVersion { .. }
             | Self::TestSlow { .. }
             | Self::TestPrintln { .. }
@@ -2429,6 +2517,13 @@ impl RequestParams {
             Self::ActionRescheduleSend { params } => serde_json::json!({ "params": params }),
             Self::ActionDeleteDraft { params } => serde_json::json!({ "params": params }),
             Self::ActionSaveDraft { params } => serde_json::json!({ "params": params }),
+            Self::AiGetConfig => serde_json::json!({}),
+            Self::AiSaveConfig { params } => serde_json::json!({ "params": params }),
+            Self::AiSummarizeThread { messages } => serde_json::json!({ "messages": messages }),
+            Self::AiSuggestReplies { messages } => serde_json::json!({ "messages": messages }),
+            Self::AiTransformText { text, kind } => {
+                serde_json::json!({ "text": text, "kind": kind })
+            }
             Self::SyncStartAccount { params } => serde_json::json!({ "params": params }),
             Self::SyncCancelAccount { params } => serde_json::json!({ "params": params }),
             Self::SyncResumeAccount { params } => serde_json::json!({ "params": params }),
@@ -2677,6 +2772,51 @@ impl RequestParams {
                 let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
                     .map_err(|e| format!("action.save_draft params: {e}"))?;
                 Ok(Self::ActionSaveDraft { params: p.params })
+            }
+            "ai.get_config" => Ok(Self::AiGetConfig),
+            "ai.save_config" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: AiConfigUpdateParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("ai.save_config params: {e}"))?;
+                Ok(Self::AiSaveConfig { params: p.params })
+            }
+            "ai.summarize_thread" => {
+                #[derive(Deserialize)]
+                struct P {
+                    messages: Vec<AiMessageItem>,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("ai.summarize_thread params: {e}"))?;
+                Ok(Self::AiSummarizeThread {
+                    messages: p.messages,
+                })
+            }
+            "ai.suggest_replies" => {
+                #[derive(Deserialize)]
+                struct P {
+                    messages: Vec<AiMessageItem>,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("ai.suggest_replies params: {e}"))?;
+                Ok(Self::AiSuggestReplies {
+                    messages: p.messages,
+                })
+            }
+            "ai.transform_text" => {
+                #[derive(Deserialize)]
+                struct P {
+                    text: String,
+                    kind: AiTransformKind,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("ai.transform_text params: {e}"))?;
+                Ok(Self::AiTransformText {
+                    text: p.text,
+                    kind: p.kind,
+                })
             }
             "sync.start_account" => {
                 #[derive(Deserialize)]

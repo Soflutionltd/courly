@@ -1,5 +1,9 @@
 _version: 1
 main.no_subject: "(sans objet)"
+reading.ai_summarize: "Résumer"
+reading.ai_summary_title: "Résumé IA"
+reading.ai_summarizing: "Génération du résumé..."
+reading.ai_suggested_replies: "Réponses suggérées"
 main.no_preview: "(aucun aperçu disponible)"
 main.unknown_sender: "(inconnu)"
 main.folder.inbox: "Boîte de réception"

@@ -2,9 +2,9 @@ use iced::Point;
 
 use super::agents::AgentsMsg;
 use super::backup::{BackupCall, BackupMsg};
-use super::migration::{MigrationCall, MigrationMsg};
 use super::contacts::{ContactField, ImportContactField};
 use super::import_wizard::ImportResult;
+use super::migration::{MigrationCall, MigrationMsg};
 use super::rules::RulesMsg;
 use super::signatures::SignatureSaveRequest;
 use super::{FilterId, InputField, Tab};
@@ -80,6 +80,13 @@ pub enum SettingsMessage {
     // AI agents (local MCP server)
     /// The user flipped "Allow AI agents".
     ToggleAgentServer(bool),
+    // Built-in AI assistant
+    ToggleAiEnabled(bool),
+    SetAiProvider(String),
+    SetAiModel(String),
+    SetAiServerUrl(String),
+    SetAiApiKey(String),
+    SaveAiConfig,
     /// The user asked for an access made by hand.
     CreateAgentAccess,
     /// The user clicked Remove next to an access. The first click only asks
@@ -360,6 +367,8 @@ pub enum SettingsEvent {
     },
     /// Request the App to switch the local MCP server on or off.
     SetAgentServerEnabled(bool),
+    /// Request the App to persist built-in AI assistant settings via Service.
+    SaveAiConfig(service_api::AiConfigUpdateParams),
     /// Request the App to create an access made by hand.
     CreateAgentAccess,
     /// Request the App to remove an access.

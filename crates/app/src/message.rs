@@ -197,6 +197,19 @@ pub enum Message {
     /// The Service reported the local MCP server's state, after a read or
     /// after Settings switched it or replaced its token.
     AgentServerStatus(Result<service_api::McpStatusAck, String>),
+    AiConfigLoaded(Result<service_api::AiConfigSummary, String>),
+    AiThreadSummaryLoaded {
+        thread_id: String,
+        result: Result<String, String>,
+    },
+    AiSuggestedRepliesLoaded {
+        thread_id: String,
+        result: Result<Vec<String>, String>,
+    },
+    AiComposeTransformDone {
+        window_id: iced::window::Id,
+        result: Result<String, String>,
+    },
     /// Every mailbox migration as the Service reported them.
     MigrationsLoaded(Result<Vec<service_api::MigrationSummary>, String>),
     /// The answer to a mailbox migration start, restore, pause, resume or

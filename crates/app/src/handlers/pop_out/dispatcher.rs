@@ -321,6 +321,10 @@ impl ReadyApp {
             },
             (
                 PopOutWindow::Compose(_),
+                PopOutMessage::Compose(ComposeMessage::RunAiTransform(kind)),
+            ) => self.handle_compose_ai_transform(window_id, *kind),
+            (
+                PopOutWindow::Compose(_),
                 PopOutMessage::Compose(ComposeMessage::ConfirmSendAnyway),
             ) => self.handle_compose_send_confirmed(window_id),
             // Compose manual save - flush draft immediately

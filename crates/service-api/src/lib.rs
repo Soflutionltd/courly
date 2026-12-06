@@ -1,14 +1,15 @@
 mod account;
 mod action;
+pub mod actions;
 mod agent;
 pub mod agent_links;
-pub mod actions;
 mod attachment;
 mod backup;
 mod boot;
 mod cal_action;
 mod calendar;
 mod client_notification;
+mod commitment;
 mod contacts;
 mod draft_wal;
 mod error;
@@ -27,7 +28,6 @@ mod redacted;
 mod request;
 mod response;
 mod rules;
-mod commitment;
 mod sender;
 mod settings;
 mod signature;
@@ -78,6 +78,7 @@ pub use calendar::{
     CalendarStartAccountSyncParams, CalendarStartAck, CalendarSyncResult,
 };
 pub use client_notification::{ClientNotification, JsonRpcClientNotification};
+pub use commitment::{CommitmentAck, CommitmentDeleteParams, CommitmentSaveParams};
 pub use contacts::{
     ContactDeleteAck, ContactDeleteParams, ContactGroupDeleteAck, ContactGroupDeleteParams,
     ContactGroupSaveAck, ContactGroupSaveParams, ContactSaveAck, ContactSaveParams,
@@ -108,8 +109,7 @@ pub use internal::{
 pub use label::{
     LabelDeleteAck, LabelDeleteParams, LabelGroupDeleteAck, LabelGroupDeleteParams,
     LabelGroupReorderAck, LabelGroupReorderParams, LabelGroupSaveAck, LabelGroupSaveParams,
-    LabelSaveAck,
-    LabelSaveParams,
+    LabelSaveAck, LabelSaveParams,
 };
 pub use mcp::{
     McpAccess, McpAccessParams, McpServerState, McpSetEnabledParams, McpStatusAck, McpStatusParams,
@@ -119,7 +119,6 @@ pub use migration::{
     MigrationRestoreParams, MigrationStartAck, MigrationStartParams, MigrationStatusAck,
     MigrationStatusParams, MigrationSummary,
 };
-pub use rules::{RuleRow, RuleTarget, RulesAck, RulesParams};
 pub use notification::{CoalesceKey, Notification, NotificationClass, WithGeneration};
 pub use oauth::{OauthExchangeCodeAck, OauthExchangeCodeParams};
 pub use pinned_search::{
@@ -130,8 +129,10 @@ pub use pinned_search::{
 pub use push::PushEvent;
 pub use redacted::{RedactedBytes, RedactedString};
 pub use request::{
-    DeleteDraftAck, DeleteDraftParams, RequestParams, RequestTimeoutKind, RescheduleSendParams,
-    SaveDraftAck, SaveDraftParams, ScheduledSendAck, ScheduledSendHandleParams,
+    AiConfigSummary, AiConfigUpdateParams, AiMessageItem, AiRepliesResult, AiTextResult,
+    AiTransformKind, DeleteDraftAck, DeleteDraftParams, RequestParams, RequestTimeoutKind,
+    RescheduleSendParams, SaveDraftAck, SaveDraftParams, ScheduledSendAck,
+    ScheduledSendHandleParams,
 };
 pub use request::{
     TestConduitArmHookAck, TestConduitArmHookParams, TestConduitAttachAck, TestConduitAttachParams,
@@ -158,7 +159,7 @@ pub use request::{
     TestThreadReadParams,
 };
 pub use response::{HealthPingResponse, ShutdownResponse};
-pub use commitment::{CommitmentAck, CommitmentDeleteParams, CommitmentSaveParams};
+pub use rules::{RuleRow, RuleTarget, RulesAck, RulesParams};
 pub use sender::{SenderBlockAck, SenderBlockParams, SenderUnblockAck};
 pub use settings::{SettingValue, SettingsSetAck, SettingsSetParams};
 pub use signature::{
@@ -170,8 +171,8 @@ pub use sync::{
     AccountPausedNotification, IndexCommitted, MailboxChanged, SubscriptionStateNotification,
     SyncCancelAccountParams, SyncCancelAck, SyncCompleted, SyncFocusFolderAck,
     SyncFocusFolderParams, SyncPauseReason, SyncResult, SyncResumeAccountParams, SyncResumeAck,
-    SyncResyncAccountParams, SyncResyncAck, SyncRunId, SyncServerSearchAck,
-    SyncServerSearchParams, SyncStartAccountParams, SyncStartAck,
+    SyncResyncAccountParams, SyncResyncAck, SyncRunId, SyncServerSearchAck, SyncServerSearchParams,
+    SyncStartAccountParams, SyncStartAck,
 };
 pub use template::{TemplateDeleteAck, TemplateDeleteParams, TemplateSaveAck, TemplateSaveParams};
 pub use thread_ui_state::{ThreadUiStateSetAck, ThreadUiStateSetParams};

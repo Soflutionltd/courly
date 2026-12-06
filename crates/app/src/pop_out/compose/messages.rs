@@ -150,6 +150,9 @@ pub enum ComposeMessage {
     ScheduleCustomInputChanged(String),
     /// User submitted the custom scheduled send date-time.
     ScheduleCustomSubmit,
+    // ── Built-in AI rewrite ──
+    ToggleAiMenu,
+    RunAiTransform(service_api::AiTransformKind),
     /// Files are dragged over the message (`true`), or left it.
     FileHover(bool),
     /// A file dropped on the message was read. `limit` is what the sending

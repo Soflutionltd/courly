@@ -1,5 +1,9 @@
 _version: 1
 main.no_subject: "(no subject)"
+reading.ai_summarize: "Summarize"
+reading.ai_summary_title: "AI Summary"
+reading.ai_summarizing: "Generating summary..."
+reading.ai_suggested_replies: "Suggested replies"
 main.no_preview: "(no preview available)"
 main.unknown_sender: "(unknown)"
 main.folder.inbox: "Inbox"
