@@ -64,6 +64,12 @@ const CONCURRENT_FETCHES: usize = 6;
 /// slow site must not hold back the logos of the others.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Explicit upper bounds for in-memory sender-logo caches.
+const MAX_CACHED_LOGOS: usize = 256;
+const MAX_SHOWN_ENTRIES: usize = 2_048;
+const MAX_JUDGED_ENTRIES: usize = 4_096;
+const MAX_WITHOUT_LOGO_ENTRIES: usize = 2_048;
+
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
 #[derive(Default)]
@@ -76,6 +82,51 @@ struct Store {
     judged: HashMap<String, Instant>,
     /// Domains asked without success, not to be asked again for now.
     without_logo: HashSet<String>,
+}
+
+impl Store {
+    fn insert_logo(&mut self, domain: String, handle: Handle) {
+        if self.logos.len() >= MAX_CACHED_LOGOS
+            && !self.logos.contains_key(&domain)
+            && let Some(evict) = self.logos.keys().next().cloned()
+        {
+            self.logos.remove(&evict);
+        }
+        self.logos.insert(domain, handle);
+    }
+
+    fn insert_shown(&mut self, address: String, domain: String) {
+        if self.shown.len() >= MAX_SHOWN_ENTRIES
+            && !self.shown.contains_key(&address)
+            && let Some(evict) = self.shown.keys().next().cloned()
+        {
+            self.shown.remove(&evict);
+        }
+        self.shown.insert(address, domain);
+    }
+
+    fn insert_judged(&mut self, address: String, now: Instant) {
+        if self.judged.len() >= MAX_JUDGED_ENTRIES && !self.judged.contains_key(&address) {
+            self.judged
+                .retain(|_, at| now.duration_since(*at) < JUDGED_FOR);
+            if self.judged.len() >= MAX_JUDGED_ENTRIES
+                && let Some(evict) = self.judged.keys().next().cloned()
+            {
+                self.judged.remove(&evict);
+            }
+        }
+        self.judged.insert(address, now);
+    }
+
+    fn insert_without_logo(&mut self, domain: String) {
+        if self.without_logo.len() >= MAX_WITHOUT_LOGO_ENTRIES
+            && !self.without_logo.contains(&domain)
+            && let Some(evict) = self.without_logo.iter().next().cloned()
+        {
+            self.without_logo.remove(&evict);
+        }
+        self.without_logo.insert(domain);
+    }
 }
 
 static STORE: LazyLock<RwLock<Store>> = LazyLock::new(|| RwLock::new(Store::default()));
@@ -191,8 +242,12 @@ fn load_directory(directory: &Path) -> Result<(), String> {
         }
     }
     let mut store = STORE.write().unwrap_or_else(PoisonError::into_inner);
-    store.logos.extend(logos);
-    store.without_logo.extend(without_logo);
+    for (domain, handle) in logos {
+        store.insert_logo(domain, handle);
+    }
+    for domain in without_logo {
+        store.insert_without_logo(domain);
+    }
     Ok(())
 }
 
@@ -273,7 +328,7 @@ fn addresses_to_judge(addresses: Vec<String>) -> Vec<String> {
             .get(&address)
             .is_some_and(|at| now.duration_since(*at) < JUDGED_FOR);
         if !fresh {
-            store.judged.insert(address.clone(), now);
+            store.insert_judged(address.clone(), now);
             due.push(address);
         }
     }
@@ -305,7 +360,8 @@ fn apply_judgement(judged: Vec<(String, bool)>) -> Vec<(String, Vec<String>)> {
             .iter()
             .find(|domain| store.logos.contains_key(*domain))
         {
-            store.shown.insert(address, domain.clone());
+            let domain = domain.clone();
+            store.insert_shown(address, domain);
             continue;
         }
         let to_ask: Vec<String> = domains
@@ -361,8 +417,7 @@ async fn fetch_for_address(
             STORE
                 .write()
                 .unwrap_or_else(PoisonError::into_inner)
-                .shown
-                .insert(address.to_owned(), domain.clone());
+                .insert_shown(address.to_owned(), domain.clone());
             return;
         }
     }
@@ -383,16 +438,14 @@ fn remember(directory: &Path, domain: &str, logo: Option<Vec<u8>>) -> Result<boo
             let file = logo_file(directory, domain, LOGO_EXTENSION);
             std::fs::write(&file, &png)
                 .map_err(|error| format!("writing {}: {error}", file.display()))?;
-            store
-                .logos
-                .insert(domain.to_owned(), Handle::from_bytes(png));
+            store.insert_logo(domain.to_owned(), Handle::from_bytes(png));
             Ok(true)
         }
         None => {
             let file = logo_file(directory, domain, NONE_EXTENSION);
             std::fs::write(&file, b"")
                 .map_err(|error| format!("writing {}: {error}", file.display()))?;
-            store.without_logo.insert(domain.to_owned());
+            store.insert_without_logo(domain.to_owned());
             Ok(false)
         }
     }

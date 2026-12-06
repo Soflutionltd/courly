@@ -101,11 +101,35 @@ pub fn resolve_line_height(font_size: f32) -> f32 {
 
 // ── Font loading ─────────────────────────────────────────
 
-pub fn load() -> impl Iterator<Item = Cow<'static, [u8]>> {
-    [
-        Cow::Borrowed(include_bytes!("../fonts/InterVariable.ttf").as_slice()),
-        Cow::Borrowed(include_bytes!("../fonts/InterVariable-Italic.ttf").as_slice()),
-        Cow::Borrowed(include_bytes!("../fonts/lucide.ttf").as_slice()),
-    ]
-    .into_iter()
+pub fn load() -> Vec<Cow<'static, [u8]>> {
+    let mut fonts = Vec::with_capacity(3);
+    // Only register the bundled Inter variable fonts (~1.75 MiB) when no
+    // system UI font was detected and Inter is actually the active UI family.
+    if ui_family() == "Inter" {
+        fonts.push(Cow::Borrowed(
+            include_bytes!("../fonts/InterVariable.ttf").as_slice(),
+        ));
+        fonts.push(Cow::Borrowed(
+            include_bytes!("../fonts/InterVariable-Italic.ttf").as_slice(),
+        ));
+    }
+    fonts.push(Cow::Borrowed(
+        include_bytes!("../fonts/lucide.ttf").as_slice(),
+    ));
+    fonts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_font_count_matches_active_ui_family() {
+        let loaded = load();
+        if ui_family() == "Inter" {
+            assert_eq!(loaded.len(), 3);
+        } else {
+            assert_eq!(loaded.len(), 1);
+        }
+    }
 }

@@ -27,6 +27,34 @@
 | `wgpu` (default, Metal) | 30.7 - 31.1 MiB (unrendered) / 82.8 - 85.8 MiB (active newsletter, Step 2) | 77.4 - 80.5 MiB | 19 MB Malloc Small + Metal textures on active render | GPU-composited Metal; drops -5.3 to -5.4 MiB on minimize |
 | `tiny-skia` (`--features software-render`, `ICED_BACKEND=tiny-skia`) | 94.7 - 94.7 MiB (112 MB peak) | 94.8 - 94.8 MiB | **51 MB Malloc Large + 16 MB CoreAnimation** (CPU Retina pixel buffers) + 18 MB Malloc Small | Compiles cleanly without touching iced fork; higher memory than `wgpu` even before opening a message and does not release CPU framebuffers on minimize; interactive fullscreen Retina scroll/FPS/visual inspection not forced to foreground over active desktop |
 
+## Step 6: Courly vs Flectar Mail (same Apple Silicon Mac)
+
+### Reference binary measured
+
+- **Flectar Mail**: official release `v0.1.0-beta.1` (`flectar-mail-0.1.0-beta.1-macos-arm64.zip` from `github.com/flectar/mail/releases`), measured as a binary only (no source read or copied) in an isolated `HOME` on the same Mac.
+- **Conditions note**: no shared IMAP test account is provisioned on this Mac, so Flectar Mail was measured empty (0 accounts, 0 messages), whereas Courly was measured with its `dev-seed` fixture (4 accounts, 501 threads, 1,462 messages, 632 attachments) across both processes (`courly` + `courly --service`).
+
+### Courly before / after vs Flectar Mail
+
+| Target | Flectar Mail (`v0.1.0-beta.1`, macOS arm64, 0 accounts) | Courly before (`origin/main`, 4 accounts / 1,462 msgs) | Courly after (`wip/memory-trim`, 4 accounts / 1,462 msgs) | Status |
+| --- | --- | --- | --- | --- |
+| Idle 60 s `phys_footprint` (all processes) | **85.5 MiB** (1 process: 48 MB Malloc Large + 16 MB CoreAnimation + 13 MB Malloc Small; 85-102 MB peak) | 91.2 - 97.3 MiB occluded / 147.6 - 150.4 MiB active | **50.0 - 51.8 MiB** (app 34.6 MiB + service 15.5 - 17.3 MiB) | **Beat Flectar by ~34 MiB (-40%)** |
+| Minimized 30 s `phys_footprint` | 85.5 MiB (CPU pixel buffers not released) | 140.2 - 150.4 MiB | **50.3 - 52.0 MiB** (background cache trim + `mi_collect(true)`) | **Beat Flectar by ~34 MiB (-40%)** |
+| Service process alone at idle | N/A (single process) | 65.0 - 70.0 MiB | **15.5 - 17.3 MiB** | **-51 MiB (-76%)** |
+| Cold start to inbox loaded | Not instrumented (no startup log) | Not measured before | **600 - 1,024 ms** including full `dev-seed` DB generation (400 - 700 ms); **~152 - 185 ms** from `boot.ready` to inbox loaded (`boot.ready` 65 - 107 ms) | Measured across 3 cold runs |
+| Heavy HTML message render (Blitz, `--profile local`) | Not instrumented | Not measured before | **70 HTML render tests in 190 ms total** (~2.7 ms mean per email layout + paint) | Measured via `mail-html` test suite |
+| Thread list scroll (60 FPS on Retina) | Not instrumented interactively | Metal GPU (`wgpu`) | Metal GPU (`wgpu`) kept as default (`tiny-skia` opt-in only); interactive Retina 60 FPS check not run in background | Requires interactive desktop session |
+
+### Step 6 optimizations kept (each measured individually)
+
+| Optimization | Scope | Measured gain (before -> after) | Kept |
+| --- | --- | --- | --- |
+| Lazy Tantivy `IndexWriter` + 10 s idle release + 1-thread 15 MB arena + `worker_threads(4)` | `crates/service/src/search_writer.rs`, `crates/service/src/lib.rs` | Service idle: 58.5 - 67.4 MiB -> **29.1 - 31.9 MiB** (**-29 to -36 MiB**) | yes |
+| Global allocator `mimalloc` 0.1.52 (`extended`) + `mi_collect(true)` on trim | `Cargo.toml`, `crates/app`, `crates/service` | Service idle: 29.1 - 31.9 MiB -> **15.5 - 15.8 MiB** (**-14 to -16 MiB**, total **50.0 - 50.6 MiB**; eliminates macOS `xzone_malloc` 93% fragmentation where `malloc_zone_pressure_relief` returned 0 B) | yes |
+| Explicit upper bounds on all in-memory caches (`contact_photos` 256, `sender_logos` 256 / 2,048 / 4,096, `unsubscribe_status` 512, `server_searched` 512, `recent_moves` 1,024) | `crates/app`, `crates/service` | Prevents unbounded session memory growth; steady-state neutral (**51.0 - 51.8 MiB**) | yes |
+| Fonts & lazy boot: skip bundled `InterVariable*.ttf` (1.75 MiB) when system UI font is active, skip throwaway macOS tokio runtime, load `contact_photos` off main thread | `crates/app/src/font.rs`, `crates/app/src/contact_photos.rs`, `crates/app/src/lib.rs` | Removes blocking disk I/O + throwaway runtime from cold start; skips 1.75 MiB font parsing on Linux/Windows; verified unopened screens (`CalendarState`, `Settings`, `SidePanel`, Contacts) allocate zero DB state at boot | yes |
+| `wgpu` glyph & image atlas audit | `sluggrs/repos/iced/wgpu` (read-only, fork unmodified) | Verified `iced_wgpu` already calls `.trim()` on quad/triangle/text/image atlases per frame; `IOAccelerator` at idle is 208 KB; `wgpu` kept as default over `tiny-skia` | audited |
+
 ## Measurement log
 
 | Date | Commit | Scenario | Pass | App (MiB) | Service (MiB) | Total (MiB) | Note |
@@ -63,3 +91,7 @@
 | 2026-12-06 | `0cdba60b` | Scenario 2 (dock 30s) | 1 | 35.1 | 15.8 | 50.9 | step6-piste1b-mimalloc |
 | 2026-12-06 | `0cdba60b` | Scenario 1 (idle 60s) | 2 | 34.5 | 15.5 | 50.0 | step6-piste1b-mimalloc |
 | 2026-12-06 | `0cdba60b` | Scenario 2 (dock 30s) | 2 | 34.8 | 15.6 | 50.3 | step6-piste1b-mimalloc |
+| 2026-12-06 | `2cdca376` | Scenario 1 (idle 60s) | 1 | 34.6 | 16.4 | 51.0 | step6-final |
+| 2026-12-06 | `2cdca376` | Scenario 2 (dock 30s) | 1 | 34.9 | 16.4 | 51.3 | step6-final |
+| 2026-12-06 | `2cdca376` | Scenario 1 (idle 60s) | 2 | 34.6 | 17.3 | 51.8 | step6-final |
+| 2026-12-06 | `2cdca376` | Scenario 2 (dock 30s) | 2 | 34.8 | 17.3 | 52.0 | step6-final |

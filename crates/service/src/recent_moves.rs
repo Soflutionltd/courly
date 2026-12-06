@@ -25,6 +25,8 @@ use rusqlite::params;
 /// How long sync is kept from undoing a move. The provider has been seen
 /// repeating a move about 70 seconds after it was made.
 const HOLD: Duration = Duration::from_secs(180);
+/// Upper bound on concurrent recent-move holds kept in memory.
+const MAX_RECENT_MOVE_HOLDS: usize = 1_024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Left {
@@ -88,8 +90,21 @@ fn record_at(
         holds.remove(&key(entered));
     }
     if let Some(left) = left {
+        let left_key = key(left);
+        if holds.len() >= MAX_RECENT_MOVE_HOLDS && !holds.contains_key(&left_key) {
+            let now = Instant::now();
+            holds.retain(|_, hold| hold.until > now);
+            if holds.len() >= MAX_RECENT_MOVE_HOLDS
+                && let Some(oldest) = holds
+                    .iter()
+                    .min_by_key(|(_, hold)| hold.until)
+                    .map(|(k, _)| k.clone())
+            {
+                holds.remove(&oldest);
+            }
+        }
         holds.insert(
-            key(left),
+            left_key,
             Hold {
                 moved_at_ms,
                 until,

@@ -176,6 +176,7 @@ pub fn run_app_blocking() -> RunResult {
     let detected_scale = display::detect_default_scale();
     let _ = DEFAULT_SCALE.set(detected_scale);
 
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let system_font_family = {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -186,11 +187,11 @@ pub fn run_app_blocking() -> RunResult {
             fonts.ui.map(|f| f.family)
         })
     };
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    let system_font_family = None;
     font::set_system_ui_font(system_font_family);
 
-    if let Err(error) = contact_photos::load(&app_data_dir) {
-        log::error!("Contact photos: {error}");
-    }
+    contact_photos::load_async(&app_data_dir);
     sender_logos::load(&app_data_dir);
     let _ = APP_DATA_DIR.set(app_data_dir);
     let _ = ADMIN_CONFIG.set(admin_config::load().unwrap_or_default());

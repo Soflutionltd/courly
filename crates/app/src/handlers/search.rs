@@ -1031,10 +1031,17 @@ impl ReadyApp {
             log::warn!("sync.server_search: no ServiceClient yet; searching local mail only");
             return Task::none();
         };
+        const MAX_SERVER_SEARCHED: usize = 512;
         let key = (account_id.clone(), address.to_lowercase());
-        if !self.server_searched.insert(key) {
+        if self.server_searched.contains(&key) {
             return Task::none();
         }
+        if self.server_searched.len() >= MAX_SERVER_SEARCHED
+            && let Some(evict) = self.server_searched.iter().next().cloned()
+        {
+            self.server_searched.remove(&evict);
+        }
+        self.server_searched.insert(key);
         self.server_search = Some(ServerSearch {
             address: address.clone(),
             account_id: account_id.clone(),

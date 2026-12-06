@@ -23,6 +23,8 @@ const EXTENSION: &str = "png";
 /// Side of a stored photo, in pixels: twice the largest avatar on a
 /// double-density display.
 const PHOTO_SIDE: u32 = 256;
+/// Maximum number of contact photo handles retained in memory.
+const MAX_CACHED_PHOTOS: usize = 256;
 
 /// The image files the picker offers.
 pub const PICKABLE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp"];
@@ -45,7 +47,8 @@ fn photo_file(app_data_dir: &Path, key: &str) -> PathBuf {
         .join(format!("{key}.{EXTENSION}"))
 }
 
-/// Read every stored photo into memory. Returns how many there are.
+/// Read stored photos into memory, bounded at [`MAX_CACHED_PHOTOS`]. Returns
+/// how many were loaded.
 pub fn load(app_data_dir: &Path) -> Result<usize, String> {
     let directory = app_data_dir.join(DIRECTORY);
     let entries = match std::fs::read_dir(&directory) {
@@ -55,6 +58,9 @@ pub fn load(app_data_dir: &Path) -> Result<usize, String> {
     };
     let mut loaded = HashMap::new();
     for entry in entries {
+        if loaded.len() >= MAX_CACHED_PHOTOS {
+            break;
+        }
         let path = entry
             .map_err(|error| format!("reading {}: {error}", directory.display()))?
             .path();
@@ -71,6 +77,21 @@ pub fn load(app_data_dir: &Path) -> Result<usize, String> {
     let count = loaded.len();
     *PHOTOS.write().unwrap_or_else(PoisonError::into_inner) = loaded;
     Ok(count)
+}
+
+/// Spawn a background thread to load stored contact photos off the UI thread.
+pub fn load_async(app_data_dir: &Path) {
+    let dir = app_data_dir.to_path_buf();
+    let spawned = std::thread::Builder::new()
+        .name("contact-photos".into())
+        .spawn(move || {
+            if let Err(error) = load(&dir) {
+                log::error!("Contact photos: {error}");
+            }
+        });
+    if let Err(error) = spawned {
+        log::error!("Contact photos: the loading thread did not start: {error}");
+    }
 }
 
 /// The photo the user picked for this address.
@@ -114,10 +135,14 @@ pub fn set_from_file(app_data_dir: &Path, address: &str, source: &Path) -> Resul
     std::fs::rename(&staging, &destination)
         .map_err(|error| format!("writing {}: {error}", destination.display()))?;
 
-    PHOTOS
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(key, Handle::from_bytes(png));
+    let mut photos = PHOTOS.write().unwrap_or_else(PoisonError::into_inner);
+    if photos.len() >= MAX_CACHED_PHOTOS
+        && !photos.contains_key(&key)
+        && let Some(evict) = photos.keys().next().cloned()
+    {
+        photos.remove(&evict);
+    }
+    photos.insert(key, Handle::from_bytes(png));
     Ok(())
 }
 

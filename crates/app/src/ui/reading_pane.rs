@@ -1332,8 +1332,7 @@ impl ReadingPane {
             .find(|msg| msg.id == message_id)?
             .account_id
             .clone();
-        self.unsubscribe_status
-            .insert(message_id.to_string(), UnsubscribeStatus::Working);
+        self.insert_unsubscribe_status(message_id, UnsubscribeStatus::Working);
         Some(ReadingPaneEvent::Unsubscribe {
             message_id: message_id.to_string(),
             account_id,
@@ -1371,6 +1370,21 @@ impl ReadingPane {
         message_id: &str,
         status: crate::unsubscribe::UnsubscribeStatus,
     ) {
+        self.insert_unsubscribe_status(message_id, status);
+    }
+
+    fn insert_unsubscribe_status(
+        &mut self,
+        message_id: &str,
+        status: crate::unsubscribe::UnsubscribeStatus,
+    ) {
+        const MAX_UNSUBSCRIBE_STATUS: usize = 512;
+        if self.unsubscribe_status.len() >= MAX_UNSUBSCRIBE_STATUS
+            && !self.unsubscribe_status.contains_key(message_id)
+            && let Some(evict) = self.unsubscribe_status.keys().next().cloned()
+        {
+            self.unsubscribe_status.remove(&evict);
+        }
         self.unsubscribe_status
             .insert(message_id.to_string(), status);
     }
