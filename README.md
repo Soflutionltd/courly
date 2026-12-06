@@ -8,8 +8,11 @@
 
 <p align="center">
   <a href="https://github.com/Soflutionltd/courly/releases/latest"><img src="https://img.shields.io/github/v/release/Soflutionltd/courly?color=16B3B0&label=version" alt="Latest version"></a>
+  <a href="https://github.com/Soflutionltd/courly/releases"><img src="https://img.shields.io/github/downloads/Soflutionltd/courly/total?color=16B3B0" alt="Total downloads"></a>
+  <a href="https://github.com/Soflutionltd/courly/stargazers"><img src="https://img.shields.io/github/stars/Soflutionltd/courly?color=0E8F8C" alt="GitHub stars"></a>
+  <img src="https://img.shields.io/github/languages/top/Soflutionltd/courly?color=0E8F8C" alt="Top language">
+  <a href="https://github.com/Soflutionltd/courly/commits/main"><img src="https://img.shields.io/github/last-commit/Soflutionltd/courly?color=16B3B0" alt="Last commit"></a>
   <img src="https://img.shields.io/badge/macOS-13%2B%20%C2%B7%20Apple%20silicon%20%26%20Intel-22C97A?logo=apple&logoColor=white" alt="macOS 13 or later, Apple silicon and Intel">
-  <img src="https://img.shields.io/badge/written%20in-Rust-0E8F8C?logo=rust&logoColor=white" alt="Written in Rust">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm%20Shield%201.0.0-16B3B0" alt="License: PolyForm Shield 1.0.0"></a>
 </p>
 
@@ -31,6 +34,14 @@
 - **Not on Windows or Linux.** No build is published for them. A workflow that compiles the code there exists, but it only runs when started by hand, and nothing is tested there, and notifications, printing, updates, translation and the system address book only exist on macOS.
 
 Systems: macOS 13 or later, Apple silicon or Intel. Interface in English and French.
+
+## Performance
+
+| Client | Memory (app + helper processes) | HTML rendering engine |
+| --- | --- | --- |
+| **Courly** | 139.7 - 150.6 MiB idle open (134.4 - 145.2 MiB minimized 30 s; app + service) | Blitz (static Rust engine, no JS) |
+
+Measured on 2026-12-06 using macOS `footprint` (`phys_footprint` summed across the UI app and background service) on the deterministic `dev-seed` fixture (500 threads across 4 accounts, HTML message open, 60 s idle across two passes; second scenario minimized to the Dock for 30 s). Other clients are omitted until measured against an identical shared test mailbox with all WebKit/helper subprocesses included.
 
 ## Before you install
 
@@ -100,6 +111,21 @@ Speed has not been benchmarked, so this page makes no claim about it. The interf
 
 <table>
   <tr>
+    <th width="50%">Light</th>
+    <th width="50%">Dark</th>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/readme/screenshot-inbox.jpg" alt="Courly in light theme" width="100%">
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/readme/screenshot-dark.jpg" alt="Courly in dark theme" width="100%">
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
     <td width="50%" valign="top">
       <img src="assets/readme/screenshot-search.jpg" alt="Search suggesting people and messages" width="100%">
     </td>
@@ -112,7 +138,7 @@ Speed has not been benchmarked, so this page makes no claim about it. The interf
       <img src="assets/readme/screenshot-calendar.jpg" alt="The month view of the calendar" width="100%">
     </td>
     <td width="50%" valign="top">
-      <img src="assets/readme/screenshot-dark.jpg" alt="The dark theme" width="100%">
+      <img src="assets/readme/screenshot-themes.jpg" alt="Appearance settings and built-in themes" width="100%">
     </td>
   </tr>
 </table>
@@ -233,13 +259,14 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 Courly is **source-available** under the [PolyForm Shield License 1.0.0](LICENSE). It is not an open source license.
 
-| You may | You may not |
+| Action | Allowed? |
 | --- | --- |
-| Read, build and run the source | Use the code to provide a product that competes with Courly, free or paid |
-| Use Courly for yourself or inside your organisation | |
-| Modify it, and distribute your changes under the same terms | |
+| Use Courly for free, including at work | Yes |
+| Modify the code for your own use | Yes |
+| Redistribute with the same license | Yes |
+| Sell or offer a competing product (even free, even rewritten from this code) | No |
 
-That table is a summary. The [license text](LICENSE) is what counts.
+That table is a summary. The [license text](LICENSE) is what counts. For the Courly name, logo and app identifier, see [TRADEMARKS.md](TRADEMARKS.md).
 
 Courly is derived from [Ratatoskr](https://github.com/folknor/ratatoskr), and its protocol engine from [bifrost](https://github.com/folknor/bifrost), both by folknor. The code as published upstream remains available under its original license (Apache 2.0 for Ratatoskr; Apache 2.0 or MIT for bifrost). Changes made by Soflution since the fork are under PolyForm Shield. [NOTICE](NOTICE) and [crates/conduit/NOTICE](crates/conduit/NOTICE) give the details and name the earlier projects bifrost builds on. Third-party libraries keep their own licenses, listed in `THIRD-PARTY-LICENSES.html` inside the app.
 
