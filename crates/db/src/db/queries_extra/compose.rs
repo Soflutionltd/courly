@@ -441,7 +441,7 @@ const SAVE_LOCAL_DRAFT_SQL: &str =
        to_addresses = ?3, cc_addresses = ?4, bcc_addresses = ?5,
        subject = ?6, body_html = ?7, reply_to_message_id = ?8,
        thread_id = ?9, from_email = ?10, signature_id = ?11,
-       remote_draft_id = ?12, attachments = ?13,
+       remote_draft_id = COALESCE(?12, local_drafts.remote_draft_id), attachments = ?13,
        signature_separator_index = ?14,
        updated_at = unixepoch(), sync_status = 'pending'";
 

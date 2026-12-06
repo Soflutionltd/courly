@@ -261,6 +261,8 @@ pub(crate) struct BootSharedState {
     mcp: crate::mcp::McpRuntime,
     /// Activity signal for the 10 s idle SQLite cache trim timer.
     idle_activity: crate::memory_trim::IdleActivity,
+    /// Per-draft lock table serializing remote Drafts folder pushes.
+    draft_sync: crate::draft_sync::DraftSyncCoordinator,
     /// Action worker store handles registered post-boot so idle memory trim
     /// shrinks them alongside the other open SQLite connections.
     action_body_read: Mutex<Option<store::body_store::BodyStoreReadState>>,
@@ -312,6 +314,7 @@ impl BootSharedState {
             allow_lossy_compression: std::sync::atomic::AtomicBool::new(false),
             mcp,
             idle_activity: crate::memory_trim::IdleActivity::new(),
+            draft_sync: crate::draft_sync::DraftSyncCoordinator::new(),
             action_body_read: Mutex::new(None),
             action_inline_read: Mutex::new(None),
         })
@@ -474,7 +477,7 @@ impl BootSharedState {
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
-    fn is_shutting_down(&self) -> bool {
+    pub(crate) fn is_shutting_down(&self) -> bool {
         self.shutting_down.load(std::sync::atomic::Ordering::SeqCst)
     }
 
@@ -914,6 +917,10 @@ impl BootSharedState {
             .expect("sync_runtime mutex poisoned")
             .as_ref()
             .map(Arc::clone)
+    }
+
+    pub(crate) fn draft_sync(&self) -> &crate::draft_sync::DraftSyncCoordinator {
+        &self.draft_sync
     }
 
     /// Move the `SyncRuntime` Arc out of the slot. Used by the
@@ -1702,6 +1709,7 @@ async fn run_boot_sequence_inner(
         mail_check_interval.as_deref(),
     ));
     state.install_sync_runtime(runtime);
+    crate::draft_sync::spawn_sync_pending_drafts(Arc::clone(&state));
 
     Ok(BootContext {
         encryption_key: key,

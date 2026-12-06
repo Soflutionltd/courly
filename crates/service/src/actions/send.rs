@@ -248,6 +248,29 @@ async fn send_email_inner(
                     log::warn!("Local send-intent writeback failed: {e}");
                 }
             }
+            // If the draft had already been synced to the server Drafts folder,
+            // discard that remote copy now that the message has been sent.
+            let draft_lookup_id = draft_id_outer.clone();
+            if let Ok(Some(remote_draft_id)) = ctx
+                .write_db
+                .with_write(move |conn| {
+                    db::db::queries_extra::draft_lifecycle::get_remote_draft_id_sync(
+                        conn,
+                        &draft_lookup_id,
+                    )
+                })
+                .await
+            {
+                if let Err(e) = action_account
+                    .engine
+                    .draft_discard(&account, DraftHandle(remote_draft_id))
+                    .await
+                {
+                    log::warn!(
+                        "Post-send remote draft discard failed for {account_id_outer}/{draft_id_outer}: {e}"
+                    );
+                }
+            }
             let _ = delete_local_draft(&ctx.write_db, draft_id_outer).await;
             ActionOutcome::Success
         }

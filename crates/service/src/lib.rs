@@ -4,14 +4,15 @@ mod attachment_compress;
 mod attachment_materialize;
 mod backup;
 mod blocked_sender_runner;
-pub mod conduit;
 mod body_text_repair;
 mod boot;
 mod boot_progress;
 pub(crate) mod cal_actions;
 pub(crate) mod calendar;
+pub mod conduit;
 #[cfg(target_os = "macos")]
 mod device_contacts;
+mod draft_sync;
 mod draft_wal;
 mod eviction;
 mod extract;

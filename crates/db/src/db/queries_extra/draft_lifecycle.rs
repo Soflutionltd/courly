@@ -160,6 +160,50 @@ pub fn delete_draft_sync(conn: &impl WriteTarget, draft_id: &str) -> Result<(), 
     Ok(())
 }
 
+/// Record the server-side `remote_draft_id` after pushing a draft.
+///
+/// Marks `sync_status = 'synced'` only if `updated_at` still matches
+/// `expected_updated_at`: if the user edited the draft again while the
+/// network call was in flight, the new `remote_draft_id` is still saved
+/// (preventing duplicate creations) while keeping `sync_status = 'pending'`
+/// so the newer edit is pushed next.
+pub fn mark_draft_synced_if_unmodified_sync(
+    conn: &impl WriteTarget,
+    draft_id: &str,
+    remote_draft_id: &str,
+    expected_updated_at: i64,
+) -> Result<(), String> {
+    conn.execute(
+        "UPDATE local_drafts \
+         SET remote_draft_id = ?1, \
+             sync_status = CASE WHEN updated_at = ?3 THEN 'synced' ELSE sync_status END \
+         WHERE id = ?2",
+        params![remote_draft_id, draft_id, expected_updated_at],
+    )
+    .map_err(|e| format!("mark draft synced: {e}"))?;
+    Ok(())
+}
+
+/// Return `(account_id, draft_id)` pairs for all local drafts waiting to be
+/// pushed to their server.
+pub fn get_all_pending_draft_ids_sync(
+    conn: &impl WriteTarget,
+) -> Result<Vec<(String, String)>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT account_id, id FROM local_drafts \
+             WHERE sync_status = 'pending' \
+             ORDER BY updated_at ASC",
+        )
+        .map_err(|e| format!("prepare pending drafts: {e}"))?;
+    stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })
+    .map_err(|e| format!("query pending drafts: {e}"))?
+    .collect::<Result<Vec<_>, _>>()
+    .map_err(|e| format!("collect pending drafts: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,5 +245,44 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM local_drafts", [], |row| row.get(0))
             .expect("count");
         assert_eq!(left, 1);
+    }
+
+    #[test]
+    fn mark_draft_synced_preserves_pending_when_edited_concurrently() {
+        let conn = setup_db();
+        conn.execute(
+            "UPDATE local_drafts SET updated_at = 100, sync_status = 'pending' WHERE id = 'local'",
+            [],
+        )
+        .expect("set timestamp");
+        let write = crate::db::WriteConn::from_raw(&conn);
+
+        // Concurrent edit bumped updated_at to 101 while push was running for 100.
+        conn.execute(
+            "UPDATE local_drafts SET updated_at = 101 WHERE id = 'local'",
+            [],
+        )
+        .expect("bump timestamp");
+        mark_draft_synced_if_unmodified_sync(&write, "local", "srv-42", 100).expect("mark");
+        let (remote, status): (Option<String>, String) = conn
+            .query_row(
+                "SELECT remote_draft_id, sync_status FROM local_drafts WHERE id = 'local'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .expect("read");
+        assert_eq!(remote.as_deref(), Some("srv-42"));
+        assert_eq!(status, "pending");
+
+        // Second push matches updated_at = 101 -> flips to synced.
+        mark_draft_synced_if_unmodified_sync(&write, "local", "srv-42", 101).expect("mark 2");
+        let status2: String = conn
+            .query_row(
+                "SELECT sync_status FROM local_drafts WHERE id = 'local'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("read 2");
+        assert_eq!(status2, "synced");
     }
 }

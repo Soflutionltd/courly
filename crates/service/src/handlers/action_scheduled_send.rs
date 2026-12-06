@@ -98,12 +98,14 @@ pub(super) async fn handle_save_draft(
         serde_json::from_str(&params.draft_json)
             .map_err(|error| ServiceError::Internal(format!("draft params: {error}")))?;
     let account_id = draft.account_id.clone();
+    let draft_id = draft.id.clone();
     state
         .write_db_state()?
         .with_write(move |conn| crate::draft_wal::persist(conn, &draft))
         .await
         .map_err(ServiceError::Internal)?;
     crate::mcp::notify_mailbox_changed(state, &account_id).await;
+    crate::draft_sync::spawn_sync(Arc::clone(state), account_id, draft_id);
     serde_json::to_value(SaveDraftAck).map_err(|error| ServiceError::Internal(error.to_string()))
 }
 
