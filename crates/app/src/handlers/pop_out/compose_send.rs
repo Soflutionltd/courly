@@ -237,97 +237,41 @@ impl ReadyApp {
 
     /// Build a MIME message from the compose state, save it to the draft row
     /// as base64url in the `attachments` column, mark the draft `'queued'`,
-    /// Validate compose state, build a SendRequest, and dispatch to the
-    /// action service. The compose window stays open with a "Sending..." status
-    /// until SendCompleted arrives.
+    /// Validate compose state, run pre-send checks, build a SendRequest, and
+    /// dispatch to the action service.
     pub(crate) fn handle_compose_send(&mut self, window_id: iced::window::Id) -> Task<Message> {
+        self.handle_compose_send_inner(window_id, false)
+    }
+
+    /// Proceed with sending after the user confirmed the pre-send warning dialog.
+    pub(crate) fn handle_compose_send_confirmed(
+        &mut self,
+        window_id: iced::window::Id,
+    ) -> Task<Message> {
+        self.handle_compose_send_inner(window_id, true)
+    }
+
+    fn handle_compose_send_inner(
+        &mut self,
+        window_id: iced::window::Id,
+        confirmed: bool,
+    ) -> Task<Message> {
         let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id) else {
             return Task::none();
         };
 
-        // Prevent double-send
-        if state.sending {
-            return Task::none();
-        }
+        let send_req =
+            match prepare_compose_send(state, self.settings.compose_send_check, confirmed) {
+                Ok(request) => request,
+                Err(ComposeSendBlock::AlreadySending | ComposeSendBlock::ValidationFailed) => {
+                    return Task::none();
+                }
+                Err(ComposeSendBlock::NeedsConfirmation) => {
+                    return Task::none();
+                }
+            };
 
-        // Validate recipients
-        let has_recipients = !state.to.tokens.is_empty()
-            || !state.cc.tokens.is_empty()
-            || !state.bcc.tokens.is_empty();
-        if !has_recipients {
-            state.status = Some(t!("compose.add_recipient_status").into_owned());
-            return Task::none();
-        }
-
-        // Build SendRequest from compose state
-        let account_info = match state.from_account.as_ref() {
-            Some(a) => a.clone(),
-            None => {
-                state.status = Some(t!("compose.no_sending_account").into_owned());
-                return Task::none();
-            }
-        };
-
-        let from = if let Some(ref name) = account_info.display_name {
-            format!("{name} <{}>", account_info.email)
-        } else {
-            account_info.email.clone()
-        };
-
-        let to: Vec<String> = state.to.tokens.iter().map(|t| t.email.clone()).collect();
-        let cc: Vec<String> = state.cc.tokens.iter().map(|t| t.email.clone()).collect();
-        let bcc: Vec<String> = state.bcc.tokens.iter().map(|t| t.email.clone()).collect();
-
-        let subject = Some(state.full_subject()).filter(|subject| !subject.is_empty());
-
-        let (body_html, body_text) = state.outgoing_body();
-        let mail_token = uuid::Uuid::new_v4().simple().to_string();
-        let (body_html, inline_images) =
-            crate::signature_html::extract_data_images(&body_html, &mail_token);
-        let body_html = crate::signature_html::pin_image_sizes(&body_html);
-
-        let attachments: Vec<SendAttachment> = state
-            .attachments
-            .iter()
-            .map(|a| SendAttachment {
-                filename: a.name.clone(),
-                mime_type: a.mime_type.clone(),
-                data: a.data.as_ref().clone().into(),
-                content_id: None,
-            })
-            .chain(inline_images.into_iter().map(|image| SendAttachment {
-                filename: image.filename,
-                mime_type: image.mime_type,
-                data: image.data.into(),
-                content_id: Some(image.content_id),
-            }))
-            .collect();
-
-        // Reuse draft_id on retry so the action updates the existing
-        // 'failed' row instead of creating a new one.
-        let draft_id = state
-            .send_draft_id
-            .get_or_insert_with(|| uuid::Uuid::new_v4().to_string())
-            .clone();
-
-        let send_req = service_api::actions::SendRequest {
-            draft_id,
-            account_id: account_info.id.clone(),
-            from,
-            to,
-            cc,
-            bcc,
-            subject,
-            body_html,
-            body_text,
-            attachments,
-            in_reply_to: state.reply_message_id.clone(),
-            references: state.reply_message_id.clone(),
-            thread_id: state.reply_thread_id.clone(),
-            source_message_id: state.reply_source_message_id.clone(),
-            intent: send_intent_from_mode(&state.mode),
-            request_read_receipt: state.request_read_receipt,
-        };
+        let account_id = send_req.account_id.clone();
 
         let delay = crate::ui::settings::types::undo_send_delay(&self.settings.undo_delay);
         let send_id = service_api::PlanId::new_v7();
@@ -353,7 +297,7 @@ impl ReadyApp {
         // the row shown moves the reading pane to the next draft, and doing
         // that while the compose was still open closed it as a draft and the
         // send found nothing to send.
-        let saved_draft = (account_info.id.clone(), compose.draft_id.clone());
+        let saved_draft = (account_id, compose.draft_id.clone());
         self.delayed_sends.push(DelayedSend {
             send_id,
             request: send_req,
@@ -794,5 +738,201 @@ fn send_intent_from_mode(mode: &ComposeMode) -> SendIntent {
         ComposeMode::New => SendIntent::New,
         ComposeMode::Reply { .. } | ComposeMode::ReplyAll { .. } => SendIntent::Reply,
         ComposeMode::Forward { .. } => SendIntent::Forward,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ComposeSendBlock {
+    AlreadySending,
+    ValidationFailed,
+    NeedsConfirmation,
+}
+
+fn prepare_compose_send(
+    state: &mut ComposeState,
+    send_check_enabled: bool,
+    confirmed: bool,
+) -> Result<service_api::actions::SendRequest, ComposeSendBlock> {
+    if state.sending {
+        return Err(ComposeSendBlock::AlreadySending);
+    }
+
+    let has_recipients =
+        !state.to.tokens.is_empty() || !state.cc.tokens.is_empty() || !state.bcc.tokens.is_empty();
+    if !has_recipients {
+        state.status = Some(t!("compose.add_recipient_status").into_owned());
+        return Err(ComposeSendBlock::ValidationFailed);
+    }
+
+    if !confirmed && send_check_enabled {
+        let warnings = crate::send_check::check_before_send(
+            &state.authored_plain_text(),
+            &state.subject,
+            state.attachments.len(),
+        );
+        if !warnings.is_empty() {
+            state.send_check_warnings = warnings;
+            return Err(ComposeSendBlock::NeedsConfirmation);
+        }
+    }
+    state.send_check_warnings.clear();
+
+    let Some(account_info) = state.from_account.as_ref().cloned() else {
+        state.status = Some(t!("compose.no_sending_account").into_owned());
+        return Err(ComposeSendBlock::ValidationFailed);
+    };
+
+    let from = if let Some(ref name) = account_info.display_name {
+        format!("{name} <{}>", account_info.email)
+    } else {
+        account_info.email.clone()
+    };
+
+    let to: Vec<String> = state.to.tokens.iter().map(|t| t.email.clone()).collect();
+    let cc: Vec<String> = state.cc.tokens.iter().map(|t| t.email.clone()).collect();
+    let bcc: Vec<String> = state.bcc.tokens.iter().map(|t| t.email.clone()).collect();
+
+    let subject = Some(state.full_subject()).filter(|subject| !subject.is_empty());
+
+    let (body_html, body_text) = state.outgoing_body();
+    let mail_token = uuid::Uuid::new_v4().simple().to_string();
+    let (body_html, inline_images) =
+        crate::signature_html::extract_data_images(&body_html, &mail_token);
+    let body_html = crate::signature_html::pin_image_sizes(&body_html);
+
+    let attachments: Vec<SendAttachment> = state
+        .attachments
+        .iter()
+        .map(|a| SendAttachment {
+            filename: a.name.clone(),
+            mime_type: a.mime_type.clone(),
+            data: a.data.as_ref().clone().into(),
+            content_id: None,
+        })
+        .chain(inline_images.into_iter().map(|image| SendAttachment {
+            filename: image.filename,
+            mime_type: image.mime_type,
+            data: image.data.into(),
+            content_id: Some(image.content_id),
+        }))
+        .collect();
+
+    // Reuse draft_id on retry so the action updates the existing
+    // 'failed' row instead of creating a new one.
+    let draft_id = state
+        .send_draft_id
+        .get_or_insert_with(|| uuid::Uuid::new_v4().to_string())
+        .clone();
+
+    Ok(service_api::actions::SendRequest {
+        draft_id,
+        account_id: account_info.id,
+        from,
+        to,
+        cc,
+        bcc,
+        subject,
+        body_html,
+        body_text,
+        attachments,
+        in_reply_to: state.reply_message_id.clone(),
+        references: state.reply_message_id.clone(),
+        thread_id: state.reply_thread_id.clone(),
+        source_message_id: state.reply_source_message_id.clone(),
+        intent: send_intent_from_mode(&state.mode),
+        request_read_receipt: state.request_read_receipt,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pop_out::compose::{AccountInfo, ComposeMessage, HtmlBlock, update_compose};
+    use crate::send_check::SendWarning;
+
+    fn sample_compose(subject: &str, body_html: &str) -> ComposeState {
+        let mut state = ComposeState::new(&[]).with_recipient("alice@example.com".to_string());
+        state.from_account = Some(AccountInfo {
+            id: "acc-1".to_string(),
+            email: "me@example.com".to_string(),
+            display_name: Some("Me".to_string()),
+            account_name: None,
+        });
+        state.subject = subject.to_string();
+        state.body = rte::EditorState::from_html(body_html);
+        state
+    }
+
+    #[test]
+    fn send_is_blocked_until_confirmed_and_proceeds_after_send_anyway() {
+        let mut state = sample_compose("", "<p>Voici la pièce jointe.</p>");
+
+        let blocked = prepare_compose_send(&mut state, true, false);
+        assert_eq!(blocked.err(), Some(ComposeSendBlock::NeedsConfirmation));
+        assert_eq!(
+            state.send_check_warnings,
+            vec![SendWarning::MissingAttachment, SendWarning::EmptySubject]
+        );
+
+        // Returning to the message dismisses the modal without sending.
+        update_compose(&mut state, ComposeMessage::DismissSendCheck);
+        assert!(state.send_check_warnings.is_empty());
+
+        // Sending again without fixing still blocks.
+        let still_blocked = prepare_compose_send(&mut state, true, false);
+        assert_eq!(
+            still_blocked.err(),
+            Some(ComposeSendBlock::NeedsConfirmation)
+        );
+
+        // Confirming "Send anyway" clears warnings and builds the request.
+        let request = prepare_compose_send(&mut state, true, true)
+            .expect("confirmed send should build SendRequest");
+        assert!(state.send_check_warnings.is_empty());
+        assert_eq!(request.to, vec!["alice@example.com".to_string()]);
+    }
+
+    #[test]
+    fn quote_and_signature_do_not_trigger_attachment_warning() {
+        let mut state = sample_compose("Suivi", "<p>Merci pour votre retour.</p>");
+        state.signature = HtmlBlock::signature("<p>Best, see attachment policy.</p>");
+        state.quote = HtmlBlock::quote(&crate::pop_out::compose::ReplySource {
+            from_address: Some("bob@example.com"),
+            subject: Some("Devis"),
+            body_text: Some("Veuillez trouver ci-joint le devis."),
+            ..Default::default()
+        });
+
+        let result = prepare_compose_send(&mut state, true, false);
+        assert!(
+            result.is_ok(),
+            "quote or signature must not trigger send-check: {:?}",
+            state.send_check_warnings
+        );
+    }
+
+    #[test]
+    fn pasted_inline_image_does_not_count_as_attachment() {
+        let tiny_png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+        let html = format!(
+            "<p>Please find attached the screenshot.</p><p><img src=\"data:image/png;base64,{tiny_png}\"></p>"
+        );
+        let mut state = sample_compose("Screenshot", &html);
+        assert!(state.attachments.is_empty());
+
+        let blocked = prepare_compose_send(&mut state, true, false);
+        assert_eq!(blocked.err(), Some(ComposeSendBlock::NeedsConfirmation));
+        assert_eq!(
+            state.send_check_warnings,
+            vec![SendWarning::MissingAttachment]
+        );
+    }
+
+    #[test]
+    fn disabled_send_check_setting_allows_immediate_send() {
+        let mut state = sample_compose("", "<p>En PJ le contrat.</p>");
+        let result = prepare_compose_send(&mut state, false, false);
+        assert!(result.is_ok());
+        assert!(state.send_check_warnings.is_empty());
     }
 }

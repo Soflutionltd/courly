@@ -34,6 +34,7 @@ pub enum SettingsMessage {
     ToggleAutoTranslate(bool),
     ToggleComposeAlwaysShowCc(bool),
     ToggleComposeRequestReadReceipt(bool),
+    ToggleComposeSendCheck(bool),
     /// Show or hide a part of the folder column.
     ToggleSidebarSection(crate::sidebar_sections::SidebarSection, bool),
     /// Show a smart folder or a label in the folder column, or hide it.

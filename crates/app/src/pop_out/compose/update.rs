@@ -111,6 +111,13 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             state.recipients_error = None;
             state.status = Some(t!("compose.send_not_wired").into_owned());
         }
+        ComposeMessage::DismissSendCheck => {
+            state.send_check_warnings.clear();
+        }
+        ComposeMessage::ConfirmSendAnyway => {
+            // Handled by the dispatcher (bypasses send-check and sends).
+            state.send_check_warnings.clear();
+        }
         ComposeMessage::Discard => {
             // Handled by the caller (close window)
         }

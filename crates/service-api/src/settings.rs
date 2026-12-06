@@ -67,6 +67,8 @@ pub enum SettingValue {
     ComposeAlwaysShowCc(bool),
     /// Ask for a read receipt on every message, unless one opts out.
     ComposeRequestReadReceipt(bool),
+    /// Warn before sending when an attachment looks missing or the subject is empty.
+    ComposeSendCheck(bool),
     /// Sidebar folder order and separators per scope, as JSON.
     SidebarLayout(String),
     /// Toolbar buttons in order and label mode, as JSON.
@@ -136,6 +138,7 @@ impl SettingValue {
             Self::ThreadDateGroups(_) => "thread_date_groups",
             Self::ComposeAlwaysShowCc(_) => "compose_always_show_cc",
             Self::ComposeRequestReadReceipt(_) => "compose_request_read_receipt",
+            Self::ComposeSendCheck(_) => "compose_send_check",
             Self::SidebarLayout(_) => "sidebar_layout",
             Self::ToolbarLayout(_) => "toolbar_layout",
             Self::SearchScope(_) => "search_scope",
@@ -173,6 +176,7 @@ impl SettingValue {
             | Self::ThreadDateGroups(v)
             | Self::ComposeAlwaysShowCc(v)
             | Self::ComposeRequestReadReceipt(v)
+            | Self::ComposeSendCheck(v)
             | Self::NotificationsEnabled(v)
             | Self::SmartNotifications(v)
             | Self::SenderLogos(v)
@@ -274,6 +278,7 @@ mod tests {
             SettingValue::ThreadDateGroups(true),
             SettingValue::ComposeAlwaysShowCc(true),
             SettingValue::ComposeRequestReadReceipt(true),
+            SettingValue::ComposeSendCheck(true),
             SettingValue::DateDisplay("Absolute".to_string()),
             SettingValue::MarkAsReadBehavior("Manually".to_string()),
             SettingValue::UndoSendDelaySeconds("10".to_string()),

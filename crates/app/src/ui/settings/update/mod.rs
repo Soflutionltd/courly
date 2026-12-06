@@ -817,6 +817,12 @@ impl Settings {
                     prefs.compose_request_read_receipt = v;
                 }
             }
+            SettingsMessage::ToggleComposeSendCheck(v) => {
+                self.compose_send_check = v;
+                if let Some(ref mut prefs) = self.editing_preferences {
+                    prefs.compose_send_check = v;
+                }
+            }
             SettingsMessage::ToggleSyncStatusBar(v) => {
                 self.sync_status_bar = v;
                 if let Some(ref mut prefs) = self.editing_preferences {

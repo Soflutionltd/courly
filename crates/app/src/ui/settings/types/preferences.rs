@@ -159,6 +159,7 @@ pub struct PreferencesState {
     pub auto_translate: bool,
     pub compose_always_show_cc: bool,
     pub compose_request_read_receipt: bool,
+    pub compose_send_check: bool,
     /// One of `MARK_AS_READ_OPTIONS`.
     pub mark_as_read: String,
     /// One of `UNDO_SEND_DELAYS`.

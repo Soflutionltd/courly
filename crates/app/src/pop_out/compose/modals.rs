@@ -261,6 +261,42 @@ pub(super) fn token_context_menu<'a>(
         .into()
 }
 
+pub(super) fn send_check_confirmation<'a>(
+    window_id: iced::window::Id,
+    warnings: &[crate::send_check::SendWarning],
+) -> Element<'a, Message> {
+    let body = warnings
+        .iter()
+        .map(|warning| match warning {
+            crate::send_check::SendWarning::MissingAttachment => {
+                t!("compose.send_check_missing_attachment").into_owned()
+            }
+            crate::send_check::SendWarning::EmptySubject => {
+                t!("compose.send_check_empty_subject").into_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+
+    let send_anyway_msg = Message::PopOut(
+        window_id,
+        PopOutMessage::Compose(ComposeMessage::ConfirmSendAnyway),
+    );
+    let back_msg = Message::PopOut(
+        window_id,
+        PopOutMessage::Compose(ComposeMessage::DismissSendCheck),
+    );
+    alert_dialog(
+        t!("compose.send_check_title"),
+        body,
+        vec![
+            DialogAction::default_action(t!("compose.send_check_send_anyway"), send_anyway_msg),
+            DialogAction::suggested(t!("compose.send_check_back"), back_msg),
+        ],
+        None,
+    )
+}
+
 pub(super) fn discard_confirmation<'a>(window_id: iced::window::Id) -> Element<'a, Message> {
     let cancel_msg = Message::PopOut(
         window_id,

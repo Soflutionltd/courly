@@ -130,6 +130,8 @@ settings.behavior.always_show_cc_description: "Afficher la ligne des destinatair
 settings.behavior.read_receipts: "Confirmation de lecture"
 settings.behavior.request_read_receipt: "Toujours demander une confirmation de lecture"
 settings.behavior.request_read_receipt_description: "Chaque message part avec la demande. Le bouton « Confirmation de lecture » de la rédaction la retire ou l'ajoute pour un message précis"
+settings.behavior.send_check: "Me prévenir avant d'envoyer sans pièce jointe ni sujet"
+settings.behavior.send_check_description: "Demande confirmation si le message mentionne une pièce jointe absente ou n'a pas de sujet"
 settings.behavior.notifications: "Notifications"
 settings.behavior.enable_notifications: "Activer les notifications"
 settings.behavior.enable_notifications_description: "Recevoir une notification pour chaque nouvel e-mail"

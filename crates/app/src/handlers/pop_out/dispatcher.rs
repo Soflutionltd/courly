@@ -146,6 +146,10 @@ impl ReadyApp {
             (PopOutWindow::Compose(_), PopOutMessage::Compose(ComposeMessage::Send)) => {
                 self.handle_compose_send(window_id)
             }
+            (
+                PopOutWindow::Compose(_),
+                PopOutMessage::Compose(ComposeMessage::ConfirmSendAnyway),
+            ) => self.handle_compose_send_confirmed(window_id),
             // Compose manual save - flush draft immediately
             (PopOutWindow::Compose(_), PopOutMessage::Compose(ComposeMessage::SaveDraftNow)) => {
                 self.save_compose_draft(window_id)
