@@ -43,23 +43,30 @@ impl IdleActivity {
     }
 }
 
-/// Ask the macOS system allocator to return freed pages to the OS across all
-/// malloc zones. Returns the number of bytes released (0 off macOS).
-#[cfg(target_os = "macos")]
+/// Ask mimalloc and the macOS system allocator to return freed pages to the
+/// OS. Returns the number of bytes reported by `malloc_zone_pressure_relief`
+/// on macOS (0 off macOS).
 pub(crate) fn release_allocator_memory() -> usize {
-    // `libc` 0.2.191 does not expose `malloc_zone_pressure_relief`, so declare
-    // the standard `<malloc/malloc.h>` symbol from libSystem directly.
-    unsafe extern "C" {
-        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
-    }
-    // SAFETY: a null zone requests pressure relief across all malloc zones;
-    // goal = 0 asks the allocator to release as many free pages as possible.
-    unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) }
-}
+    // SAFETY: `mi_collect(true)` forces mimalloc to purge unused segments back
+    // to the OS; safe to call from any thread and a no-op if mimalloc is unused.
+    unsafe { libmimalloc_sys::mi_collect(true) };
 
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn release_allocator_memory() -> usize {
-    0
+    #[cfg(target_os = "macos")]
+    {
+        // `libc` 0.2.191 does not expose `malloc_zone_pressure_relief`, so declare
+        // the standard `<malloc/malloc.h>` symbol from libSystem directly.
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        // SAFETY: a null zone requests pressure relief across all malloc zones;
+        // goal = 0 asks the allocator to release as many free pages as possible.
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        0
+    }
 }
 
 /// Shrink every currently-idle SQLite connection owned by the Service and

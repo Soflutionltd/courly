@@ -65,6 +65,7 @@ base64.workspace = true
 bytes.workspace = true
 jiff.workspace = true
 fs2 = "0.4"
+libmimalloc-sys.workspace = true
 log = "0.4"
 # conduit reports through `tracing`; with no subscriber installed, the `log`
 # feature forwards its events to the service log file.

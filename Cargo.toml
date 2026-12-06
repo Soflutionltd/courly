@@ -139,6 +139,11 @@ quick-xml = "0.42.0"
 # Profiling
 hotpath = "0.27.0"
 
+# Allocator: mimalloc returns freed heap pages to the OS via mi_collect(true)
+# instead of leaving them trapped in macOS xzone_malloc deferred-reclaim spans.
+mimalloc = { version = "0.1.52", features = ["extended"] }
+libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
+
 # Optimized release profile
 [profile.release]
 lto = "fat"

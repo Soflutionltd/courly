@@ -25,6 +25,16 @@
 #[global_allocator]
 static ALLOC: hotpath::CountingAllocator = hotpath::CountingAllocator::new();
 
+// Outside `hotpath-alloc` profiling builds, use mimalloc as the global
+// allocator for both the UI (`app`) and Service (`courly --service`). On macOS
+// Apple Silicon, system `xzone_malloc` retains freed large/small spans in
+// dirty deferred-reclaim pages even after `malloc_zone_pressure_relief`;
+// mimalloc actively purges freed segments back to the OS on drop and on
+// `mi_collect(true)`.
+#[cfg(not(feature = "hotpath-alloc"))]
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 pub(crate) mod action_resolve;
 pub(crate) mod action_wire;
 mod admin_config;

@@ -38,23 +38,26 @@ pub(crate) fn image_handle_bytes(handle: &iced::widget::image::Handle) -> usize 
     }
 }
 
-/// Return free heap pages to macOS. No-op on other platforms.
-#[cfg(target_os = "macos")]
+/// Return free heap pages to the OS (mimalloc + macOS system malloc zones).
 pub(crate) fn release_allocator_memory() {
-    // `malloc_zone_pressure_relief` is declared in `<malloc/malloc.h>` on
-    // macOS (libSystem) but is not exported by `libc` 0.2.191. Passing a null
-    // zone relieves pressure across all malloc zones, and goal 0 asks libSystem
-    // to reclaim as many unused pages as possible.
-    unsafe extern "C" {
-        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
-    }
-    // SAFETY: `zone = null` is documented by Apple to target all zones with
-    // no lifetime or alignment preconditions.
-    let _ = unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
-}
+    // SAFETY: `mi_collect(true)` triggers a forced purge of unused mimalloc
+    // segments back to the OS (`madvise`/`munmap`); safe from any thread and
+    // a no-op if mimalloc holds no pages.
+    unsafe { libmimalloc_sys::mi_collect(true) };
 
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn release_allocator_memory() {}
+    #[cfg(target_os = "macos")]
+    {
+        // `malloc_zone_pressure_relief` is declared in `<malloc/malloc.h>` on
+        // macOS (libSystem) but is not exported by `libc` 0.2.191. Also purge
+        // system zones used by C/ObjC/Metal/SQLite allocations.
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        // SAFETY: `zone = null` is documented by Apple to target all zones with
+        // no lifetime or alignment preconditions.
+        let _ = unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+    }
+}
 
 /// Subscribe to native window minimize/hide/restore events.
 pub(crate) fn visibility_subscription() -> iced::Subscription<AppVisibility> {

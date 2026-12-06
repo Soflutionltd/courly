@@ -59,3 +59,7 @@
 | 2026-12-06 | `267bb5a8` | Scenario 2 (dock 30s) | 1 | 31.3 | 31.9 | 63.3 | step6-piste1a-tantivy-15mb-tokio4 |
 | 2026-12-06 | `267bb5a8` | Scenario 1 (idle 60s) | 2 | 30.9 | 29.1 | 60.0 | step6-piste1a-tantivy-15mb-tokio4 |
 | 2026-12-06 | `267bb5a8` | Scenario 2 (dock 30s) | 2 | 30.9 | 29.1 | 60.0 | step6-piste1a-tantivy-15mb-tokio4 |
+| 2026-12-06 | `0cdba60b` | Scenario 1 (idle 60s) | 1 | 34.8 | 15.8 | 50.6 | step6-piste1b-mimalloc |
+| 2026-12-06 | `0cdba60b` | Scenario 2 (dock 30s) | 1 | 35.1 | 15.8 | 50.9 | step6-piste1b-mimalloc |
+| 2026-12-06 | `0cdba60b` | Scenario 1 (idle 60s) | 2 | 34.5 | 15.5 | 50.0 | step6-piste1b-mimalloc |
+| 2026-12-06 | `0cdba60b` | Scenario 2 (dock 30s) | 2 | 34.8 | 15.6 | 50.3 | step6-piste1b-mimalloc |
