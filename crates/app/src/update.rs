@@ -1312,7 +1312,7 @@ impl ReadyApp {
             Message::BackgroundTrimElapsed => {
                 self.background_trim_task = None;
                 self.trim_app_caches();
-                Task::none()
+                self.suspend_window_surfaces()
             }
             Message::SystemMemoryPressure => self.handle_system_memory_pressure(),
             Message::ContactPhotosReloaded => Task::none(),
