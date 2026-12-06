@@ -32,12 +32,16 @@ types = { path = "../types" }
 smart-folder = { path = "../smart-folder" }
 label-colors = { path = "../label-colors" }
 rte = { path = "../rte" }
+proofread = { path = "../proofread" }
 mail-html = { path = "../mail-html" }
 import = { path = "../import" }
 env_logger = "0.11"
 log = "0.4"
 uuid = { version = "1.23.1", features = ["v4"] }
 toml = "1.0"
+# Settings > AI writes Courly into Codex's `config.toml` without touching
+# the user's comments or layout, see `agent_connect.rs`.
+toml_edit = "0.25"
 mundy = { version = "0.2.3", default-features = false, features = ["color-scheme", "tokio", "log"] }
 display-info = "0.5"
 rfd = "0.17"
@@ -76,6 +80,19 @@ dev-dependencies = {}
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# Dragging an attachment out of a mail into Finder, Explorer or another app,
+# see `attachment_drag`. The `drag` crate starts the native drag on Windows.
+# macOS has its own AppKit session (the crate misplaces the icon in winit's
+# flipped view), and on Linux the crate needs GTK, so Courly, Wayland only,
+# speaks the Wayland data-device protocol itself.
+[target.'cfg(target_os = "windows")'.dependencies]
+drag = "2.1.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = "0.31.15"
+# `dlopen`: libwayland is loaded at run time, as winit loads it.
+wayland-backend = { version = "0.3.17", features = ["client_system", "dlopen"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = { version = "0.21", default-features = false }

@@ -425,6 +425,10 @@ fn signature_formatting_toolbar<'a>(
         SettingsMessage::SignatureEditorToggleFormatMenu,
         SettingsMessage::SignatureEditorFormatQuery,
         |action| SettingsMessage::SignatureEditorAction(RteAction::Edit(action)),
+        Some(crate::ui::widgets::FontInstall {
+            from_file: SettingsMessage::InstallFonts,
+            open_manager: SettingsMessage::OpenFontManager,
+        }),
     );
 
     let edit = |action| SettingsMessage::SignatureEditorAction(RteAction::Edit(action));

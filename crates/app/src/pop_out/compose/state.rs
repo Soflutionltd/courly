@@ -30,6 +30,23 @@ pub struct PendingTranslation {
     pub selection: rte::DocSelection,
 }
 
+/// What a translation of the text being written left. A click on
+/// Translate translates what was written since; with nothing new, the first
+/// click says the text is already translated and the next one puts the
+/// original back.
+#[derive(Debug, Clone, Default)]
+pub struct TranslatedText {
+    /// The language it was translated into.
+    pub target: String,
+    /// Each piece of text the translator wrote, to the one it came from.
+    pub originals: std::collections::HashMap<String, String>,
+    /// The whole text right after the translation.
+    pub html: String,
+    /// The reader was told the text is already translated: the next click
+    /// with nothing new puts the original back.
+    pub noted: bool,
+}
+
 /// Per-window state for a compose pop-out.
 pub struct ComposeState {
     // Recipients
@@ -135,6 +152,12 @@ pub struct ComposeState {
     /// How many translations were asked for: each takes the next number,
     /// so a late answer to an earlier one is told apart.
     pub translation_requests: u64,
+    /// The text as the last translation left it, to tell on the next click
+    /// whether anything was written since.
+    pub translated: Option<TranslatedText>,
+
+    /// Spelling and grammar marks in the text, and their menu.
+    pub proofread: super::proofread::ProofreadState,
 
     // Emoji picker (toolbar overlay)
     pub emoji_picker_open: bool,
@@ -220,6 +243,8 @@ impl ComposeState {
             reply_language_checked: false,
             translation: None,
             translation_requests: 0,
+            translated: None,
+            proofread: super::proofread::ProofreadState::default(),
             emoji_picker_open: false,
             format_bar: crate::ui::widgets::FormatBarState::default(),
             emoji_picker_query: String::new(),
@@ -339,6 +364,8 @@ impl ComposeState {
             reply_language_checked: false,
             translation: None,
             translation_requests: 0,
+            translated: None,
+            proofread: super::proofread::ProofreadState::default(),
             emoji_picker_open: false,
             format_bar: crate::ui::widgets::FormatBarState::default(),
             emoji_picker_query: String::new(),
@@ -392,6 +419,15 @@ impl ComposeState {
         }
 
         state.quote = HtmlBlock::quote(source);
+
+        // A reply has its recipients already: the caret waits in the body,
+        // as in Outlook. A forward has none yet, so it is left alone.
+        if matches!(
+            mode,
+            ComposeMode::Reply { .. } | ComposeMode::ReplyAll { .. }
+        ) {
+            state.body.perform(rte::Action::Focus);
+        }
 
         state.reply_thread_id = source.thread_id.map(String::from);
         state.reply_source_message_id = source.message_id.map(String::from);
@@ -618,6 +654,30 @@ mod tests {
         };
         let state = ComposeState::new_reply(&accounts, &reply(), &source);
         assert_eq!(sender(&state), Some("work@example.com"));
+    }
+
+    #[test]
+    fn a_reply_opens_with_the_caret_in_the_body_a_forward_does_not() {
+        let accounts = [account(ME)];
+        let source = ReplySource::default();
+        assert!(
+            ComposeState::new_reply(&accounts, &reply(), &source)
+                .body
+                .is_focused()
+        );
+        assert!(
+            ComposeState::new_reply(&accounts, &reply_all(), &source)
+                .body
+                .is_focused()
+        );
+        let forward = ComposeMode::Forward {
+            original_subject: String::new(),
+        };
+        assert!(
+            !ComposeState::new_reply(&accounts, &forward, &source)
+                .body
+                .is_focused()
+        );
     }
 
     #[test]

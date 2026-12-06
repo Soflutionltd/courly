@@ -557,11 +557,11 @@ pub struct DbTemplate {
 
 // ── Blocked senders ─────────────────────────────────────────
 
-/// One blocked address, with the email of the account it is blocked on.
+/// One blocked address. A block holds on every account; `account_id` is one
+/// of them, enough to ask the Service to lift it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DbBlockedSenderEntry {
     pub account_id: String,
-    pub account_email: String,
     pub sender_address: String,
 }
 

@@ -41,6 +41,8 @@ mod factory;
 mod folder_registry;
 mod get;
 mod hydration;
+mod import;
+pub use import::import_into_folder_path;
 mod inventory;
 mod mutate;
 /// BODYSTRUCTURE part traversal + durable part-handle codec (imap-G1 stage 1).
@@ -56,6 +58,10 @@ mod scripted_tests;
 pub(crate) mod sieve;
 mod submission;
 mod targets;
+mod transfer;
+pub use transfer::{
+    FetchedRaw, TransferEntry, TransferInventory, TransferMailbox, TransferProbe, TransferRole, TransferSession, TransferUids,
+};
 #[cfg(test)]
 mod test_support;
 
@@ -569,6 +575,16 @@ impl Account for ImapAccount {
         save_to_sent: Option<bool>,
     ) -> AccountFuture<Result<ObjectId, AccountError>> {
         pim::send_raw_message(self.clone(), raw, save_to_sent)
+    }
+
+    fn import_raw_message(
+        &self,
+        container: ContainerId,
+        raw: bytes::Bytes,
+        received_at: Option<i64>,
+        seen: bool,
+    ) -> AccountFuture<Result<(), AccountError>> {
+        pim::import_raw_message(self.clone(), container, raw, received_at, seen)
     }
 
     fn attachment_upload(

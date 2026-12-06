@@ -153,14 +153,25 @@ pub struct ReadyApp {
     pub(crate) category_menu: Option<crate::ui::category_menu::CategoryMenu>,
     /// A press on a message row, followed for a drag onto a folder.
     pub(crate) thread_drag: Option<crate::handlers::thread_drag::ThreadDrag>,
+    /// Conversations on their way to another account, filed one at a time.
+    pub(crate) cross_account_move: Option<crate::handlers::thread_drag::CrossAccountMove>,
+    /// A move stopped for want of Microsoft IMAP access, resumed once the
+    /// destination's sign-in grants it.
+    pub(crate) parked_cross_account_move:
+        Option<crate::handlers::thread_drag::ParkedCrossAccountMove>,
     /// People suggested under the search field.
     pub(crate) search_suggest: crate::ui::search_suggest::SearchSuggest,
+    /// The searches run, offered when the empty search field is clicked.
+    pub(crate) recent_searches: crate::search_history::SearchHistory,
     /// Row menu action that needs the conversation's messages, held until
     /// the reading pane has loaded that thread (account id, thread id).
     pub(crate) pending_row_action:
         Option<(String, String, crate::handlers::row_menu::RowMessageAction)>,
     pub(crate) toolbar: crate::ui::toolbar::Toolbar,
     pub(crate) search_scope: crate::ui::search_scope::SearchScopeState,
+    /// The language a click on Translate puts what one writes into: the
+    /// last one picked in its menu, kept across launches.
+    pub(crate) compose_translate_language: Option<String>,
     pub(crate) palette: Palette,
     /// Undo entries, each with the intent that redoes it once undone.
     pub(crate) undo_stack:
@@ -288,6 +299,9 @@ pub struct ReadyApp {
     /// `LastFolderCache` so a long-running session walking many
     /// threads does not accumulate unbounded entries.
     pub(crate) attachment_last_folders: crate::handlers::attachments::LastFolderCache,
+    /// Attachments dragged out of a mail: their files and the drag waiting
+    /// for one.
+    pub(crate) attachment_drags: crate::attachment_drag::AttachmentDrags,
 
     // Service process scaffold
     pub(crate) service_client: Option<Arc<ServiceClient>>,
@@ -578,10 +592,14 @@ impl ReadyApp {
             move_menu: None,
             category_menu: None,
             thread_drag: None,
+            cross_account_move: None,
+            parked_cross_account_move: None,
             search_suggest: crate::ui::search_suggest::SearchSuggest::default(),
+            recent_searches: crate::search_history::SearchHistory::default(),
             pending_row_action: None,
             toolbar: crate::ui::toolbar::Toolbar::default(),
             search_scope: crate::ui::search_scope::SearchScopeState::default(),
+            compose_translate_language: None,
             palette: Palette::new(CommandRegistry::new(), resolver),
             undo_stack: UndoStack::default(),
             search_state,
@@ -624,6 +642,7 @@ impl ReadyApp {
             body_store,
             inline_image_store,
             attachment_last_folders: crate::handlers::attachments::LastFolderCache::new(),
+            attachment_drags: crate::attachment_drag::AttachmentDrags::default(),
             service_client: Some(service_client),
             service_notifications,
             pending_action_plans: std::collections::HashMap::new(),
@@ -981,7 +1000,10 @@ impl BootingApp {
                     | service_api::Notification::EvictionCompleted(_)
                     | service_api::Notification::GcCompleted(_)
                     | service_api::Notification::IndexRebuildProgress(_)
-                    | service_api::Notification::IndexRebuildCompleted(_) => {
+                    | service_api::Notification::IndexRebuildCompleted(_)
+                    // The MCP server starts after boot.ready; a call held
+                    // before that is listed when Settings opens.
+                    | service_api::Notification::AgentApprovalPending(_) => {
                         log::debug!(
                             "BootingApp dropped action / sync / push / calendar / extract notification (no plans in flight pre-ready, push/calendar/extract start post-ready)"
                         );
@@ -1014,6 +1036,7 @@ impl BootingApp {
             | Message::WindowMoved(_, _)
             | Message::Noop
             | Message::AttachmentSaveFolderRemembered(_, _)
+            | Message::AttachmentDragReady(_, _)
             | Message::ModifiersChanged(_) => BootingUpdate::Stay(Task::none()),
             other => {
                 // Take the variant name from the start of the Debug
@@ -1145,7 +1168,7 @@ impl App {
 
         (
             App::Booting(booting),
-            Task::batch([open_task.discard(), spawn_stream]),
+            Task::batch([open_task.then(crate::attachment_drag::init), spawn_stream]),
         )
     }
 
@@ -1166,6 +1189,7 @@ impl App {
             App::Ready(ready) => {
                 let task = ready.update(message);
                 ready.thread_list.date_groups = ready.settings.thread_date_groups;
+                ready.thread_list.oldest_first = ready.settings.list_oldest_first;
                 ready.sidebar.text_size =
                     crate::ui::sidebar::SidebarTextSize::from_setting(&ready.settings.font_size);
                 let density = crate::ui::layout::Density::from_setting(&ready.settings.density);

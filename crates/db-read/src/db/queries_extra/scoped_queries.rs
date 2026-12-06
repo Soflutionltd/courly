@@ -265,19 +265,51 @@ pub struct FolderMessageRow {
     pub is_forwarded: bool,
 }
 
+/// The order a mail list is read in. Pinned mail stays on top of an inbox
+/// either way, and the limit keeps the rows at that end: oldest first shows
+/// the very oldest mail, not the oldest of the newest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ListOrder {
+    #[default]
+    NewestFirst,
+    OldestFirst,
+}
+
+impl ListOrder {
+    fn sql(self) -> &'static str {
+        match self {
+            ListOrder::NewestFirst => "DESC",
+            ListOrder::OldestFirst => "ASC",
+        }
+    }
+}
+
 /// The messages filed in `folder_id` for the accounts in `scope`, one row
-/// each, newest first, with pinned conversations on top in the inbox as
-/// `get_threads_scoped` orders them. A row carries its
-/// conversation's id and state (pinned, muted, snoozed) with the message's
-/// own subject, preview, date, sender, recipients, read and flag state and
-/// attachments, and counts one message.
-#[cfg_attr(feature = "hotpath", hotpath::measure)]
+/// each, newest first. See `get_folder_messages_sorted`.
 pub fn get_folder_messages_scoped(
     conn: &ReadConn<'_>,
     scope: &AccountScope,
     folder_id: &str,
     limit: i64,
 ) -> Result<Vec<FolderMessageRow>, String> {
+    get_folder_messages_sorted(conn, scope, folder_id, limit, ListOrder::NewestFirst)
+}
+
+/// The messages filed in `folder_id` for the accounts in `scope`, one row
+/// each, in `order`, with pinned conversations on top in the inbox as
+/// `get_threads_scoped` orders them. A row carries its
+/// conversation's id and state (pinned, muted, snoozed) with the message's
+/// own subject, preview, date, sender, recipients, read and flag state and
+/// attachments, and counts one message.
+#[cfg_attr(feature = "hotpath", hotpath::measure)]
+pub fn get_folder_messages_sorted(
+    conn: &ReadConn<'_>,
+    scope: &AccountScope,
+    folder_id: &str,
+    limit: i64,
+    order: ListOrder,
+) -> Result<Vec<FolderMessageRow>, String> {
+    let dir = order.sql();
     let (scope_clause, scope_params) = account_scope_clause(scope, 1);
     let folder_idx = scope_params.len() + 1;
     let limit_idx = folder_idx + 1;
@@ -298,7 +330,7 @@ pub fn get_folder_messages_scoped(
          JOIN threads t ON t.account_id = m.account_id AND t.id = m.thread_id
          WHERE {scope_clause} AND mf.folder_id = ?{folder_idx}
            AND t.namespace_kind IS NULL AND t.is_chat_thread = 0
-         ORDER BY (t.is_pinned = 1 AND mf.folder_id = 'INBOX') DESC, m.date DESC, m.id DESC
+         ORDER BY (t.is_pinned = 1 AND mf.folder_id = 'INBOX') DESC, m.date {dir}, m.id {dir}
          LIMIT ?{limit_idx}"
     );
     let mut all_params: Vec<Box<dyn rusqlite::types::ToSql>> = scope_params;
@@ -321,7 +353,7 @@ pub fn get_folder_messages_scoped(
 }
 
 /// Like `get_threads` but accepts an `AccountScope` to query across accounts.
-#[cfg_attr(feature = "hotpath", hotpath::measure)]
+/// Newest first; see `get_threads_scoped_sorted`.
 pub fn get_threads_scoped(
     conn: &ReadConn<'_>,
     scope: &AccountScope,
@@ -329,6 +361,21 @@ pub fn get_threads_scoped(
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<Vec<DbThread>, String> {
+    get_threads_scoped_sorted(conn, scope, label_id, limit, offset, ListOrder::NewestFirst)
+}
+
+/// The conversations of `label_id` (every one when `None`) for the
+/// accounts in `scope`, in `order`, pinned ones on top in the inbox.
+#[cfg_attr(feature = "hotpath", hotpath::measure)]
+pub fn get_threads_scoped_sorted(
+    conn: &ReadConn<'_>,
+    scope: &AccountScope,
+    label_id: Option<&str>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+    order: ListOrder,
+) -> Result<Vec<DbThread>, String> {
+    let dir = order.sql();
     log::debug!(
         "Scoped query: scope={scope:?}, label={label_id:?}, limit={limit:?}, offset={offset:?}"
     );
@@ -336,7 +383,12 @@ pub fn get_threads_scoped(
     let off = offset.unwrap_or(0);
 
     if label_id == Some(types::outbox::OUTBOX_VIEW_ID) {
-        return get_outbox_threads(conn, scope, lim, off);
+        // The outbox holds a handful of messages at most: all of them fit.
+        let mut threads = get_outbox_threads(conn, scope, lim, off)?;
+        if order == ListOrder::OldestFirst {
+            threads.reverse();
+        }
+        return Ok(threads);
     }
 
     let (scope_clause, scope_params) = account_scope_clause(scope, 1);
@@ -354,7 +406,7 @@ pub fn get_threads_scoped(
              ) m ON m.account_id = t.account_id AND m.thread_id = t.id
              WHERE {scope_clause} AND t.namespace_kind IS NULL AND t.is_chat_thread = 0
                AND {inbox_clause}
-             ORDER BY t.is_pinned DESC, last_message_at DESC
+             ORDER BY t.is_pinned DESC, last_message_at {dir}
              LIMIT ?{limit_idx} OFFSET ?{offset_idx}",
             folder_latest = folder_latest_message_subquery(folder_idx),
             offset_idx = limit_idx + 1,
@@ -385,7 +437,7 @@ pub fn get_threads_scoped(
              WHERE {scope_clause} AND tf.folder_id = ?{next_idx}
                AND t.namespace_kind IS NULL AND t.is_chat_thread = 0
              GROUP BY t.account_id, t.id
-             ORDER BY (t.is_pinned = 1 AND tf.folder_id = 'INBOX') DESC, last_message_at DESC
+             ORDER BY (t.is_pinned = 1 AND tf.folder_id = 'INBOX') DESC, last_message_at {dir}
              LIMIT ?{limit_idx} OFFSET ?{offset_idx}",
             folder_latest = folder_latest_message_subquery(next_idx),
             limit_idx = next_idx + 1,
@@ -398,7 +450,7 @@ pub fn get_threads_scoped(
              LEFT JOIN ({LATEST_MESSAGE_SUBQUERY}
              ) m ON m.account_id = t.account_id AND m.thread_id = t.id
              WHERE {scope_clause} AND t.namespace_kind IS NULL AND t.is_chat_thread = 0
-             ORDER BY t.last_message_at DESC
+             ORDER BY t.last_message_at {dir}
              LIMIT ?{limit_idx} OFFSET ?{offset_idx}",
             limit_idx = next_idx,
             offset_idx = next_idx + 1,

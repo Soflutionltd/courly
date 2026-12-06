@@ -24,6 +24,9 @@ common = { path = "../common" }
 service-state = { path = "../service-state" }
 store = { path = "../stores" }
 types = { path = "../types" }
+# Mail HTML laid out as the compose window sends it (`rte::mail_html`),
+# without the editor widget.
+rte = { path = "../rte", default-features = false }
 # Phase 9 attachments roadmap: inline transparent compression at the
 # cache-write boundary (prefetch worker + attachment.fetch cache-miss
 # path). Squeeze is gated at runtime on the `compress_attachments`
@@ -58,7 +61,7 @@ conduit-carddav.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = "0.7"
 futures-util.workspace = true
 base64.workspace = true
@@ -66,6 +69,8 @@ bytes.workspace = true
 jiff.workspace = true
 fs2 = "0.4"
 libmimalloc-sys.workspace = true
+# Compresses each message of the mailbox migration backup before it is sealed.
+flate2 = { version = "1", features = ["zlib-rs"], default-features = false }
 log = "0.4"
 # conduit reports through `tracing`; with no subscriber installed, the `log`
 # feature forwards its events to the service log file.
@@ -80,7 +85,7 @@ thiserror.workspace = true
 pdf-extract = "0.12"
 quick-xml.workspace = true
 encoding_rs = "0.8"
-zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+zip = { version = "9.8.2", default-features = false, features = ["deflate", "aes-crypto"] }
 # Local MCP server for AI agents (`src/mcp/`): stateless Streamable HTTP on
 # 127.0.0.1 served by hyper, bearer token compared in constant time.
 rmcp = { version = "3.12.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
@@ -88,7 +93,6 @@ hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio", "service"] }
 http-body-util = "0.1"
 tower-service = "0.3"
-subtle = "2.6"
 getrandom = { version = "0.4", features = ["std"] }
 
 [target.'cfg(unix)']

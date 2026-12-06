@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-use iced::widget::{Space, column, container, row, scrollable};
+use iced::widget::{Space, column, container, mouse_area, row, scrollable};
 use iced::{Alignment, Element, Length, Task};
 use rust_i18n::t;
 
@@ -51,6 +51,9 @@ pub enum SidebarMessage {
     ToggleFavoritesSection,
     /// Click on a favourite person, by address.
     SelectFavorite(String),
+    /// Add to favourites, or remove from them, from the right-click menu of
+    /// a folder or a label.
+    ToggleFavoritePlace(crate::favorites::Favorite),
     ToggleFolderExpand(String),
     /// Click on a folder row of the section for this scope.
     SelectIn(ViewScope, SidebarSelection),
@@ -75,8 +78,11 @@ pub enum SidebarMessage {
     /// Carries (account_id, folder_id).
     SelectPublicFolder(String, String),
     /// Left press on a folder-section row: a click or the start of a drag.
-    RowPress(ViewScope, usize),
-    RowRelease(ViewScope, usize),
+    /// A press and a release on a row, carrying the row itself rather than
+    /// its place: the rows can reload in between (a draft saved, a count
+    /// updated) and a place would then name the row next to it.
+    RowPress(ViewScope, SidebarEntry),
+    RowRelease(ViewScope, SidebarEntry),
     RowHover(ViewScope, usize),
     RowExit(ViewScope, usize),
     /// The pointer entered or left a subfolder row, for dropping messages.
@@ -103,6 +109,8 @@ pub enum SidebarMessage {
     /// Hide a smart folder or a label from its section (`false`), or show
     /// it there again.
     SetItemShown(crate::sidebar_sections::HiddenItem, bool),
+    /// Hide or show a whole section, from its title's menu.
+    SetSectionShown(crate::sidebar_sections::SidebarSection, bool),
     CloseRowMenu,
     AddSeparatorBelow(ViewScope, usize),
     RemoveSeparator(ViewScope, u32),
@@ -122,6 +130,9 @@ pub enum SidebarMessage {
     SectionPress(String),
     SectionRelease(String),
     SectionHover(String),
+    /// The pointer moved over a part of the column that belongs to no
+    /// account (`None`), or left the column.
+    PointerSection(Option<String>),
     SectionDragEnd,
     SectionDragCancel,
 }
@@ -243,6 +254,8 @@ pub enum SidebarEvent {
     },
     /// A favourite person was clicked: show the mail they sent.
     FavoriteSelected(String),
+    /// A folder or a label was added to the favourites or taken out.
+    FavoritePlaceToggled(crate::favorites::Favorite),
     /// Smart folder selected - execute its query via the unified search pipeline.
     SmartFolderSelected {
         id: String,
@@ -282,14 +295,18 @@ pub struct Sidebar {
     /// provider. Their title carries a warning mark that says why.
     pub account_issues: std::collections::HashMap<String, crate::ui::status_bar::AccountIssue>,
     pub section_drag: Option<SectionDrag>,
+    /// The account whose section of the tree is under the pointer, blank
+    /// space below its last folder included. A right-click on blank space
+    /// creates a folder in that account, as in Outlook.
+    pub pointer_section: Option<String>,
     pub selected_scope: ViewScope,
     pub selection: SidebarSelection,
     pub scope_dropdown_open: bool,
     pub folders_expanded: bool,
     pub labels_expanded: bool,
     pub smart_folders_expanded: bool,
-    /// People starred as favourites, set by parent App.
-    pub favorites: Vec<crate::favorites::FavoriteContact>,
+    /// People and folders put in favourites, set by parent App.
+    pub favorites: Vec<crate::favorites::Favorite>,
     /// Parts of the column the reader took out of it, in the settings.
     pub hidden_sections: crate::sidebar_sections::HiddenSections,
     pub favorites_expanded: bool,
@@ -362,6 +379,9 @@ impl SidebarTextSize {
 
 /// System folders messages can be dropped on.
 const MESSAGE_DROP_SYSTEM: [&str; 4] = ["INBOX", "archive", "TRASH", "SPAM"];
+/// The one system folder that takes messages from another account: a copy
+/// lands as received mail, which only the Inbox is for.
+const CROSS_ACCOUNT_SYSTEM_DROP: &str = "INBOX";
 
 /// Messages being dragged over the sidebar.
 #[derive(Debug, Clone, PartialEq)]
@@ -392,8 +412,9 @@ pub enum RowMenuAnchor {
     },
     /// An account's section header, by account id.
     Account(String),
-    /// Empty space or a non-folder row, at the clicked window position.
-    Background(iced::Point),
+    /// Empty space or a non-folder row, at the clicked window position,
+    /// with the account whose part of the tree was clicked, if any.
+    Background(iced::Point, Option<String>),
     /// A smart folder or a label.
     Item(crate::sidebar_sections::HiddenItem),
     /// The Smart Folders or Labels section, which lists what it hides.
@@ -409,6 +430,7 @@ impl Sidebar {
             collapsed_sections: HashSet::new(),
             account_issues: std::collections::HashMap::new(),
             section_drag: None,
+            pointer_section: None,
             selected_scope: ViewScope::AllAccounts,
             selection: SidebarSelection::Inbox,
             scope_dropdown_open: false,
@@ -489,7 +511,9 @@ impl Sidebar {
     }
 
     /// The dragged messages can go to Inbox, Archive, Trash or Junk, or to
-    /// a folder of the one account they all belong to.
+    /// a folder of the one account they all belong to. Messages of other
+    /// accounts can go to the Inbox or a folder of an account none of them
+    /// belongs to: they are copied there and leave their own account.
     fn accepts_drop(&self, folder: &DropFolder) -> bool {
         let Some(drop) = self.message_drop.as_ref() else {
             return false;
@@ -503,9 +527,23 @@ impl Sidebar {
         destination
             && match &folder.scope {
                 ViewScope::AllAccounts => !own_folder,
-                ViewScope::Account(id) => drop.accounts.iter().all(|a| a == id),
+                ViewScope::Account(id) if drop.accounts.iter().all(|a| a == id) => true,
+                ViewScope::Account(id) => {
+                    !drop.accounts.contains(id)
+                        && (own_folder || folder.folder_id == CROSS_ACCOUNT_SYSTEM_DROP)
+                }
                 _ => false,
             }
+    }
+
+    /// Open the folder messages were dropped on, the way a click on its
+    /// row does.
+    pub(crate) fn open_drop_folder(&mut self, folder: &DropFolder) -> Option<SidebarEvent> {
+        self.select_in(
+            folder.scope.clone(),
+            universal_folder_selection(&folder.folder_id),
+        )
+        .1
     }
 
     /// Whether this folder row is where the dragged messages would land.
@@ -711,6 +749,13 @@ impl Component for Sidebar {
             SidebarMessage::SelectFavorite(address) => {
                 (Task::none(), Some(SidebarEvent::FavoriteSelected(address)))
             }
+            SidebarMessage::ToggleFavoritePlace(place) => {
+                self.row_menu = None;
+                (
+                    Task::none(),
+                    Some(SidebarEvent::FavoritePlaceToggled(place)),
+                )
+            }
             SidebarMessage::ToggleFolderExpand(folder_id) => {
                 if !self.collapsed_folders.remove(&folder_id) {
                     self.collapsed_folders.insert(folder_id);
@@ -738,9 +783,9 @@ impl Component for Sidebar {
                 )
             }
             SidebarMessage::SelectIn(scope, selection) => self.select_in(scope, selection),
-            SidebarMessage::RowPress(scope, index) => {
+            SidebarMessage::RowPress(scope, from) => {
                 self.row_menu = None;
-                self.drag = self.entry_at(&scope, index).map(|from| SidebarDrag {
+                self.drag = Some(SidebarDrag {
                     scope,
                     from,
                     to: None,
@@ -777,21 +822,20 @@ impl Component for Sidebar {
                 self.leave_folder(&scope, &folder_id);
                 (Task::none(), None)
             }
-            SidebarMessage::RowRelease(scope, index) => {
-                let clicked = self.drag.as_ref().is_some_and(|drag| {
-                    drag.scope == scope
-                        && !drag.moved
-                        && Some(&drag.from) == self.entry_at(&scope, index).as_ref()
-                });
+            SidebarMessage::RowRelease(scope, entry) => {
+                let clicked = self
+                    .drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.scope == scope && !drag.moved && drag.from == entry);
                 if !clicked {
                     return (Task::none(), None);
                 }
                 self.drag = None;
-                match self.entry_at(&scope, index) {
-                    Some(SidebarEntry::Folder(id)) => {
+                match entry {
+                    SidebarEntry::Folder(id) => {
                         self.select_in(scope, universal_folder_selection(&id))
                     }
-                    _ => (Task::none(), None),
+                    SidebarEntry::Separator(_) => (Task::none(), None),
                 }
             }
             SidebarMessage::DragEnd => {
@@ -840,7 +884,14 @@ impl Component for Sidebar {
             }
             SidebarMessage::OpenBackgroundMenu(point) => {
                 self.drag = None;
-                self.row_menu = Some(RowMenuAnchor::Background(point));
+                // Taken now: the pointer moves over other sections on its
+                // way into the menu.
+                let account = if self.shows_tree() {
+                    self.pointer_section.clone()
+                } else {
+                    None
+                };
+                self.row_menu = Some(RowMenuAnchor::Background(point, account));
                 (Task::none(), None)
             }
             SidebarMessage::OpenItemMenu(item) => {
@@ -856,6 +907,14 @@ impl Component for Sidebar {
             SidebarMessage::SetItemShown(item, shown) => {
                 self.row_menu = None;
                 self.hidden_sections.set_item_shown(&item, shown);
+                (
+                    Task::none(),
+                    Some(SidebarEvent::HiddenChanged(self.hidden_sections.clone())),
+                )
+            }
+            SidebarMessage::SetSectionShown(section, shown) => {
+                self.row_menu = None;
+                self.hidden_sections.set_shown(section, shown);
                 (
                     Task::none(),
                     Some(SidebarEvent::HiddenChanged(self.hidden_sections.clone())),
@@ -912,9 +971,14 @@ impl Component for Sidebar {
                 if let Some(drag) = self.section_drag.as_mut() {
                     drag.moved |= id != drag.from;
                     if drag.moved {
-                        drag.target = Some(id);
+                        drag.target = Some(id.clone());
                     }
                 }
+                self.pointer_section = Some(id);
+                (Task::none(), None)
+            }
+            SidebarMessage::PointerSection(section) => {
+                self.pointer_section = section;
                 (Task::none(), None)
             }
             SidebarMessage::SectionRelease(id) => {
@@ -1008,12 +1072,15 @@ impl Component for Sidebar {
             .spacing(0)
             .width(Length::Fill);
 
-        // Favourite people come first, as in Outlook: with several accounts
-        // the end of the column is a long way down.
+        // Favourite people and folders come first, as in Outlook: with
+        // several accounts the end of the column is a long way down.
         use crate::sidebar_sections::SidebarSection;
         let shows = |section| self.hidden_sections.shows(section);
-        if !self.favorites.is_empty() && shows(SidebarSection::FavoriteContacts) {
-            scroll_content = scroll_content.push(favorites::favorites(self));
+        if favorites::any_shown(self) && shows(SidebarSection::FavoriteContacts) {
+            scroll_content = scroll_content.push(
+                mouse_area(favorites::favorites(self))
+                    .on_enter(SidebarMessage::PointerSection(None)),
+            );
             scroll_content = scroll_content.push(widgets::section_break::<SidebarMessage>());
         }
 
@@ -1033,8 +1100,10 @@ impl Component for Sidebar {
             });
             scroll_content = scroll_content.push(widgets::section_break());
         }
+        // What follows the accounts belongs to none of them.
+        let mut after_accounts = column![].spacing(0).width(Length::Fill);
         if shows(SidebarSection::SmartFolders) {
-            scroll_content = scroll_content.push(smart_folders(self));
+            after_accounts = after_accounts.push(smart_folders(self));
         }
 
         let has_label_groups = self.nav_state.as_ref().is_some_and(|ns| {
@@ -1043,15 +1112,17 @@ impl Component for Sidebar {
                 .any(|f| matches!(f.folder_kind, FolderKind::LabelGroup))
         });
         if has_label_groups && shows(SidebarSection::Labels) {
-            scroll_content = scroll_content.push(widgets::section_break::<SidebarMessage>());
-            scroll_content = scroll_content.push(labels_section(self));
+            after_accounts = after_accounts.push(widgets::section_break::<SidebarMessage>());
+            after_accounts = after_accounts.push(labels_section(self));
         }
 
         // Pinned public folders (if any)
         if !self.pinned_public_folders.is_empty() {
-            scroll_content = scroll_content.push(widgets::section_break::<SidebarMessage>());
-            scroll_content = scroll_content.push(pinned_public_folders_section(self));
+            after_accounts = after_accounts.push(widgets::section_break::<SidebarMessage>());
+            after_accounts = after_accounts.push(pinned_public_folders_section(self));
         }
+        scroll_content = scroll_content
+            .push(mouse_area(after_accounts).on_enter(SidebarMessage::PointerSection(None)));
 
         let mut scroll_area = crate::ui::anchored_overlay::anchored_overlay(
             scrollable(scroll_content)
@@ -1059,23 +1130,26 @@ impl Component for Sidebar {
                 .height(Length::Fill),
         )
         .on_right_press(SidebarMessage::OpenBackgroundMenu);
-        if let Some(RowMenuAnchor::Background(point)) = self.row_menu {
+        if let Some(RowMenuAnchor::Background(point, account)) = &self.row_menu {
             scroll_area = scroll_area
-                .popup(nav::background_menu(self))
-                .anchor_point(point)
+                .popup(nav::background_menu(self, account.as_deref()))
+                .anchor_point(*point)
                 .popup_width(SIDEBAR_MIN_WIDTH)
                 .on_dismiss(SidebarMessage::CloseRowMenu);
         }
 
-        container(
-            column![]
-                .push(header_row)
-                .push(scroll_area)
-                .spacing(SPACE_XS),
+        mouse_area(
+            container(
+                column![]
+                    .push(header_row)
+                    .push(scroll_area)
+                    .spacing(SPACE_XS),
+            )
+            .padding(PAD_SIDEBAR)
+            .width(Length::Fill)
+            .height(Length::Fill),
         )
-        .padding(PAD_SIDEBAR)
-        .width(Length::Fill)
-        .height(Length::Fill)
+        .on_exit(SidebarMessage::PointerSection(None))
         .into()
     }
 }
@@ -1269,10 +1343,53 @@ mod tests {
     }
 
     #[test]
+    fn mail_of_another_account_drops_into_this_ones_inbox_and_folders() {
+        let mut sidebar = sidebar();
+        sidebar.start_message_drop(vec!["other".to_string()]);
+        let _ = sidebar.update(SidebarMessage::FolderEnter(acc(), "INBOX".to_string()));
+        assert_eq!(drop_target(&sidebar).as_deref(), Some("INBOX"));
+        let _ = sidebar.update(SidebarMessage::FolderEnter(acc(), "g-devis".to_string()));
+        assert_eq!(drop_target(&sidebar).as_deref(), Some("g-devis"));
+        // Trashing goes through the account the mail lives in, not this one.
+        let _ = sidebar.update(SidebarMessage::FolderEnter(acc(), "TRASH".to_string()));
+        assert_eq!(drop_target(&sidebar), None);
+
+        // Part of the drag already lives here: no cross-account copy.
+        sidebar.start_message_drop(vec!["acc".to_string(), "other".to_string()]);
+        let _ = sidebar.update(SidebarMessage::FolderEnter(acc(), "INBOX".to_string()));
+        assert_eq!(drop_target(&sidebar), None);
+    }
+
+    #[test]
+    fn the_drop_folder_opens_like_a_click_on_its_row() {
+        let mut sidebar = sidebar();
+        let event = sidebar.open_drop_folder(&DropFolder {
+            scope: acc(),
+            folder_id: "g-devis".to_string(),
+        });
+        assert!(matches!(
+            event,
+            Some(SidebarEvent::SelectionChanged(SidebarSelection::ProviderFolder(ref id)))
+                if id.as_str() == "g-devis"
+        ));
+        assert!(matches!(
+            sidebar.open_drop_folder(&DropFolder {
+                scope: acc(),
+                folder_id: "INBOX".to_string(),
+            }),
+            Some(SidebarEvent::SelectionChanged(SidebarSelection::Inbox))
+        ));
+    }
+
+    fn row(id: &str) -> SidebarEntry {
+        SidebarEntry::Folder(id.to_string())
+    }
+
+    #[test]
     fn press_and_release_on_one_row_selects_it() {
         let mut sidebar = sidebar();
-        let _ = sidebar.update(SidebarMessage::RowPress(acc(), 3));
-        let (_, event) = sidebar.update(SidebarMessage::RowRelease(acc(), 3));
+        let _ = sidebar.update(SidebarMessage::RowPress(acc(), row("g-devis")));
+        let (_, event) = sidebar.update(SidebarMessage::RowRelease(acc(), row("g-devis")));
         assert!(matches!(
             event,
             Some(SidebarEvent::SelectionChanged(SidebarSelection::ProviderFolder(ref id)))
@@ -1282,13 +1399,29 @@ mod tests {
     }
 
     #[test]
+    fn a_click_selects_the_row_pressed_even_when_the_rows_moved_meanwhile() {
+        let mut sidebar = sidebar();
+        let _ = sidebar.update(SidebarMessage::RowPress(acc(), row("TRASH")));
+        // The rows reload between press and release: TRASH is now third
+        // but the release still names it, not whatever row took its place.
+        let _ = sidebar.update(SidebarMessage::AddSeparatorBelow(acc(), 0));
+        let (_, event) = sidebar.update(SidebarMessage::RowRelease(acc(), row("TRASH")));
+        assert!(matches!(
+            event,
+            Some(SidebarEvent::SelectionChanged(SidebarSelection::Folder(
+                types::SystemFolder::Trash
+            )))
+        ));
+    }
+
+    #[test]
     fn dragging_trash_onto_inbox_moves_it_first_and_saves() {
         let mut sidebar = sidebar();
         assert_eq!(ids(&sidebar), ["INBOX", "SENT", "TRASH", "g-devis"]);
-        let _ = sidebar.update(SidebarMessage::RowPress(acc(), 2));
+        let _ = sidebar.update(SidebarMessage::RowPress(acc(), row("TRASH")));
         let _ = sidebar.update(SidebarMessage::RowHover(acc(), 1));
         let _ = sidebar.update(SidebarMessage::RowHover(acc(), 0));
-        let (_, release) = sidebar.update(SidebarMessage::RowRelease(acc(), 0));
+        let (_, release) = sidebar.update(SidebarMessage::RowRelease(acc(), row("TRASH")));
         assert!(release.is_none(), "a drag release must not select");
         let (_, event) = sidebar.update(SidebarMessage::DragEnd);
         assert_eq!(ids(&sidebar), ["TRASH", "INBOX", "SENT", "g-devis"]);
@@ -1310,7 +1443,7 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let _ = sidebar.update(SidebarMessage::RowPress(acc(), 1));
+        let _ = sidebar.update(SidebarMessage::RowPress(acc(), row("SENT")));
         let _ = sidebar.update(SidebarMessage::RowHover(acc(), 1));
         let _ = sidebar.update(SidebarMessage::RowHover(acc(), 2));
         assert_eq!(shown(&sidebar), ["INBOX", "TRASH", "SENT", "g-devis"]);
@@ -1328,7 +1461,7 @@ mod tests {
         assert!(event.is_none(), "back in its own place, nothing to save");
         assert_eq!(shown(&sidebar), ["INBOX", "SENT", "TRASH", "g-devis"]);
 
-        let _ = sidebar.update(SidebarMessage::RowPress(acc(), 1));
+        let _ = sidebar.update(SidebarMessage::RowPress(acc(), row("SENT")));
         let _ = sidebar.update(SidebarMessage::RowHover(acc(), 3));
         let (_, event) = sidebar.update(SidebarMessage::DragEnd);
         assert!(matches!(event, Some(SidebarEvent::LayoutChanged(_))));
@@ -1439,6 +1572,23 @@ mod tests {
     }
 
     #[test]
+    fn the_labels_section_hides_itself_from_its_title_menu() {
+        use crate::sidebar_sections::SidebarSection;
+        let mut sidebar = sidebar();
+        let _ = sidebar.update(SidebarMessage::OpenSectionMenu(SidebarSection::Labels));
+        let (_, event) = sidebar.update(SidebarMessage::SetSectionShown(
+            SidebarSection::Labels,
+            false,
+        ));
+        assert!(sidebar.row_menu.is_none());
+        assert!(!sidebar.hidden_sections.shows(SidebarSection::Labels));
+        assert!(matches!(
+            event,
+            Some(SidebarEvent::HiddenChanged(ref hidden)) if !hidden.shows(SidebarSection::Labels)
+        ));
+    }
+
+    #[test]
     fn a_folder_created_from_an_account_header_goes_to_that_account() {
         let mut sidebar = sidebar();
         let _ = sidebar.update(SidebarMessage::OpenAccountMenu("other".into()));
@@ -1519,8 +1669,9 @@ mod tests {
                 SidebarEntry::Folder("v-devis".to_string()),
             ]
         );
-        let _ = sidebar.update(SidebarMessage::RowPress(atelier.clone(), 2));
-        let (_, event) = sidebar.update(SidebarMessage::RowRelease(atelier.clone(), 2));
+        let _ = sidebar.update(SidebarMessage::RowPress(atelier.clone(), row("v-devis")));
+        let (_, event) =
+            sidebar.update(SidebarMessage::RowRelease(atelier.clone(), row("v-devis")));
         assert!(matches!(event, Some(SidebarEvent::AccountSelected(1))));
         assert_eq!(sidebar.selected_scope, atelier);
         assert!(matches!(
@@ -1528,6 +1679,40 @@ mod tests {
             SidebarSelection::ProviderFolder(id) if id.as_str() == "v-devis"
         ));
         assert!(sidebar.shows_tree(), "the tree stays after the switch");
+    }
+
+    #[test]
+    fn right_click_on_blank_space_belongs_to_the_account_under_the_pointer() {
+        let mut sidebar = tree_sidebar();
+        let point = iced::Point::new(10.0, 20.0);
+
+        let _ = sidebar.update(SidebarMessage::SectionHover("atelier".to_string()));
+        let _ = sidebar.update(SidebarMessage::OpenBackgroundMenu(point));
+        assert_eq!(
+            sidebar.row_menu,
+            Some(RowMenuAnchor::Background(
+                point,
+                Some("atelier".to_string())
+            ))
+        );
+
+        // Leaving the section for the menu keeps the account of the click.
+        let _ = sidebar.update(SidebarMessage::PointerSection(None));
+        assert_eq!(
+            sidebar.row_menu,
+            Some(RowMenuAnchor::Background(
+                point,
+                Some("atelier".to_string())
+            ))
+        );
+
+        // The unified section belongs to no account.
+        let _ = sidebar.update(SidebarMessage::CloseRowMenu);
+        let _ = sidebar.update(SidebarMessage::OpenBackgroundMenu(point));
+        assert_eq!(
+            sidebar.row_menu,
+            Some(RowMenuAnchor::Background(point, None))
+        );
     }
 
     #[test]

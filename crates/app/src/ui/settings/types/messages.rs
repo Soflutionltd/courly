@@ -1,7 +1,11 @@
 use iced::Point;
 
+use super::agents::AgentsMsg;
+use super::backup::{BackupCall, BackupMsg};
+use super::migration::{MigrationCall, MigrationMsg};
 use super::contacts::{ContactField, ImportContactField};
 use super::import_wizard::ImportResult;
+use super::rules::RulesMsg;
 use super::signatures::SignatureSaveRequest;
 use super::{FilterId, InputField, Tab};
 
@@ -32,9 +36,16 @@ pub enum SettingsMessage {
     ToggleSenderLogos(bool),
     ToggleDomainExpiryAlerts(bool),
     ToggleAutoTranslate(bool),
+    ToggleSearchHistory(bool),
     ToggleComposeAlwaysShowCc(bool),
     ToggleComposeRequestReadReceipt(bool),
     ToggleComposeSendCheck(bool),
+    /// Underline spelling and grammar mistakes while writing, or stop.
+    ToggleProofread(bool),
+    /// Correct, as one types, the mistakes whose fix cannot be wrong.
+    ToggleProofreadAutocorrect(bool),
+    /// The language what one writes is checked in.
+    ProofreadLanguageChanged(String),
     /// Show or hide a part of the folder column.
     ToggleSidebarSection(crate::sidebar_sections::SidebarSection, bool),
     /// Show a smart folder or a label in the folder column, or hide it.
@@ -52,6 +63,7 @@ pub enum SettingsMessage {
     // Notifications
     ToggleNotifications(bool),
     ToggleSmartNotifications(bool),
+    ToggleAutoCopyCodes(bool),
     ToggleNotifyCategory(String),
     VipEmailChanged(String),
     AddVipSender,
@@ -67,8 +79,21 @@ pub enum SettingsMessage {
     // AI agents (local MCP server)
     /// The user flipped "Allow AI agents".
     ToggleAgentServer(bool),
-    /// The user asked for a new bearer token.
-    RegenerateAgentToken,
+    /// The user asked for an access made by hand.
+    CreateAgentAccess,
+    /// The user clicked Remove next to an access. The first click only asks
+    /// for a second one.
+    DeleteAgentAccess(String),
+    /// The user clicked Connect next to an AI assistant.
+    ConnectAgent(crate::agent_connect::AgentApp),
+    /// The user clicked Restart next to an assistant that has not loaded
+    /// Courly yet. The first click only asks for a second one.
+    RestartAgent(crate::agent_connect::AgentApp),
+    /// Settings > Rules and its editor sheet.
+    Rules(RulesMsg),
+    Agents(AgentsMsg),
+    Migration(MigrationMsg),
+    Backup(BackupMsg),
     // Subscriptions
     /// The user asked to leave the list whose latest message has this id.
     LeaveList(String),
@@ -80,20 +105,6 @@ pub enum SettingsMessage {
     /// A download or removal of the language with this code ended.
     LanguageWorkDone(String, Result<(), String>),
     // AI
-    AiProviderChanged(String),
-    AiModelChanged(String),
-    ToggleAiEnabled(bool),
-    ToggleAiAutoCategorize(bool),
-    ToggleAiAutoSummarize(bool),
-    ToggleAiAutoDraft(bool),
-    ToggleAiWritingStyle(bool),
-    ToggleAiAutoArchiveUpdates(bool),
-    ToggleAiAutoArchivePromotions(bool),
-    ToggleAiAutoArchiveSocial(bool),
-    ToggleAiAutoArchiveNewsletters(bool),
-    AiApiKeyChanged(String),
-    OllamaUrlChanged(String),
-    OllamaModelChanged(String),
     // Editable list
     ListGripPress(String, usize), // grip pressed - start potential drag
     ListDragMove(String, Point),  // cursor moved while grip held
@@ -154,6 +165,16 @@ pub enum SettingsMessage {
     SignatureEditorToggleFormatMenu(crate::ui::widgets::FormatMenu),
     /// Text typed in the open formatting menu's field.
     SignatureEditorFormatQuery(String),
+    /// Open the writing font row's font or size menu, or close it.
+    MailFontToggleMenu(crate::ui::widgets::FormatMenu),
+    /// Text typed in that menu's field.
+    MailFontQuery(String),
+    /// A font or size picked in that row.
+    MailFontChanged(rte::FormatChange),
+    /// Pick font files to install, from the bottom of a font list.
+    InstallFonts,
+    /// Open the system's font manager, from the bottom of a font list.
+    OpenFontManager,
     SignatureEditorToggleDefault(bool),
     SignatureEditorToggleReplyDefault(bool),
     SignatureEditorSave,
@@ -317,6 +338,13 @@ pub enum SettingsEvent {
     /// The user asked for an update check from Settings > About.
     CheckForUpdates,
     OpenGithub,
+    /// Request the App to make this the font or size mail is written in,
+    /// and keep it.
+    MailFontChanged(rte::FormatChange),
+    /// Request the App to let the user pick font files to install.
+    InstallFonts,
+    /// Request the App to open the system's font manager.
+    OpenFontManager,
     /// Request the App to save a signature (insert or update) via core CRUD.
     SaveSignature(SignatureSaveRequest),
     /// Request the App to embed the images of a signature pasted as HTML,
@@ -331,8 +359,18 @@ pub enum SettingsEvent {
     },
     /// Request the App to switch the local MCP server on or off.
     SetAgentServerEnabled(bool),
-    /// Request the App to replace the MCP bearer token.
-    RegenerateAgentToken,
+    /// Request the App to create an access made by hand.
+    CreateAgentAccess,
+    /// Request the App to remove an access.
+    DeleteAgentAccess(String),
+    /// Request the App to write Courly into an AI assistant's configuration.
+    ConnectAgent(crate::agent_connect::AgentApp),
+    /// Request the App to quit and reopen an AI assistant so it loads Courly.
+    RestartAgent(crate::agent_connect::AgentApp),
+    /// A `rules.call` for the Service; its answer comes back through
+    /// `Settings::apply_rules_ack`.
+    RulesCall(service_api::RulesParams),
+    AgentCall(service_api::AgentParams),
     /// Request the App to leave a mailing list the way its latest message
     /// offers.
     LeaveList {
@@ -409,6 +447,13 @@ pub enum SettingsEvent {
     ReauthenticateAccount(String),
     /// Request the App to walk every folder of an account again.
     ResyncAccount(String),
+    /// Read every mailbox migration's state from the Service.
+    LoadMigrations,
+    /// Start, file, pause, resume or discard a mailbox migration.
+    MigrationCall(MigrationCall),
+    /// Change the recurring backup's settings, run it now or copy its
+    /// password.
+    BackupCall(BackupCall),
 }
 
 /// Settings pages that slide in from the right, covering the settings content.
@@ -416,6 +461,8 @@ pub enum SettingsEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsSheetPage {
     AccountEditor,
+    /// Rule editor; its draft is `Settings::rule_editor`.
+    EditRule,
     EditSignature {
         /// None for new signature, Some for editing existing.
         signature_id: Option<String>,
@@ -454,10 +501,9 @@ pub enum SelectField {
     MarkAsRead,
     SignatureAccount,
     ContactAccount,
-    AiProvider,
-    AiModel,
     DateDisplay,
     EmailBodyBg,
     EmailZoom,
     MailCheckInterval,
+    ProofreadLanguage,
 }

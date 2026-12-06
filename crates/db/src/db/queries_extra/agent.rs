@@ -328,6 +328,42 @@ pub fn get_agent_message(
     rows.next().transpose().map_err(|e| e.to_string())
 }
 
+/// What a message offers to leave the list it came from, with what tells
+/// a newsletter from a bill.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentListHeaders {
+    pub subject: Option<String>,
+    pub from_address: Option<String>,
+    pub list_unsubscribe: Option<String>,
+    pub list_unsubscribe_post: Option<String>,
+    pub auth_results: Option<String>,
+}
+
+pub fn get_agent_list_headers(
+    conn: &ReadConn<'_>,
+    account_id: &str,
+    message_id: &str,
+) -> Result<Option<AgentListHeaders>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT subject, from_address, list_unsubscribe, list_unsubscribe_post, auth_results
+             FROM messages WHERE account_id = ?1 AND id = ?2",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut rows = stmt
+        .query_map(params![account_id, message_id], |row| {
+            Ok(AgentListHeaders {
+                subject: row.get(0)?,
+                from_address: row.get(1)?,
+                list_unsubscribe: row.get(2)?,
+                list_unsubscribe_post: row.get(3)?,
+                auth_results: row.get(4)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    rows.next().transpose().map_err(|e| e.to_string())
+}
+
 /// The newest message of a conversation, the one a reply answers.
 pub fn latest_agent_message_in_thread(
     conn: &ReadConn<'_>,
@@ -354,18 +390,28 @@ pub struct AgentMessageMark {
     pub message_id: String,
 }
 
+/// The accounts a query must skip, as the JSON array `json_each` reads.
+fn hidden_json(hidden: &[String]) -> Result<String, String> {
+    serde_json::to_string(hidden).map_err(|e| e.to_string())
+}
+
 /// Messages filed in `folder_id` that sort after `mark`, oldest first.
-/// `account_id = None` spans every account.
+/// `account_id = None` spans every account but those in `hidden`, which
+/// are skipped in SQL so neither the rows nor the returned positions can
+/// reveal them.
 pub fn list_agent_messages_after(
     conn: &ReadConn<'_>,
     account_id: Option<&str>,
+    hidden: &[String],
     folder_id: &str,
     mark: &AgentMessageMark,
     limit: u32,
 ) -> Result<Vec<AgentMessage>, String> {
+    let hidden = hidden_json(hidden)?;
     let sql = format!(
         "SELECT {AGENT_MESSAGE_COLUMNS} FROM messages m
          WHERE (?1 IS NULL OR m.account_id = ?1)
+           AND m.account_id NOT IN (SELECT value FROM json_each(?6))
            AND m.is_reaction = 0
            AND (m.date > ?2 OR (m.date = ?2 AND m.id > ?3))
            AND EXISTS (
@@ -377,7 +423,14 @@ pub fn list_agent_messages_after(
     );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     stmt.query_map(
-        params![account_id, mark.date, mark.message_id, folder_id, limit],
+        params![
+            account_id,
+            mark.date,
+            mark.message_id,
+            folder_id,
+            limit,
+            hidden
+        ],
         agent_message_from_row,
     )
     .map_err(|e| e.to_string())?
@@ -385,15 +438,19 @@ pub fn list_agent_messages_after(
     .map_err(|e| e.to_string())
 }
 
-/// The mark of the newest message in `folder_id`, or `None` when it is empty.
+/// The mark of the newest message in `folder_id`, or `None` when it is
+/// empty. Accounts in `hidden` are skipped.
 pub fn newest_agent_message_mark(
     conn: &ReadConn<'_>,
     account_id: Option<&str>,
+    hidden: &[String],
     folder_id: &str,
 ) -> Result<Option<AgentMessageMark>, String> {
+    let hidden = hidden_json(hidden)?;
     optional(conn.query_row(
         "SELECT m.date, m.id FROM messages m
          WHERE (?1 IS NULL OR m.account_id = ?1)
+           AND m.account_id NOT IN (SELECT value FROM json_each(?3))
            AND m.is_reaction = 0
            AND EXISTS (
              SELECT 1 FROM thread_folders tf
@@ -401,7 +458,7 @@ pub fn newest_agent_message_mark(
                AND tf.folder_id = ?2
            )
          ORDER BY m.date DESC, m.id DESC LIMIT 1",
-        params![account_id, folder_id],
+        params![account_id, folder_id, hidden],
         |row| {
             Ok(AgentMessageMark {
                 date: row.get(0)?,
@@ -553,6 +610,366 @@ pub fn get_agent_account_email(
     ))
 }
 
+/// A saved draft as an agent sends it.
+#[derive(Debug, Clone)]
+pub struct AgentDraft {
+    pub id: String,
+    pub account_id: String,
+    pub to_addresses: Option<String>,
+    pub cc_addresses: Option<String>,
+    pub bcc_addresses: Option<String>,
+    pub subject: Option<String>,
+    pub body_html: Option<String>,
+    /// Internal id of the message the draft answers.
+    pub reply_to_message_id: Option<String>,
+    pub thread_id: Option<String>,
+    /// Attachment list as the composer stores it; agents send none.
+    pub attachments: Option<String>,
+}
+
+/// One saved draft of an account. A draft of another account, or a
+/// removed one, reads as missing.
+pub fn get_agent_draft(
+    conn: &ReadConn<'_>,
+    account_id: &str,
+    draft_id: &str,
+) -> Result<Option<AgentDraft>, String> {
+    optional(conn.query_row(
+        "SELECT id, account_id, to_addresses, cc_addresses, bcc_addresses, subject, body_html,
+                reply_to_message_id, thread_id, attachments
+         FROM local_drafts WHERE account_id = ?1 AND id = ?2",
+        params![account_id, draft_id],
+        |row| {
+            Ok(AgentDraft {
+                id: row.get("id")?,
+                account_id: row.get("account_id")?,
+                to_addresses: row.get("to_addresses")?,
+                cc_addresses: row.get("cc_addresses")?,
+                bcc_addresses: row.get("bcc_addresses")?,
+                subject: row.get("subject")?,
+                body_html: row.get("body_html")?,
+                reply_to_message_id: row.get("reply_to_message_id")?,
+                thread_id: row.get("thread_id")?,
+                attachments: row.get("attachments")?,
+            })
+        },
+    ))
+}
+
+/// Sends agents carried out since `since_ms`, on every account and from
+/// every agent: the burst check counts them all together.
+pub fn count_agent_sends_since(conn: &ReadConn<'_>, since_ms: i64) -> Result<u32, String> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM agent_actions
+         WHERE created_at >= ?1 AND risk = 'sensitive' AND outcome = 'ok'
+           AND tool IN ('send_draft', 'send_reply')",
+        params![since_ms],
+        |row| row.get::<_, u32>(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// The addresses among `addresses` the user never wrote to from this
+/// account, that are not in the address book and are none of the user's
+/// own accounts. Receiving mail from an address does not make it known: a
+/// stranger who writes first is exactly who must not get a reply sent
+/// without the user seeing it.
+pub fn agent_unknown_recipients(
+    conn: &ReadConn<'_>,
+    account_id: &str,
+    addresses: &[String],
+) -> Result<Vec<String>, String> {
+    let mut unknown = Vec::new();
+    for address in addresses {
+        let lower = address.to_lowercase();
+        let known: bool = conn
+            .query_row(
+                "SELECT EXISTS (
+                     SELECT 1 FROM accounts
+                     WHERE lower(email) = ?2 AND COALESCE(is_deleting, 0) = 0)
+                 OR EXISTS (
+                     SELECT 1 FROM seen_addresses
+                     WHERE account_id = ?1 AND email IN (?2, ?3)
+                       AND times_sent_to + times_sent_cc > 0)
+                 OR EXISTS (SELECT 1 FROM contacts WHERE email IN (?2, ?3))",
+                params![account_id, lower, address],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !known {
+            unknown.push(address.clone());
+        }
+    }
+    Ok(unknown)
+}
+
+/// Subjects of some conversations, in the order asked, for the user to
+/// recognize an action waiting for approval. Unknown ids are skipped.
+pub fn agent_thread_subjects(
+    conn: &ReadConn<'_>,
+    account_id: &str,
+    thread_ids: &[String],
+) -> Result<Vec<String>, String> {
+    let mut subjects = Vec::with_capacity(thread_ids.len());
+    for thread_id in thread_ids {
+        let subject = optional(conn.query_row(
+            "SELECT COALESCE(subject, '') FROM threads WHERE account_id = ?1 AND id = ?2",
+            params![account_id, thread_id],
+            |row| row.get::<_, String>(0),
+        ))?;
+        if let Some(subject) = subject {
+            subjects.push(subject);
+        }
+    }
+    Ok(subjects)
+}
+
+// ── Policy and approvals ────────────────────────────────────
+
+/// The stored grants of every account that has some, as the JSON document
+/// `service_api::AgentRights` serializes to. Accounts without a row get the
+/// default preset.
+pub fn list_agent_policies(conn: &ReadConn<'_>) -> Result<Vec<(String, String)>, String> {
+    let mut stmt = conn
+        .prepare("SELECT account_id, rights FROM agent_policies")
+        .map_err(|e| e.to_string())?;
+    stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+pub fn set_agent_policy(
+    conn: &WriteConn<'_>,
+    account_id: &str,
+    rights_json: &str,
+    now_ms: i64,
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO agent_policies (account_id, rights, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(account_id) DO UPDATE SET rights = excluded.rights,
+                                               updated_at = excluded.updated_at",
+        params![account_id, rights_json, now_ms],
+    )
+    .map_err(|e| format!("set agent policy: {e}"))?;
+    Ok(())
+}
+
+/// A call held for the user's approval.
+#[derive(Debug, Clone)]
+pub struct AgentApprovalInsert {
+    pub created_at_ms: i64,
+    pub client: String,
+    pub tool: String,
+    pub account_id: Option<String>,
+    /// The agent's arguments, kept until the call is decided.
+    pub args_json: String,
+    /// What the user is shown, as JSON.
+    pub detail_json: String,
+}
+
+/// A held call as stored. `args_json` is gone once it was decided.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentApprovalDbRow {
+    pub id: i64,
+    pub created_at: i64,
+    pub client: String,
+    pub tool: String,
+    pub account_id: Option<String>,
+    pub detail_json: String,
+    /// `pending`, `running`, `done`, `failed`, `denied` or `expired`.
+    pub status: String,
+    pub decided_at: Option<i64>,
+    pub error: Option<String>,
+    /// The tool's answer once carried out, as JSON, for `get_approval`.
+    pub result: Option<String>,
+}
+
+/// What it takes to carry an approved call out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentApprovalClaim {
+    pub client: String,
+    pub tool: String,
+    pub args_json: String,
+}
+
+pub fn insert_agent_approval(
+    conn: &WriteConn<'_>,
+    row: &AgentApprovalInsert,
+) -> Result<i64, String> {
+    conn.execute(
+        "INSERT INTO agent_approvals
+           (created_at, client, tool, account_id, args, detail, status)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending')",
+        params![
+            row.created_at_ms,
+            row.client,
+            row.tool,
+            row.account_id,
+            row.args_json,
+            row.detail_json,
+        ],
+    )
+    .map_err(|e| format!("insert agent approval: {e}"))?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Calls still waiting.
+/// Calls still waiting that were held at or after `since_ms`; older ones
+/// are about to expire and no longer count.
+pub fn count_pending_agent_approvals(conn: &ReadConn<'_>, since_ms: i64) -> Result<u32, String> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM agent_approvals WHERE status = 'pending' AND created_at >= ?1",
+        params![since_ms],
+        |row| row.get::<_, u32>(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Mark calls nobody decided on since before `cutoff_ms` as expired and
+/// drop their arguments. Returns how many expired.
+pub fn expire_agent_approvals(conn: &WriteConn<'_>, cutoff_ms: i64) -> Result<usize, String> {
+    conn.execute(
+        "UPDATE agent_approvals SET status = 'expired', args = NULL, decided_at = ?2
+         WHERE status = 'pending' AND created_at < ?1",
+        params![cutoff_ms, cutoff_ms],
+    )
+    .map_err(|e| format!("expire agent approvals: {e}"))
+}
+
+/// Drop decided calls older than `cutoff_ms`. Waiting ones stay.
+pub fn prune_agent_approvals(conn: &WriteConn<'_>, cutoff_ms: i64) -> Result<usize, String> {
+    conn.execute(
+        "DELETE FROM agent_approvals WHERE status NOT IN ('pending', 'running')
+           AND created_at < ?1",
+        params![cutoff_ms],
+    )
+    .map_err(|e| format!("prune agent approvals: {e}"))
+}
+
+/// Move a waiting call to `running` and hand back what it needs. `None`
+/// when it is not waiting any more, so a double click never runs it twice.
+pub fn claim_agent_approval(
+    conn: &WriteConn<'_>,
+    id: i64,
+    now_ms: i64,
+) -> Result<Option<AgentApprovalClaim>, String> {
+    let changed = conn
+        .execute(
+            "UPDATE agent_approvals SET status = 'running', decided_at = ?2
+             WHERE id = ?1 AND status = 'pending' AND args IS NOT NULL",
+            params![id, now_ms],
+        )
+        .map_err(|e| format!("claim agent approval: {e}"))?;
+    if changed == 0 {
+        return Ok(None);
+    }
+    conn.query_row(
+        "SELECT client, tool, args FROM agent_approvals WHERE id = ?1",
+        params![id],
+        |row| {
+            Ok(AgentApprovalClaim {
+                client: row.get(0)?,
+                tool: row.get(1)?,
+                args_json: row.get(2)?,
+            })
+        },
+    )
+    .map(Some)
+    .map_err(|e| format!("read claimed approval: {e}"))
+}
+
+/// Refuse a waiting call. Returns whether it was waiting.
+pub fn deny_agent_approval(conn: &WriteConn<'_>, id: i64, now_ms: i64) -> Result<bool, String> {
+    conn.execute(
+        "UPDATE agent_approvals SET status = 'denied', args = NULL, decided_at = ?2
+         WHERE id = ?1 AND status = 'pending'",
+        params![id, now_ms],
+    )
+    .map(|changed| changed > 0)
+    .map_err(|e| format!("deny agent approval: {e}"))
+}
+
+/// Record how a claimed call ended and drop its arguments.
+pub fn finish_agent_approval(
+    conn: &WriteConn<'_>,
+    id: i64,
+    error: Option<&str>,
+    result: Option<&str>,
+) -> Result<(), String> {
+    let status = if error.is_some() { "failed" } else { "done" };
+    conn.execute(
+        "UPDATE agent_approvals SET status = ?2, args = NULL, error = ?3, result = ?4
+         WHERE id = ?1",
+        params![id, status, error, result],
+    )
+    .map_err(|e| format!("finish agent approval: {e}"))?;
+    Ok(())
+}
+
+/// A call left `running` by a Service that stopped mid-way. Its outcome is
+/// unknown, so it ends as failed rather than being run a second time.
+pub fn fail_interrupted_agent_approvals(conn: &WriteConn<'_>) -> Result<usize, String> {
+    conn.execute(
+        "UPDATE agent_approvals SET status = 'failed', args = NULL,
+                error = 'Courly stopped while carrying it out.'
+         WHERE status = 'running'",
+        [],
+    )
+    .map_err(|e| format!("fail interrupted agent approvals: {e}"))
+}
+
+fn approval_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentApprovalDbRow> {
+    Ok(AgentApprovalDbRow {
+        id: row.get("id")?,
+        created_at: row.get("created_at")?,
+        client: row.get("client")?,
+        tool: row.get("tool")?,
+        account_id: row.get("account_id")?,
+        detail_json: row.get("detail")?,
+        status: row.get("status")?,
+        decided_at: row.get("decided_at")?,
+        error: row.get("error")?,
+        result: row.get("result")?,
+    })
+}
+
+const APPROVAL_COLUMNS: &str =
+    "id, created_at, client, tool, account_id, detail, status, decided_at, error, result";
+
+/// Waiting calls oldest first, then up to `decided_limit` decided ones,
+/// newest first.
+pub fn list_agent_approvals(
+    conn: &ReadConn<'_>,
+    decided_limit: u32,
+) -> Result<Vec<AgentApprovalDbRow>, String> {
+    let sql = format!(
+        "SELECT {APPROVAL_COLUMNS} FROM agent_approvals
+         WHERE status IN ('pending', 'running')
+            OR id IN (SELECT id FROM agent_approvals
+                      WHERE status NOT IN ('pending', 'running')
+                      ORDER BY id DESC LIMIT ?1)
+         ORDER BY status IN ('pending', 'running') DESC,
+                  CASE WHEN status IN ('pending', 'running') THEN id ELSE -id END"
+    );
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    stmt.query_map(params![decided_limit], approval_row)
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+pub fn get_agent_approval(
+    conn: &ReadConn<'_>,
+    id: i64,
+) -> Result<Option<AgentApprovalDbRow>, String> {
+    optional(conn.query_row(
+        &format!("SELECT {APPROVAL_COLUMNS} FROM agent_approvals WHERE id = ?1"),
+        params![id],
+        approval_row,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -592,17 +1009,17 @@ mod tests {
             date: 0,
             message_id: String::new(),
         };
-        let all = list_agent_messages_after(&read, None, "INBOX", &start, 10).expect("all");
+        let all = list_agent_messages_after(&read, None, &[], "INBOX", &start, 10).expect("all");
         assert_eq!(all.len(), 2);
         let mark = AgentMessageMark {
             date: 1000,
             message_id: "m1".into(),
         };
         let later =
-            list_agent_messages_after(&read, Some("a1"), "INBOX", &mark, 10).expect("later");
+            list_agent_messages_after(&read, Some("a1"), &[], "INBOX", &mark, 10).expect("later");
         assert_eq!(later.len(), 1);
         assert_eq!(later[0].id, "m2");
-        let newest = newest_agent_message_mark(&read, None, "INBOX").expect("newest");
+        let newest = newest_agent_message_mark(&read, None, &[], "INBOX").expect("newest");
         assert_eq!(
             newest,
             Some(AgentMessageMark {
@@ -610,6 +1027,75 @@ mod tests {
                 message_id: "m2".into()
             })
         );
+    }
+
+    #[test]
+    fn hidden_accounts_leave_no_message_and_no_position() {
+        let conn = seeded();
+        let read = ReadConn::from_raw(&conn);
+        let start = AgentMessageMark {
+            date: 0,
+            message_id: String::new(),
+        };
+        let hidden = ["a1".to_string()];
+        let rows =
+            list_agent_messages_after(&read, None, &hidden, "INBOX", &start, 10).expect("rows");
+        assert!(rows.is_empty());
+        let newest = newest_agent_message_mark(&read, None, &hidden, "INBOX").expect("newest");
+        assert_eq!(newest, None);
+    }
+
+    #[test]
+    fn only_people_the_user_wrote_to_or_keeps_as_contacts_are_known() {
+        let conn = seeded();
+        conn.execute_batch(
+            "INSERT INTO accounts (id, email, provider) VALUES ('a2', 'Other@Example.com', 'imap');
+             INSERT INTO seen_addresses
+               (email, account_id, times_sent_to, times_received_from, first_seen_at, last_seen_at)
+               VALUES ('friend@example.org', 'a1', 2, 0, 1, 1),
+                      ('stranger@example.net', 'a1', 0, 5, 1, 1),
+                      ('elsewhere@example.org', 'a2', 3, 0, 1, 1);
+             INSERT INTO contacts (id, email) VALUES ('c1', 'book@example.org');",
+        )
+        .expect("seed");
+        let read = ReadConn::from_raw(&conn);
+        let asked: Vec<String> = [
+            "Friend@example.org",
+            "stranger@example.net",
+            "elsewhere@example.org",
+            "book@example.org",
+            "other@example.com",
+        ]
+        .map(str::to_string)
+        .to_vec();
+        let unknown = agent_unknown_recipients(&read, "a1", &asked).expect("unknown");
+        // Writing first is not enough, and a correspondent of another
+        // account is not one of this account.
+        assert_eq!(unknown, ["stranger@example.net", "elsewhere@example.org"]);
+    }
+
+    #[test]
+    fn a_draft_reads_only_on_its_account_and_sends_are_counted() {
+        let conn = seeded();
+        conn.execute_batch(
+            "INSERT INTO local_drafts (id, account_id, to_addresses, subject, created_at, updated_at)
+               VALUES ('d1', 'a1', 'ann@example.org', 'Hi', 1, 1);
+             INSERT INTO agent_actions
+               (created_at, client, tool, risk, summary, outcome, duration_ms)
+               VALUES (100, 'Cursor', 'send_draft', 'sensitive', '', 'ok', 1),
+                      (200, 'Cursor', 'send_reply', 'sensitive', '', 'ok', 1),
+                      (300, 'Cursor', 'send_reply', 'sensitive', '', 'pending', 1),
+                      (400, 'Cursor', 'create_draft', 'write', '', 'ok', 1),
+                      (50, 'Cursor', 'send_draft', 'sensitive', '', 'ok', 1);",
+        )
+        .expect("seed");
+        let read = ReadConn::from_raw(&conn);
+        let draft = get_agent_draft(&read, "a1", "d1")
+            .expect("draft")
+            .expect("found");
+        assert_eq!(draft.to_addresses.as_deref(), Some("ann@example.org"));
+        assert!(get_agent_draft(&read, "a2", "d1").expect("draft").is_none());
+        assert_eq!(count_agent_sends_since(&read, 100).expect("count"), 2);
     }
 
     #[test]
@@ -639,6 +1125,99 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].outcome, "rate_limited");
         assert_eq!(rows[0].client, "Cursor");
+    }
+
+    fn hold(write: &WriteConn<'_>, created_at_ms: i64) -> i64 {
+        insert_agent_approval(
+            write,
+            &AgentApprovalInsert {
+                created_at_ms,
+                client: "Cursor".into(),
+                tool: "move_messages".into(),
+                account_id: Some("a1".into()),
+                args_json: r#"{"account_id":"a1"}"#.into(),
+                detail_json: "{}".into(),
+            },
+        )
+        .expect("insert")
+    }
+
+    #[test]
+    fn an_approval_runs_once_and_its_arguments_go_when_decided() {
+        let conn = seeded();
+        let write = WriteConn::from_raw(&conn);
+        let first = hold(&write, 100);
+        let second = hold(&write, 200);
+        let stale = hold(&write, 1);
+        assert_eq!(expire_agent_approvals(&write, 50).expect("expire"), 1);
+
+        let claim = claim_agent_approval(&write, first, 300)
+            .expect("claim")
+            .expect("was waiting");
+        assert_eq!(claim.tool, "move_messages");
+        assert!(
+            claim_agent_approval(&write, first, 301)
+                .expect("claim again")
+                .is_none(),
+            "a second click does not run it twice"
+        );
+        finish_agent_approval(&write, first, None, Some(r#"{"threads":1}"#)).expect("finish");
+        assert!(deny_agent_approval(&write, second, 400).expect("deny"));
+        assert!(!deny_agent_approval(&write, second, 401).expect("deny again"));
+
+        let read = ReadConn::from_raw(&conn);
+        assert_eq!(count_pending_agent_approvals(&read, 0).expect("count"), 0);
+        let rows = list_agent_approvals(&read, 10).expect("list");
+        let statuses: Vec<(i64, &str)> = rows.iter().map(|r| (r.id, r.status.as_str())).collect();
+        assert_eq!(
+            statuses,
+            [(stale, "expired"), (second, "denied"), (first, "done")]
+        );
+        let done = get_agent_approval(&read, first)
+            .expect("get")
+            .expect("stored");
+        assert_eq!(done.result.as_deref(), Some(r#"{"threads":1}"#));
+        let args: Option<String> = conn
+            .query_row(
+                "SELECT args FROM agent_approvals WHERE id = ?1",
+                params![first],
+                |row| row.get(0),
+            )
+            .expect("args");
+        assert_eq!(args, None);
+    }
+
+    #[test]
+    fn waiting_approvals_come_first_and_policies_round_trip() {
+        let conn = seeded();
+        let write = WriteConn::from_raw(&conn);
+        let decided = hold(&write, 100);
+        assert!(deny_agent_approval(&write, decided, 150).expect("deny"));
+        let waiting = hold(&write, 200);
+        set_agent_policy(&write, "a1", r#"{"read":"allow"}"#, 1).expect("set");
+        set_agent_policy(&write, "a1", r#"{"read":"deny"}"#, 2).expect("replace");
+
+        let read = ReadConn::from_raw(&conn);
+        let ids: Vec<i64> = list_agent_approvals(&read, 10)
+            .expect("list")
+            .iter()
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(ids, [waiting, decided]);
+        assert_eq!(count_pending_agent_approvals(&read, 0).expect("count"), 1);
+        assert_eq!(
+            count_pending_agent_approvals(&read, 201).expect("count"),
+            0,
+            "a call held before the window no longer counts"
+        );
+        assert_eq!(
+            list_agent_policies(&read).expect("policies"),
+            [("a1".to_string(), r#"{"read":"deny"}"#.to_string())]
+        );
+        assert_eq!(
+            agent_thread_subjects(&read, "a1", &["t2".into(), "nope".into()]).expect("subjects"),
+            ["Later"]
+        );
     }
 
     #[test]

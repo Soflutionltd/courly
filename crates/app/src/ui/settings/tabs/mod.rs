@@ -13,18 +13,22 @@ use crate::ui::widgets;
 
 mod accounts;
 mod ai;
+mod assistants;
 mod behavior;
 mod contacts;
 mod general;
 mod groups;
 mod import;
 mod labels;
+mod backup;
+mod migration;
 mod people;
 mod reference;
+mod rules;
 mod signatures;
-mod translator;
 #[path = "theme.rs"]
 mod theme_panel;
+mod translator;
 
 pub(super) fn settings_view(state: &Settings) -> Element<'_, SettingsMessage> {
     let nav = tab_nav(state.active_tab);
@@ -33,6 +37,7 @@ pub(super) fn settings_view(state: &Settings) -> Element<'_, SettingsMessage> {
         Tab::Appearance => theme_panel::theme_tab(state),
         Tab::Notifications => behavior::notifications_tab(state),
         Tab::Ai => ai::ai_tab(state),
+        Tab::Assistants => assistants::assistants_tab(state),
         Tab::Translator => translator::translator_tab(state),
         Tab::Shortcuts => reference::shortcuts_tab(),
         Tab::Layout => general::layout_tab(state),
@@ -40,8 +45,10 @@ pub(super) fn settings_view(state: &Settings) -> Element<'_, SettingsMessage> {
         Tab::Composing => behavior::composing_tab(state),
         Tab::Signatures => signatures::signatures_tab(state),
         Tab::Labels => labels::labels_tab(state),
+        Tab::Rules => rules::rules_tab(state),
         Tab::Sync => general::sync_tab(state),
         Tab::People => people::people_tab(state),
+        Tab::Migration => migration::migration_tab(state),
         Tab::About => reference::about_tab(state),
     };
 
@@ -71,6 +78,7 @@ pub(super) fn settings_view(state: &Settings) -> Element<'_, SettingsMessage> {
     let main_content: Element<'_, SettingsMessage> = if show_sheet {
         let sheet_content = match state.active_sheet {
             Some(SettingsSheetPage::AccountEditor) => accounts::account_editor_sheet(state),
+            Some(SettingsSheetPage::EditRule) => rules::rule_editor_sheet(state),
             Some(SettingsSheetPage::EditSignature { .. }) => {
                 signatures::signature_editor_sheet(state)
             }

@@ -1,12 +1,12 @@
-use iced::widget::{column, container, text};
-use iced::{Element, Length};
+use iced::widget::{Space, button, column, container, row, text};
+use iced::{Alignment, Element, Length};
 use rust_i18n::t;
 
+use crate::agent_connect::AgentLink;
 use crate::ui::layout::*;
 use crate::ui::settings::row_widgets::*;
 use crate::ui::settings::types::*;
 use crate::ui::theme;
-use crate::ui::widgets;
 
 /// A line of explanation inside a section, where no control fits.
 fn note_row<'a>(note: &'a str) -> RowBuilder<'a> {
@@ -21,9 +21,65 @@ fn note_row<'a>(note: &'a str) -> RowBuilder<'a> {
     )
 }
 
+/// One access: its name, when it was made and last used, and a click to
+/// remove it, confirmed by a second click. The text is built per frame, so
+/// the row owns it.
+fn access_row<'a>(access: &service_api::McpAccess, armed: bool) -> RowBuilder<'a> {
+    let label = access.name.clone();
+    let created = crate::i18n::format_quote_date(access.created_at).unwrap_or_default();
+    let mut description = match access.last_used_at.and_then(crate::i18n::format_quote_date) {
+        Some(used) => t!("settings.ai.access_used", created = created, used = used),
+        None => t!("settings.ai.access_unused", created = created),
+    }
+    .into_owned();
+    if armed {
+        description = t!("settings.ai.access_remove_confirm").into_owned();
+    }
+    let on_press = SettingsMessage::DeleteAgentAccess(access.id.clone());
+    Box::new(move |position| {
+        let label_style: fn(&iced::Theme) -> text::Style =
+            if armed { text::danger } else { text::base };
+        let content = column![
+            row![
+                container(
+                    text(label)
+                        .size(TEXT_LG)
+                        .style(label_style)
+                        .wrapping(text::Wrapping::None)
+                )
+                .align_y(Alignment::Center)
+                .width(Length::Fill),
+                container(crate::icon::trash().size(ICON_XL).style(text::danger))
+                    .align_y(Alignment::Center),
+            ]
+            .align_y(Alignment::Center)
+            .height(SETTINGS_LABEL_LINE_HEIGHT)
+            .width(Length::Fill)
+            .spacing(SPACE_SM),
+            row![
+                container(
+                    text(description)
+                        .size(TEXT_SM)
+                        .style(theme::TextClass::Tertiary.style()),
+                )
+                .width(Length::FillPortion(4)),
+                Space::new().width(Length::FillPortion(1)),
+            ]
+            .width(Length::Fill),
+        ]
+        .width(Length::Fill);
+        button(content)
+            .on_press(on_press)
+            .padding(PAD_SETTINGS_ROW)
+            .style(settings_row_style(position))
+            .width(Length::Fill)
+            .into()
+    })
+}
+
 /// The local MCP server: one switch, and once it runs, the address agents
-/// connect to and the bearer token to give them. The token is copied, never
-/// shown.
+/// connect to and the accesses: one per agent, each removable, plus one made
+/// by hand on request, whose token goes to the clipboard once.
 fn agents_section(state: &Settings) -> Element<'_, SettingsMessage> {
     let enabled = state.agent_server.as_ref().is_some_and(|s| s.enabled);
     let mut rows = vec![toggle_row(
@@ -35,25 +91,18 @@ fn agents_section(state: &Settings) -> Element<'_, SettingsMessage> {
     match state.agent_server.as_ref() {
         None => rows.push(note_row(tr(t!("settings.ai.agents_unavailable")))),
         Some(status) if !status.enabled => {}
-        Some(status) => match (status.state, status.token.as_ref()) {
-            (service_api::McpServerState::Running, Some(token)) => {
+        Some(status) => match status.state {
+            service_api::McpServerState::Running => {
                 rows.push(info_row(&t!("settings.ai.agents_address"), &status.url));
                 rows.push(action_row(
-                    tr(t!("settings.ai.agents_copy_token")),
-                    Some(tr(t!("settings.ai.agents_copy_token_description"))),
+                    tr(t!("settings.ai.access_create")),
+                    Some(tr(t!("settings.ai.access_create_description"))),
                     None,
                     ActionKind::InApp,
-                    SettingsMessage::CopyToClipboard(token.expose().to_string()),
-                ));
-                rows.push(action_row(
-                    tr(t!("settings.ai.agents_new_token")),
-                    Some(tr(t!("settings.ai.agents_new_token_description"))),
-                    None,
-                    ActionKind::InApp,
-                    SettingsMessage::RegenerateAgentToken,
+                    SettingsMessage::CreateAgentAccess,
                 ));
             }
-            (service_api::McpServerState::PortInUse, _) => rows.push(note_row(tr(t!(
+            service_api::McpServerState::PortInUse => rows.push(note_row(tr(t!(
                 "settings.ai.agents_port_in_use",
                 port = status.port
             )))),
@@ -67,172 +116,155 @@ fn agents_section(state: &Settings) -> Element<'_, SettingsMessage> {
     )
 }
 
+/// Who may reach the mailboxes: every access, oldest first.
+fn accesses_section(state: &Settings) -> Option<Element<'_, SettingsMessage>> {
+    let status = state.agent_server.as_ref()?;
+    if !status.enabled {
+        return None;
+    }
+    let mut rows: Vec<RowBuilder<'_>> = status
+        .accesses
+        .iter()
+        .map(|access| {
+            access_row(
+                access,
+                state.delete_access_armed.as_deref() == Some(access.id.as_str()),
+            )
+        })
+        .collect();
+    if status.shared_token {
+        rows.push(note_row(tr(t!("settings.ai.access_shared"))));
+    }
+    if rows.is_empty() {
+        rows.push(note_row(tr(t!("settings.ai.access_none"))));
+    }
+    Some(section_with_subtitle(
+        tr(t!("settings.ai.accesses")),
+        tr(t!("settings.ai.accesses_description")),
+        rows,
+    ))
+}
+
+/// One click per assistant writes Courly into its configuration. Shown once
+/// the server runs, since a connected assistant has nothing to reach before.
+fn connect_section(state: &Settings) -> Option<Element<'_, SettingsMessage>> {
+    let running = state.agent_server.as_ref().is_some_and(|status| {
+        status.enabled && status.state == service_api::McpServerState::Running
+    });
+    if !running || state.agent_links.is_empty() {
+        return None;
+    }
+    let rows = state
+        .agent_links
+        .iter()
+        .map(|&(agent, link, skills)| {
+            if state.connecting_agent == Some(agent) {
+                return info_row(agent.name(), &t!("settings.ai.connect_running"));
+            }
+            // Its access was removed while its configuration still names
+            // Courly: connecting again gives it a new one.
+            let has_access = status_has_access(state, agent.client_key());
+            if !has_access && matches!(link, AgentLink::Added | AgentLink::Connected) {
+                return action_row(
+                    agent.name(),
+                    Some(tr(t!("settings.ai.connect_access_missing"))),
+                    None,
+                    ActionKind::InApp,
+                    SettingsMessage::ConnectAgent(agent),
+                );
+            }
+            // Connected before Courly shipped skills, or they were removed:
+            // connecting again writes them.
+            if !skills
+                && matches!(
+                    link,
+                    AgentLink::Added | AgentLink::Connected | AgentLink::ViaHub
+                )
+            {
+                return action_row(
+                    agent.name(),
+                    Some(tr(t!("settings.ai.connect_skills_missing"))),
+                    None,
+                    ActionKind::InApp,
+                    SettingsMessage::ConnectAgent(agent),
+                );
+            }
+            match link {
+                AgentLink::Missing => info_row(agent.name(), &t!("settings.ai.connect_missing")),
+                AgentLink::Available => action_row(
+                    agent.name(),
+                    Some(tr(t!("settings.ai.connect_available", app = agent.name()))),
+                    None,
+                    ActionKind::InApp,
+                    SettingsMessage::ConnectAgent(agent),
+                ),
+                AgentLink::Added if agent.can_restart() => {
+                    let note = if state.restart_armed == Some(agent) {
+                        t!("settings.ai.connect_restart_confirm", app = agent.name())
+                    } else {
+                        t!("settings.ai.connect_restart", app = agent.name())
+                    };
+                    action_row(
+                        agent.name(),
+                        Some(tr(note)),
+                        None,
+                        ActionKind::InApp,
+                        SettingsMessage::RestartAgent(agent),
+                    )
+                }
+                AgentLink::Added => action_row(
+                    agent.name(),
+                    Some(tr(t!(
+                        "settings.ai.connect_new_session",
+                        app = agent.name()
+                    ))),
+                    None,
+                    ActionKind::InApp,
+                    SettingsMessage::ConnectAgent(agent),
+                ),
+                AgentLink::Connected => action_row(
+                    agent.name(),
+                    Some(tr(t!("settings.ai.connect_connected"))),
+                    None,
+                    ActionKind::InApp,
+                    SettingsMessage::ConnectAgent(agent),
+                ),
+                // McpHub carries Courly: a direct entry would duplicate it.
+                AgentLink::ViaHub => info_row(agent.name(), &t!("settings.ai.connect_via_hub")),
+            }
+        })
+        .collect();
+    Some(section_with_subtitle(
+        tr(t!("settings.ai.connect")),
+        tr(t!("settings.ai.connect_description")),
+        rows,
+    ))
+}
+
+/// Whether a bridge client can reach Courly: it has an access, or the
+/// shared token it falls back on still exists.
+fn status_has_access(state: &Settings, client: &str) -> bool {
+    state.agent_server.as_ref().is_some_and(|status| {
+        status.shared_token
+            || status
+                .accesses
+                .iter()
+                .any(|access| access.client.as_deref() == Some(client))
+    })
+}
+
 pub(super) fn ai_tab(state: &Settings) -> Element<'_, SettingsMessage> {
     let mut col = column![]
         .spacing(SPACE_LG)
         .width(Length::Fill.max(SETTINGS_CONTENT_MAX_WIDTH));
 
     col = col.push(agents_section(state));
-
-    col = col.push(section(
-        tr(t!("settings.ai.provider")),
-        vec![setting_row(
-            tr(t!("settings.ai.ai_provider")),
-            widgets::select(
-                &["Claude", "OpenAI", "Gemini", "Ollama", "Copilot"],
-                &state.ai_provider,
-                state.open_select == Some(SelectField::AiProvider),
-                SettingsMessage::ToggleSelect(SelectField::AiProvider),
-                SettingsMessage::AiProviderChanged,
-            ),
-            SettingsMessage::ToggleSelect(SelectField::AiProvider),
-        )],
-    ));
-
-    if state.ai_provider == "Ollama" {
-        col = col.push(section(
-            tr(t!("settings.ai.local_server")),
-            vec![
-                input_row(
-                    "ollama-url",
-                    &t!("settings.ai.server_url"),
-                    "http://localhost:11434",
-                    state.ai_ollama_url.text(),
-                    SettingsMessage::OllamaUrlChanged,
-                    InputField::OllamaUrl,
-                ),
-                input_row(
-                    "ollama-model",
-                    &t!("settings.ai.model_name"),
-                    &t!("settings.ai.model_name_placeholder"),
-                    state.ai_ollama_model.text(),
-                    SettingsMessage::OllamaModelChanged,
-                    InputField::OllamaModel,
-                ),
-            ],
-        ));
-    } else {
-        let key_label = match state.ai_provider.as_str() {
-            "OpenAI" => t!("settings.ai.openai_api_key"),
-            "Gemini" => t!("settings.ai.google_api_key"),
-            "Copilot" => t!("settings.ai.github_token"),
-            _ => t!("settings.ai.anthropic_api_key"),
-        };
-
-        let model_options: &[&str] = match state.ai_provider.as_str() {
-            "OpenAI" => &["gpt-4o", "gpt-4o-mini", "o4-mini"],
-            "Gemini" => &[
-                "gemini-2.0-flash",
-                "gemini-2.5-flash-preview-05-20",
-                "gemini-2.5-pro",
-            ],
-            "Copilot" => &["openai/gpt-4o", "openai/gpt-4o-mini"],
-            _ => &[
-                "claude-haiku-4-5-20251001",
-                "claude-sonnet-4-5",
-                "claude-sonnet-4-6",
-                "claude-opus-4-6",
-            ],
-        };
-
-        col = col.push(section(
-            tr(t!("settings.ai.api_key")),
-            vec![
-                input_row_secure(
-                    "ai-api-key",
-                    &key_label,
-                    "",
-                    state.ai_api_key.text(),
-                    SettingsMessage::AiApiKeyChanged,
-                    InputField::AiApiKey,
-                ),
-                setting_row(
-                    tr(t!("settings.ai.model")),
-                    widgets::select(
-                        model_options,
-                        &state.ai_model,
-                        state.open_select == Some(SelectField::AiModel),
-                        SettingsMessage::ToggleSelect(SelectField::AiModel),
-                        SettingsMessage::AiModelChanged,
-                    ),
-                    SettingsMessage::ToggleSelect(SelectField::AiModel),
-                ),
-            ],
-        ));
+    if let Some(accesses) = accesses_section(state) {
+        col = col.push(accesses);
     }
-
-    col = col.push(section_with_subtitle(
-        tr(t!("settings.ai.features")),
-        tr(t!("settings.ai.features_description")),
-        vec![
-            toggle_row(
-                tr(t!("settings.ai.enable")),
-                t!("settings.ai.enable_description"),
-                state.ai_enabled,
-                SettingsMessage::ToggleAiEnabled,
-            ),
-            toggle_row(
-                tr(t!("settings.ai.auto_categorize")),
-                t!("settings.ai.auto_categorize_description"),
-                state.ai_auto_categorize,
-                SettingsMessage::ToggleAiAutoCategorize,
-            ),
-            toggle_row(
-                tr(t!("settings.ai.auto_summarize")),
-                t!("settings.ai.auto_summarize_description"),
-                state.ai_auto_summarize,
-                SettingsMessage::ToggleAiAutoSummarize,
-            ),
-        ],
-    ));
-
-    col = col.push(section(
-        tr(t!("settings.ai.auto_draft_replies")),
-        vec![
-            toggle_row(
-                tr(t!("settings.ai.auto_draft")),
-                t!("settings.ai.auto_draft_description"),
-                state.ai_auto_draft,
-                SettingsMessage::ToggleAiAutoDraft,
-            ),
-            toggle_row(
-                tr(t!("settings.ai.writing_style")),
-                t!("settings.ai.writing_style_description"),
-                state.ai_writing_style,
-                SettingsMessage::ToggleAiWritingStyle,
-            ),
-        ],
-    ));
-
-    col = col.push(section(
-        tr(t!("settings.ai.auto_archive_categories")),
-        vec![
-            toggle_row(
-                tr(t!("settings.common.category_updates")),
-                t!("settings.ai.archive_updates_description"),
-                state.ai_auto_archive_updates,
-                SettingsMessage::ToggleAiAutoArchiveUpdates,
-            ),
-            toggle_row(
-                tr(t!("settings.common.category_promotions")),
-                t!("settings.ai.archive_promotions_description"),
-                state.ai_auto_archive_promotions,
-                SettingsMessage::ToggleAiAutoArchivePromotions,
-            ),
-            toggle_row(
-                tr(t!("settings.common.category_social")),
-                t!("settings.ai.archive_social_description"),
-                state.ai_auto_archive_social,
-                SettingsMessage::ToggleAiAutoArchiveSocial,
-            ),
-            toggle_row(
-                tr(t!("settings.common.category_newsletters")),
-                t!("settings.ai.archive_newsletters_description"),
-                state.ai_auto_archive_newsletters,
-                SettingsMessage::ToggleAiAutoArchiveNewsletters,
-            ),
-        ],
-    ));
+    if let Some(connect) = connect_section(state) {
+        col = col.push(connect);
+    }
 
     col.into()
 }

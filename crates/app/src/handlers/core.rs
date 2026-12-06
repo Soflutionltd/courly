@@ -37,9 +37,18 @@ impl ReadyApp {
         Task::batch(tasks)
     }
 
+    /// Another folder or account is opened while a message is written in
+    /// the reading pane: the message goes to Drafts when it has content and
+    /// the reading pane shows the place opened, its newest mail on top, the
+    /// way Outlook does. It stays when the draft cannot be saved.
+    fn leave_compose_for_another_place(&mut self) {
+        self.release_inline_compose();
+    }
+
     pub(crate) fn handle_sidebar_event(&mut self, event: SidebarEvent) -> Task<Message> {
         match event {
             SidebarEvent::AccountSelected(_idx) => {
+                self.leave_compose_for_another_place();
                 self.reset_view_state();
                 Task::batch([
                     self.load_navigation_and_threads(),
@@ -47,6 +56,7 @@ impl ReadyApp {
                 ])
             }
             SidebarEvent::AllAccountsSelected => {
+                self.leave_compose_for_another_place();
                 self.reset_view_state();
                 Task::batch([
                     self.load_navigation_and_threads(),
@@ -54,6 +64,7 @@ impl ReadyApp {
                 ])
             }
             SidebarEvent::SelectionChanged(_sel) => {
+                self.leave_compose_for_another_place();
                 self.reset_view_state();
                 let token = self.nav_generation.next();
                 Task::batch([
@@ -77,6 +88,11 @@ impl ReadyApp {
                 self.handle_smart_folder_selected(id, query)
             }
             SidebarEvent::FavoriteSelected(address) => self.show_mail_sent_by(address),
+            SidebarEvent::FavoritePlaceToggled(place) => {
+                self.favorites.toggle_place(place);
+                self.sync_sidebar_favorites();
+                self.persist_favorites()
+            }
             SidebarEvent::PinnedSearchRefreshed(id) => {
                 self.update(Message::RefreshPinnedSearch(id))
             }
@@ -273,6 +289,9 @@ impl ReadyApp {
             ThreadListEvent::SearchExecute => self.update(Message::SearchSuggest(
                 crate::ui::search_suggest::SearchSuggestMessage::Activate,
             )),
+            ThreadListEvent::SearchFieldPressed => self.update(Message::SearchSuggest(
+                crate::ui::search_suggest::SearchSuggestMessage::FieldPressed,
+            )),
             ThreadListEvent::SearchUndo => {
                 if let Some(text) = self.search_query.undo() {
                     let query = text.to_owned();
@@ -295,6 +314,9 @@ impl ReadyApp {
             }
             ThreadListEvent::WidenSearchScope => {
                 self.set_search_scope(crate::ui::search_scope::SearchScopeChoice::AllMailboxes)
+            }
+            ThreadListEvent::OldestFirstChanged(oldest_first) => {
+                self.set_list_oldest_first(oldest_first)
             }
             ThreadListEvent::TypeaheadQuery { .. } => Task::none(),
             ThreadListEvent::TypeaheadSelected(idx) => self.handle_typeahead_select(idx),
@@ -388,6 +410,13 @@ impl ReadyApp {
             ReadingPaneEvent::SaveAttachment(params) => self.handle_save_attachment(params),
             ReadingPaneEvent::SaveAllAttachments(params) => {
                 self.handle_save_all_attachments(params)
+            }
+            ReadingPaneEvent::DragAttachment(params) => {
+                self.handle_drag_attachment(self.main_window_id, params)
+            }
+            ReadingPaneEvent::ReleaseAttachmentDrag => {
+                self.release_attachment_drag();
+                Task::none()
             }
             ReadingPaneEvent::ReplyToMessage { message_index } => self.handle_reading_pane_compose(
                 message_index,
@@ -687,6 +716,8 @@ impl ReadyApp {
             self.refresh_managed_accounts(),
             self.load_agent_server_status(),
             self.load_subscriptions(),
+            self.load_rules(),
+            self.load_agents(),
         ])
     }
 
@@ -747,9 +778,13 @@ impl ReadyApp {
             SettingValue::SenderLogos(prefs.sender_logos),
             SettingValue::DomainExpiryAlerts(prefs.domain_expiry_alerts),
             SettingValue::AutoTranslate(prefs.auto_translate),
+            SettingValue::SearchHistoryEnabled(prefs.search_history),
             SettingValue::ComposeAlwaysShowCc(prefs.compose_always_show_cc),
             SettingValue::ComposeRequestReadReceipt(prefs.compose_request_read_receipt),
             SettingValue::ComposeSendCheck(prefs.compose_send_check),
+            SettingValue::ProofreadEnabled(prefs.proofread_enabled),
+            SettingValue::ProofreadAutocorrect(prefs.proofread_autocorrect),
+            SettingValue::ProofreadLanguage(prefs.proofread_language.clone()),
             SettingValue::MailCheckInterval(prefs.mail_check_interval.clone()),
             SettingValue::EmailBodyBackground(prefs.email_body_background.label().into()),
             SettingValue::DateDisplay(
@@ -759,6 +794,7 @@ impl ReadyApp {
             SettingValue::UndoSendDelaySeconds(prefs.undo_delay.clone()),
             SettingValue::NotificationsEnabled(prefs.notifications_enabled),
             SettingValue::SmartNotifications(prefs.smart_notifications),
+            SettingValue::AutoCopyCodes(prefs.auto_copy_codes),
             SettingValue::NotifyCategories(prefs.notify_categories.join(",")),
             SettingValue::NotificationVipSenders(prefs.vip_senders.join("\n")),
         ];
@@ -1212,7 +1248,10 @@ impl ReadyApp {
         let (task, event) = self.settings.update(msg);
         self.reading_pane.phishing_detection = self.settings.phishing_detection;
         self.reading_pane.auto_translate = self.settings.auto_translate;
-        let mut tasks = vec![task.map(Message::Settings)];
+        let mut tasks = vec![
+            task.map(Message::Settings),
+            self.forget_search_history_if_off(),
+        ];
         if let Some(evt) = event {
             tasks.push(self.handle_settings_event(evt));
         }
@@ -1250,6 +1289,9 @@ impl ReadyApp {
                 ));
                 Task::none()
             }
+            SettingsEvent::MailFontChanged(change) => self.remember_mail_font(change),
+            SettingsEvent::InstallFonts => Task::done(Message::InstallFonts(None)),
+            SettingsEvent::OpenFontManager => Task::done(Message::OpenFontManager(None)),
             SettingsEvent::DeleteAccount(account_id) => self.handle_delete_account(account_id),
             SettingsEvent::SaveAccountChanges { account_id, params } => {
                 self.handle_save_account_changes(account_id, params)
@@ -1280,7 +1322,12 @@ impl ReadyApp {
                 address,
             } => self.unblock_sender(account_id, address),
             SettingsEvent::SetAgentServerEnabled(enabled) => self.set_agent_server_enabled(enabled),
-            SettingsEvent::RegenerateAgentToken => self.regenerate_agent_token(),
+            SettingsEvent::CreateAgentAccess => self.create_agent_access(),
+            SettingsEvent::DeleteAgentAccess(id) => self.delete_agent_access(id),
+            SettingsEvent::ConnectAgent(agent) => self.connect_agent(agent),
+            SettingsEvent::RestartAgent(agent) => self.restart_agent(agent),
+            SettingsEvent::RulesCall(params) => self.rules_call(params),
+            SettingsEvent::AgentCall(params) => self.agent_call(params),
             SettingsEvent::LeaveList {
                 message_id,
                 account_id,
@@ -1352,6 +1399,11 @@ impl ReadyApp {
                 self.handle_open_reauth_wizard(account_id)
             }
             SettingsEvent::ResyncAccount(account_id) => self.handle_resync_account(account_id),
+            SettingsEvent::LoadMigrations => {
+                Task::batch([self.load_migrations(), self.load_backup()])
+            }
+            SettingsEvent::MigrationCall(call) => self.migration_call(call),
+            SettingsEvent::BackupCall(call) => self.backup_call(call),
         }
     }
 
@@ -1677,6 +1729,34 @@ impl ReadyApp {
             },
             |result| Message::LabelOp(handlers::LabelOp::ReorderAck(result)),
         )
+    }
+
+    /// Every mail list now shows its oldest mail first, or its newest:
+    /// kept across launches, and the list on screen loads again that way.
+    fn set_list_oldest_first(&mut self, oldest_first: bool) -> Task<Message> {
+        self.settings.list_oldest_first = oldest_first;
+        let token = self.nav_generation.next();
+        let reload = self.load_threads_for_current_view(token);
+        let Some(client) = self.service_client.as_ref().cloned() else {
+            log::warn!("settings.set: no ServiceClient yet; list order not persisted");
+            return reload;
+        };
+        let save = Task::perform(
+            async move {
+                client
+                    .set_settings(vec![service_api::SettingValue::ListOldestFirst(
+                        oldest_first,
+                    )])
+                    .await
+            },
+            |result| {
+                if let Err(e) = result {
+                    log::warn!("settings.set list_oldest_first failed: {e}");
+                }
+                Message::Noop
+            },
+        );
+        Task::batch([reload, save])
     }
 
     pub(crate) fn handle_reorder_accounts(&mut self, orders: Vec<(String, i64)>) -> Task<Message> {
@@ -2141,7 +2221,20 @@ impl ReadyApp {
             crate::ui::toolbar::ToolbarLayout::parse(ui_snap.toolbar_layout.as_deref());
         self.search_scope.choice =
             crate::ui::search_scope::SearchScopeChoice::parse(ui_snap.search_scope.as_deref());
+        self.compose_translate_language = ui_snap
+            .compose_translate_language
+            .clone()
+            .filter(|code| crate::translation_models::is_known(code));
+        crate::ui::widgets::set_mail_font_defaults(crate::ui::widgets::MailFont::from_settings(
+            ui_snap.compose_font_family.as_deref(),
+            ui_snap.compose_font_size.as_deref(),
+        ));
         self.favorites = crate::favorites::Favorites::parse(ui_snap.favorite_contacts.as_deref());
+        self.recent_searches = if ui_snap.search_history_enabled {
+            crate::search_history::SearchHistory::parse(ui_snap.search_history.as_deref())
+        } else {
+            crate::search_history::SearchHistory::default()
+        };
         self.hidden_addresses =
             crate::hidden_addresses::HiddenAddresses::parse(ui_snap.hidden_addresses.as_deref());
         self.settings.hidden_addresses = self.hidden_addresses.addresses().to_vec();

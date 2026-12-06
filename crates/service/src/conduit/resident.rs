@@ -4,12 +4,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
+use common::types::{FolderKind, NamespaceAttribution, SystemFolderId};
 use conduit_sync::SyncEngine;
 use conduit_types::{
     AccountControl, AccountId, CursorScope, FolderId, FolderRole, HintPayload, InvalidationHint,
     ObjectType, PauseReason, PushSource, WatchEvent,
 };
-use common::types::{FolderKind, NamespaceAttribution, SystemFolderId};
 use db::db::ReadDbState;
 use service_api::{
     AccountPausedNotification, MailboxChanged, Notification, OperationResult, PushEvent,
@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 use super::containers::{self, ContainerIndex};
 use super::error_map;
 use super::{
-    ConduitConsumerStores, ConduitProviderKind, ConduitSyncEngine, ChangeStreamConsumer,
+    ChangeStreamConsumer, ConduitConsumerStores, ConduitProviderKind, ConduitSyncEngine,
     PushIngress, RoutingKey, build_account_factory,
 };
 use crate::boot_progress::NotificationSender;
@@ -75,6 +75,9 @@ struct ResidentEngineInner {
     shutting_down: AtomicBool,
     /// Base cadence of `hot_poll_loop`, from the user's mail check setting.
     hot_poll_interval: watch::Sender<Duration>,
+    /// Called each time an account's local mailbox changes, beside the
+    /// `MailboxChanged` notification, so the Service can act on new mail.
+    mailbox_changed_hook: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 struct ResidentSlot {
@@ -185,7 +188,16 @@ impl ResidentEngine {
                 attach_guards: Mutex::new(HashMap::new()),
                 shutting_down: AtomicBool::new(false),
                 hot_poll_interval: watch::Sender::new(DEFAULT_HOT_POLL_INTERVAL),
+                mailbox_changed_hook: std::sync::OnceLock::new(),
             }),
+        }
+    }
+
+    /// Run `hook` whenever an account's local mailbox changes, at most once
+    /// a second per account. Only the first hook set is kept.
+    pub(crate) fn on_mailbox_changed(&self, hook: Box<dyn Fn() + Send + Sync>) {
+        if self.inner.mailbox_changed_hook.set(hook).is_err() {
+            log::warn!("resident engine: mailbox changed hook already set, new one ignored");
         }
     }
 
@@ -616,6 +628,35 @@ impl ResidentEngine {
         provider: ConduitProviderKind,
     ) -> Result<ContainerIndex, String> {
         self.prepare_containers(account_id, provider).await
+    }
+
+    /// IMAP access to a Graph-synced Microsoft mailbox, for filing a message
+    /// moved in from another account.
+    pub(crate) async fn exchange_imap_access(
+        &self,
+        account_id: &str,
+    ) -> Result<super::factory::ExchangeImapAccess, super::factory::ExchangeImapAccessError> {
+        super::factory::exchange_imap_access(
+            &self.inner.read_db,
+            account_id,
+            self.inner.encryption_key,
+        )
+        .await
+    }
+
+    /// IMAP access to an account for the mailbox migration's long session.
+    pub(crate) async fn mailbox_transfer_access(
+        &self,
+        account_id: &str,
+    ) -> Result<super::factory::MailboxTransferAccess, super::factory::MailboxTransferAccessError>
+    {
+        super::factory::mailbox_transfer_access(
+            &self.inner.read_db,
+            self.inner.write_db.writer_pool(),
+            account_id,
+            self.inner.encryption_key,
+        )
+        .await
     }
 
     pub async fn detach_account(&self, account_id: &str) -> Result<(), String> {
@@ -1552,7 +1593,9 @@ async fn signature_sync_loop(
             Ok(_) => {}
             Err(error) => {
                 failed = true;
-                log::warn!("Signature sync with the mailbox failed for account {account_id}: {error}");
+                log::warn!(
+                    "Signature sync with the mailbox failed for account {account_id}: {error}"
+                );
             }
         }
         tokio::select! {
@@ -1624,6 +1667,9 @@ async fn mailbox_changed_loop(
         });
         if let Err(error) = inner.notification_tx.send(notif).await {
             log::debug!("emit mailbox changed for {account_id}: {error}");
+        }
+        if let Some(hook) = inner.mailbox_changed_hook.get() {
+            hook();
         }
         tokio::select! {
             () = cancel.cancelled() => return,

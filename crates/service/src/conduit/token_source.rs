@@ -2,10 +2,10 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use conduit_net::{AccessToken, Error, FinalResponse, TokenSource};
-use conduit_types::{AccountFuture, TransmissionState};
 use bytes::Bytes;
 use common::crypto;
+use conduit_net::{AccessToken, Error, FinalResponse, TokenSource};
+use conduit_types::{AccountFuture, TransmissionState};
 use db::db::WriterPool;
 use reqwest::StatusCode;
 use serde::Deserialize;
@@ -111,6 +111,7 @@ impl TokenSource for DbWriteBackTokenSource {
                 &refresh_token,
                 &client_id,
                 client_secret.as_deref(),
+                None,
             )
             .await?;
             let token = AccessToken::new(
@@ -156,6 +157,7 @@ async fn refresh_oauth_token_typed(
     refresh_token: &str,
     client_id: &str,
     client_secret: Option<&str>,
+    scope: Option<&str>,
 ) -> Result<TokenRefreshResult, Error> {
     let mut params = vec![
         ("refresh_token", refresh_token),
@@ -166,6 +168,9 @@ async fn refresh_oauth_token_typed(
         && !secret.is_empty()
     {
         params.push(("client_secret", secret));
+    }
+    if let Some(scope) = scope {
+        params.push(("scope", scope));
     }
 
     let response = http
@@ -218,6 +223,38 @@ async fn refresh_oauth_token_typed(
         expires_at: now + resp.expires_in,
         refresh_token: resp.refresh_token.filter(|token| !token.is_empty()),
     })
+}
+
+/// Redeem a Microsoft refresh token for an access token to another resource.
+///
+/// A Microsoft identity platform refresh token is not tied to the resource it
+/// was first issued for: it buys a token for any resource the user consented
+/// to. A Graph-synced account redeems it here for Exchange's IMAP endpoint
+/// (`https://outlook.office.com/IMAP.AccessAsUser.All`). The token is for one
+/// short session and is neither cached nor written back, so the account's
+/// Graph token is untouched. A rotated refresh token in the answer is dropped:
+/// the one it replaces stays valid, and the Graph source keeps rotating its
+/// own.
+// Same fixed error type as `refresh_oauth_token_typed`.
+#[allow(clippy::result_large_err)]
+pub(crate) async fn redeem_refresh_token_for_scope(
+    http: &reqwest::Client,
+    token_endpoint: &str,
+    refresh_token: &str,
+    client_id: &str,
+    client_secret: Option<&str>,
+    scope: &str,
+) -> Result<String, Error> {
+    refresh_oauth_token_typed(
+        http,
+        token_endpoint,
+        refresh_token,
+        client_id,
+        client_secret,
+        Some(scope),
+    )
+    .await
+    .map(|refreshed| refreshed.access_token)
 }
 
 fn body_contains_invalid_grant(body: &Bytes) -> bool {
@@ -370,6 +407,32 @@ mod tests {
             .expect("stored secret decrypts");
         assert_eq!(decrypted, "rotated-1");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_scoped_redemption_asks_for_that_scope_and_returns_its_token() {
+        let (endpoint, requests) = recording_token_endpoint(vec![
+            r#"{"access_token":"imap-token","expires_in":3600,"refresh_token":"rotated"}"#,
+        ])
+        .await;
+
+        let token = redeem_refresh_token_for_scope(
+            &reqwest::Client::new(),
+            &endpoint,
+            "refresh-secret",
+            "client-id",
+            None,
+            "https://outlook.office.com/IMAP.AccessAsUser.All offline_access",
+        )
+        .await
+        .expect("scoped redemption succeeds");
+
+        assert_eq!(token, "imap-token");
+        let bodies = requests.await.expect("token endpoint");
+        assert!(bodies[0].contains(
+            "scope=https%3A%2F%2Foutlook.office.com%2FIMAP.AccessAsUser.All+offline_access"
+        ));
+        assert!(bodies[0].contains("refresh_token=refresh-secret"));
     }
 
     /// Serves one JSON body per connection and returns every request seen.

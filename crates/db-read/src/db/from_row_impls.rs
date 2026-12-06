@@ -394,7 +394,6 @@ impl_from_row!(DbTemplate {
 
 impl_from_row!(DbBlockedSenderEntry {
     account_id,
-    account_email,
     sender_address,
 });
 

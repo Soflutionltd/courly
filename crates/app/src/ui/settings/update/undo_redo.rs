@@ -6,15 +6,6 @@ impl Settings {
             InputField::VipEmail => {
                 self.vip_email_input.undo();
             }
-            InputField::AiApiKey => {
-                self.ai_api_key.undo();
-            }
-            InputField::OllamaUrl => {
-                self.ai_ollama_url.undo();
-            }
-            InputField::OllamaModel => {
-                self.ai_ollama_model.undo();
-            }
             InputField::SignatureName => {
                 if let Some(ref mut editor) = self.signature_editor {
                     editor.name.undo();
@@ -90,15 +81,6 @@ impl Settings {
         match field {
             InputField::VipEmail => {
                 self.vip_email_input.redo();
-            }
-            InputField::AiApiKey => {
-                self.ai_api_key.redo();
-            }
-            InputField::OllamaUrl => {
-                self.ai_ollama_url.redo();
-            }
-            InputField::OllamaModel => {
-                self.ai_ollama_model.redo();
             }
             InputField::SignatureName => {
                 if let Some(ref mut editor) = self.signature_editor {

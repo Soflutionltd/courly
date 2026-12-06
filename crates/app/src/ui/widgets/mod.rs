@@ -5,6 +5,8 @@ mod avatars;
 mod buttons;
 mod canvas;
 mod cards;
+pub mod drag_source;
+pub mod press_through;
 mod dropdowns;
 mod format_menus;
 mod highlighted;

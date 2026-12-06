@@ -1,15 +1,23 @@
 pub mod accounts;
+pub mod agents;
 pub mod contacts;
 pub mod import_wizard;
 pub mod messages;
+pub mod backup;
+pub mod migration;
 pub mod preferences;
+pub mod rules;
 pub mod signatures;
 
 pub use accounts::*;
+pub use agents::*;
 pub use contacts::*;
 pub use import_wizard::*;
 pub use messages::*;
+pub use backup::*;
+pub use migration::*;
 pub use preferences::*;
+pub use rules::*;
 pub use signatures::*;
 
 use iced::animation::{self, Easing};
@@ -34,6 +42,7 @@ pub enum Tab {
     Appearance,
     Notifications,
     Ai,
+    Assistants,
     Translator,
     Shortcuts,
     Layout,
@@ -41,8 +50,10 @@ pub enum Tab {
     Composing,
     Signatures,
     Labels,
+    Rules,
     Sync,
     People,
+    Migration,
     About,
 }
 
@@ -56,6 +67,7 @@ impl Tab {
                 Tab::Appearance,
                 Tab::Notifications,
                 Tab::Ai,
+                Tab::Assistants,
                 Tab::Translator,
                 Tab::Shortcuts,
             ],
@@ -68,9 +80,13 @@ impl Tab {
                 Tab::Composing,
                 Tab::Signatures,
                 Tab::Labels,
+                Tab::Rules,
             ],
         ),
-        ("settings.tabs.data", &[Tab::Sync, Tab::People, Tab::About]),
+        (
+            "settings.tabs.data",
+            &[Tab::Sync, Tab::People, Tab::Migration, Tab::About],
+        ),
     ];
 
     pub(super) fn label(self) -> &'static str {
@@ -79,6 +95,7 @@ impl Tab {
             Tab::Appearance => t!("settings.tabs.appearance"),
             Tab::Notifications => t!("settings.tabs.notifications"),
             Tab::Ai => t!("settings.tabs.ai"),
+            Tab::Assistants => t!("settings.tabs.assistants"),
             Tab::Translator => t!("settings.tabs.translator"),
             Tab::Shortcuts => t!("settings.tabs.shortcuts"),
             Tab::Layout => t!("settings.tabs.layout"),
@@ -86,8 +103,10 @@ impl Tab {
             Tab::Composing => t!("settings.tabs.composing"),
             Tab::Signatures => t!("settings.tabs.signatures"),
             Tab::Labels => t!("settings.tabs.labels"),
+            Tab::Rules => t!("settings.tabs.rules"),
             Tab::Sync => t!("settings.tabs.sync"),
             Tab::People => t!("settings.tabs.people"),
+            Tab::Migration => t!("settings.tabs.migration"),
             Tab::About => t!("settings.tabs.about"),
         })
     }
@@ -99,6 +118,7 @@ impl Tab {
             Tab::Appearance => icon::palette(),
             Tab::Notifications => icon::bell(),
             Tab::Ai => icon::sparkles(),
+            Tab::Assistants => icon::shield(),
             Tab::Translator => icon::globe(),
             Tab::Shortcuts => icon::zap(),
             Tab::Layout => icon::layout_template(),
@@ -106,8 +126,10 @@ impl Tab {
             Tab::Composing => icon::pencil(),
             Tab::Signatures => icon::edit(),
             Tab::Labels => icon::tag(),
+            Tab::Rules => icon::filter(),
             Tab::Sync => icon::refresh(),
             Tab::People => icon::user(),
+            Tab::Migration => icon::refresh(),
             Tab::About => icon::info(),
         }
     }
@@ -126,9 +148,6 @@ pub enum FilterId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputField {
     VipEmail,
-    AiApiKey,
-    OllamaUrl,
-    OllamaModel,
     SignatureName,
     // Account editor
     AccountName,
@@ -333,12 +352,11 @@ impl LabelGroupEditorState {
     }
 }
 
-/// One blocked address as Settings lists it, with the account it is
-/// blocked on.
+/// One blocked address as Settings lists it. The block holds on every
+/// account; `account_id` is one of them, for the unblock request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockedSender {
     pub account_id: String,
-    pub account_email: String,
     pub address: String,
 }
 
@@ -391,6 +409,24 @@ pub struct Settings {
     /// The local MCP server as the Service last reported it; `None` until
     /// the Service answered.
     pub agent_server: Option<service_api::McpStatusAck>,
+    /// Each AI assistant and whether Courly is in its configuration, read
+    /// from disk when the AI tab's state is loaded.
+    pub agent_links: Vec<(
+        crate::agent_connect::AgentApp,
+        crate::agent_connect::AgentLink,
+        // Courly's skills are in the assistant's skill folder, up to date.
+        bool,
+    )>,
+    /// The assistant whose configuration is being written, or which is
+    /// being restarted, right now.
+    pub connecting_agent: Option<crate::agent_connect::AgentApp>,
+    /// The assistant whose Restart was clicked once: the next click on it
+    /// restarts it, since that stops its conversations in progress.
+    pub restart_armed: Option<crate::agent_connect::AgentApp>,
+    /// The access whose Remove was clicked once: the next click removes it.
+    pub delete_access_armed: Option<String>,
+    /// Bridge clients are being given their own accesses.
+    pub migrating_accesses: bool,
     /// Mailing lists of the last months, busiest first.
     pub subscriptions: Vec<Subscription>,
     /// Translation languages being downloaded or removed, by code.
@@ -407,11 +443,29 @@ pub struct Settings {
     /// Warn when the domain name of an account is about to expire.
     pub domain_expiry_alerts: bool,
     pub auto_translate: bool,
+    /// Keep the searches one ran and offer them in the empty search field.
+    pub search_history: bool,
     pub mail_check_interval: String,
     // Composing
     pub compose_always_show_cc: bool,
     pub compose_request_read_receipt: bool,
     pub compose_send_check: bool,
+    /// Underline spelling and grammar mistakes while writing.
+    pub proofread_enabled: bool,
+    /// Correct, as one types, the mistakes whose fix cannot be wrong.
+    pub proofread_autocorrect: bool,
+    /// The language what one writes is checked in, one of
+    /// `PROOFREAD_LANGUAGES`.
+    pub proofread_language: String,
+    /// Words added to the dictionary from the compose menu, in lower case.
+    /// Saved by the App as they are added.
+    pub proofread_dictionary: std::collections::HashSet<String>,
+    /// Mail lists show the oldest mail first. Toggled from the list header
+    /// and saved by the App as it changes.
+    pub list_oldest_first: bool,
+    /// The open menu of the writing font row. The font and size it shows
+    /// are the app-wide mail defaults, saved by the App as they change.
+    pub mail_font_bar: crate::ui::widgets::FormatBarState,
     /// Parts of the folder column taken out of it. Applied as it changes.
     pub sidebar_hidden: crate::sidebar_sections::HiddenSections,
     /// The smart folders and labels of the folder column, with their names,
@@ -426,24 +480,10 @@ pub struct Settings {
     // Notifications
     pub notifications_enabled: bool,
     pub smart_notifications: bool,
+    pub auto_copy_codes: bool,
     pub notify_categories: Vec<String>,
     pub vip_email_input: UndoableText,
     pub vip_senders: Vec<String>,
-    // AI
-    pub ai_provider: String,
-    pub ai_api_key: UndoableText,
-    pub ai_model: String,
-    pub ai_ollama_url: UndoableText,
-    pub ai_ollama_model: UndoableText,
-    pub ai_enabled: bool,
-    pub ai_auto_categorize: bool,
-    pub ai_auto_summarize: bool,
-    pub ai_auto_draft: bool,
-    pub ai_writing_style: bool,
-    pub ai_auto_archive_updates: bool,
-    pub ai_auto_archive_promotions: bool,
-    pub ai_auto_archive_social: bool,
-    pub ai_auto_archive_newsletters: bool,
     // Filter focus tracking
     pub focused_filter: Option<FilterId>,
     // Sheet
@@ -463,6 +503,15 @@ pub struct Settings {
     pub label_groups: Vec<rtsk::db::queries_extra::navigation::SettingsLabelGroupRow>,
     /// Label group editor sheet state (Settings > Labels top section).
     pub editing_label_group: Option<LabelGroupEditorState>,
+    /// Mail rules, as the Service last listed them.
+    pub rules: RulesState,
+    /// Rule editor sheet state (Settings > Rules).
+    pub rule_editor: Option<RuleEditorState>,
+    /// What AI assistants may do, as the Service last answered.
+    pub agents: AgentsState,
+    /// Mailbox migrations (Settings > Migration).
+    pub migration: MigrationState,
+    pub backup: BackupState,
     // Accounts tab
     pub managed_accounts: Vec<ManagedAccount>,
     pub account_drag: Option<AccountDragState>,
@@ -571,9 +620,29 @@ impl Settings {
         crate::sender_logos::set_enabled(self.sender_logos);
         self.domain_expiry_alerts = ui.domain_expiry_alerts;
         self.auto_translate = ui.auto_translate;
+        self.search_history = ui.search_history_enabled;
         self.compose_always_show_cc = ui.compose_always_show_cc;
         self.compose_request_read_receipt = ui.compose_request_read_receipt;
         self.compose_send_check = ui.compose_send_check;
+        self.proofread_enabled = ui.proofread_enabled;
+        self.proofread_autocorrect = ui.proofread_autocorrect;
+        if let Some(language) = ui
+            .proofread_language
+            .as_deref()
+            .filter(|language| PROOFREAD_LANGUAGES.contains(language))
+        {
+            self.proofread_language = language.into();
+        }
+        self.list_oldest_first = ui.list_oldest_first;
+        self.proofread_dictionary = ui
+            .proofread_dictionary
+            .as_deref()
+            .unwrap_or_default()
+            .lines()
+            .map(str::trim)
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect();
         self.sidebar_hidden =
             crate::sidebar_sections::HiddenSections::parse(ui.sidebar_hidden.as_deref());
         self.message_grouping =
@@ -607,6 +676,7 @@ impl Settings {
         }
         self.notifications_enabled = settings.notifications_enabled;
         self.smart_notifications = settings.smart_notifications;
+        self.auto_copy_codes = settings.auto_copy_codes;
         if let Some(categories) = settings.notify_categories.as_deref() {
             self.notify_categories = notify_categories_from_setting(categories);
         }
@@ -697,14 +767,19 @@ impl Settings {
             sender_logos: self.sender_logos,
             domain_expiry_alerts: self.domain_expiry_alerts,
             auto_translate: self.auto_translate,
+            search_history: self.search_history,
             compose_always_show_cc: self.compose_always_show_cc,
             compose_request_read_receipt: self.compose_request_read_receipt,
             compose_send_check: self.compose_send_check,
+            proofread_enabled: self.proofread_enabled,
+            proofread_autocorrect: self.proofread_autocorrect,
+            proofread_language: self.proofread_language.clone(),
             mark_as_read: self.mark_as_read.clone(),
             undo_delay: self.undo_delay.clone(),
             mail_check_interval: self.mail_check_interval.clone(),
             notifications_enabled: self.notifications_enabled,
             smart_notifications: self.smart_notifications,
+            auto_copy_codes: self.auto_copy_codes,
             notify_categories: self.notify_categories.clone(),
             vip_senders: self.vip_senders.clone(),
         }
@@ -734,14 +809,19 @@ impl Settings {
         crate::sender_logos::set_enabled(prefs.sender_logos);
         self.domain_expiry_alerts = prefs.domain_expiry_alerts;
         self.auto_translate = prefs.auto_translate;
+        self.search_history = prefs.search_history;
         self.compose_always_show_cc = prefs.compose_always_show_cc;
         self.compose_request_read_receipt = prefs.compose_request_read_receipt;
         self.compose_send_check = prefs.compose_send_check;
+        self.proofread_enabled = prefs.proofread_enabled;
+        self.proofread_autocorrect = prefs.proofread_autocorrect;
+        self.proofread_language = prefs.proofread_language.clone();
         self.mark_as_read = prefs.mark_as_read.clone();
         self.undo_delay = prefs.undo_delay.clone();
         self.mail_check_interval = prefs.mail_check_interval.clone();
         self.notifications_enabled = prefs.notifications_enabled;
         self.smart_notifications = prefs.smart_notifications;
+        self.auto_copy_codes = prefs.auto_copy_codes;
         self.notify_categories = prefs.notify_categories.clone();
         self.vip_senders = prefs.vip_senders.clone();
         if let Some(zoom) = email_zoom_factor(&prefs.email_zoom) {
@@ -772,14 +852,19 @@ impl Default for Settings {
             sender_logos: true,
             domain_expiry_alerts: true,
             auto_translate: false,
+            search_history: true,
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
             compose_send_check: true,
+            proofread_enabled: true,
+            proofread_autocorrect: false,
+            proofread_language: PROOFREAD_AUTO.into(),
             mark_as_read: "After 2 Seconds".into(),
             undo_delay: "5".into(),
             mail_check_interval: DEFAULT_MAIL_CHECK_INTERVAL.into(),
             notifications_enabled: true,
             smart_notifications: true,
+            auto_copy_codes: false,
             notify_categories: vec!["Primary".into()],
             vip_senders: Vec::new(),
         };
@@ -805,6 +890,11 @@ impl Default for Settings {
             phishing_sensitivity: "Default".into(),
             blocked_senders: Vec::new(),
             agent_server: None,
+            agent_links: Vec::new(),
+            connecting_agent: None,
+            restart_armed: None,
+            delete_access_armed: None,
+            migrating_accesses: false,
             subscriptions: Vec::new(),
             language_work: std::collections::HashMap::new(),
             language_error: None,
@@ -816,10 +906,17 @@ impl Default for Settings {
             sender_logos: true,
             domain_expiry_alerts: true,
             auto_translate: false,
+            search_history: true,
             mail_check_interval: DEFAULT_MAIL_CHECK_INTERVAL.into(),
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
             compose_send_check: true,
+            proofread_enabled: true,
+            proofread_autocorrect: false,
+            proofread_language: PROOFREAD_AUTO.into(),
+            proofread_dictionary: std::collections::HashSet::new(),
+            list_oldest_first: false,
+            mail_font_bar: crate::ui::widgets::FormatBarState::default(),
             sidebar_hidden: crate::sidebar_sections::HiddenSections::default(),
             sidebar_items: Vec::new(),
             message_grouping: crate::message_grouping::MessageGrouping::default(),
@@ -827,23 +924,10 @@ impl Default for Settings {
             mark_as_read: "After 2 Seconds".into(),
             notifications_enabled: true,
             smart_notifications: true,
+            auto_copy_codes: false,
             notify_categories: vec!["Primary".into()],
             vip_email_input: UndoableText::new(),
             vip_senders: Vec::new(),
-            ai_provider: "Claude".into(),
-            ai_api_key: UndoableText::new(),
-            ai_model: "claude-sonnet-4-6".into(),
-            ai_ollama_url: UndoableText::with_initial("http://localhost:11434"),
-            ai_ollama_model: UndoableText::with_initial("llama3.2"),
-            ai_enabled: true,
-            ai_auto_categorize: true,
-            ai_auto_summarize: true,
-            ai_auto_draft: true,
-            ai_writing_style: true,
-            ai_auto_archive_updates: false,
-            ai_auto_archive_promotions: false,
-            ai_auto_archive_social: false,
-            ai_auto_archive_newsletters: false,
             focused_filter: None,
             active_sheet: None,
             sheet_anim: animation::Animation::new(false)
@@ -854,6 +938,11 @@ impl Default for Settings {
             labels_by_account: Vec::new(),
             label_groups: Vec::new(),
             editing_label_group: None,
+            rules: RulesState::default(),
+            rule_editor: None,
+            agents: AgentsState::default(),
+            migration: MigrationState::default(),
+            backup: BackupState::default(),
             managed_accounts: Vec::new(),
             account_drag: None,
             editing_account: None,
@@ -887,6 +976,7 @@ impl Settings {
             || self.group_editor.as_ref().is_some_and(|e| e.dirty)
             || self.signature_editor.as_ref().is_some_and(|e| e.dirty)
             || self.editing_account.as_ref().is_some_and(|e| e.dirty)
+            || self.rule_editor.as_ref().is_some_and(|e| e.dirty)
     }
 
     /// Apply a dismissal target unconditionally (no dirty check).
@@ -899,6 +989,7 @@ impl Settings {
         self.editing_account = None;
         self.contact_editor = None;
         self.group_editor = None;
+        self.rule_editor = None;
         match target {
             PendingDiscard::CloseSheet => {
                 self.import_wizard = None;
@@ -996,6 +1087,7 @@ mod tests {
             sender_logos: true,
             domain_expiry_alerts: true,
             auto_translate: false,
+            search_history_enabled: true,
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
             compose_send_check: true,
@@ -1009,6 +1101,15 @@ mod tests {
             hidden_addresses: None,
             sidebar_hidden: None,
             message_grouping: None,
+            compose_translate_language: None,
+            compose_font_family: None,
+            compose_font_size: None,
+            search_history: None,
+            proofread_enabled: true,
+            proofread_autocorrect: false,
+            proofread_language: None,
+            proofread_dictionary: None,
+            list_oldest_first: false,
         }
     }
 
@@ -1034,6 +1135,7 @@ mod tests {
             ai_writing_style_enabled: true,
             auto_archive_categories: None,
             smart_notifications: true,
+            auto_copy_codes: false,
             notify_categories: None,
             notification_vip_senders: None,
             attachment_cache_max_mb: None,

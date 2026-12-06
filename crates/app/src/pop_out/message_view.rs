@@ -88,6 +88,10 @@ pub enum MessageViewMessage {
     /// User clicked Save All in the attachments panel header. Stubbed:
     /// saves every attachment with a folder picker.
     SaveAllAttachments,
+    /// The attachment card with this id is being dragged out of the window.
+    DragAttachment(String),
+    /// The button that started an attachment drag came up.
+    ReleaseAttachmentDrag,
     /// Cursor entered or exited an attachment card. `Some(id)` on enter,
     /// `None` on exit.
     HoverAttachment(Option<String>),
@@ -976,6 +980,18 @@ fn compact_attachment_card<'a>(
     } else {
         pill
     };
+
+    let inner = crate::ui::widgets::drag_source::drag_source(
+        inner,
+        Message::PopOut(
+            window_id,
+            PopOutMessage::MessageView(MessageViewMessage::DragAttachment(att.id.clone())),
+        ),
+        Message::PopOut(
+            window_id,
+            PopOutMessage::MessageView(MessageViewMessage::ReleaseAttachmentDrag),
+        ),
+    );
 
     mouse_area(inner)
         .on_enter(Message::PopOut(

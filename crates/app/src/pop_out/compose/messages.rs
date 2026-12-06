@@ -106,14 +106,22 @@ pub enum ComposeMessage {
     /// Translate the text being written, or its selection, into the
     /// language with this code.
     TranslateTo(String),
+    /// A click on Translate: into the language last picked in its menu,
+    /// else the one of the mail being answered, else English.
+    Translate,
     /// The translation asked for with this request number came back.
     TranslationDone {
         request: u64,
-        result: Result<String, crate::translate::WritingTranslationError>,
+        result:
+            Result<crate::translate::WritingTranslation, crate::translate::WritingTranslationError>,
     },
     /// Open the system settings where translation languages are
     /// downloaded.
     OpenTranslationLanguages,
+    /// Pick font files to install, from the bottom of the font list.
+    InstallFonts,
+    /// Open the system's font manager, from the bottom of the font list.
+    OpenFontManager,
     /// Toggle the emoji-picker overlay anchored at the toolbar button.
     ToggleEmojiPicker,
     /// Search-input change inside the emoji picker.
@@ -265,4 +273,28 @@ pub enum ComposeMessage {
     PreviewLink(crate::ui::mail_body::LinkAction),
     /// The text selected in the quoted messages, to copy it.
     PreviewSelect(crate::ui::mail_selection::SelectAction),
+    // ── Spelling and grammar ──
+    /// Typing paused: check the text if nothing was typed since the edit
+    /// with this number.
+    ProofreadTick(u64),
+    /// A check started at the edit with this number came back.
+    ProofreadDone {
+        generation: u64,
+        result: super::proofread::CheckResult,
+    },
+    /// A right click in the text, this far from the editor's corner: the
+    /// caret is already there. Opens the menu of the text.
+    BodyRightPress(iced::Vector),
+    /// Close the menu of the text.
+    DismissBodyMenu,
+    /// Put this suggestion in place of the marked word of the menu.
+    ProofreadReplace(String),
+    /// Leave the marked word of the menu as it is in this message.
+    ProofreadIgnore,
+    /// Add the marked word of the menu to the dictionary.
+    ProofreadLearn,
+    /// Cut, copy or paste from the menu of the text.
+    BodyCut,
+    BodyCopy,
+    BodyPaste,
 }

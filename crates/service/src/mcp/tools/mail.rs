@@ -99,6 +99,37 @@ async fn job_status(
     service_request(boot_state, RequestParams::ActionJobStatus { plan_id }).await
 }
 
+/// How far a journaled plan, mail or calendar, got within a short wait:
+/// `completed`, `partly_completed`, `failed`, or `queued` when the worker
+/// has not finished it yet. With the job's summary once it has.
+pub(super) async fn wait_for_plan(
+    boot_state: &Arc<BootSharedState>,
+    plan_id: PlanId,
+) -> Result<(&'static str, Option<Value>), ToolError> {
+    let deadline = tokio::time::Instant::now() + PLAN_WAIT;
+    loop {
+        match job_status(boot_state, plan_id).await? {
+            JobStatusResponse::Journaled { status, summary }
+                if matches!(
+                    status,
+                    WireJobStatus::Completed | WireJobStatus::Partial | WireJobStatus::Failed
+                ) =>
+            {
+                let name = match status {
+                    WireJobStatus::Completed => "completed",
+                    WireJobStatus::Partial => "partly_completed",
+                    _ => "failed",
+                };
+                let summary =
+                    summary.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+                return Ok((name, summary));
+            }
+            _ if tokio::time::Instant::now() >= deadline => return Ok(("queued", None)),
+            _ => tokio::time::sleep(PLAN_POLL).await,
+        }
+    }
+}
+
 /// Submit a plan to the action service and report how far it got.
 async fn execute(
     boot_state: &Arc<BootSharedState>,
@@ -116,28 +147,7 @@ async fn execute(
         ));
     }
 
-    let deadline = tokio::time::Instant::now() + PLAN_WAIT;
-    let (status, summary) = loop {
-        match job_status(boot_state, ack.plan_id).await? {
-            JobStatusResponse::Journaled { status, summary }
-                if matches!(
-                    status,
-                    WireJobStatus::Completed | WireJobStatus::Partial | WireJobStatus::Failed
-                ) =>
-            {
-                let name = match status {
-                    WireJobStatus::Completed => "completed",
-                    WireJobStatus::Partial => "partly_completed",
-                    _ => "failed",
-                };
-                let summary =
-                    summary.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-                break (name, summary);
-            }
-            _ if tokio::time::Instant::now() >= deadline => break ("queued", None),
-            _ => tokio::time::sleep(PLAN_POLL).await,
-        }
-    };
+    let (status, summary) = wait_for_plan(boot_state, ack.plan_id).await?;
     notify_mailbox_changed(boot_state, account_id).await;
     Ok(json!({
         "plan_id": ack.plan_id.to_string(),
@@ -154,6 +164,18 @@ enum MoveAction {
     Move,
     Archive,
     Trash,
+}
+
+/// Whether a filing call's arguments decode, without running it, so a call
+/// held for approval is checked before it waits.
+pub(super) fn check_args(name: &str, args: &Map<String, Value>) -> Result<(), ToolError> {
+    match name {
+        "move_messages" => parse_args::<MoveArgs>(args).map(drop),
+        "set_flags" => parse_args::<FlagArgs>(args).map(drop),
+        "set_labels" => parse_args::<LabelArgs>(args).map(drop),
+        "create_folder" => parse_args::<FolderArgs>(args).map(drop),
+        _ => Ok(()),
+    }
 }
 
 #[derive(Deserialize)]

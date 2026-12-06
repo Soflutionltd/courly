@@ -255,6 +255,26 @@ impl SyncEngine {
         Ok(self.live_account(account_id)?.host_attachment(bytes, meta))
     }
 
+    /// File a message received by another account into `container`,
+    /// keeping its received date and read state.
+    ///
+    /// Forwards to [`Account::import_raw_message`]. The synchronous
+    /// `live_account` resolution surfaces `AccountNotAttached` here; the
+    /// returned future surfaces the provider's `AccountError`, including
+    /// `Unsupported(ImportMessage)` where the provider cannot keep the date.
+    pub fn import_raw_message(
+        &self,
+        account_id: &AccountId,
+        container: conduit_types::ContainerId,
+        raw: bytes::Bytes,
+        received_at: Option<i64>,
+        seen: bool,
+    ) -> Result<AccountFuture<Result<(), AccountError>>, Error> {
+        Ok(self
+            .live_account(account_id)?
+            .import_raw_message(container, raw, received_at, seen))
+    }
+
     // ---------- mutation passthrough (direct) ----------
     //
     // The write-side companion to the read-only hydration cluster above:

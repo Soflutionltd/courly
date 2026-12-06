@@ -72,6 +72,18 @@
 //   SearchCompleted | SearchClear | SearchHistoryLoaded | SearchHere
 //   SaveAsSmartFolder | SmartFolderCreateAck | ShowHelp | ShowTranslator
 //
+// Fonts: dropped (no font list is shown before Ready):
+//   InstallFonts | FontsInstalled | FontsLoaded | OpenFontManager
+//   FontManagerFailed
+//
+// AI assistants: dropped (Settings is not shown before Ready, and Ready
+// reads the links again):
+//   AgentLinksLoaded | AgentConnected
+//
+// Mail rules and AI assistant policy: dropped (Settings is not shown
+// before Ready, and opening it reads them again):
+//   RulesAnswered | AgentsAnswered
+//
 // Pinned-search and snooze messages: dropped while Booting (the periodic
 // timers will fire again after Booting -> Ready):
 //   PinnedSearchesLoaded | SelectPinnedSearch | DismissPinnedSearch
@@ -185,12 +197,54 @@ pub enum Message {
     /// The Service reported the local MCP server's state, after a read or
     /// after Settings switched it or replaced its token.
     AgentServerStatus(Result<service_api::McpStatusAck, String>),
+    /// Every mailbox migration as the Service reported them.
+    MigrationsLoaded(Result<Vec<service_api::MigrationSummary>, String>),
+    /// The answer to a mailbox migration start, restore, pause, resume or
+    /// discard.
+    MigrationCallDone(Result<(), String>),
+    /// The recurring backup's settings and last runs as the Service
+    /// reported them.
+    BackupLoaded(Result<service_api::BackupStatusAck, String>),
+    /// The answer to a backup settings change or run-now.
+    BackupCallDone(Result<(), String>),
+    /// The backup archives' password, for the clipboard.
+    BackupPasswordLoaded(Result<service_api::RedactedString, String>),
+    /// Which AI assistants are on this machine and which have Courly in
+    /// their configuration.
+    AgentLinksLoaded(
+        Vec<(
+            crate::agent_connect::AgentApp,
+            crate::agent_connect::AgentLink,
+            bool,
+        )>,
+    ),
+    /// Writing Courly into an assistant's configuration finished.
+    AgentConnected(crate::agent_connect::AgentApp, Result<(), String>),
+    /// Quitting and reopening an assistant finished.
+    AgentRestarted(crate::agent_connect::AgentApp, Result<(), String>),
+    /// The Service answered a `rules.call` from Settings > Rules.
+    RulesAnswered(
+        crate::ui::settings::RulesOp,
+        Result<service_api::RulesAck, String>,
+    ),
+    /// The Service answered an `agent.call` from Settings > AI assistants.
+    /// The `u64` numbers the call, so a late answer is told apart.
+    AgentsAnswered(
+        crate::ui::settings::AgentOp,
+        u64,
+        Result<service_api::AgentAck, String>,
+    ),
     /// The mailing lists of the last months were read for Settings.
     SubscriptionsLoaded(Result<Vec<crate::ui::settings::Subscription>, String>),
     /// Attachments roadmap Phase 5: a Save / Save All dialog returned
     /// a chosen folder; remember it for the next Save inside the same
     /// thread. The tuple key is `(account_id, thread_id)`.
     AttachmentSaveFolderRemembered((String, String), std::path::PathBuf),
+    /// The file for an attachment drag was written, or could not be.
+    AttachmentDragReady(
+        crate::attachment_drag::AttachmentKey,
+        Result<std::path::PathBuf, String>,
+    ),
     /// Phase 1 of the two-phase spawn (commit 11). Subprocess is up, the
     /// version-check ping succeeded, and the App can now hold the
     /// ServiceClient so it can subscribe to notifications (esp.
@@ -275,6 +329,8 @@ pub enum Message {
     MoveMenu(crate::ui::move_menu::MoveMenuMessage),
     CategoryMenu(crate::ui::category_menu::CategoryMenuMessage),
     ThreadDrag(crate::handlers::thread_drag::ThreadDragMessage),
+    /// One conversation of a move to another account was filed, or not.
+    CrossAccountCopied(Result<service_api::MessageCopyOutcome, String>),
     SearchSuggest(crate::ui::search_suggest::SearchSuggestMessage),
     /// "Mark All as Read" on a folder finished: messages marked, or the
     /// accounts that failed.
@@ -343,6 +399,23 @@ pub enum Message {
     ShowHelp,
     /// Open the settings where translation languages are downloaded.
     ShowTranslator,
+    /// Pick font files and install them for the writer, from the bottom of
+    /// any font list: in the compose window given, else in the main one,
+    /// which shows the outcome.
+    InstallFonts(Option<iced::window::Id>),
+    /// The picked fonts were installed, and why the others were not.
+    FontsInstalled(
+        Option<iced::window::Id>,
+        crate::font_install::InstallOutcome,
+    ),
+    /// The installed fonts were loaded into the app: the font lists are
+    /// read again and the outcome shown.
+    /// Carries how many were installed, and why the others were not.
+    FontsLoaded(Option<iced::window::Id>, usize, Vec<String>),
+    /// Open the system's font manager, from the window given.
+    OpenFontManager(Option<iced::window::Id>),
+    /// The font manager could not be opened, from the window given.
+    FontManagerFailed(Option<iced::window::Id>, String),
     SyncCurrentFolder,
     /// Periodic sync timer tick.
     SyncTick,

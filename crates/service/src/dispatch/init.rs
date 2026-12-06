@@ -9,7 +9,8 @@ use crate::dispatch::config::{DispatchConfig, MAX_IN_FLIGHT, OUTBOUND_QUEUE_CAP}
 use crate::dispatch::handlers::writer_task;
 use crate::dispatch::post_ready::{
     spawn_post_ready_calendar_startup, spawn_post_ready_extract_startup,
-    spawn_post_ready_mcp_startup, spawn_post_ready_prefetch_startup, spawn_post_ready_push_startup,
+    spawn_post_ready_mailbox_startup, spawn_post_ready_mcp_startup,
+    spawn_post_ready_prefetch_startup, spawn_post_ready_push_startup,
     spawn_post_ready_schema_rebuild,
 };
 use crate::dispatch::state::DispatchState;
@@ -110,6 +111,7 @@ where
     let schema_rebuild_handle =
         spawn_post_ready_schema_rebuild(Arc::clone(&boot_state), app_data_dir.clone());
     let mcp_startup_handle = spawn_post_ready_mcp_startup(Arc::clone(&boot_state));
+    let mailbox_startup_handle = spawn_post_ready_mailbox_startup(Arc::clone(&boot_state));
     #[cfg(target_os = "macos")]
     let device_contacts_handle = Some(crate::device_contacts::spawn_post_ready_device_contacts(
         Arc::clone(&boot_state),
@@ -140,6 +142,7 @@ where
             prefetch_startup: Some(prefetch_startup_handle),
             schema_rebuild: Some(schema_rebuild_handle),
             mcp_startup: Some(mcp_startup_handle),
+            mailbox_startup: Some(mailbox_startup_handle),
             device_contacts: device_contacts_handle,
             idle_trim: Some(idle_trim_handle),
         },

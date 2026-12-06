@@ -57,10 +57,10 @@ pub async fn db_get_all_blocked_senders(
     db.with_read(move |conn| {
         query_as::<DbBlockedSenderEntry>(
             conn,
-            "SELECT b.account_id, a.email AS account_email, b.sender_address
-             FROM blocked_senders b
-             JOIN accounts a ON a.id = b.account_id
-             ORDER BY a.email, b.sender_address",
+            "SELECT MIN(account_id) AS account_id, sender_address
+             FROM blocked_senders
+             GROUP BY sender_address
+             ORDER BY sender_address",
             &[],
         )
     })

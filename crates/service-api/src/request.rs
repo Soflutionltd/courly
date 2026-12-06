@@ -7,14 +7,16 @@ use crate::account::{
     AccountUpdateTokensParams, VerifyAccountParams,
 };
 use crate::action::{ActionWirePlan, PlanId, SendWireRequest};
+use crate::agent::AgentParams;
 use crate::attachment::{
     AttachmentCacheSizeParams, AttachmentClearCacheParams, AttachmentFetchParams,
-    MessageSourceParams,
+    MessageCopyToAccountParams, MessageSourceParams,
 };
 use crate::cal_action::CalendarActionPlan;
 use crate::calendar::{
     CalendarCancelAccountSyncParams, CalendarSetVisibilityParams, CalendarStartAccountSyncParams,
 };
+use crate::commitment::{CommitmentDeleteParams, CommitmentSaveParams};
 use crate::contacts::{
     ContactDeleteParams, ContactGroupDeleteParams, ContactGroupSaveParams, ContactSaveParams,
 };
@@ -30,18 +32,24 @@ use crate::label::{
     LabelDeleteParams, LabelGroupDeleteParams, LabelGroupReorderParams, LabelGroupSaveParams,
     LabelSaveParams,
 };
-use crate::mcp::{McpRegenerateTokenParams, McpSetEnabledParams, McpStatusParams};
+use crate::mcp::{McpAccessParams, McpSetEnabledParams, McpStatusParams};
+use crate::backup::{
+    BackupPasswordParams, BackupRunNowParams, BackupSetConfigParams, BackupStatusParams,
+};
+use crate::migration::{
+    MigrationIdParams, MigrationRestoreParams, MigrationStartParams, MigrationStatusParams,
+};
 use crate::oauth::OauthExchangeCodeParams;
 use crate::pinned_search::{
     PinnedSearchCreateOrUpdateParams, PinnedSearchDeleteAllParams, PinnedSearchDeleteParams,
     PinnedSearchUpdateParams,
 };
+use crate::rules::RulesParams;
+use crate::sender::SenderBlockParams;
 use crate::settings::SettingsSetParams;
 use crate::signature::{
     SignatureCreateParams, SignatureDeleteParams, SignatureReorderParams, SignatureUpdateParams,
 };
-use crate::commitment::{CommitmentDeleteParams, CommitmentSaveParams};
-use crate::sender::SenderBlockParams;
 use crate::smart_folder::SmartFolderCreateParams;
 use crate::sync::{
     SyncCancelAccountParams, SyncFocusFolderParams, SyncResumeAccountParams,
@@ -1631,6 +1639,39 @@ pub enum RequestParams {
     MessageSource {
         params: MessageSourceParams,
     },
+    MessageCopyToAccount {
+        params: MessageCopyToAccountParams,
+    },
+    MigrationStart {
+        params: MigrationStartParams,
+    },
+    MigrationRestore {
+        params: MigrationRestoreParams,
+    },
+    MigrationPause {
+        params: MigrationIdParams,
+    },
+    MigrationResume {
+        params: MigrationIdParams,
+    },
+    MigrationDiscard {
+        params: MigrationIdParams,
+    },
+    MigrationStatus {
+        params: MigrationStatusParams,
+    },
+    BackupStatus {
+        params: BackupStatusParams,
+    },
+    BackupSetConfig {
+        params: BackupSetConfigParams,
+    },
+    BackupRunNow {
+        params: BackupRunNowParams,
+    },
+    BackupPassword {
+        params: BackupPasswordParams,
+    },
     /// Attachments roadmap Phase 6: settings-UI cache-size readout.
     /// Sums live + tombstoned `attachment_blobs.length` for the
     /// "Cache using X.Y GB" indicator.
@@ -1644,8 +1685,8 @@ pub enum RequestParams {
         params: AttachmentClearCacheParams,
     },
     /// Read the local MCP server's state for Settings: on or off, port,
-    /// address, bearer token, last agent call. 15 s timeout: the first
-    /// read of the token can wait on the system keychain.
+    /// address, accesses, last agent call. 15 s timeout: a keychain read
+    /// can wait on the system.
     McpStatus {
         params: McpStatusParams,
     },
@@ -1655,10 +1696,22 @@ pub enum RequestParams {
     McpSetEnabled {
         params: McpSetEnabledParams,
     },
-    /// Replace the bearer token, which disconnects every agent holding the
-    /// previous one. 15 s timeout, same reason.
-    McpRegenerateToken {
-        params: McpRegenerateTokenParams,
+    /// Create, remove or migrate agent accesses. 15 s timeout, same
+    /// reason.
+    McpAccess {
+        params: McpAccessParams,
+    },
+    /// Mail rules: list, save, switch, delete, reorder, run now. Answers
+    /// with the whole list. 120 s timeout: "run now" acts on up to a few
+    /// thousand messages through the action pipeline.
+    Rules {
+        params: RulesParams,
+    },
+    /// What AI agents may do: per-account policy, approvals, action log.
+    /// Answers with the whole picture. 120 s timeout: an approval carries
+    /// the agent's action out, which can file a hundred conversations.
+    Agent {
+        params: AgentParams,
     },
     /// Phase 7-4: read the ExtractRuntime's running status counters
     /// (queue depth + indexed/skipped/failed totals) for the
@@ -1884,11 +1937,24 @@ impl RequestParams {
             Self::OauthExchangeCode { .. } => "oauth.exchange_code",
             Self::AttachmentFetch { .. } => "attachment.fetch",
             Self::MessageSource { .. } => "message.source",
+            Self::MessageCopyToAccount { .. } => "message.copy_to_account",
+            Self::MigrationStart { .. } => "migration.start",
+            Self::MigrationRestore { .. } => "migration.restore",
+            Self::MigrationPause { .. } => "migration.pause",
+            Self::MigrationResume { .. } => "migration.resume",
+            Self::MigrationDiscard { .. } => "migration.discard",
+            Self::MigrationStatus { .. } => "migration.status",
+            Self::BackupStatus { .. } => "backup.status",
+            Self::BackupSetConfig { .. } => "backup.set_config",
+            Self::BackupRunNow { .. } => "backup.run_now",
+            Self::BackupPassword { .. } => "backup.password",
             Self::AttachmentCacheSize { .. } => "attachment.cache_size",
             Self::AttachmentClearCache { .. } => "attachment.clear_cache",
             Self::McpStatus { .. } => "mcp.status",
             Self::McpSetEnabled { .. } => "mcp.set_enabled",
-            Self::McpRegenerateToken { .. } => "mcp.regenerate_token",
+            Self::McpAccess { .. } => "mcp.access",
+            Self::Rules { .. } => "rules.call",
+            Self::Agent { .. } => "agent.call",
             Self::ExtractStatus { .. } => "extract.status",
             Self::IndexRebuild { .. } => "index.rebuild",
             Self::TestPanic => "test.panic",
@@ -2048,6 +2114,25 @@ impl RequestParams {
             Self::AttachmentFetch { .. } => RequestTimeoutKind::Finite(Duration::from_secs(60)),
             // A whole message, attachments included, from the provider.
             Self::MessageSource { .. } => RequestTimeoutKind::Finite(Duration::from_secs(120)),
+            Self::MessageCopyToAccount { .. } => {
+                RequestTimeoutKind::Finite(Duration::from_secs(300))
+            }
+            // Each migration call only reads or writes the local journal and
+            // starts or stops a background task; the copying itself runs on.
+            // Discard deletes the backup files, which may be many.
+            Self::MigrationStart { .. }
+            | Self::MigrationRestore { .. }
+            | Self::MigrationPause { .. }
+            | Self::MigrationResume { .. }
+            | Self::MigrationStatus { .. } => RequestTimeoutKind::Finite(Duration::from_secs(30)),
+            Self::MigrationDiscard { .. } => RequestTimeoutKind::Finite(Duration::from_secs(300)),
+            // The backup reads and writes its own journal and starts its
+            // task; the archives are written in the background. The
+            // password may wait on the keychain asking the user.
+            Self::BackupStatus { .. }
+            | Self::BackupSetConfig { .. }
+            | Self::BackupRunNow { .. }
+            | Self::BackupPassword { .. } => RequestTimeoutKind::Finite(Duration::from_secs(30)),
             // Single SQL aggregate over `attachment_blobs`; sub-second
             // on any realistic cache.
             Self::AttachmentCacheSize { .. } => RequestTimeoutKind::Finite(Duration::from_secs(5)),
@@ -2059,10 +2144,11 @@ impl RequestParams {
                 RequestTimeoutKind::Finite(Duration::from_secs(300))
             }
             // Bounded local work; the headroom covers a keychain prompt.
-            Self::McpStatus { .. }
-            | Self::McpSetEnabled { .. }
-            | Self::McpRegenerateToken { .. } => {
+            Self::McpStatus { .. } | Self::McpSetEnabled { .. } | Self::McpAccess { .. } => {
                 RequestTimeoutKind::Finite(Duration::from_secs(15))
+            }
+            Self::Rules { .. } | Self::Agent { .. } => {
+                RequestTimeoutKind::Finite(Duration::from_secs(120))
             }
             // Phase 7-4: in-memory counter read; cheap.
             Self::ExtractStatus { .. } => RequestTimeoutKind::Finite(Duration::from_secs(5)),
@@ -2150,9 +2236,28 @@ impl RequestParams {
             | Self::McpStatus { .. }
             | Self::ExtractStatus { .. }
             | Self::AccountVerify { .. }
+            // Pausing, resuming, discarding or reading a migration twice
+            // lands where once does: the journal makes each a state, not a
+            // step.
+            | Self::MigrationPause { .. }
+            | Self::MigrationResume { .. }
+            | Self::MigrationDiscard { .. }
+            | Self::MigrationStatus { .. }
+            // Settings are a state; a second run-now while one runs is
+            // ignored, and after it finds nothing new to write; the
+            // password is created once then read back.
+            | Self::BackupStatus { .. }
+            | Self::BackupSetConfig { .. }
+            | Self::BackupRunNow { .. }
+            | Self::BackupPassword { .. }
             | Self::SyncServerSearch { .. } => Idempotency::Idempotent,
 
             Self::Shutdown
+            // A replayed copy whose first run landed files the message twice.
+            | Self::MessageCopyToAccount { .. }
+            // A replayed start or restore opens a second migration.
+            | Self::MigrationStart { .. }
+            | Self::MigrationRestore { .. }
             | Self::ActionExecutePlan { .. }
             | Self::CalActionExecutePlan { .. }
             | Self::ActionSend { .. }
@@ -2183,9 +2288,12 @@ impl RequestParams {
             | Self::FolderDelete { .. }
             | Self::FolderMarkAllRead { .. }
             | Self::FolderEmpty { .. }
-            // A replay would mint a second token and cut off the agents
-            // that already hold the first.
-            | Self::McpRegenerateToken { .. }
+            // A replayed creation would mint a second access.
+            | Self::McpAccess { .. }
+            // A replayed "run now" or "create" would act or insert twice.
+            | Self::Rules { .. }
+            // A replayed approval would carry the action out twice.
+            | Self::Agent { .. }
             | Self::PinnedSearchCreateOrUpdate { .. } => Idempotency::Mutating,
 
             Self::ActionMarkChatRead { .. }
@@ -2370,11 +2478,24 @@ impl RequestParams {
             Self::OauthExchangeCode { params } => serde_json::json!({ "params": params }),
             Self::AttachmentFetch { params } => serde_json::json!({ "params": params }),
             Self::MessageSource { params } => serde_json::json!({ "params": params }),
+            Self::MessageCopyToAccount { params } => serde_json::json!({ "params": params }),
+            Self::MigrationStart { params } => serde_json::json!({ "params": params }),
+            Self::MigrationRestore { params } => serde_json::json!({ "params": params }),
+            Self::MigrationPause { params } => serde_json::json!({ "params": params }),
+            Self::MigrationResume { params } => serde_json::json!({ "params": params }),
+            Self::MigrationDiscard { params } => serde_json::json!({ "params": params }),
+            Self::MigrationStatus { params } => serde_json::json!({ "params": params }),
+            Self::BackupStatus { params } => serde_json::json!({ "params": params }),
+            Self::BackupSetConfig { params } => serde_json::json!({ "params": params }),
+            Self::BackupRunNow { params } => serde_json::json!({ "params": params }),
+            Self::BackupPassword { params } => serde_json::json!({ "params": params }),
             Self::AttachmentCacheSize { params } => serde_json::json!({ "params": params }),
             Self::AttachmentClearCache { params } => serde_json::json!({ "params": params }),
             Self::McpStatus { params } => serde_json::json!({ "params": params }),
             Self::McpSetEnabled { params } => serde_json::json!({ "params": params }),
-            Self::McpRegenerateToken { params } => serde_json::json!({ "params": params }),
+            Self::McpAccess { params } => serde_json::json!({ "params": params }),
+            Self::Rules { params } => serde_json::json!({ "params": params }),
+            Self::Agent { params } => serde_json::json!({ "params": params }),
             Self::ExtractStatus { params } => serde_json::json!({ "params": params }),
             Self::IndexRebuild { params } => serde_json::json!({ "params": params }),
             Self::TestPanic => Value::Null,
@@ -3027,6 +3148,81 @@ impl RequestParams {
                     .map_err(|e| format!("message.source params: {e}"))?;
                 Ok(Self::MessageSource { params: p.params })
             }
+            "message.copy_to_account" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: MessageCopyToAccountParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("message.copy_to_account params: {e}"))?;
+                Ok(Self::MessageCopyToAccount { params: p.params })
+            }
+            "migration.start" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: MigrationStartParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("migration.start params: {e}"))?;
+                Ok(Self::MigrationStart { params: p.params })
+            }
+            "migration.restore" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: MigrationRestoreParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("migration.restore params: {e}"))?;
+                Ok(Self::MigrationRestore { params: p.params })
+            }
+            "migration.pause" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: MigrationIdParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("migration.pause params: {e}"))?;
+                Ok(Self::MigrationPause { params: p.params })
+            }
+            "migration.resume" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: MigrationIdParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("migration.resume params: {e}"))?;
+                Ok(Self::MigrationResume { params: p.params })
+            }
+            "migration.discard" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: MigrationIdParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("migration.discard params: {e}"))?;
+                Ok(Self::MigrationDiscard { params: p.params })
+            }
+            "migration.status" => Ok(Self::MigrationStatus {
+                params: MigrationStatusParams::default(),
+            }),
+            "backup.status" => Ok(Self::BackupStatus {
+                params: BackupStatusParams::default(),
+            }),
+            "backup.set_config" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: BackupSetConfigParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("backup.set_config params: {e}"))?;
+                Ok(Self::BackupSetConfig { params: p.params })
+            }
+            "backup.run_now" => Ok(Self::BackupRunNow {
+                params: BackupRunNowParams::default(),
+            }),
+            "backup.password" => Ok(Self::BackupPassword {
+                params: BackupPasswordParams::default(),
+            }),
             "attachment.cache_size" => {
                 #[derive(Deserialize, Default)]
                 struct P {
@@ -3066,15 +3262,32 @@ impl RequestParams {
                     .map_err(|e| format!("mcp.set_enabled params: {e}"))?;
                 Ok(Self::McpSetEnabled { params: p.params })
             }
-            "mcp.regenerate_token" => {
-                #[derive(Deserialize, Default)]
+            "mcp.access" => {
+                #[derive(Deserialize)]
                 struct P {
-                    #[serde(default)]
-                    params: McpRegenerateTokenParams,
+                    params: McpAccessParams,
                 }
-                let p: P =
-                    serde_json::from_value(params.unwrap_or(Value::Null)).unwrap_or_default();
-                Ok(Self::McpRegenerateToken { params: p.params })
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("mcp.access params: {e}"))?;
+                Ok(Self::McpAccess { params: p.params })
+            }
+            "rules.call" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: RulesParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("rules.call params: {e}"))?;
+                Ok(Self::Rules { params: p.params })
+            }
+            "agent.call" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: AgentParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("agent.call params: {e}"))?;
+                Ok(Self::Agent { params: p.params })
             }
             "extract.status" => {
                 #[derive(Deserialize)]
@@ -5416,6 +5629,117 @@ mod tests {
                 original.timeout(),
                 RequestTimeoutKind::Finite(Duration::from_secs(5)),
             );
+        }
+    }
+
+    #[test]
+    fn migration_requests_round_trip_from_method_params() {
+        let id = || MigrationIdParams {
+            migration_id: "m-1".into(),
+        };
+        let cases = [
+            (
+                RequestParams::MigrationStart {
+                    params: MigrationStartParams {
+                        source_account_id: "old".into(),
+                        target_account_id: Some("new".into()),
+                    },
+                },
+                "migration.start",
+                Idempotency::Mutating,
+            ),
+            (
+                RequestParams::MigrationRestore {
+                    params: MigrationRestoreParams {
+                        migration_id: "m-1".into(),
+                        target_account_id: "new".into(),
+                    },
+                },
+                "migration.restore",
+                Idempotency::Mutating,
+            ),
+            (
+                RequestParams::MigrationPause { params: id() },
+                "migration.pause",
+                Idempotency::Idempotent,
+            ),
+            (
+                RequestParams::MigrationResume { params: id() },
+                "migration.resume",
+                Idempotency::Idempotent,
+            ),
+            (
+                RequestParams::MigrationDiscard { params: id() },
+                "migration.discard",
+                Idempotency::Idempotent,
+            ),
+            (
+                RequestParams::MigrationStatus {
+                    params: MigrationStatusParams {},
+                },
+                "migration.status",
+                Idempotency::Idempotent,
+            ),
+        ];
+        for (original, method, idempotency) in cases {
+            assert_eq!(original.method_name(), method);
+            let parsed = RequestParams::from_method_params(
+                original.method_name(),
+                Some(original.params_value()),
+            )
+            .expect("parse");
+            assert_eq!(parsed, original);
+            assert_eq!(original.idempotency(), idempotency);
+        }
+    }
+
+    #[test]
+    fn backup_requests_round_trip_and_may_be_replayed() {
+        let cases = [
+            (
+                RequestParams::BackupStatus {
+                    params: BackupStatusParams {},
+                },
+                "backup.status",
+            ),
+            (
+                RequestParams::BackupSetConfig {
+                    params: BackupSetConfigParams {
+                        config: crate::backup::BackupConfig {
+                            enabled: true,
+                            accounts: vec![crate::backup::BackupAccount {
+                                account_id: "a-1".into(),
+                                label: "me@example.com".into(),
+                            }],
+                            destination: "/backups".into(),
+                            keep_full: 3,
+                        },
+                    },
+                },
+                "backup.set_config",
+            ),
+            (
+                RequestParams::BackupRunNow {
+                    params: BackupRunNowParams {},
+                },
+                "backup.run_now",
+            ),
+            (
+                RequestParams::BackupPassword {
+                    params: BackupPasswordParams {},
+                },
+                "backup.password",
+            ),
+        ];
+        for (original, method) in cases {
+            assert_eq!(original.method_name(), method);
+            let parsed = RequestParams::from_method_params(
+                original.method_name(),
+                Some(original.params_value()),
+            )
+            .expect("parse");
+            assert_eq!(parsed, original);
+            assert_eq!(original.idempotency(), Idempotency::Idempotent);
         }
     }
 

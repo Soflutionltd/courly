@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
-use db::db::queries_extra::agent::{AgentActionInsert, insert_agent_action, prune_agent_actions};
+use db::db::queries_extra::agent::{
+    AgentActionInsert, insert_agent_action, prune_agent_actions, prune_agent_approvals,
+};
 use serde_json::{Map, Value};
 
 use super::catalog::Risk;
@@ -25,11 +27,17 @@ const PLAIN_KEYS: &[&str] = &[
     "thread_id",
     "message_id",
     "attachment_id",
+    "draft_id",
+    "rule_id",
     "folder_id",
     "dest_folder_id",
     "parent_id",
     "action",
     "format",
+    "approval_id",
+    "event_id",
+    "calendar_id",
+    "response",
 ];
 
 /// How a call ended, as stored in `agent_actions.outcome`.
@@ -39,6 +47,10 @@ pub(crate) enum Outcome {
     Error,
     RateLimited,
     Rejected,
+    /// The account's policy refuses the tool.
+    Forbidden,
+    /// Held for the user's approval.
+    Pending,
 }
 
 impl Outcome {
@@ -48,6 +60,8 @@ impl Outcome {
             Self::Error => "error",
             Self::RateLimited => "rate_limited",
             Self::Rejected => "rejected",
+            Self::Forbidden => "forbidden",
+            Self::Pending => "pending",
         }
     }
 }
@@ -115,14 +129,16 @@ pub(crate) async fn record(boot_state: &Arc<BootSharedState>, entry: Entry<'_>) 
     }
 }
 
-/// Drop rows past the retention window.
+/// Drop log rows and decided approvals past the retention window.
 pub(crate) async fn prune(boot_state: &Arc<BootSharedState>) {
     let Ok(write_db) = boot_state.write_db_state() else {
         return;
     };
     let cutoff = jiff::Timestamp::now().as_millisecond() - RETENTION_MS;
     match write_db
-        .with_write(move |conn| prune_agent_actions(conn, cutoff))
+        .with_write(move |conn| {
+            Ok(prune_agent_actions(conn, cutoff)? + prune_agent_approvals(conn, cutoff)?)
+        })
         .await
     {
         Ok(0) => {}

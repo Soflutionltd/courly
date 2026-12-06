@@ -1551,6 +1551,24 @@ impl ServiceClient {
         Ok(ack.newly_blocked)
     }
 
+    /// Run one operation on the mail rules via `rules.call`; the answer
+    /// carries the whole rule list after it.
+    pub async fn rules_call(
+        &self,
+        params: service_api::RulesParams,
+    ) -> Result<service_api::RulesAck, ClientError> {
+        self.request(RequestParams::Rules { params }).await
+    }
+
+    /// Read or change what AI assistants may do via `agent.call`; the
+    /// answer carries policies, approvals and the recent log.
+    pub async fn agent_call(
+        &self,
+        params: service_api::AgentParams,
+    ) -> Result<service_api::AgentAck, ClientError> {
+        self.request(RequestParams::Agent { params }).await
+    }
+
     /// Remove `sender_address` from the account's blocked list via
     /// `sender.unblock`; returns whether it was blocked. Idempotent.
     pub async fn unblock_sender(
@@ -1592,11 +1610,109 @@ impl ServiceClient {
         .await
     }
 
-    /// Replace the MCP bearer token via `mcp.regenerate_token`. Not
-    /// idempotent: each call mints a new token.
-    pub async fn mcp_regenerate_token(&self) -> Result<service_api::McpStatusAck, ClientError> {
-        self.request(RequestParams::McpRegenerateToken {
-            params: service_api::McpRegenerateTokenParams {},
+    /// Create, remove or migrate agent accesses via `mcp.access`. Not
+    /// idempotent: each creation mints a new token.
+    pub async fn mcp_access(
+        &self,
+        params: service_api::McpAccessParams,
+    ) -> Result<service_api::McpStatusAck, ClientError> {
+        self.request(RequestParams::McpAccess { params }).await
+    }
+
+    /// Every mailbox migration on this device via `migration.status`.
+    pub async fn migration_status(
+        &self,
+    ) -> Result<service_api::MigrationStatusAck, ClientError> {
+        self.request(RequestParams::MigrationStatus {
+            params: service_api::MigrationStatusParams {},
+        })
+        .await
+    }
+
+    /// Back an account up, or move it straight into another one, via
+    /// `migration.start`. Not idempotent: each call opens a migration.
+    pub async fn migration_start(
+        &self,
+        params: service_api::MigrationStartParams,
+    ) -> Result<service_api::MigrationStartAck, ClientError> {
+        self.request(RequestParams::MigrationStart { params }).await
+    }
+
+    /// File a finished backup into an account via `migration.restore`.
+    pub async fn migration_restore(
+        &self,
+        params: service_api::MigrationRestoreParams,
+    ) -> Result<service_api::MigrationAck, ClientError> {
+        self.request(RequestParams::MigrationRestore { params })
+            .await
+    }
+
+    /// Pause a migration via `migration.pause`. Idempotent.
+    pub async fn migration_pause(
+        &self,
+        migration_id: String,
+    ) -> Result<service_api::MigrationAck, ClientError> {
+        self.request(RequestParams::MigrationPause {
+            params: service_api::MigrationIdParams { migration_id },
+        })
+        .await
+    }
+
+    /// Start a paused or stopped migration again via `migration.resume`.
+    pub async fn migration_resume(
+        &self,
+        migration_id: String,
+    ) -> Result<service_api::MigrationAck, ClientError> {
+        self.request(RequestParams::MigrationResume {
+            params: service_api::MigrationIdParams { migration_id },
+        })
+        .await
+    }
+
+    /// Delete a migration and its backup via `migration.discard`.
+    pub async fn migration_discard(
+        &self,
+        migration_id: String,
+    ) -> Result<service_api::MigrationAck, ClientError> {
+        self.request(RequestParams::MigrationDiscard {
+            params: service_api::MigrationIdParams { migration_id },
+        })
+        .await
+    }
+
+    /// The recurring backup's settings and last runs via `backup.status`.
+    pub async fn backup_status(&self) -> Result<service_api::BackupStatusAck, ClientError> {
+        self.request(RequestParams::BackupStatus {
+            params: service_api::BackupStatusParams {},
+        })
+        .await
+    }
+
+    /// Replace the backup's settings via `backup.set_config`. Idempotent.
+    pub async fn backup_set_config(
+        &self,
+        config: service_api::BackupConfig,
+    ) -> Result<service_api::BackupAck, ClientError> {
+        self.request(RequestParams::BackupSetConfig {
+            params: service_api::BackupSetConfigParams { config },
+        })
+        .await
+    }
+
+    /// Back every chosen account up now via `backup.run_now`. Ignored while
+    /// a run is under way.
+    pub async fn backup_run_now(&self) -> Result<service_api::BackupAck, ClientError> {
+        self.request(RequestParams::BackupRunNow {
+            params: service_api::BackupRunNowParams {},
+        })
+        .await
+    }
+
+    /// The archives' password via `backup.password`, created on the first
+    /// call.
+    pub async fn backup_password(&self) -> Result<service_api::BackupPasswordAck, ClientError> {
+        self.request(RequestParams::BackupPassword {
+            params: service_api::BackupPasswordParams {},
         })
         .await
     }
@@ -1874,6 +1990,17 @@ impl ServiceClient {
             },
         })
         .await
+    }
+
+    /// File a conversation (or one message of it) into a folder of another
+    /// account, keeping each message's date and read state. The originals
+    /// stay where they are.
+    pub async fn message_copy_to_account(
+        &self,
+        params: service_api::MessageCopyToAccountParams,
+    ) -> Result<service_api::MessageCopyToAccountAck, ClientError> {
+        self.request(RequestParams::MessageCopyToAccount { params })
+            .await
     }
 
     /// Attachments roadmap Phase 6: snapshot the on-disk byte

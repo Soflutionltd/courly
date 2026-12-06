@@ -202,16 +202,29 @@ impl ReadyApp {
                 Task::none()
             }
             TemplatesMessage::ToggleFormatMenu(menu) => {
-                if let Some(editor) = templates.editor.as_mut() {
-                    editor.format_bar.toggle(menu);
-                }
-                Task::none()
+                let Some(editor) = templates.editor.as_mut() else {
+                    return Task::none();
+                };
+                editor.format_bar.toggle(menu);
+                editor.format_bar.focus_field()
             }
             TemplatesMessage::FormatQuery(query) => {
                 if let Some(editor) = templates.editor.as_mut() {
                     editor.format_bar.set_query(query);
                 }
                 Task::none()
+            }
+            TemplatesMessage::InstallFonts => {
+                if let Some(editor) = templates.editor.as_mut() {
+                    editor.format_bar.close();
+                }
+                Task::done(Message::InstallFonts(None))
+            }
+            TemplatesMessage::OpenFontManager => {
+                if let Some(editor) = templates.editor.as_mut() {
+                    editor.format_bar.close();
+                }
+                Task::done(Message::OpenFontManager(None))
             }
             TemplatesMessage::Cancel => {
                 templates.editor = None;

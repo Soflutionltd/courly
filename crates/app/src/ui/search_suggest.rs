@@ -1,9 +1,9 @@
 //! Suggestions under the title-bar search field while typing: matching
 //! people, then a row that saves the search. The list itself already shows
 //! the messages live. Search operators (`from:`, `in:`…) list their values
-//! instead.
+//! instead. Clicked while empty, the field offers the recent searches.
 
-use iced::widget::{Space, button, column, container, mouse_area, row, text};
+use iced::widget::{Space, button, column, container, mouse_area, row, text, tooltip};
 use iced::{Alignment, Element, Length};
 use rust_i18n::t;
 
@@ -42,6 +42,15 @@ pub enum SearchSuggestMessage {
     ToggleFavorite,
     /// The envelope on that card: a new message to the person.
     ComposeToSender,
+    /// A press in the search field: with nothing typed, the recent
+    /// searches open under it.
+    FieldPressed,
+    /// A recent search clicked: run it again.
+    PickRecent(usize),
+    /// The cross of a recent search: take it out of the history.
+    ForgetRecent(usize),
+    /// Clear all: empty the history.
+    ClearHistory,
 }
 
 /// One line of the menu, in display order.
@@ -49,6 +58,7 @@ pub enum SearchSuggestMessage {
 pub enum SuggestRow {
     Contact(usize),
     ShowAll,
+    Recent(usize),
 }
 
 #[derive(Debug, Default)]
@@ -57,6 +67,8 @@ pub struct SearchSuggest {
     /// The query the people were found for.
     query: String,
     contacts: Vec<TypeaheadItem>,
+    /// The recent searches, shown instead of people while nothing is typed.
+    recent: Vec<String>,
     /// Highlighted row; none until an arrow key moves into the menu, so
     /// Enter alone searches for what was typed.
     selected: Option<usize>,
@@ -79,9 +91,29 @@ impl SearchSuggest {
             .take(MAX_CONTACTS)
             .collect();
         self.query = query;
+        self.recent.clear();
         self.selected = None;
         self.asking_hide = None;
         self.open = !self.contacts.is_empty();
+    }
+
+    /// Show the recent searches. With none the menu stays closed.
+    pub fn show_recent(&mut self, entries: &[String]) {
+        self.contacts.clear();
+        self.query.clear();
+        self.recent = entries.to_vec();
+        self.selected = None;
+        self.asking_hide = None;
+        self.open = !self.recent.is_empty();
+    }
+
+    /// Whether the menu shows the recent searches.
+    pub fn shows_recent(&self) -> bool {
+        self.open && !self.recent.is_empty()
+    }
+
+    pub fn recent(&self, index: usize) -> Option<&str> {
+        self.recent.get(index).map(String::as_str)
     }
 
     pub fn close(&mut self) {
@@ -106,6 +138,9 @@ impl SearchSuggest {
     }
 
     pub fn rows(&self) -> Vec<SuggestRow> {
+        if !self.recent.is_empty() {
+            return (0..self.recent.len()).map(SuggestRow::Recent).collect();
+        }
         (0..self.contacts.len())
             .map(SuggestRow::Contact)
             .chain(std::iter::once(SuggestRow::ShowAll))
@@ -144,6 +179,9 @@ pub fn view<'a>(
     }
 
     let selected = suggest.selected_row();
+    if !suggest.recent.is_empty() {
+        return Some(recent_menu(suggest, selected));
+    }
     let mut list = column![].spacing(SPACE_XXXS);
     if !suggest.contacts.is_empty() {
         list = list.push(section_title(t!("main.search.suggest.people")));
@@ -285,6 +323,74 @@ fn show_all_row(query: &str, selected: bool) -> Element<'_, Message> {
     suggestion_button(line, SearchSuggestMessage::ShowAll, selected)
 }
 
+/// The recent searches: a title with Clear all, then one row each with a
+/// cross that forgets it.
+fn recent_menu(suggest: &SearchSuggest, selected: Option<SuggestRow>) -> Element<'_, Message> {
+    let header = row![
+        text(t!("main.search.suggest.recent"))
+            .size(TEXT_SM)
+            .style(theme::TextClass::Tertiary.style()),
+        Space::new().width(Length::Fill),
+        button(text(t!("main.search.suggest.clear_history")).size(TEXT_SM))
+            .on_press(Message::SearchSuggest(SearchSuggestMessage::ClearHistory))
+            .padding(PAD_ICON_BTN)
+            .style(theme::ButtonClass::Ghost.style()),
+    ]
+    .align_y(Alignment::Center);
+    let mut list =
+        column![container(header).padding([0.0, ROW_MENU_ITEM_PADDING.left]),].spacing(SPACE_XXXS);
+    for (i, query) in suggest.recent.iter().enumerate() {
+        list = list.push(recent_row(
+            query,
+            i,
+            selected == Some(SuggestRow::Recent(i)),
+        ));
+    }
+    container(list)
+        .padding(PAD_DROPDOWN)
+        .width(Length::Fill)
+        .style(theme::ContainerClass::SelectMenu.style())
+        .into()
+}
+
+fn recent_row(query: &str, index: usize, selected: bool) -> Element<'_, Message> {
+    let forget = tooltip(
+        button(
+            container(icon::x().size(ICON_SM).style(text::secondary))
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center),
+        )
+        .on_press(Message::SearchSuggest(SearchSuggestMessage::ForgetRecent(
+            index,
+        )))
+        .padding(PAD_ICON_BTN)
+        .style(theme::ButtonClass::BareIcon.style()),
+        container(
+            text(t!("main.search.suggest.forget"))
+                .size(TEXT_XS)
+                .style(theme::TextClass::OnPrimary.style()),
+        )
+        .padding(PAD_BADGE)
+        .style(theme::ContainerClass::Floating.style()),
+        tooltip::Position::Bottom,
+    );
+    let line = row![
+        container(icon::clock().size(ICON_MD).style(text::secondary))
+            .width(AVATAR_DROPDOWN_TRIGGER)
+            .align_x(Alignment::Center),
+        text(query)
+            .size(TEXT_MD)
+            .style(text::base)
+            .wrapping(text::Wrapping::None)
+            .ellipsis(text::Ellipsis::End)
+            .width(Length::Fill),
+        forget,
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center);
+    suggestion_button(line, SearchSuggestMessage::PickRecent(index), selected)
+}
+
 fn operator_menu(operators: &TypeaheadState) -> Element<'_, Message> {
     let mut list = column![].spacing(SPACE_XXXS);
     for (i, item) in operators.items.iter().enumerate() {
@@ -386,6 +492,28 @@ mod tests {
         suggest.navigate(TypeaheadDirection::Up);
         suggest.navigate(TypeaheadDirection::Up);
         assert_eq!(suggest.selected_row(), None);
+    }
+
+    #[test]
+    fn the_recent_searches_replace_the_people_until_something_is_typed() {
+        let mut suggest = SearchSuggest::default();
+        suggest.show_recent(&["facture".to_owned(), "Nathalie".to_owned()]);
+        assert!(suggest.shows_recent());
+        assert_eq!(
+            suggest.rows(),
+            [SuggestRow::Recent(0), SuggestRow::Recent(1)]
+        );
+        suggest.navigate(TypeaheadDirection::Down);
+        suggest.navigate(TypeaheadDirection::Down);
+        assert_eq!(suggest.selected_row(), Some(SuggestRow::Recent(1)));
+        suggest.load("x".into(), "x", vec![contact("a@x.fr")]);
+        assert!(!suggest.shows_recent());
+        assert_eq!(
+            suggest.rows(),
+            [SuggestRow::Contact(0), SuggestRow::ShowAll]
+        );
+        suggest.show_recent(&[]);
+        assert!(!suggest.open);
     }
 
     #[test]

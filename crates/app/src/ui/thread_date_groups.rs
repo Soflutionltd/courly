@@ -83,7 +83,8 @@ fn group_for(date: Option<Date>, today: Date) -> DateGroup {
 }
 
 /// The group of each row, or `None` for lists not sorted by date
-/// (relevance-ranked search), where the groups would repeat.
+/// (relevance-ranked search), where the groups would repeat. A list sorted
+/// oldest first has its groups the other way round: Older first, Today last.
 pub fn groups(rows: &[GroupKey], today: Date, tz: &TimeZone) -> Option<Vec<DateGroup>> {
     let unpinned: Vec<i64> = rows
         .iter()
@@ -94,7 +95,8 @@ pub fn groups(rows: &[GroupKey], today: Date, tz: &TimeZone) -> Option<Vec<DateG
         .iter()
         .skip_while(|row| row.pinned)
         .all(|row| !row.pinned);
-    let date_ordered = unpinned.windows(2).all(|pair| pair[0] >= pair[1]);
+    let date_ordered = unpinned.windows(2).all(|pair| pair[0] >= pair[1])
+        || unpinned.windows(2).all(|pair| pair[0] <= pair[1]);
     if !pinned_first || !date_ordered {
         return None;
     }
@@ -156,6 +158,27 @@ mod tests {
 
     fn headers_for(rows: &[GroupKey]) -> Vec<Option<DateGroup>> {
         headers(groups(rows, TODAY, &paris()).as_deref(), rows.len())
+    }
+
+    #[test]
+    fn an_oldest_first_list_has_its_groups_the_other_way_round() {
+        let rows = [
+            key(at(date(2025, 12, 31), 8, 0)),
+            key(at(date(2026, 10, 3), 8, 0)),
+            key(at(date(2026, 10, 29), 23, 55)),
+            key(at(TODAY, 0, 5)),
+            key(at(TODAY, 9, 0)),
+        ];
+        assert_eq!(
+            headers_for(&rows),
+            vec![
+                Some(DateGroup::Older),
+                Some(DateGroup::EarlierThisMonth),
+                Some(DateGroup::Yesterday),
+                Some(DateGroup::Today),
+                None,
+            ]
+        );
     }
 
     #[test]
@@ -235,8 +258,13 @@ mod tests {
 
     #[test]
     fn relevance_ordered_lists_get_no_headers() {
-        let rows = [key(at(date(2026, 9, 1), 8, 0)), key(at(TODAY, 9, 0))];
-        assert_eq!(headers_for(&rows), vec![None, None]);
+        // Neither newest first nor oldest first: ranked by relevance.
+        let rows = [
+            key(at(date(2026, 9, 1), 8, 0)),
+            key(at(TODAY, 9, 0)),
+            key(at(date(2026, 10, 3), 8, 0)),
+        ];
+        assert_eq!(headers_for(&rows), vec![None, None, None]);
     }
 
     #[test]

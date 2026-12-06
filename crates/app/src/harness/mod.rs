@@ -2261,6 +2261,18 @@ fn push_notification(state: &mut State, notification: &Notification) -> dellingr
                 completed.service_generation as f64,
             )?;
         }
+        Notification::AgentApprovalPending(pending) => {
+            set_field_string(state, idx, "type", "AgentApprovalPending")?;
+            set_field_number(state, idx, "pending", f64::from(pending.pending))?;
+            set_field_string(state, idx, "client", &pending.client)?;
+            set_field_string(state, idx, "tool", &pending.tool)?;
+            set_field_number(
+                state,
+                idx,
+                "service_generation",
+                f64::from(pending.service_generation),
+            )?;
+        }
         Notification::PrefetchProgress(progress) => {
             set_field_string(state, idx, "type", "PrefetchProgress")?;
             set_field_number(state, idx, "remaining", progress.remaining as f64)?;

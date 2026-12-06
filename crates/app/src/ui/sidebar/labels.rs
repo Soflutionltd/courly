@@ -10,9 +10,10 @@ use crate::ui::widgets;
 use rtsk::db::queries_extra::navigation::{FolderKind, NavigationFolder};
 use types::{LabelGroupId, SidebarSelection};
 
-use super::nav::{hidden_items_menu, menu_item, with_item_menu};
+use super::nav::{favorite_menu_item, hidden_items_menu, menu_item, with_item_menu};
 use super::search_here::build_search_here_prefix;
 use super::{RowMenuAnchor, Sidebar, SidebarMessage};
+use crate::favorites::{Favorite, FavoriteLabel};
 
 /// LABELS section: explicit user-created label groups.
 pub(super) fn labels_section(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
@@ -72,6 +73,12 @@ pub(super) fn labels_section(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
                             t!("main.sidebar.search_here"),
                             SidebarMessage::SearchHere(query_prefix),
                         ),
+                        favorite_menu_item(
+                            sidebar,
+                            Favorite::Label(FavoriteLabel {
+                                label_id: folder.id.clone(),
+                            }),
+                        ),
                         menu_item(
                             icon::eye_off(),
                             t!("main.sidebar.hide_item"),
@@ -103,7 +110,7 @@ pub(super) fn labels_section(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
                 .on_right_press(SidebarMessage::OpenSectionMenu(SidebarSection::Labels))
                 .into();
             if menu_open {
-                with_item_menu(header, hidden_items_menu(hidden))
+                with_item_menu(header, hidden_items_menu(SidebarSection::Labels, hidden))
             } else {
                 header
             }

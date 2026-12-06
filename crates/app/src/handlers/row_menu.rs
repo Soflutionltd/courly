@@ -497,7 +497,6 @@ impl ReadyApp {
                     .into_iter()
                     .map(|row| crate::ui::settings::BlockedSender {
                         account_id: row.account_id,
-                        account_email: row.account_email,
                         address: row.sender_address,
                     })
                     .collect())

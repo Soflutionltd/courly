@@ -1,22 +1,25 @@
 //! Blocked senders: mail from these addresses goes to Spam.
 //!
 //! Addresses are stored lowercased and trimmed so a lookup never misses on
-//! case. The list is per account: blocking an address on one account leaves
-//! the others untouched.
+//! case. A block holds on every account: the same newsletter often reaches
+//! several of the user's addresses, and a block that only covered the one
+//! it was made on would let the copies through. The table keeps one row per
+//! account and address because each Microsoft account enforces the block
+//! with its own server rule, whose id lives on that account's row.
 
 use super::super::WriteConn;
 use super::super::WriterPool;
 use super::super::types::DbBlockedSender;
 use crate::db::query_as;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 /// Canonical form of an address for storage and comparison.
 pub fn normalize_sender_address(address: &str) -> String {
     address.trim().to_lowercase()
 }
 
-/// Add `sender_address` to the account's blocked list. Returns `false` when it
-/// was already there.
+/// Block `sender_address` on every account. Returns `false` when it was
+/// already blocked on `account_id`, the account the user blocked it from.
 pub fn block_sender(
     conn: &WriteConn<'_>,
     account_id: &str,
@@ -34,43 +37,78 @@ pub fn block_sender(
             params![id, account_id, address],
         )
         .map_err(|e| format!("block sender: {e}"))?;
+    spread_blocks_to_all_accounts(conn)?;
     Ok(inserted == 1)
 }
 
-/// Remove `sender_address` from the account's blocked list. Returns the row
-/// that was removed, so the caller can delete its provider rule, or `None`
-/// when the address was not blocked.
+/// Give every account each block that another account holds, dated like the
+/// earliest of them so mail that reached any account after the first block
+/// is caught. Covers accounts added after the block too. Returns how many
+/// rows were added.
+pub fn spread_blocks_to_all_accounts(conn: &WriteConn<'_>) -> Result<usize, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT a.id, b.sender_address, b.since
+             FROM (SELECT sender_address, MIN(created_at) AS since
+                   FROM blocked_senders GROUP BY sender_address) b
+             CROSS JOIN accounts a
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM blocked_senders x
+                 WHERE x.account_id = a.id AND x.sender_address = b.sender_address
+             )",
+        )
+        .map_err(|e| format!("prepare block spread: {e}"))?;
+    let missing = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })
+        .map_err(|e| format!("block spread: {e}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("block spread row: {e}"))?;
+    for (account_id, address, since) in &missing {
+        conn.execute(
+            "INSERT OR IGNORE INTO blocked_senders (id, account_id, sender_address, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![uuid::Uuid::new_v4().to_string(), account_id, address, since],
+        )
+        .map_err(|e| format!("spread block: {e}"))?;
+    }
+    Ok(missing.len())
+}
+
+/// Every account's row for `sender_address`, so the caller can delete each
+/// account's server rule before unblocking.
+pub fn blocked_sender_rows(
+    conn: &WriteConn<'_>,
+    sender_address: &str,
+) -> Result<Vec<DbBlockedSender>, String> {
+    let address = normalize_sender_address(sender_address);
+    query_as::<DbBlockedSender>(
+        conn,
+        "SELECT id, account_id, sender_address, provider_rule_id, created_at
+         FROM blocked_senders WHERE sender_address = ?1
+         ORDER BY account_id",
+        &[&address],
+    )
+}
+
+/// Unblock `sender_address` on every account. Returns the rows removed, so
+/// the caller knows whether it was blocked at all.
 pub fn unblock_sender(
     conn: &WriteConn<'_>,
-    account_id: &str,
     sender_address: &str,
-) -> Result<Option<DbBlockedSender>, String> {
-    let address = normalize_sender_address(sender_address);
-    let existing = conn
-        .query_row(
-            "SELECT id, account_id, sender_address, provider_rule_id, created_at
-             FROM blocked_senders WHERE account_id = ?1 AND sender_address = ?2",
-            params![account_id, address],
-            |row| {
-                Ok(DbBlockedSender {
-                    id: row.get("id")?,
-                    account_id: row.get("account_id")?,
-                    sender_address: row.get("sender_address")?,
-                    provider_rule_id: row.get("provider_rule_id")?,
-                    created_at: row.get("created_at")?,
-                })
-            },
-        )
-        .optional()
-        .map_err(|e| format!("read blocked sender: {e}"))?;
-    if existing.is_some() {
-        conn.execute(
-            "DELETE FROM blocked_senders WHERE account_id = ?1 AND sender_address = ?2",
-            params![account_id, address],
-        )
-        .map_err(|e| format!("unblock sender: {e}"))?;
-    }
-    Ok(existing)
+) -> Result<Vec<DbBlockedSender>, String> {
+    let removed = blocked_sender_rows(conn, sender_address)?;
+    conn.execute(
+        "DELETE FROM blocked_senders WHERE sender_address = ?1",
+        params![normalize_sender_address(sender_address)],
+    )
+    .map_err(|e| format!("unblock sender: {e}"))?;
+    Ok(removed)
 }
 
 /// Record the provider-side rule that enforces this block.
@@ -189,7 +227,53 @@ pub fn blocked_inbox_threads(conn: &WriteConn<'_>) -> Result<Vec<BlockedInboxThr
         .map_err(|e| format!("blocked inbox lookup: {e}"))?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("blocked inbox row: {e}"))?;
+    Ok(group_by_thread(rows))
+}
 
+/// Every inbox message from `sender_address`, on any account and whatever
+/// its date, that the sweep has not handled. Run once when the user blocks
+/// the address, so copies that reached the other accounts just before the
+/// click go to Spam too. Walks each account's inbox through
+/// `idx_message_folders_folder`, which one click can afford but a wakeup
+/// cannot, hence the separate query.
+pub fn inbox_threads_from(
+    conn: &WriteConn<'_>,
+    sender_address: &str,
+) -> Result<Vec<BlockedInboxThread>, String> {
+    let address = normalize_sender_address(sender_address);
+    let mut stmt = conn
+        .prepare(
+            "SELECT m.account_id, m.thread_id, m.id
+             FROM accounts a
+             CROSS JOIN message_folders mf INDEXED BY idx_message_folders_folder
+               ON mf.account_id = a.id AND mf.folder_id = 'INBOX'
+             CROSS JOIN messages m
+               ON m.account_id = mf.account_id AND m.id = mf.message_id
+             WHERE lower(trim(m.from_address)) = ?1
+               AND NOT EXISTS (
+                   SELECT 1 FROM blocked_sender_moves bm
+                   WHERE bm.account_id = m.account_id AND bm.message_id = m.id
+               )
+             ORDER BY m.account_id, m.thread_id",
+        )
+        .map_err(|e| format!("prepare blocked catch-up: {e}"))?;
+    let rows = stmt
+        .query_map([&address], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| format!("blocked catch-up: {e}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("blocked catch-up row: {e}"))?;
+    Ok(group_by_thread(rows))
+}
+
+/// Fold (account, thread, message) rows sorted by account then thread into
+/// one entry per thread.
+fn group_by_thread(rows: Vec<(String, String, String)>) -> Vec<BlockedInboxThread> {
     let mut threads: Vec<BlockedInboxThread> = Vec::new();
     for (account_id, thread_id, message_id) in rows {
         match threads.last_mut() {
@@ -203,7 +287,7 @@ pub fn blocked_inbox_threads(conn: &WriteConn<'_>) -> Result<Vec<BlockedInboxThr
             }),
         }
     }
-    Ok(threads)
+    threads
 }
 
 /// Remember that these messages were sent to Spam by the block sweep.
@@ -233,10 +317,9 @@ pub async fn db_block_sender(
 
 pub async fn db_unblock_sender(
     db: &WriterPool,
-    account_id: String,
     sender_address: String,
-) -> Result<Option<DbBlockedSender>, String> {
-    db.with_write(move |conn| unblock_sender(conn, &account_id, &sender_address))
+) -> Result<Vec<DbBlockedSender>, String> {
+    db.with_write(move |conn| unblock_sender(conn, &sender_address))
         .await
 }
 
@@ -312,16 +395,56 @@ mod tests {
         set_blocked_sender_rule_id(&conn, "acc", "spammer@example.com", Some("rule-1"))
             .expect("set rule");
 
-        let removed = unblock_sender(&conn, "acc", "Spammer@example.com")
-            .expect("unblock")
-            .expect("was blocked");
-        assert_eq!(removed.provider_rule_id.as_deref(), Some("rule-1"));
+        let removed = unblock_sender(&conn, "Spammer@example.com").expect("unblock");
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].provider_rule_id.as_deref(), Some("rule-1"));
         assert!(list_blocked_senders(&conn, "acc").expect("list").is_empty());
         assert!(
-            unblock_sender(&conn, "acc", "spammer@example.com")
+            unblock_sender(&conn, "spammer@example.com")
                 .expect("second unblock")
-                .is_none()
+                .is_empty()
         );
+    }
+
+    fn add_account(raw: &Connection, id: &str) {
+        raw.execute(
+            "INSERT INTO accounts (id, email, provider) VALUES (?1, ?1 || '@example.com', 'imap')",
+            [id],
+        )
+        .expect("account");
+    }
+
+    #[test]
+    fn a_block_holds_on_every_account_and_an_unblock_lifts_it_everywhere() {
+        let raw = open_with_account();
+        add_account(&raw, "acc2");
+        let conn = WriteConn::from_raw(&raw);
+        assert!(block_sender(&conn, "acc", "spammer@example.com").expect("block"));
+        assert_eq!(list_blocked_senders(&conn, "acc2").expect("list").len(), 1);
+
+        // An account added after the block gets it, dated like the first.
+        raw.execute("UPDATE blocked_senders SET created_at = 1000", [])
+            .expect("fix block time");
+        add_account(&raw, "acc3");
+        assert_eq!(spread_blocks_to_all_accounts(&conn).expect("spread"), 1);
+        assert_eq!(
+            spread_blocks_to_all_accounts(&conn).expect("spread again"),
+            0
+        );
+        let late = list_blocked_senders(&conn, "acc3").expect("list");
+        assert_eq!(late.len(), 1);
+        assert_eq!(late[0].created_at, 1000);
+
+        let removed = unblock_sender(&conn, "spammer@example.com").expect("unblock");
+        assert_eq!(removed.len(), 3);
+        assert_eq!(spread_blocks_to_all_accounts(&conn).expect("spread"), 0);
+        for account in ["acc", "acc2", "acc3"] {
+            assert!(
+                list_blocked_senders(&conn, account)
+                    .expect("list")
+                    .is_empty()
+            );
+        }
     }
 
     /// One inbox thread with one message from `from` dated `date_ms`.
@@ -387,6 +510,40 @@ mod tests {
         assert!(
             blocked_inbox_threads(&conn)
                 .expect("second sweep")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn blocking_catches_inbox_copies_on_every_account_whatever_their_date() {
+        let raw = open_with_account();
+        add_account(&raw, "acc2");
+        let conn = WriteConn::from_raw(&raw);
+        add_inbox_message(&raw, "t-here", "m-here", "spammer@example.com", 1_000);
+        raw.execute_batch(
+            "INSERT INTO folders (account_id, id, name) VALUES ('acc2', 'INBOX', 'Inbox');
+             INSERT INTO threads (id, account_id) VALUES ('t-there', 'acc2');
+             INSERT INTO messages (id, account_id, thread_id, from_address, date)
+               VALUES ('m-there', 'acc2', 't-there', 'Spammer@Example.com', 2000);
+             INSERT INTO message_folders (account_id, message_id, folder_id)
+               VALUES ('acc2', 'm-there', 'INBOX');",
+        )
+        .expect("second account mail");
+        block_sender(&conn, "acc", "spammer@example.com").expect("block");
+
+        // Both copies predate the block, so the wakeup sweep leaves them...
+        assert!(blocked_inbox_threads(&conn).expect("sweep").is_empty());
+        // ...and the catch-up run at block time takes them, on both accounts.
+        let caught = inbox_threads_from(&conn, " SPAMMER@example.com").expect("catch-up");
+        let accounts: Vec<&str> = caught.iter().map(|t| t.account_id.as_str()).collect();
+        assert_eq!(accounts, vec!["acc", "acc2"]);
+
+        for thread in &caught {
+            record_blocked_moves(&conn, &thread.account_id, &thread.message_ids).expect("record");
+        }
+        assert!(
+            inbox_threads_from(&conn, "spammer@example.com")
+                .expect("second catch-up")
                 .is_empty()
         );
     }

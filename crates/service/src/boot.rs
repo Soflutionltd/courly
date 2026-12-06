@@ -122,6 +122,12 @@ pub(crate) struct BootSharedState {
     /// rather than `OnceLock` so the type stays consistent with the
     /// other boot-installed state on this struct (`context`, `result`).
     sync_runtime: Mutex<Option<Arc<crate::sync::SyncRuntime>>>,
+    /// The mailbox migration service, opened on the first migration call
+    /// (its journal and backup live under `<app_data>/migrations/`).
+    migrations: Mutex<Option<Arc<crate::migration::MigrationService>>>,
+    /// The recurring mailbox backup, opened on first use (its journal
+    /// lives under `<app_data>/backup/`, its archives where the user chose).
+    backups: Mutex<Option<crate::backup::BackupService>>,
     /// Per-account calendar sync coordinator. Phase 5: installed by the
     /// post-ready runtime task in `dispatch.rs` so calendar handlers
     /// (start/cancel/kick) and the consolidated drain (Phase 5 task 7)
@@ -281,6 +287,8 @@ impl BootSharedState {
             boot_ready_inflight: std::sync::atomic::AtomicBool::new(false),
             app_data_dir,
             sync_runtime: Mutex::new(None),
+            migrations: Mutex::new(None),
+            backups: Mutex::new(None),
             calendar_runtime: Mutex::new(None),
             extract_runtime: Mutex::new(None),
             prefetch_runtime: Mutex::new(None),
@@ -821,6 +829,79 @@ impl BootSharedState {
             return;
         }
         *guard = Some(runtime);
+    }
+
+    /// The mailbox migration service, opened on first use. Needs boot to
+    /// have installed the sync runtime and loaded the encryption key.
+    pub(crate) fn migration_service(
+        &self,
+    ) -> Result<Arc<crate::migration::MigrationService>, service_api::ServiceError> {
+        let mut slot = self.migrations.lock().map_err(|e| {
+            service_api::ServiceError::Internal(format!("migration slot poisoned: {e}"))
+        })?;
+        if let Some(service) = slot.as_ref() {
+            return Ok(Arc::clone(service));
+        }
+        let runtime = self.sync_runtime().ok_or_else(|| {
+            service_api::ServiceError::Internal(
+                "sync runtime not installed; UI must wait for boot.ready".into(),
+            )
+        })?;
+        let key = self.encryption_key().ok_or_else(|| {
+            service_api::ServiceError::Internal(
+                "encryption key not loaded; UI must wait for boot.ready".into(),
+            )
+        })?;
+        let service = crate::migration::MigrationService::open(
+            &self.app_data_dir.join("migrations"),
+            key,
+            runtime.resident_engine(),
+        )
+        .map_err(service_api::ServiceError::Internal)?;
+        let service = Arc::new(service);
+        *slot = Some(Arc::clone(&service));
+        Ok(service)
+    }
+
+    /// The recurring mailbox backup, opened on first use. Needs boot to
+    /// have installed the sync runtime.
+    pub(crate) fn backup_service(
+        &self,
+    ) -> Result<crate::backup::BackupService, service_api::ServiceError> {
+        let mut slot = self.backups.lock().map_err(|e| {
+            service_api::ServiceError::Internal(format!("backup slot poisoned: {e}"))
+        })?;
+        if let Some(service) = slot.as_ref() {
+            return Ok(service.clone());
+        }
+        let runtime = self.sync_runtime().ok_or_else(|| {
+            service_api::ServiceError::Internal(
+                "sync runtime not installed; UI must wait for boot.ready".into(),
+            )
+        })?;
+        let service = crate::backup::BackupService::open(
+            &self.app_data_dir.join("backup"),
+            &self.app_data_dir,
+            self.config.mcp_token_in_memory,
+            runtime.resident_engine(),
+        )
+        .map_err(service_api::ServiceError::Internal)?;
+        *slot = Some(service.clone());
+        Ok(service)
+    }
+
+    /// Take the mailbox migration and backup services out of their slots,
+    /// for the shutdown drain: both hold the resident engine, whose search
+    /// handle keeps the search writer alive until they are dropped.
+    pub(crate) fn take_mailbox_services(
+        &self,
+    ) -> (
+        Option<Arc<crate::migration::MigrationService>>,
+        Option<crate::backup::BackupService>,
+    ) {
+        let migrations = self.migrations.lock().map_or(None, |mut slot| slot.take());
+        let backups = self.backups.lock().map_or(None, |mut slot| slot.take());
+        (migrations, backups)
     }
 
     /// Snapshot the active `SyncRuntime` if boot has installed one.

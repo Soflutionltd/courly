@@ -213,6 +213,40 @@ impl FontFamily {
     }
 }
 
+/// The font and size mail text is written in where it sets none: shown in
+/// the toolbar, drawn by the editors and sent with the mail. The writer
+/// picks them, in the toolbar or in Settings, and they are kept between
+/// runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MailFont {
+    pub family: FontFamily,
+    /// In CSS pixels.
+    pub size: u16,
+}
+
+impl MailFont {
+    /// Before the writer picks: Arial, which every reader has, so the mail
+    /// looks the same in every mailbox, at Gmail's "Normal" size.
+    pub const FALLBACK: Self = Self {
+        family: FontFamily::ARIAL,
+        size: 13,
+    };
+
+    /// The pair stored in the settings, each part falling back on its own
+    /// when missing or unreadable.
+    pub fn from_settings(family: Option<&str>, size: Option<&str>) -> Self {
+        Self {
+            family: family
+                .and_then(FontFamily::new)
+                .unwrap_or(Self::FALLBACK.family),
+            size: size
+                .and_then(|size| size.trim().parse::<u16>().ok())
+                .filter(|size| RUN_SIZE_RANGE.contains(size))
+                .unwrap_or(Self::FALLBACK.size),
+        }
+    }
+}
+
 /// The one shared copy of a family name. A name already seen, whatever its
 /// letter case, comes back as first written.
 fn intern_font_name(name: &str) -> &'static str {

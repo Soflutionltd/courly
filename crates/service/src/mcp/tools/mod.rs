@@ -1,14 +1,20 @@
 //! Tool execution: one entry point, [`call`], that every `tools/call`
 //! request goes through. It finds the tool in the catalog, applies the rate
-//! limit, runs the tool, bounds the answer and records the call.
+//! limit, asks the account's policy, runs or holds the tool, bounds the
+//! answer and records the call.
 //!
 //! Tools that change mail build the `RequestParams` the app would send and
 //! hand it to `handlers::dispatch`; none of them writes a mail table itself.
 
 mod attachments;
-mod drafts;
+mod automate;
+mod calendar;
+pub(super) mod drafts;
 mod mail;
+mod outgoing;
 mod read;
+mod send;
+mod unsubscribe;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -16,11 +22,13 @@ use std::time::Instant;
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
-use service_api::RequestParams;
+use service_api::{AgentCapability, RequestParams};
 
+use super::approvals;
 use super::audit::{self, Outcome};
 use super::catalog::{self, Risk};
 use super::limits::{self, RetryAfter};
+use super::policy::{self, Access, Gate};
 use crate::boot::BootSharedState;
 
 /// Why a tool did not produce an answer.
@@ -54,7 +62,8 @@ impl ToolError {
         }
     }
 
-    fn logged(&self) -> String {
+    /// What may be stored about this error: never the agent's arguments.
+    pub(crate) fn logged(&self) -> String {
         self.log_as
             .map_or_else(|| self.message.clone(), str::to_string)
     }
@@ -144,29 +153,67 @@ pub(crate) async fn notify_mailbox_changed(boot_state: &Arc<BootSharedState>, ac
     }
 }
 
-async fn run(
+/// Whether a write tool's arguments decode, without running it. A call held
+/// for approval is checked first, so the user is never asked to approve a
+/// call that can only fail.
+pub(crate) fn check_args(name: &str, args: &Map<String, Value>) -> Result<(), ToolError> {
+    match name {
+        "move_messages" | "set_flags" | "set_labels" | "create_folder" => {
+            mail::check_args(name, args)
+        }
+        "create_draft" | "draft_reply" | "draft_forward" => drafts::check_args(name, args),
+        "send_draft" | "send_reply" => send::check_args(name, args),
+        "create_rule" | "delete_rule" | "set_auto_reply" => automate::check_args(name, args),
+        "unsubscribe" => unsubscribe::check_args(args),
+        "create_event" | "respond_to_invite" => calendar::check_args(name, args),
+        "save_attachment" => attachments::check_save_args(args),
+        _ => Ok(()),
+    }
+}
+
+/// Run a tool the policy already let through. `access` hides the accounts
+/// agents may not read from the tools that read across accounts; `client`
+/// is the agent asking, which only sees its own approvals.
+pub(crate) async fn run(
     boot_state: &Arc<BootSharedState>,
     name: &str,
     args: &Map<String, Value>,
+    access: &Access,
+    client: &str,
 ) -> ToolResult {
     match name {
-        "list_accounts" => read::list_accounts(boot_state, args).await,
-        "list_folders" => read::list_folders(boot_state, args).await,
-        "search_messages" => read::search_messages(boot_state, args).await,
+        "list_accounts" => read::list_accounts(boot_state, args, access).await,
+        "list_folders" => read::list_folders(boot_state, args, access).await,
+        "search_messages" => read::search_messages(boot_state, args, access).await,
         "get_thread" => read::get_thread(boot_state, args).await,
         "get_message" => read::get_message(boot_state, args).await,
-        "new_messages_since" => read::new_messages_since(boot_state, args).await,
+        "new_messages_since" => read::new_messages_since(boot_state, args, access).await,
         "list_templates" => read::list_templates(boot_state, args).await,
+        "get_approval" => approvals::get_approval(boot_state, args, access, client).await,
         "list_attachments" => attachments::list_attachments(boot_state, args).await,
         "get_attachment_text" => attachments::get_attachment_text(boot_state, args).await,
         "save_attachment" => attachments::save_attachment(boot_state, args).await,
         "create_draft" => drafts::create_draft(boot_state, args).await,
         "draft_reply" => drafts::draft_reply(boot_state, args).await,
         "draft_forward" => drafts::draft_forward(boot_state, args).await,
+        "send_draft" => send::send_draft(boot_state, args).await,
+        "send_reply" => send::send_reply(boot_state, args).await,
         "move_messages" => mail::move_messages(boot_state, args).await,
         "set_flags" => mail::set_flags(boot_state, args).await,
         "set_labels" => mail::set_labels(boot_state, args).await,
         "create_folder" => mail::create_folder(boot_state, args).await,
+        "list_rules" => automate::list_rules(boot_state, args, access).await,
+        "create_rule" => automate::create_rule(boot_state, args).await,
+        "delete_rule" => automate::delete_rule(boot_state, args).await,
+        "get_auto_reply" => automate::get_auto_reply(boot_state, args).await,
+        "set_auto_reply" => automate::set_auto_reply(boot_state, args).await,
+        "unsubscribe" => unsubscribe::unsubscribe(boot_state, args).await,
+        "list_calendars" => calendar::list_calendars(boot_state, args, access).await,
+        "list_events" => calendar::list_events(boot_state, args, access).await,
+        "get_event" => calendar::get_event(boot_state, args).await,
+        "find_free_time" => calendar::find_free_time(boot_state, args, access).await,
+        "create_event" => calendar::create_event(boot_state, args).await,
+        "respond_to_invite" => calendar::respond_to_invite(boot_state, args).await,
         other => Err(ToolError::failed(format!(
             "Tool \"{other}\" is declared but has no implementation."
         ))),
@@ -230,11 +277,93 @@ pub(crate) async fn call(
         return failure(&message);
     }
 
-    let (response, outcome, error) = match run(boot_state, spec.name, &args).await {
+    let access = match policy::load(boot_state).await {
+        Ok(access) => access,
+        Err(message) => {
+            audit::record(
+                boot_state,
+                audit::Entry {
+                    client,
+                    tool: spec.name,
+                    risk: spec.risk,
+                    args: &args,
+                    outcome: Outcome::Error,
+                    error: Some(&message),
+                    duration_ms: elapsed_ms(started),
+                },
+            )
+            .await;
+            return failure(&message);
+        }
+    };
+    let account_id = args.get("account_id").and_then(Value::as_str);
+    let mut hold_reason = None;
+    let held = match access.gate(spec.capability, account_id) {
+        // Standing changes wait for the user whatever the grant says.
+        Gate::Run if spec.always_asks() => true,
+        // Some sends wait for the user whatever the grant says.
+        Gate::Run if spec.capability == AgentCapability::Send => {
+            match send::must_hold(boot_state, spec.name, &args).await {
+                Ok(reason) => {
+                    hold_reason = reason;
+                    hold_reason.is_some()
+                }
+                Err(error) => {
+                    audit::record(
+                        boot_state,
+                        audit::Entry {
+                            client,
+                            tool: spec.name,
+                            risk: spec.risk,
+                            args: &args,
+                            outcome: error.outcome,
+                            error: Some(&error.logged()),
+                            duration_ms: elapsed_ms(started),
+                        },
+                    )
+                    .await;
+                    return failure(&error.message);
+                }
+            }
+        }
+        Gate::Run => false,
+        Gate::Hold => true,
+        Gate::Forbidden(message) => {
+            audit::record(
+                boot_state,
+                audit::Entry {
+                    client,
+                    tool: spec.name,
+                    risk: spec.risk,
+                    args: &args,
+                    outcome: Outcome::Forbidden,
+                    error: None,
+                    duration_ms: elapsed_ms(started),
+                },
+            )
+            .await;
+            return failure(&message);
+        }
+    };
+
+    let result = if held {
+        approvals::hold(boot_state, spec.name, &args, client)
+            .await
+            .map(|mut answer| {
+                if let (Some(reason), Some(object)) = (hold_reason, answer.as_object_mut()) {
+                    object.insert("reason".into(), Value::String(reason));
+                }
+                answer
+            })
+    } else {
+        run(boot_state, spec.name, &args, &access, client).await
+    };
+    let success = if held { Outcome::Pending } else { Outcome::Ok };
+    let (response, outcome, error) = match result {
         Ok(value) => match serde_json::to_string(&value) {
             Ok(text) if text.len() <= limits::MAX_RESPONSE_BYTES => (
                 CallToolResult::success(vec![ContentBlock::text(text)]),
-                Outcome::Ok,
+                success,
                 None,
             ),
             Ok(_) => {

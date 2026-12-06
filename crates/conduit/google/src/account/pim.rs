@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use bytes::Bytes;
 use conduit_types::{
     AccountError, AccountFuture, AccountStream, Address, AttachmentHandle, AttachmentInline,
     Container, ContainerId, ContainerKind, ContainerList, ContainerStyle, DraftHandle, DraftPatch,
@@ -18,7 +19,6 @@ use conduit_types::{
     MutationTarget, ObjectId, Page, ProtocolKind, Provenance, QuotaInfo, SearchFilter,
     SearchRequest, SendRequest, ThreadHydration, ThreadId, VacationConfig,
 };
-use bytes::Bytes;
 use jiff::Timestamp;
 use jiff::tz::Offset;
 use serde_json::json;
@@ -170,6 +170,37 @@ pub(crate) fn send_raw_message(
             .await
             .map_err(|e| account_error_for(e, error::GmailErrorContext::send()))?;
         Ok(ObjectId(message.id))
+    })
+}
+
+pub(crate) fn import_raw_message(
+    client: Arc<GmailClient>,
+    container: ContainerId,
+    raw: Bytes,
+    seen: bool,
+) -> AccountFuture<Result<(), AccountError>> {
+    Box::pin(async move {
+        // `messages.import` files the octets as received mail (not sent, not
+        // a draft) and, with `internalDateSource=dateHeader`, dates it from
+        // its own `Date:` header, so it sorts where it arrived. The label is
+        // the destination folder; `UNREAD` carries an unread original over.
+        let mut labels = vec![container.0];
+        if !seen {
+            labels.push(LABEL_UNREAD.to_string());
+        }
+        let encoded = URL_SAFE_NO_PAD.encode(&raw);
+        client
+            .import_message(&encoded, &labels)
+            .await
+            .map_err(|e| {
+                account_error_for(
+                    e,
+                    error::GmailErrorContext::mutation(
+                        conduit_types::AccountOperation::ImportMessage,
+                    ),
+                )
+            })?;
+        Ok(())
     })
 }
 

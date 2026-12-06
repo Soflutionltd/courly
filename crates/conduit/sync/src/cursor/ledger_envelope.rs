@@ -1317,6 +1317,7 @@ const OPERATIONS: &[AccountOperation] = &[
     AccountOperation::CategoryDefinitionDelete,
     AccountOperation::AppDataGet,
     AccountOperation::AppDataSet,
+    AccountOperation::ImportMessage,
 ];
 
 fn encode_operation(operation: AccountOperation) -> u8 {

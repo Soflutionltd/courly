@@ -31,7 +31,7 @@ crypto-key = { path = "../crypto-key" }
 # Service-side through the Conduit engine and consumer.
 
 # Crate-specific deps
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "net"] }
 log = "0.4"
 unicode-segmentation = "1.12"
 zeroize = "1"

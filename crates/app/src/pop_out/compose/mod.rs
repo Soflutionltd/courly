@@ -1,6 +1,7 @@
 mod helpers;
 mod messages;
 mod modals;
+pub mod proofread;
 mod quote;
 mod state;
 mod token_handlers;
@@ -20,5 +21,5 @@ pub use types::{
 };
 #[cfg(test)]
 pub use types::AccountInfo;
-pub use update::update_compose;
+pub use update::{click_on_translated_text, update_compose};
 pub use view::view_compose_window;

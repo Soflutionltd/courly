@@ -17,11 +17,13 @@
 //! message whose DKIM check failed gets no offer at all. The footer link is
 //! a guess from the body text, so it needs a DKIM pass.
 
-use mail_html::Url;
+use reqwest::Url;
+
+use crate::public_http::{is_public_url, public_http_client};
 
 /// How a message lets its reader leave the list it came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum UnsubscribeMethod {
+pub enum UnsubscribeMethod {
     /// RFC 8058 one-click: an HTTPS POST does it.
     OneClick { url: String },
     /// RFC 2369 mailto: this message, sent to the list, does it.
@@ -47,7 +49,7 @@ pub enum UnsubscribeStatus {
 
 /// The headers and body a message offers its way out with.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct ListHeaders<'a> {
+pub struct ListHeaders<'a> {
     pub list_unsubscribe: Option<&'a str>,
     pub list_unsubscribe_post: Option<&'a str>,
     pub auth_results: Option<&'a str>,
@@ -139,7 +141,7 @@ const TRANSACTIONAL_KEYWORDS: &[&str] = &[
 /// newsletter, from its subject and the names of its attachments. Such a
 /// message gets no unsubscribe offer, whatever its headers say: when in
 /// doubt the offer is withheld, and the sender's own footer link remains.
-pub(crate) fn is_transactional<'a>(
+pub fn is_transactional<'a>(
     subject: Option<&'a str>,
     attachment_names: impl IntoIterator<Item = &'a str>,
 ) -> bool {
@@ -162,7 +164,7 @@ enum Dkim {
 }
 
 /// The way out of the list this message came from, if it offers one.
-pub(crate) fn method_for(headers: ListHeaders<'_>) -> Option<UnsubscribeMethod> {
+pub fn method_for(headers: ListHeaders<'_>) -> Option<UnsubscribeMethod> {
     let dkim = dkim_verdict(headers.auth_results);
     if dkim == Dkim::Fail {
         return None;
@@ -191,9 +193,8 @@ pub(crate) fn method_for(headers: ListHeaders<'_>) -> Option<UnsubscribeMethod> 
 }
 
 /// Send the RFC 8058 one-click POST. Any 2xx answer means done.
-pub(crate) async fn post_one_click(url: String) -> Result<UnsubscribeStatus, String> {
-    let client = crate::ui::mail_body::public_http_client()
-        .ok_or_else(|| "no HTTP client available".to_string())?;
+pub async fn post_one_click(url: String) -> Result<UnsubscribeStatus, String> {
+    let client = public_http_client().ok_or_else(|| "no HTTP client available".to_string())?;
     let response = client
         .post(&url)
         .header(
@@ -247,12 +248,8 @@ struct Page {
 /// fetch it, submit its unsubscribe form (or follow its confirm link), and
 /// read the answer. `Done` when a page says it worked, `Requested` when it
 /// was submitted without saying so. `email` fills an empty address field.
-pub(crate) async fn visit_page(
-    url: String,
-    email: Option<String>,
-) -> Result<UnsubscribeStatus, String> {
-    let client = crate::ui::mail_body::public_http_client()
-        .ok_or_else(|| "no HTTP client available".to_string())?;
+pub async fn visit_page(url: String, email: Option<String>) -> Result<UnsubscribeStatus, String> {
+    let client = public_http_client().ok_or_else(|| "no HTTP client available".to_string())?;
     let page = fetch(client.get(&url)).await?;
 
     if let Some(form) = unsubscribe_form(&page.html) {
@@ -264,7 +261,7 @@ pub(crate) async fn visit_page(
             .filter(|action| !action.is_empty())
             .map_or(Ok(page.url.clone()), |action| page.url.join(action))
             .map_err(|error| error.to_string())?;
-        if !crate::ui::mail_body::is_public_url(&target) {
+        if !is_public_url(&target) {
             return Err("the unsubscribe form posts to a private address".into());
         }
         // The form is the sender's: left free to post anywhere, it would
@@ -295,7 +292,7 @@ pub(crate) async fn visit_page(
             (marked
                 && target != page.url
                 && target.host_str() == page.url.host_str()
-                && crate::ui::mail_body::is_public_url(&target))
+                && is_public_url(&target))
             .then_some(target)
         });
     match confirm_link {
@@ -764,7 +761,7 @@ fn public_web_url(uri: &str, https_only: bool) -> Option<String> {
         "http" => !https_only,
         _ => false,
     };
-    (scheme_ok && crate::ui::mail_body::is_public_url(&url)).then(|| url.to_string())
+    (scheme_ok && is_public_url(&url)).then(|| url.to_string())
 }
 
 fn mail_method(uri: &str) -> Option<UnsubscribeMethod> {

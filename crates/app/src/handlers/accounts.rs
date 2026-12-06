@@ -36,9 +36,10 @@ impl ReadyApp {
                 self.status_bar.show_confirmation(
                     t!("settings.accounts.reauth_success", email = email).into_owned(),
                 );
-                Task::none()
+                self.resume_parked_cross_account_move(&account_id)
             }
             AddAccountEvent::Cancelled => {
+                self.parked_cross_account_move = None;
                 // With no account there is nothing behind the wizard:
                 // cancelling a step goes back to the welcome step.
                 self.add_account_wizard = self.no_accounts.then(|| self.first_launch_wizard());

@@ -333,6 +333,7 @@ fn folder_row<'a>(
         root_index,
         shift: None,
         folder: MenuFolder::own(scope, folder),
+        favorite: super::nav::favorite_folder(scope, &folder.id),
     };
     super::nav::with_row_menu(
         scope,

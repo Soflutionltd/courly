@@ -114,6 +114,33 @@ pub enum SettingValue {
     /// Whether the mail list shows conversations or one row per message:
     /// the choice for every folder and the folders set apart, as JSON.
     MessageGrouping(String),
+    /// The language a click on Translate puts what one writes into, as
+    /// its model code ("en"); the last one picked in its menu.
+    ComposeTranslateLanguage(String),
+    /// The font family what one writes is in when its text sets none
+    /// ("Arial").
+    ComposeFontFamily(String),
+    /// The size of what one writes when its text sets none, in CSS pixels
+    /// ("13").
+    ComposeFontSize(String),
+    /// Keep the searches one ran and offer them in the empty search field.
+    /// Off, none is kept.
+    SearchHistoryEnabled(bool),
+    /// The last searches run, most recent first, as JSON.
+    SearchHistory(String),
+    /// Underline spelling and grammar mistakes while writing.
+    ProofreadEnabled(bool),
+    /// Correct, as one types, the mistakes whose fix cannot be wrong.
+    ProofreadAutocorrect(bool),
+    /// The language what one writes is checked in: "auto", "fr" or "en".
+    ProofreadLanguage(String),
+    /// Words added to the dictionary, one per line, in lower case.
+    ProofreadDictionary(String),
+    /// Mail lists show the oldest mail first instead of the newest.
+    ListOldestFirst(bool),
+    /// The code of a verification email goes to the clipboard as it
+    /// arrives.
+    AutoCopyCodes(bool),
 }
 
 impl SettingValue {
@@ -158,6 +185,17 @@ impl SettingValue {
             Self::DomainExpiryAlerts(_) => "domain_expiry_alerts",
             Self::AutoTranslate(_) => "auto_translate",
             Self::MessageGrouping(_) => "message_grouping",
+            Self::ComposeTranslateLanguage(_) => "compose_translate_language",
+            Self::ComposeFontFamily(_) => "compose_font_family",
+            Self::ComposeFontSize(_) => "compose_font_size",
+            Self::SearchHistoryEnabled(_) => "search_history_enabled",
+            Self::SearchHistory(_) => "search_history",
+            Self::ProofreadEnabled(_) => "proofread_enabled",
+            Self::ProofreadAutocorrect(_) => "proofread_autocorrect",
+            Self::ProofreadLanguage(_) => "proofread_language",
+            Self::ProofreadDictionary(_) => "proofread_dictionary",
+            Self::ListOldestFirst(_) => "list_oldest_first",
+            Self::AutoCopyCodes(_) => "auto_copy_codes",
         }
     }
 
@@ -181,7 +219,12 @@ impl SettingValue {
             | Self::SmartNotifications(v)
             | Self::SenderLogos(v)
             | Self::DomainExpiryAlerts(v)
-            | Self::AutoTranslate(v) => {
+            | Self::AutoTranslate(v)
+            | Self::SearchHistoryEnabled(v)
+            | Self::ProofreadEnabled(v)
+            | Self::ProofreadAutocorrect(v)
+            | Self::ListOldestFirst(v)
+            | Self::AutoCopyCodes(v) => {
                 if *v {
                     "true".to_string()
                 } else {
@@ -209,7 +252,13 @@ impl SettingValue {
             | Self::FavoriteContacts(s)
             | Self::HiddenAddresses(s)
             | Self::SidebarHidden(s)
-            | Self::MessageGrouping(s) => s.clone(),
+            | Self::MessageGrouping(s)
+            | Self::ComposeTranslateLanguage(s)
+            | Self::ComposeFontFamily(s)
+            | Self::ComposeFontSize(s)
+            | Self::SearchHistory(s)
+            | Self::ProofreadLanguage(s)
+            | Self::ProofreadDictionary(s) => s.clone(),
         }
     }
 }
@@ -288,6 +337,17 @@ mod tests {
             SettingValue::NotificationVipSenders(String::new()),
             SettingValue::SenderLogos(true),
             SettingValue::AutoTranslate(true),
+            SettingValue::ComposeTranslateLanguage("en".to_string()),
+            SettingValue::ComposeFontFamily("Arial".to_string()),
+            SettingValue::ComposeFontSize("13".to_string()),
+            SettingValue::SearchHistoryEnabled(true),
+            SettingValue::SearchHistory("[]".to_string()),
+            SettingValue::ProofreadEnabled(true),
+            SettingValue::ProofreadAutocorrect(false),
+            SettingValue::ProofreadLanguage("auto".to_string()),
+            SettingValue::ProofreadDictionary(String::new()),
+            SettingValue::ListOldestFirst(false),
+            SettingValue::AutoCopyCodes(false),
         ];
         let mut keys: Vec<_> = values.iter().map(SettingValue::key).collect();
         keys.sort_unstable();

@@ -5,7 +5,8 @@
 //! 2. Host: the header must name this loopback listener. A web page that
 //!    rebinds its own domain to 127.0.0.1 still sends its domain as Host and
 //!    is refused before the token is even looked at.
-//! 3. Token: `Authorization: Bearer <token>`, compared in constant time.
+//! 3. Token: `Authorization: Bearer <token>`, one of the accesses
+//!    (`access.rs`). Its access names the agent in the action log.
 //!
 //! `rmcp` checks Host a second time with its own allow-list.
 
@@ -28,6 +29,7 @@ use rmcp::{ErrorData, RoleServer, ServerHandler};
 use tokio_util::sync::CancellationToken;
 use tower_service::Service as _;
 
+use super::access::{Holder, Registry};
 use super::{MCP_PATH, catalog, token, tools};
 use crate::boot::BootSharedState;
 
@@ -56,37 +58,42 @@ fn plain(status: StatusCode, body: &'static str) -> Response<HttpBody> {
     response
 }
 
-/// The response a request gets before the MCP layer, or `None` to let it in.
+/// The response a request gets before the MCP layer, or who sent it.
 fn gate(
     request: &Request<hyper::body::Incoming>,
-    token: &str,
+    accesses: &Registry,
     port: u16,
-) -> Option<Response<HttpBody>> {
+) -> Result<(Holder, bool), Box<Response<HttpBody>>> {
     if request.uri().path() != MCP_PATH {
-        return Some(plain(StatusCode::NOT_FOUND, ""));
+        return Err(Box::new(plain(StatusCode::NOT_FOUND, "")));
     }
     let host = request
         .headers()
         .get(hyper::header::HOST)
         .and_then(|value| value.to_str().ok());
     if !host_allowed(host, port) {
-        return Some(plain(
+        return Err(Box::new(plain(
             StatusCode::FORBIDDEN,
             r#"{"error":"host not allowed"}"#,
-        ));
+        )));
     }
     let authorization = request
         .headers()
         .get(hyper::header::AUTHORIZATION)
         .map(hyper::header::HeaderValue::as_bytes);
-    if !token::authorized(authorization, token) {
-        return Some(plain(
-            StatusCode::UNAUTHORIZED,
-            r#"{"error":"unauthorized"}"#,
-        ));
-    }
-    None
+    token::bearer(authorization)
+        .and_then(|token| accesses.check(token))
+        .ok_or_else(|| {
+            Box::new(plain(
+                StatusCode::UNAUTHORIZED,
+                r#"{"error":"unauthorized"}"#,
+            ))
+        })
 }
+
+/// The access a request came in with, for the action log.
+#[derive(Clone)]
+struct AccessName(Option<String>);
 
 #[derive(Clone)]
 struct CourlyMcp {
@@ -120,7 +127,12 @@ impl ServerHandler for CourlyMcp {
                 tools::failure("Courly is shutting down. Retry once it is open again.").into(),
             );
         };
-        let client = client_name(&context);
+        let client = context
+            .extensions
+            .get::<hyper::http::request::Parts>()
+            .and_then(|parts| parts.extensions.get::<AccessName>())
+            .and_then(|access| access.0.clone())
+            .unwrap_or_else(|| client_name(&context));
         let args = request.arguments.unwrap_or_default();
         Ok(
             tools::call(&boot_state, request.name.as_ref(), args, &client)
@@ -130,7 +142,7 @@ impl ServerHandler for CourlyMcp {
     }
 }
 
-/// The agent's name for the action log. Without a session `rmcp` only knows
+/// The name of an agent still on the shared token. Without a session `rmcp` only knows
 /// the client when it re-sends its info with the request; otherwise the
 /// User-Agent names it ("Cursor/3.26 (darwin arm64)").
 fn client_name(context: &RequestContext<RoleServer>) -> String {
@@ -157,7 +169,7 @@ pub(crate) fn agent_label(product: &str) -> String {
         "" => "Agent".to_string(),
         "cursor" => "Cursor".to_string(),
         "claude-code" | "claude-cli" => "Claude Code".to_string(),
-        "mcp-remote" => "Claude Desktop".to_string(),
+        "mcp-remote" | "claude-desktop" => "Claude Desktop".to_string(),
         "codex" | "codex-cli" => "Codex".to_string(),
         _ => product.chars().take(40).collect(),
     }
@@ -168,7 +180,7 @@ pub(crate) fn agent_label(product: &str) -> String {
 pub(crate) async fn serve(
     listener: tokio::net::TcpListener,
     boot_state: Weak<BootSharedState>,
-    token: String,
+    accesses: Arc<Registry>,
     port: u16,
     cancel: CancellationToken,
 ) {
@@ -177,10 +189,11 @@ pub(crate) async fn serve(
         .with_json_response(true)
         .with_sse_keep_alive(None)
         .with_cancellation_token(cancel.child_token());
-    let handler = CourlyMcp { boot_state };
+    let handler = CourlyMcp {
+        boot_state: Weak::clone(&boot_state),
+    };
     let mcp: StreamableHttpService<CourlyMcp, LocalSessionManager> =
         StreamableHttpService::new(move || Ok(handler.clone()), Default::default(), config);
-    let token = Arc::new(token);
     loop {
         let stream = tokio::select! {
             () = cancel.cancelled() => return,
@@ -190,17 +203,29 @@ pub(crate) async fn serve(
             },
         };
         let mcp = mcp.clone();
-        let token = Arc::clone(&token);
-        let service = hyper::service::service_fn(move |request: Request<hyper::body::Incoming>| {
-            let mut mcp = mcp.clone();
-            let token = Arc::clone(&token);
-            async move {
-                if let Some(refusal) = gate(&request, &token, port) {
-                    return Ok::<_, Infallible>(refusal);
+        let accesses = Arc::clone(&accesses);
+        let boot_state = Weak::clone(&boot_state);
+        let service =
+            hyper::service::service_fn(move |mut request: Request<hyper::body::Incoming>| {
+                let mut mcp = mcp.clone();
+                let accesses = Arc::clone(&accesses);
+                let boot_state = Weak::clone(&boot_state);
+                async move {
+                    let (holder, stale) = match gate(&request, &accesses, port) {
+                        Ok(admitted) => admitted,
+                        Err(refusal) => return Ok::<_, Infallible>(*refusal),
+                    };
+                    if stale && let Some(boot_state) = boot_state.upgrade() {
+                        tokio::spawn(async move { super::note_access_use(&boot_state).await });
+                    }
+                    let name = match holder {
+                        Holder::Access { name, .. } => Some(name),
+                        Holder::Shared => None,
+                    };
+                    request.extensions_mut().insert(AccessName(name));
+                    mcp.call(request).await
                 }
-                mcp.call(request).await
-            }
-        });
+            });
         let connection_cancel = cancel.clone();
         tokio::spawn(async move {
             let connection = hyper::server::conn::http1::Builder::new()

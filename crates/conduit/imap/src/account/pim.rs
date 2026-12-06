@@ -407,6 +407,52 @@ pub(crate) fn draft_send(
     })
 }
 
+pub(crate) fn import_raw_message(
+    account: ImapAccount,
+    container: ContainerId,
+    raw: bytes::Bytes,
+    received_at: Option<i64>,
+    seen: bool,
+) -> AccountFuture<Result<(), AccountError>> {
+    Box::pin(async move {
+        let operation = AccountOperation::ImportMessage;
+        let folder = folder_from_container(&container, operation)?;
+        let conn = account
+            .pool
+            .checkout_any()
+            .await
+            .map_err(preflight_err(operation))?;
+        append_received(
+            conn.connection(),
+            folder.as_str(),
+            &raw,
+            received_at,
+            seen,
+            account.command_timeout(),
+        )
+        .await
+        .map_err(op_err(operation))
+    })
+}
+
+/// APPEND a message received elsewhere as received mail: never `\Draft`,
+/// `\Seen` only when the original was read, and the original arrival time
+/// as the internal date so the server sorts it among that day's mail.
+pub(crate) async fn append_received(
+    conn: &ImapConnection,
+    mailbox: &str,
+    raw: &[u8],
+    received_at: Option<i64>,
+    seen: bool,
+    timeout: std::time::Duration,
+) -> Result<(), Error> {
+    let date = received_at.map(imap_date_time);
+    let flags: &[Flag] = if seen { &[Flag::Seen] } else { &[] };
+    conn.append(mailbox, flags, date.as_deref(), raw, timeout)
+        .await
+        .map(|_| ())
+}
+
 /// Append the raw message to the Sent folder when requested and a Sent
 /// role folder resolves. Returns the real APPENDUID-derived `ObjectId`
 /// when the server surfaces one under UIDPLUS, else the supplied
@@ -1829,7 +1875,32 @@ fn imap_date(time: SystemTime) -> String {
     let datetime = Offset::UTC
         .to_datetime(Timestamp::try_from(time).unwrap_or(Timestamp::UNIX_EPOCH))
         .date();
-    let month = match datetime.month() {
+    format!(
+        "{}-{}-{}",
+        datetime.day(),
+        month_abbrev(datetime.month()),
+        datetime.year()
+    )
+}
+
+/// The RFC 3501 `date-time` an APPEND carries, in UTC:
+/// `"07-Jul-1996 02:44:25 +0000"`.
+pub(crate) fn imap_date_time(unix_seconds: i64) -> String {
+    let stamp = Timestamp::from_second(unix_seconds).unwrap_or(Timestamp::UNIX_EPOCH);
+    let datetime = Offset::UTC.to_datetime(stamp);
+    format!(
+        "{:02}-{}-{:04} {:02}:{:02}:{:02} +0000",
+        datetime.day(),
+        month_abbrev(datetime.month()),
+        datetime.year(),
+        datetime.hour(),
+        datetime.minute(),
+        datetime.second()
+    )
+}
+
+fn month_abbrev(month: i8) -> &'static str {
+    match month {
         1 => "Jan",
         2 => "Feb",
         3 => "Mar",
@@ -1842,8 +1913,7 @@ fn imap_date(time: SystemTime) -> String {
         10 => "Oct",
         11 => "Nov",
         _ => "Dec",
-    };
-    format!("{}-{month}-{}", datetime.day(), datetime.year())
+    }
 }
 
 fn search_folders(account: &ImapAccount, restriction: Option<&MailboxName>) -> Vec<MailboxName> {
@@ -2390,7 +2460,7 @@ fn expunged_message(id: ObjectId) -> AccountError {
 /// parameter rather than guessing, so a locally-malformed request is
 /// attributable to the PIM call that produced it. The recovery class is
 /// `ClientBug` for all of them; the operation is the telemetry.
-fn pim_malformed(op: AccountOperation, detail: impl Into<String>) -> AccountError {
+pub(crate) fn pim_malformed(op: AccountOperation, detail: impl Into<String>) -> AccountError {
     AccountErrorBuilder::new(
         AccountErrorKind::Request(RequestErrorKind::Malformed),
         Cause::Request(RequestCause::Malformed {
@@ -2409,6 +2479,13 @@ mod tests {
 
     use super::super::folder_registry::{FolderRegistry, SharedFolderEntry};
     use crate::types::MailboxInfo;
+
+    #[test]
+    fn the_received_date_goes_out_in_the_imap_date_time_form() {
+        // RFC 3501 date-time: zero-padded day, English month, UTC offset.
+        assert_eq!(imap_date_time(1_772_535_845), "03-Mar-2026 11:04:05 +0000");
+        assert_eq!(imap_date_time(-1), "31-Dec-1969 23:59:59 +0000");
+    }
 
     fn registry_with_shared(rights: Option<&str>) -> FolderRegistry {
         let personal = MailboxInfo {

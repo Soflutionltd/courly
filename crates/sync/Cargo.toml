@@ -17,6 +17,8 @@ serde_json.workspace = true
 rusqlite.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 log = "0.4"
+# Mail rules: one automaton per word list, see `rules.rs`.
+aho-corasick = "1.1"
 
 db = { path = "../db" }
 hotpath = { workspace = true, optional = true }

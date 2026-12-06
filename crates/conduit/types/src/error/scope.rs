@@ -206,6 +206,9 @@ pub enum AccountOperation {
     Expunge,
     AppDataGet,
     AppDataSet,
+    /// File a complete RFC 5322 message, as received elsewhere, into a
+    /// container of this account, keeping its original received date.
+    ImportMessage,
 }
 
 impl AccountOperation {
@@ -283,6 +286,8 @@ impl AccountOperation {
                 // blind replay of a create that landed would file the
                 // document twice.
                 | Self::AppDataSet
+                // A replayed import that landed files the message twice.
+                | Self::ImportMessage
         )
     }
 }

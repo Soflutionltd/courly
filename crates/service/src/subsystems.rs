@@ -59,6 +59,9 @@ pub(crate) struct Subsystems {
     /// on. The listener itself lives in `BootSharedState::mcp` and is
     /// stopped by `drain_runtimes`.
     pub mcp_startup: Option<JoinHandle<()>>,
+    /// Post-ready: resumes half-done mailbox migrations, then checks the
+    /// backup schedule on a timer until shutdown.
+    pub mailbox_startup: Option<JoinHandle<()>>,
     /// Post-ready: imports the Mac's address book, then rereads it on a
     /// timer until shutdown. `None` off macOS.
     pub device_contacts: Option<JoinHandle<()>>,
@@ -110,6 +113,7 @@ impl Subsystems {
         drain_prefetch(boot_state).await;
         drain_extract(boot_state).await;
         drain_rebuild(boot_state).await;
+        drain_mailbox_services(boot_state).await;
         // Defensive: clear the slots that handlers may have populated
         // without a runtime ever taking ownership. The takes return
         // Option<...>; dropping them releases the clones.
@@ -180,6 +184,9 @@ impl Subsystems {
         if let Some(handle) = self.mcp_startup.take() {
             abort_and_await(handle, "mcp_startup").await;
         }
+        if let Some(handle) = self.mailbox_startup.take() {
+            abort_and_await(handle, "mailbox_startup").await;
+        }
         if let Some(handle) = self.device_contacts.take() {
             abort_and_await(handle, "device_contacts").await;
         }
@@ -241,5 +248,18 @@ async fn abort_and_await(handle: JoinHandle<()>, name: &'static str) {
         && !e.is_cancelled()
     {
         log::warn!("{name} task join error during shutdown: {e}");
+    }
+}
+
+/// Stop the mailbox migrations and the backup run in progress, then drop
+/// both services: they hold the resident engine, and with it a search
+/// handle that keeps the search writer from ever seeing its end.
+async fn drain_mailbox_services(boot_state: &Arc<BootSharedState>) {
+    let (migrations, backups) = boot_state.take_mailbox_services();
+    if let Some(migrations) = migrations {
+        migrations.shutdown().await;
+    }
+    if let Some(backups) = backups {
+        backups.shutdown().await;
     }
 }

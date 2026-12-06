@@ -2,6 +2,7 @@ mod accounts;
 pub mod actions;
 mod attachment_compress;
 mod attachment_materialize;
+mod backup;
 mod blocked_sender_runner;
 pub mod conduit;
 mod body_text_repair;
@@ -18,10 +19,12 @@ mod gc;
 mod markers;
 mod mcp;
 mod memory_trim;
+mod migration;
 mod prefetch;
 pub(crate) mod progress;
 pub(crate) mod rebuild;
 pub(crate) mod recent_moves;
+mod rules_runner;
 pub(crate) mod search_writer;
 pub(crate) mod send;
 mod send_vault;
@@ -44,6 +47,7 @@ use service_api::BootExitCode;
 use std::path::PathBuf;
 
 pub use dispatch::{DispatchConfig, run_service_with_io, run_service_with_io_and_config};
+pub use mcp::run_stdio_bridge;
 pub use text_extract::is_extracting;
 
 pub fn run_service_blocking() -> ! {

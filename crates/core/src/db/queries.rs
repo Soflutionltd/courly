@@ -99,6 +99,7 @@ pub struct SettingsBootstrapSnapshot {
     pub ai_writing_style_enabled: bool,
     pub auto_archive_categories: Option<String>,
     pub smart_notifications: bool,
+    pub auto_copy_codes: bool,
     pub notify_categories: Option<String>,
     pub notification_vip_senders: Option<String>,
     pub attachment_cache_max_mb: Option<String>,
@@ -150,6 +151,8 @@ pub struct UiBootstrapSnapshot {
     pub domain_expiry_alerts: bool,
     /// Translate a mail in another language as soon as it opens.
     pub auto_translate: bool,
+    /// Keep the searches one ran and offer them in the empty search field.
+    pub search_history_enabled: bool,
     pub compose_always_show_cc: bool,
     pub compose_request_read_receipt: bool,
     pub compose_send_check: bool,
@@ -165,6 +168,24 @@ pub struct UiBootstrapSnapshot {
     /// Sections taken out of the folder column, as comma-separated keys.
     pub sidebar_hidden: Option<String>,
     pub message_grouping: Option<String>,
+    /// The language a click on Translate puts what one writes into.
+    pub compose_translate_language: Option<String>,
+    /// The font family and size what one writes is in when its text sets
+    /// none.
+    pub compose_font_family: Option<String>,
+    pub compose_font_size: Option<String>,
+    /// The last searches run, most recent first, as JSON.
+    pub search_history: Option<String>,
+    /// Underline spelling and grammar mistakes while writing.
+    pub proofread_enabled: bool,
+    /// Correct, as one types, the mistakes whose fix cannot be wrong.
+    pub proofread_autocorrect: bool,
+    /// The language what one writes is checked in: "auto", "fr" or "en".
+    pub proofread_language: Option<String>,
+    /// Words added to the dictionary, one per line.
+    pub proofread_dictionary: Option<String>,
+    /// Mail lists show the oldest mail first.
+    pub list_oldest_first: bool,
 }
 
 const SECURE_SETTING_KEYS: &[&str] = &[
@@ -310,6 +331,7 @@ pub fn get_settings_bootstrap_snapshot(
         ai_writing_style_enabled: get_bool("ai_writing_style_enabled", true),
         auto_archive_categories: get("auto_archive_categories"),
         smart_notifications: get_bool("smart_notifications", true),
+        auto_copy_codes: get_bool("auto_copy_codes", false),
         notify_categories: get("notify_categories"),
         notification_vip_senders: get("notification_vip_senders"),
         attachment_cache_max_mb: get("attachment_cache_max_mb"),
@@ -369,6 +391,7 @@ pub fn get_ui_bootstrap_snapshot(
         sender_logos: get_bool("sender_logos", true),
         domain_expiry_alerts: get_bool("domain_expiry_alerts", true),
         auto_translate: get_bool("auto_translate", false),
+        search_history_enabled: get_bool("search_history_enabled", true),
         compose_always_show_cc: get_bool("compose_always_show_cc", false),
         compose_request_read_receipt: get_bool("compose_request_read_receipt", false),
         compose_send_check: get_bool("compose_send_check", true),
@@ -382,6 +405,15 @@ pub fn get_ui_bootstrap_snapshot(
         hidden_addresses: get("hidden_addresses"),
         sidebar_hidden: get("sidebar_hidden"),
         message_grouping: get("message_grouping"),
+        compose_translate_language: get("compose_translate_language"),
+        compose_font_family: get("compose_font_family"),
+        compose_font_size: get("compose_font_size"),
+        search_history: get("search_history"),
+        proofread_enabled: get_bool("proofread_enabled", true),
+        proofread_autocorrect: get_bool("proofread_autocorrect", false),
+        proofread_language: get("proofread_language"),
+        proofread_dictionary: get("proofread_dictionary"),
+        list_oldest_first: get_bool("list_oldest_first", false),
     })
 }
 

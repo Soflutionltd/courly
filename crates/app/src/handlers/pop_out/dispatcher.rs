@@ -24,6 +24,144 @@ impl ReadyApp {
         window_id: iced::window::Id,
         pop_out_msg: PopOutMessage,
     ) -> Task<Message> {
+        let pop_out_msg = match pop_out_msg {
+            PopOutMessage::Compose(msg) if super::compose_proofread::is_proofreading(&msg) => {
+                return self.handle_compose_proofread(window_id, msg);
+            }
+            other => other,
+        };
+        // How the message changes the text being written, for the spelling
+        // and grammar check that follows it.
+        let text_change = match (&pop_out_msg, self.pop_out_windows.get(&window_id)) {
+            (PopOutMessage::Compose(msg), Some(PopOutWindow::Compose(state))) => {
+                super::compose_proofread::text_change(state, msg)
+            }
+            _ => super::compose_proofread::TextChange::Unchanged,
+        };
+        // A click on Translate goes into the language last picked in its
+        // menu; picking one in the menu makes it that language.
+        let (pop_out_msg, remember) = match pop_out_msg {
+            PopOutMessage::Compose(ComposeMessage::Translate) => {
+                let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get(&window_id)
+                else {
+                    return Task::none();
+                };
+                let target = self
+                    .compose_translate_language
+                    .clone()
+                    .or_else(|| state.reply_language.clone())
+                    .unwrap_or_else(|| crate::translation_models::PIVOT.to_owned());
+                (
+                    PopOutMessage::Compose(ComposeMessage::TranslateTo(target)),
+                    Task::none(),
+                )
+            }
+            PopOutMessage::Compose(ComposeMessage::TranslateTo(target)) => {
+                let remember = self.remember_compose_translate_language(&target);
+                (
+                    PopOutMessage::Compose(ComposeMessage::TranslateTo(target)),
+                    remember,
+                )
+            }
+            // A font or size picked with nothing selected is for everything
+            // written from now on: it becomes the default, kept across
+            // launches. Picked for a selection, it changes that text alone,
+            // and a size picked in a heading is that heading's: headings
+            // have their own sizes.
+            PopOutMessage::Compose(ComposeMessage::FormatEdit(rte::EditAction::SetFormat(
+                change @ (rte::FormatChange::Font(Some(_)) | rte::FormatChange::Size(Some(_))),
+            ))) => {
+                let is_default = matches!(
+                    self.pop_out_windows.get(&window_id),
+                    Some(PopOutWindow::Compose(state))
+                        if state.body.selection.is_collapsed()
+                            && !(matches!(change, rte::FormatChange::Size(_))
+                                && matches!(
+                                    state.body.current_block_kind(),
+                                    Some(rte::BlockKind::Heading(_))
+                                ))
+                );
+                let remember = if is_default {
+                    self.remember_mail_font(change)
+                } else {
+                    Task::none()
+                };
+                (
+                    PopOutMessage::Compose(ComposeMessage::FormatEdit(rte::EditAction::SetFormat(
+                        change,
+                    ))),
+                    remember,
+                )
+            }
+            other => (other, Task::none()),
+        };
+        let handled = self.route_pop_out_message(window_id, pop_out_msg);
+        let proofread = self.after_text_change(window_id, text_change);
+        Task::batch([remember, handled, proofread])
+    }
+
+    /// Make the font or size of `change` the default of what is written,
+    /// kept across launches.
+    pub(crate) fn remember_mail_font(&mut self, change: rte::FormatChange) -> Task<Message> {
+        let current = crate::ui::widgets::mail_font_defaults();
+        let (defaults, value) = match change {
+            rte::FormatChange::Font(Some(family)) => (
+                crate::ui::widgets::MailFont { family, ..current },
+                service_api::SettingValue::ComposeFontFamily(family.name().to_owned()),
+            ),
+            rte::FormatChange::Size(Some(size)) => (
+                crate::ui::widgets::MailFont { size, ..current },
+                service_api::SettingValue::ComposeFontSize(size.to_string()),
+            ),
+            _ => return Task::none(),
+        };
+        if defaults == current {
+            return Task::none();
+        }
+        crate::ui::widgets::set_mail_font_defaults(defaults);
+        let Some(client) = self.service_client.as_ref().cloned() else {
+            log::warn!("settings.set: no ServiceClient yet; mail font not persisted");
+            return Task::none();
+        };
+        Task::perform(
+            async move { client.set_settings(vec![value]).await },
+            |result| {
+                if let Err(e) = result {
+                    log::warn!("settings.set compose font failed: {e}");
+                }
+                Message::Noop
+            },
+        )
+    }
+
+    /// Make `code` the language a click on Translate writes into, kept
+    /// across launches.
+    fn remember_compose_translate_language(&mut self, code: &str) -> Task<Message> {
+        if self.compose_translate_language.as_deref() == Some(code) {
+            return Task::none();
+        }
+        self.compose_translate_language = Some(code.to_owned());
+        let Some(client) = self.service_client.as_ref().cloned() else {
+            log::warn!("settings.set: no ServiceClient yet; translate language not persisted");
+            return Task::none();
+        };
+        let value = service_api::SettingValue::ComposeTranslateLanguage(code.to_owned());
+        Task::perform(
+            async move { client.set_settings(vec![value]).await },
+            |result| {
+                if let Err(e) = result {
+                    log::warn!("settings.set compose_translate_language failed: {e}");
+                }
+                Message::Noop
+            },
+        )
+    }
+
+    fn route_pop_out_message(
+        &mut self,
+        window_id: iced::window::Id,
+        pop_out_msg: PopOutMessage,
+    ) -> Task<Message> {
         let db = Arc::clone(&self.db);
         // Phase 6a: clone the service_client up front so the
         // GroupSaveConfirm arm (which fires the contacts.group_save
@@ -107,6 +245,22 @@ impl ReadyApp {
                     return Task::none();
                 }
                 self.handle_save_all_attachments(params)
+            }
+            (
+                PopOutWindow::MessageView(state),
+                PopOutMessage::MessageView(MessageViewMessage::DragAttachment(att_id)),
+            ) => {
+                let Some(params) = build_open_params(state, att_id.as_str()) else {
+                    return Task::none();
+                };
+                self.handle_drag_attachment(window_id, params)
+            }
+            (
+                PopOutWindow::MessageView(_),
+                PopOutMessage::MessageView(MessageViewMessage::ReleaseAttachmentDrag),
+            ) => {
+                self.release_attachment_drag();
+                Task::none()
             }
             (
                 PopOutWindow::MessageView(state),
@@ -497,6 +651,33 @@ impl ReadyApp {
                 );
                 Task::done(Message::ShowTranslator)
             }
+            // The font or size menu opens with the caret in its search
+            // field.
+            (
+                PopOutWindow::Compose(state),
+                PopOutMessage::Compose(ComposeMessage::ToggleFormatMenu(menu)),
+            ) => {
+                crate::pop_out::compose::update_compose(
+                    state,
+                    ComposeMessage::ToggleFormatMenu(*menu),
+                );
+                state.format_bar.focus_field()
+            }
+            // Fonts are installed for the whole app, from the main window.
+            (
+                PopOutWindow::Compose(state),
+                PopOutMessage::Compose(
+                    message @ (ComposeMessage::InstallFonts | ComposeMessage::OpenFontManager),
+                ),
+            ) => {
+                let app_message = if matches!(message, ComposeMessage::InstallFonts) {
+                    Message::InstallFonts(Some(window_id))
+                } else {
+                    Message::OpenFontManager(Some(window_id))
+                };
+                crate::pop_out::compose::update_compose(state, message.clone());
+                Task::done(app_message)
+            }
             // Translate the text being written, or its selection.
             (
                 PopOutWindow::Compose(state),
@@ -507,9 +688,24 @@ impl ReadyApp {
                     return Task::none();
                 };
                 state.translate_menu_open = false;
+                let (source_html, selection_only) = state.body.translation_source();
+                // Nothing written since the last translation: say so, then
+                // put the original back.
+                if !selection_only
+                    && crate::pop_out::compose::click_on_translated_text(state, &target)
+                {
+                    return Task::none();
+                }
+                // What the translator already wrote stays as it is: only
+                // what was written since is translated.
+                let already = state
+                    .translated
+                    .as_ref()
+                    .filter(|record| record.target == target)
+                    .map(|record| record.originals.keys().cloned().collect())
+                    .unwrap_or_default();
                 state.translation_requests += 1;
                 let request = state.translation_requests;
-                let (source_html, selection_only) = state.body.translation_source();
                 state.translation = Some(crate::pop_out::compose::PendingTranslation {
                     request,
                     target: target.clone(),
@@ -525,7 +721,7 @@ impl ReadyApp {
                 };
                 state.status = Some(status.into_owned());
                 Task::perform(
-                    crate::translate::translate_into(source_html, target),
+                    crate::translate::translate_writing(source_html, target, already),
                     move |result| {
                         Message::PopOut(
                             window_id,

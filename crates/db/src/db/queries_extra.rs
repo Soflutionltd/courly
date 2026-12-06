@@ -14,6 +14,7 @@ mod allowlists;
 pub mod auto_responses;
 pub mod bimi;
 pub mod blocked_senders;
+pub mod rules;
 mod bundles;
 pub mod calendar_contacts_writes;
 pub mod calendars;

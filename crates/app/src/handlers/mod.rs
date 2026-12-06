@@ -8,6 +8,7 @@
 
 mod accounts;
 mod agents;
+mod assistants;
 pub(crate) mod attachments;
 mod calendar;
 mod category_menu;
@@ -17,7 +18,10 @@ mod commitments;
 mod contacts;
 mod core;
 mod folders;
+mod fonts;
 mod keyboard;
+mod backup;
+mod migration;
 pub mod labels;
 mod move_menu;
 mod navigation;
@@ -27,6 +31,7 @@ pub(crate) mod pop_out;
 pub(crate) mod provider;
 pub(crate) mod resume;
 pub(crate) mod row_menu;
+mod rules;
 pub(crate) mod search;
 mod side_panel;
 pub mod signatures;

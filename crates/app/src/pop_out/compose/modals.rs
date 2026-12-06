@@ -297,6 +297,101 @@ pub(super) fn send_check_confirmation<'a>(
     )
 }
 
+/// Width of the menu of the text being written.
+pub(super) const BODY_MENU_WIDTH: f32 = 240.0;
+
+/// The menu of the text being written: on a marked word, the explanation of
+/// a grammar mistake, the fixes, Ignore and Add to dictionary; then Cut,
+/// Copy and Paste, the first two only with text selected.
+pub(super) fn body_menu<'a>(
+    window_id: iced::window::Id,
+    menu: &super::proofread::BodyMenu,
+    has_selection: bool,
+) -> Element<'a, Message> {
+    let mk = |label: String, msg: Option<ComposeMessage>, strong: bool| {
+        let label = text(label).size(TEXT_MD).style(text::base);
+        let label = if strong {
+            label.font(font::text_semibold())
+        } else {
+            label
+        };
+        button(
+            container(label)
+                .width(Length::Fill)
+                .align_y(Alignment::Center),
+        )
+        .on_press_maybe(msg.map(|msg| Message::PopOut(window_id, PopOutMessage::Compose(msg))))
+        .padding(PAD_NAV_ITEM)
+        .height(DROPDOWN_ITEM_HEIGHT)
+        .style(theme::ButtonClass::Dropdown { selected: false }.style())
+        .width(Length::Fill)
+    };
+
+    let mut items = column![].spacing(SPACE_XXS);
+    if let Some(marked) = menu.issue.as_ref() {
+        let issue = &marked.issue;
+        if issue.kind == proofread::IssueKind::Grammar && !issue.message.is_empty() {
+            items = items.push(
+                container(
+                    text(issue.message.clone())
+                        .size(TEXT_SM)
+                        .style(theme::TextClass::Tertiary.style()),
+                )
+                .padding(PAD_NAV_ITEM)
+                .width(Length::Fill),
+            );
+        }
+        if issue.replacements.is_empty() {
+            items = items.push(mk(
+                t!("compose.proofread.no_suggestion").into_owned(),
+                None,
+                false,
+            ));
+        }
+        for replacement in &issue.replacements {
+            items = items.push(mk(
+                replacement.clone(),
+                Some(ComposeMessage::ProofreadReplace(replacement.clone())),
+                true,
+            ));
+        }
+        items = items.push(mk(
+            t!("compose.proofread.ignore").into_owned(),
+            Some(ComposeMessage::ProofreadIgnore),
+            false,
+        ));
+        if issue.kind == proofread::IssueKind::Spelling {
+            items = items.push(mk(
+                t!("compose.proofread.learn").into_owned(),
+                Some(ComposeMessage::ProofreadLearn),
+                false,
+            ));
+        }
+        items = items.push(widgets::divider());
+    }
+    items = items.push(mk(
+        t!("compose.cut").into_owned(),
+        has_selection.then_some(ComposeMessage::BodyCut),
+        false,
+    ));
+    items = items.push(mk(
+        t!("compose.copy").into_owned(),
+        has_selection.then_some(ComposeMessage::BodyCopy),
+        false,
+    ));
+    items = items.push(mk(
+        t!("compose.paste").into_owned(),
+        Some(ComposeMessage::BodyPaste),
+        false,
+    ));
+
+    container(items.width(Length::Fill))
+        .padding(PAD_DROPDOWN)
+        .style(theme::ContainerClass::SelectMenu.style())
+        .width(BODY_MENU_WIDTH)
+        .into()
+}
+
 pub(super) fn discard_confirmation<'a>(window_id: iced::window::Id) -> Element<'a, Message> {
     let cancel_msg = Message::PopOut(
         window_id,

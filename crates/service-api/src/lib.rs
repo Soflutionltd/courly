@@ -1,7 +1,10 @@
 mod account;
 mod action;
+mod agent;
+pub mod agent_links;
 pub mod actions;
 mod attachment;
+mod backup;
 mod boot;
 mod cal_action;
 mod calendar;
@@ -15,6 +18,7 @@ mod framing;
 mod internal;
 mod label;
 mod mcp;
+mod migration;
 mod notification;
 mod oauth;
 mod pinned_search;
@@ -22,6 +26,7 @@ mod push;
 mod redacted;
 mod request;
 mod response;
+mod rules;
 mod commitment;
 mod sender;
 mod settings;
@@ -45,10 +50,19 @@ pub use action::{
     SendWireRequest, SyncProgress, WireFolderId, WireJobStatus, WireLabelGroupId, WireLabelId,
     WireMailOperation,
 };
+pub use agent::{
+    AgentAck, AgentApprovalPending, AgentApprovalRow, AgentCapability, AgentGrant, AgentLevel,
+    AgentLogRow, AgentParams, AgentPolicyRow, AgentRights, ApprovalStatus,
+};
 pub use attachment::{
     AttachmentCacheSizeAck, AttachmentCacheSizeParams, AttachmentClearCacheAck,
     AttachmentClearCacheParams, AttachmentFetchAck, AttachmentFetchParams, EvictionCompleted,
-    GcCompleted, MessageSourceAck, MessageSourceParams,
+    GcCompleted, MessageCopyOutcome, MessageCopyToAccountAck, MessageCopyToAccountParams,
+    MessageSourceAck, MessageSourceParams,
+};
+pub use backup::{
+    BackupAccount, BackupAck, BackupConfig, BackupKind, BackupPasswordAck, BackupPasswordParams,
+    BackupRun, BackupRunNowParams, BackupSetConfigParams, BackupStatusAck, BackupStatusParams,
 };
 pub use boot::{
     BootClassification, BootExitCode, BootPhase, BootPhaseKind, BootProgress, BootReadyResponse,
@@ -98,8 +112,14 @@ pub use label::{
     LabelSaveParams,
 };
 pub use mcp::{
-    McpRegenerateTokenParams, McpServerState, McpSetEnabledParams, McpStatusAck, McpStatusParams,
+    McpAccess, McpAccessParams, McpServerState, McpSetEnabledParams, McpStatusAck, McpStatusParams,
 };
+pub use migration::{
+    MigrationAck, MigrationErrorKind, MigrationFolderSummary, MigrationIdParams, MigrationPhase,
+    MigrationRestoreParams, MigrationStartAck, MigrationStartParams, MigrationStatusAck,
+    MigrationStatusParams, MigrationSummary,
+};
+pub use rules::{RuleRow, RuleTarget, RulesAck, RulesParams};
 pub use notification::{CoalesceKey, Notification, NotificationClass, WithGeneration};
 pub use oauth::{OauthExchangeCodeAck, OauthExchangeCodeParams};
 pub use pinned_search::{

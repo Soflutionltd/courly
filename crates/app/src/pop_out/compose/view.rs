@@ -15,8 +15,9 @@ use crate::pop_out::PopOutMessage;
 
 use super::messages::ComposeMessage;
 use super::modals::{
-    attachment_list, autocomplete_dropdown, bcc_nudge_banner, bulk_paste_banner_view,
-    discard_confirmation, link_dialog, save_as_group_dialog, send_check_confirmation,
+    BODY_MENU_WIDTH, attachment_list, autocomplete_dropdown, bcc_nudge_banner, body_menu,
+    bulk_paste_banner_view, discard_confirmation, link_dialog, save_as_group_dialog,
+    send_check_confirmation,
     token_context_menu,
 };
 use super::quote::{ComposePreview, HtmlBlock};
@@ -551,6 +552,10 @@ fn formatting_toolbar<'a>(
         |menu| compose(ComposeMessage::ToggleFormatMenu(menu)),
         move |query| compose(ComposeMessage::FormatQuery(query)),
         |action| compose(ComposeMessage::FormatEdit(action)),
+        Some(crate::ui::widgets::FontInstall {
+            from_file: compose(ComposeMessage::InstallFonts),
+            open_manager: compose(ComposeMessage::OpenFontManager),
+        }),
     );
     let tool = |glyph: fn() -> iced::widget::Text<'a>, label, message| {
         Tool::icon(glyph, label, compose(message))
@@ -636,17 +641,19 @@ fn formatting_toolbar<'a>(
 }
 
 /// The translate tool: what was written, or the selection, translated on
-/// this Mac into the language chosen in its menu. While a translation runs,
-/// the button waits.
+/// this Mac. A click translates into the language last picked; a right
+/// click opens the menu to pick another, as on a received mail. While a
+/// translation runs, the button waits.
 fn translate_tool<'a>(window_id: iced::window::Id, state: &'a ComposeState) -> Tool<'a, Message> {
     let compose = move |message| Message::PopOut(window_id, PopOutMessage::Compose(message));
     let toggle = compose(ComposeMessage::ToggleTranslateMenu);
     let tool = Tool::toggle(
         icon::globe,
         t!("compose.format.translate"),
-        toggle.clone(),
+        compose(ComposeMessage::Translate),
         state.translation.is_some(),
-    );
+    )
+    .on_right_press(toggle.clone());
     if !state.translate_menu_open {
         return tool;
     }
@@ -713,16 +720,29 @@ fn compose_body<'a>(
     } else {
         Length::Fill
     };
+    let compose = move |msg| Message::PopOut(window_id, PopOutMessage::Compose(msg));
     let editor = rich_text_editor(&state.body)
-        .on_action(move |action| {
-            Message::PopOut(
-                window_id,
-                PopOutMessage::Compose(ComposeMessage::BodyChanged(action)),
-            )
-        })
+        .on_action(move |action| compose(ComposeMessage::BodyChanged(action)))
+        .marks(&state.proofread.marks)
         .height(editor_height)
         // Drawn in the font the mail is sent in.
         .font(crate::ui::widgets::mail_font());
+    // A right click puts the caret under the pointer, then opens the menu
+    // of the text there: the fixes of a marked word, cut, copy and paste.
+    // Measured from the editor, it follows the text when the page scrolls.
+    let mut editor = crate::ui::anchored_overlay::anchored_overlay(editor)
+        .on_right_press_offset(move |offset| compose(ComposeMessage::BodyRightPress(offset)));
+    if let Some(menu) = state.proofread.menu.as_ref() {
+        editor = editor
+            .popup(body_menu(
+                window_id,
+                menu,
+                !state.body.selection.is_collapsed(),
+            ))
+            .popup_width(BODY_MENU_WIDTH)
+            .anchor_offset(menu.offset)
+            .on_dismiss(compose(ComposeMessage::DismissBodyMenu));
+    }
 
     // The page card stays put and the text scrolls inside it: a scrolled
     // card would get its rounded corners cut square by the viewport. The
@@ -750,7 +770,6 @@ fn compose_body<'a>(
         return page_card(container(editor).padding(PAD_CONTENT).into());
     }
 
-    let compose = move |msg| Message::PopOut(window_id, PopOutMessage::Compose(msg));
     let page = theme::ContainerClass::EmailBody;
 
     // The reply is written in a card of its own, with its signature. Keyed

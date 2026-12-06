@@ -12,6 +12,7 @@ use crate::ui::layout::{
     PAD_NAV_ITEM, SLOT_DROPDOWN, SPACE_XS, SPACE_XXS, TEXT_MD, TEXT_SM, TEXT_XS,
 };
 use crate::ui::theme;
+use crate::ui::widgets::drag_source::drag_source;
 
 /// Unicode bidirectional controls. In a sender-chosen filename they can
 /// reorder the visible text, e.g. `invoice<U+202E>fdp.app` renders as
@@ -39,11 +40,21 @@ pub struct AttachmentChipActions<M> {
     pub on_save: M,
     pub on_toggle_menu: M,
     pub on_close_menu: M,
+    /// Dragging the chip out of the window: see `drag_source`.
+    pub drag: AttachmentDragActions<M>,
+}
+
+/// Messages of a press that may become a drag of the attachment out of the
+/// window, see `drag_source`.
+pub struct AttachmentDragActions<M> {
+    pub on_drag: M,
+    pub on_release: M,
 }
 
 /// Outlook-style attachment chip: icon, name and size; a click opens the
-/// file in the application the reader set for its type, and the chevron
-/// unfolds Preview / Open / Download.
+/// file in the application the reader set for its type, dragging it drops
+/// the file into another app, and the chevron unfolds Preview / Open /
+/// Download.
 pub fn attachment_chip<'a, M: 'a + Clone>(
     attachment: &'a ThreadAttachment,
     menu_open: bool,
@@ -92,6 +103,7 @@ pub fn attachment_chip<'a, M: 'a + Clone>(
     })
     .height(Length::Fill)
     .style(theme::ButtonClass::Ghost.style());
+    let body = drag_source(body, actions.drag.on_drag, actions.drag.on_release);
 
     let chevron = button(
         container(

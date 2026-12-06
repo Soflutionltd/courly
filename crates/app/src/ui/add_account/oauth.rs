@@ -87,7 +87,7 @@ impl AddAccountWizard {
                 &self.email,
                 &provider_id,
                 &client_id,
-                &merge_scopes(scopes, &extras),
+                &consent_scopes(&merge_scopes(scopes, &extras), self.mailbox_access),
             )
         });
         self.admin_consent_running = false;
@@ -101,6 +101,7 @@ impl AddAccountWizard {
         };
         let reauth_account_id = self.reauth_account_id.clone();
         let expected_email = self.email.clone();
+        let mailbox_access = self.mailbox_access;
         let task = Task::perform(
             async move {
                 // Resolve endpoints: either from the registry (built-in
@@ -198,6 +199,7 @@ impl AddAccountWizard {
                         client_id: resolved_client_id,
                         client_secret: resolved_client_secret,
                         expected_email,
+                        mailbox_access,
                     },
                     reauth_account_id,
                 )
@@ -475,6 +477,15 @@ impl AddAccountWizard {
     }
 }
 
+/// The scopes a Microsoft sign-in asks the user to approve: `scopes`, plus
+/// Exchange's IMAP permission when `mailbox_access` is on. Only for the
+/// approval screen; the token is still requested for `scopes` alone.
+pub(super) fn consent_scopes(scopes: &[String], mailbox_access: bool) -> Vec<String> {
+    let imap = [rtsk::oauth::MICROSOFT_MAILBOX_IMAP_SCOPE.to_string()];
+    let extra: &[String] = if mailbox_access { &imap } else { &[] };
+    merge_scopes(scopes, extra)
+}
+
 /// Microsoft 365 work addresses only: personal Outlook addresses have no
 /// administrator, and their domains are in the provider registry.
 pub(super) fn admin_consent_target(
@@ -591,6 +602,8 @@ pub(super) struct OauthCaptureConfig {
     pub client_secret: Option<String>,
     /// Address being added or reconnected.
     pub expected_email: String,
+    /// Also ask a Microsoft mailbox for IMAP access (consent only).
+    pub mailbox_access: bool,
 }
 
 impl std::fmt::Debug for OauthCaptureConfig {
@@ -608,6 +621,7 @@ impl std::fmt::Debug for OauthCaptureConfig {
                 &self.client_secret.as_ref().map(|_| "<redacted>"),
             )
             .field("expected_email", &self.expected_email)
+            .field("mailbox_access", &self.mailbox_access)
             .finish()
     }
 }
@@ -637,6 +651,11 @@ pub(super) async fn run_capture_then_exchange(
     let provider = rtsk::oauth::GenericOAuthProvider::from_request(request);
     let open_url = |url: &str| -> Result<(), String> { open_browser_url(url) };
     let mut auth_request = <rtsk::oauth::GenericOAuthProvider as rtsk::oauth::OAuthIdentityProvider>::authorization_request(&provider);
+    // Consent only: the code below is redeemed with `config.scopes`, which
+    // stay Graph's, because a token request may name a single resource.
+    if config.provider_id == "microsoft_graph" {
+        auth_request.scopes = consent_scopes(&auth_request.scopes, config.mailbox_access);
+    }
     let expected_email = Some(config.expected_email.trim().to_string()).filter(|e| !e.is_empty());
     if config.provider_id == "microsoft_graph"
         && let Some(expected) = &expected_email

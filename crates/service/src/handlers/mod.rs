@@ -6,10 +6,13 @@ mod action_mark_thread_read;
 mod action_scheduled_send;
 mod action_send;
 mod action_status;
+mod agent;
 mod attachment;
+mod backup;
 mod boot;
 mod cal_action;
 mod calendar;
+mod commitment;
 mod contacts;
 pub(crate) mod extract;
 mod folder;
@@ -18,10 +21,11 @@ mod health;
 mod internal;
 mod label;
 mod mcp;
+mod migration;
 mod oauth;
 mod pending_ops_kick;
 mod pinned_search;
-mod commitment;
+mod rules;
 pub(crate) mod sender;
 mod settings;
 mod signature;
@@ -141,6 +145,8 @@ pub(crate) async fn dispatch(
             commitment::handle_delete(&boot_state, params).await
         }
         RequestParams::SenderBlock { params } => sender::handle_block(&boot_state, params).await,
+        RequestParams::Rules { params } => rules::handle_call(&boot_state, params).await,
+        RequestParams::Agent { params } => agent::handle_call(&boot_state, params).await,
         RequestParams::SenderUnblock { params } => {
             sender::handle_unblock(&boot_state, params).await
         }
@@ -217,19 +223,42 @@ pub(crate) async fn dispatch(
         RequestParams::MessageSource { params } => {
             attachment::handle_message_source(&boot_state, params).await
         }
+        RequestParams::MessageCopyToAccount { params } => {
+            attachment::handle_message_copy_to_account(&boot_state, params).await
+        }
         RequestParams::AttachmentCacheSize { params: _ } => {
             attachment::handle_cache_size(&boot_state).await
         }
         RequestParams::AttachmentClearCache { params: _ } => {
             attachment::handle_clear_cache(&boot_state).await
         }
+        RequestParams::MigrationStart { params } => {
+            migration::handle_start(&boot_state, params).await
+        }
+        RequestParams::MigrationRestore { params } => {
+            migration::handle_restore(&boot_state, params).await
+        }
+        RequestParams::MigrationPause { params } => {
+            migration::handle_pause(&boot_state, params).await
+        }
+        RequestParams::MigrationResume { params } => {
+            migration::handle_resume(&boot_state, params).await
+        }
+        RequestParams::MigrationDiscard { params } => {
+            migration::handle_discard(&boot_state, params).await
+        }
+        RequestParams::MigrationStatus { params: _ } => migration::handle_status(&boot_state).await,
+        RequestParams::BackupStatus { params: _ } => backup::handle_status(&boot_state).await,
+        RequestParams::BackupSetConfig { params } => {
+            backup::handle_set_config(&boot_state, params).await
+        }
+        RequestParams::BackupRunNow { params: _ } => backup::handle_run_now(&boot_state).await,
+        RequestParams::BackupPassword { params: _ } => backup::handle_password(&boot_state).await,
         RequestParams::McpStatus { params: _ } => mcp::handle_status(&boot_state).await,
         RequestParams::McpSetEnabled { params } => {
             mcp::handle_set_enabled(&boot_state, params).await
         }
-        RequestParams::McpRegenerateToken { params: _ } => {
-            mcp::handle_regenerate_token(&boot_state).await
-        }
+        RequestParams::McpAccess { params } => mcp::handle_access(&boot_state, params).await,
         RequestParams::ExtractStatus { params } => {
             extract::handle_status(&boot_state, params).await
         }

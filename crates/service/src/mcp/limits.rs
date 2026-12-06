@@ -12,6 +12,10 @@ use super::catalog::Risk;
 /// Calls per tool per minute.
 pub(crate) const READS_PER_MINUTE: usize = 60;
 pub(crate) const WRITES_PER_MINUTE: usize = 10;
+pub(crate) const SENDS_PER_MINUTE: usize = 3;
+/// Sends agents may carry out in an hour, all together, before every
+/// further send waits for the user's approval.
+pub(crate) const SENDS_PER_HOUR: u32 = 10;
 const WINDOW: Duration = Duration::from_secs(60);
 
 /// Rows a list tool returns when the agent does not say, and at most.
@@ -61,6 +65,7 @@ impl RateLimiter {
         let allowance = match risk {
             Risk::Read => READS_PER_MINUTE,
             Risk::Write => WRITES_PER_MINUTE,
+            Risk::Sensitive => SENDS_PER_MINUTE,
         };
         let mut calls = self
             .calls

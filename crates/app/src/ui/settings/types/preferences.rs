@@ -36,7 +36,8 @@ impl EmailBodyBackground {
 pub const EMAIL_ZOOM_LEVELS: &[&str] = &[
     "50%", "67%", "75%", "80%", "90%", "100%", "110%", "125%", "150%", "175%", "200%",
 ];
-pub const DEFAULT_EMAIL_ZOOM: &str = "90%";
+/// Mail is read at the size it was written in, as the composer shows it.
+pub const DEFAULT_EMAIL_ZOOM: &str = "100%";
 /// Zoom restored by "Actual Size" (Cmd+0).
 pub const ACTUAL_SIZE_EMAIL_ZOOM: &str = "100%";
 
@@ -110,6 +111,13 @@ pub fn vip_senders_from_setting(value: &str) -> Vec<String> {
         .collect()
 }
 
+/// The proofreading language setting that follows what is written: the
+/// language it is in, else the interface's.
+pub const PROOFREAD_AUTO: &str = "auto";
+
+/// Settings values for the language what one writes is checked in.
+pub const PROOFREAD_LANGUAGES: &[&str] = &[PROOFREAD_AUTO, "fr", "en"];
+
 /// Settings values for when an opened message is marked as read.
 pub const MARK_AS_READ_OPTIONS: &[&str] = &["Instantly", "After 2 Seconds", "Manually"];
 
@@ -157,9 +165,14 @@ pub struct PreferencesState {
     pub sender_logos: bool,
     pub domain_expiry_alerts: bool,
     pub auto_translate: bool,
+    pub search_history: bool,
     pub compose_always_show_cc: bool,
     pub compose_request_read_receipt: bool,
     pub compose_send_check: bool,
+    pub proofread_enabled: bool,
+    pub proofread_autocorrect: bool,
+    /// One of `PROOFREAD_LANGUAGES`.
+    pub proofread_language: String,
     /// One of `MARK_AS_READ_OPTIONS`.
     pub mark_as_read: String,
     /// One of `UNDO_SEND_DELAYS`.
@@ -168,6 +181,8 @@ pub struct PreferencesState {
     pub mail_check_interval: String,
     pub notifications_enabled: bool,
     pub smart_notifications: bool,
+    /// Codes of verification emails go to the clipboard as they arrive.
+    pub auto_copy_codes: bool,
     /// Subset of `NOTIFY_CATEGORIES`.
     pub notify_categories: Vec<String>,
     /// Lowercased addresses that always notify.
@@ -183,7 +198,7 @@ mod tests {
         assert_eq!(email_zoom_factor("90%"), Some(0.9));
         assert_eq!(email_zoom_factor("100%"), Some(1.0));
         assert_eq!(email_zoom_factor("93%"), None);
-        assert_eq!(email_zoom_factor(DEFAULT_EMAIL_ZOOM), Some(0.9));
+        assert_eq!(email_zoom_factor(DEFAULT_EMAIL_ZOOM), Some(1.0));
     }
 
     #[test]
@@ -207,6 +222,7 @@ mod tests {
         assert_eq!(step_email_zoom("90%", -1), "80%");
         assert_eq!(step_email_zoom("200%", 1), "200%");
         assert_eq!(step_email_zoom("50%", -1), "50%");
-        assert_eq!(step_email_zoom("junk", 1), "100%");
+        // An unreadable label steps from the default, 100%.
+        assert_eq!(step_email_zoom("junk", 1), "110%");
     }
 }

@@ -108,6 +108,60 @@ pub fn encrypt_value(key: &[u8; 32], plaintext: &str) -> Result<String, String> 
     ))
 }
 
+/// Encrypt arbitrary bytes with AES-256-GCM, bound to `context`.
+///
+/// Returns `iv (12 bytes) || ciphertext+tag`. `context` is authenticated
+/// associated data: the same bytes must be passed to [`decrypt_bytes`], so a
+/// sealed blob moved under another name (another message's file) fails to
+/// open instead of decrypting as the wrong message.
+pub fn encrypt_bytes(key: &[u8; 32], plaintext: &[u8], context: &[u8]) -> Result<Vec<u8>, String> {
+    use aes_gcm::aead::Payload;
+
+    let cipher =
+        Aes256Gcm::new_from_slice(key).map_err(|e| format!("Invalid encryption key: {e}"))?;
+    let mut nonce_bytes = [0u8; 12];
+    getrandom::fill(&mut nonce_bytes).map_err(|e| format!("RNG failed: {e}"))?;
+    let nonce = Nonce::from(nonce_bytes);
+    let ciphertext = cipher
+        .encrypt(
+            &nonce,
+            Payload {
+                msg: plaintext,
+                aad: context,
+            },
+        )
+        .map_err(|e| format!("Encryption failed: {e}"))?;
+    let mut sealed = Vec::with_capacity(12 + ciphertext.len());
+    sealed.extend_from_slice(&nonce_bytes);
+    sealed.extend_from_slice(&ciphertext);
+    Ok(sealed)
+}
+
+/// Open bytes sealed by [`encrypt_bytes`] under the same `context`.
+pub fn decrypt_bytes(key: &[u8; 32], sealed: &[u8], context: &[u8]) -> Result<Vec<u8>, String> {
+    use aes_gcm::aead::Payload;
+
+    if sealed.len() < 12 + 16 {
+        return Err(format!(
+            "Sealed value too short: {} bytes, need at least 28",
+            sealed.len()
+        ));
+    }
+    let (iv, ciphertext) = sealed.split_at(12);
+    let cipher =
+        Aes256Gcm::new_from_slice(key).map_err(|e| format!("Invalid encryption key: {e}"))?;
+    let nonce = Nonce::try_from(iv).map_err(|e| format!("Invalid IV length: {e}"))?;
+    cipher
+        .decrypt(
+            &nonce,
+            Payload {
+                msg: ciphertext,
+                aad: context,
+            },
+        )
+        .map_err(|e| format!("Decryption failed: {e}"))
+}
+
 /// Check if a value appears to be encrypted (matches `base64:base64` format
 /// with a 12-byte IV).
 pub fn is_encrypted(value: &str) -> bool {
@@ -202,7 +256,20 @@ fn validate_encrypted_shape(raw: &str) -> Result<(), String> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::{StoredSecret, encrypt_value};
+    use super::{StoredSecret, decrypt_bytes, encrypt_bytes, encrypt_value};
+
+    #[test]
+    fn sealed_bytes_open_only_under_their_own_context() {
+        let key = [7u8; 32];
+        let sealed = encrypt_bytes(&key, b"raw message", b"migration/1/42").expect("seal");
+        assert_eq!(
+            decrypt_bytes(&key, &sealed, b"migration/1/42").expect("open"),
+            b"raw message".to_vec()
+        );
+        assert!(decrypt_bytes(&key, &sealed, b"migration/1/43").is_err());
+        assert!(decrypt_bytes(&[8u8; 32], &sealed, b"migration/1/42").is_err());
+        assert!(decrypt_bytes(&key, &sealed[..20], b"migration/1/42").is_err());
+    }
 
     #[test]
     fn stored_secret_rejects_legacy_plaintext() {

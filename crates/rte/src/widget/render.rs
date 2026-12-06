@@ -22,8 +22,24 @@ use iced::{Color, Font, Point, Rectangle, Size};
 // These mirror the app's layout.rs type scale. They live here so the
 // editor crate is self-contained (no dependency on the app crate).
 
-/// Body text / paragraph font size (px).
+/// Body text / paragraph font size (px), until the host sets another with
+/// [`set_body_font_size`].
 pub const FONT_SIZE_BODY: f32 = 13.0;
+
+/// The size paragraphs are drawn at, as `f32` bits: the writer's default
+/// size, which the host app keeps in its settings.
+static BODY_FONT_SIZE_BITS: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(FONT_SIZE_BODY.to_bits());
+
+/// The size paragraphs, list items and quotes are drawn at (px).
+pub fn body_font_size() -> f32 {
+    f32::from_bits(BODY_FONT_SIZE_BITS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Draw paragraphs at `size` px from the next layout on.
+pub fn set_body_font_size(size: f32) {
+    BODY_FONT_SIZE_BITS.store(size.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
 /// Heading H3 font size (px).
 pub const FONT_SIZE_H3: f32 = 14.0;
 /// Heading H2 font size (px).
@@ -92,12 +108,12 @@ pub const IMAGE_PLACEHOLDER_PADDING: f32 = 8.0;
 pub fn block_font_size(block: &Block) -> f32 {
     match block {
         Block::Heading { level, .. } => heading_font_size(*level),
-        Block::Paragraph { .. } => FONT_SIZE_BODY,
-        Block::ListItem { .. } => FONT_SIZE_BODY,
-        Block::BlockQuote { .. } => FONT_SIZE_BODY,
-        Block::HorizontalRule => FONT_SIZE_BODY,
-        Block::Image { .. } => FONT_SIZE_BODY,
-        Block::Table(_) => FONT_SIZE_BODY,
+        Block::Paragraph { .. }
+        | Block::ListItem { .. }
+        | Block::BlockQuote { .. }
+        | Block::HorizontalRule
+        | Block::Image { .. }
+        | Block::Table(_) => body_font_size(),
     }
 }
 
@@ -286,7 +302,7 @@ fn collect_container_spans(
         spans.push(
             Span::new("\n".to_owned())
                 .font(base_font)
-                .size(FONT_SIZE_BODY)
+                .size(body_font_size())
                 .color(text_color),
         );
     }
@@ -755,9 +771,10 @@ pub struct ParagraphCache<P: Paragraph> {
     /// Width of the widest block when nothing makes it wrap, from the last
     /// layout pass (px).
     natural_width: f32,
-    /// Font and colors of the last `layout()` call. A table keeps its
-    /// layout from one pass to the next, so a change of these starts over.
-    look: Option<(Font, Color, Color)>,
+    /// Font, colors and body size (as `f32` bits) of the last `layout()`
+    /// call. A table keeps its layout from one pass to the next, so a
+    /// change of these starts over.
+    look: Option<(Font, Color, Color, u32)>,
 }
 
 impl<P: Paragraph> Default for ParagraphCache<P> {
@@ -861,7 +878,13 @@ impl<P: Paragraph> ParagraphCache<P> {
         natural_size: &dyn Fn(&str) -> Option<(u32, u32)>,
     ) -> f32 {
         measure_image_char::<P>(base_font);
-        let look = Some((base_font, text_color, link_color));
+        // A new body size lays every block out again, as a new font does.
+        let look = Some((
+            base_font,
+            text_color,
+            link_color,
+            body_font_size().to_bits(),
+        ));
         if self.look != look {
             self.entries.clear();
             self.look = look;
@@ -1079,13 +1102,13 @@ fn layout_block<P: Paragraph>(
             let runs = [StyledRun::plain(placeholder_text)];
             let spans: Vec<_> = runs
                 .iter()
-                .map(|run| run_to_span(run, base_font, FONT_SIZE_BODY, text_color, link_color))
+                .map(|run| run_to_span(run, base_font, body_font_size(), text_color, link_color))
                 .collect();
             let paragraph = build_paragraph::<P>(
                 &spans,
                 available_width - IMAGE_PLACEHOLDER_PADDING * 2.0,
                 base_font,
-                FONT_SIZE_BODY,
+                body_font_size(),
             );
 
             entry.x_shift = 0.0;
@@ -1263,7 +1286,7 @@ pub fn draw_list_marker<R>(
     let marker_para = <R::Paragraph as Paragraph>::with_text(Text {
         content: marker_text.as_str(),
         bounds: Size::new(LIST_MARKER_WIDTH, f32::INFINITY),
-        size: iced::Pixels(FONT_SIZE_BODY),
+        size: iced::Pixels(body_font_size()),
         line_height: iced::advanced::text::LineHeight::Relative(LINE_HEIGHT_MULTIPLIER),
         font: base_font,
         align_x: iced::advanced::text::Alignment::Right,

@@ -415,6 +415,50 @@ impl EditorState {
         });
     }
 
+    /// Put `text` in place of the characters `range` of the block at
+    /// `block_index` in the document, as one undo step, as a spelling fix
+    /// does. A caret or selection after the range keeps its place in the
+    /// text; one inside it ends up after `text`. Returns false, changing
+    /// nothing, while a table cell is edited or when the block does not
+    /// hold `range`.
+    pub fn replace_range(
+        &mut self,
+        block_index: usize,
+        range: std::ops::Range<usize>,
+        text: &str,
+    ) -> bool {
+        let holds_range = self
+            .document
+            .block(block_index)
+            .is_some_and(|block| block.is_inline_block() && range.end <= block.char_len());
+        if !self.scope.is_empty() || !holds_range || range.start > range.end {
+            return false;
+        }
+        let before = self.selection;
+        self.selection = DocSelection::range(
+            DocPosition::new(block_index, range.start),
+            DocPosition::new(block_index, range.end),
+        );
+        self.apply_action(EditAction::InsertText(text.to_owned()));
+        let replaced_end = self.selection.focus;
+        let shift = |position: DocPosition| {
+            if position.block_index != block_index || position.offset < range.end {
+                return if position.block_index == block_index && position.offset > range.start {
+                    replaced_end
+                } else {
+                    position
+                };
+            }
+            DocPosition::new(
+                block_index,
+                position.offset - range.end + replaced_end.offset,
+            )
+        };
+        self.selection = DocSelection::range(shift(before.anchor), shift(before.focus));
+        self.cursor.reset_blink();
+        true
+    }
+
     /// Get the plain text of the current selection, or an empty string
     /// if the selection is collapsed.
     pub fn selection_text(&self) -> String {
@@ -1596,6 +1640,95 @@ mod tests {
             ]
         );
         assert_eq!(state.selection, selection);
+    }
+
+    /// A spelling fix replaces the word as one undo step and leaves a caret
+    /// typed after the word where it was in the text.
+    #[test]
+    fn replace_range_keeps_the_caret_after_the_word_and_undoes_in_one_step() {
+        let mut state = EditorState::from_document(Document::from_blocks(vec![Block::paragraph(
+            "il est tres content",
+        )]));
+        state.selection = DocSelection::caret(DocPosition::new(0, 12));
+
+        assert!(state.replace_range(0, 7..11, "très"));
+        assert_eq!(
+            state.document.blocks[0].flattened_text(),
+            "il est très content"
+        );
+        assert_eq!(
+            state.selection,
+            DocSelection::caret(DocPosition::new(0, 12))
+        );
+
+        state.undo();
+        assert_eq!(
+            state.document.blocks[0].flattened_text(),
+            "il est tres content"
+        );
+
+        state.selection = DocSelection::caret(DocPosition::new(0, 9));
+        assert!(state.replace_range(0, 7..11, "vraiment"));
+        assert_eq!(
+            state.selection,
+            DocSelection::caret(DocPosition::new(0, 15))
+        );
+        assert!(!state.replace_range(0, 7..99, "x"));
+        assert!(!state.replace_range(4, 0..1, "x"));
+    }
+
+    /// Once the text set in a font is gone, the caret sets none: it is in
+    /// the writer's default font, the one picked for what comes next.
+    #[test]
+    fn deleting_all_the_text_of_a_font_leaves_the_caret_in_the_default_font() {
+        let mut state =
+            EditorState::from_document(Document::from_blocks(vec![Block::paragraph("abc")]));
+        state.selection = DocSelection::range(DocPosition::new(0, 0), DocPosition::new(0, 3));
+        state.apply_action(EditAction::SetFormat(FormatChange::Font(Some(
+            FontFamily::GEORGIA,
+        ))));
+        state.selection = DocSelection::range(DocPosition::new(0, 0), DocPosition::new(0, 3));
+
+        state.apply_action(EditAction::DeleteSelection);
+        assert_eq!(
+            state.current_format().font,
+            None,
+            "after deleting the selection"
+        );
+
+        let mut state =
+            EditorState::from_document(Document::from_blocks(vec![Block::paragraph("abc")]));
+        state.selection = DocSelection::range(DocPosition::new(0, 0), DocPosition::new(0, 3));
+        state.apply_action(EditAction::SetFormat(FormatChange::Font(Some(
+            FontFamily::GEORGIA,
+        ))));
+        state.selection = DocSelection::caret(DocPosition::new(0, 3));
+        for _ in 0..3 {
+            state.apply_action(EditAction::DeleteBackward);
+        }
+        assert_eq!(state.current_format().font, None, "after backspacing");
+
+        // As written: a font picked on an empty line, three letters typed,
+        // another font picked for what follows, the letters selected and
+        // deleted.
+        let mut state =
+            EditorState::from_document(Document::from_blocks(vec![Block::paragraph("")]));
+        state.selection = DocSelection::caret(DocPosition::new(0, 0));
+        state.apply_action(EditAction::SetFormat(FormatChange::Font(Some(
+            FontFamily::GEORGIA,
+        ))));
+        state.apply_action(EditAction::InsertText("abc".into()));
+        state.apply_action(EditAction::SetFormat(FormatChange::Font(Some(
+            FontFamily::ARIAL,
+        ))));
+        state.selection = DocSelection::range(DocPosition::new(0, 0), DocPosition::new(0, 3));
+        assert_eq!(state.current_format().font, Some(FontFamily::GEORGIA));
+        state.apply_action(EditAction::DeleteSelection);
+        assert_eq!(
+            state.current_format().font,
+            None,
+            "after typing then deleting"
+        );
     }
 
     #[test]

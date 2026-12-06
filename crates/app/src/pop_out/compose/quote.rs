@@ -5,13 +5,6 @@
 
 use crate::ui::mail_body::HtmlBodyState;
 
-/// Separates the editable part from the quoted original in a saved draft.
-/// Outlook uses the same element, so a draft opened there keeps the split.
-const QUOTE_MARKER: &str = r#"<div id="appendonsend"></div>"#;
-const SIGNATURE_MARKER: &str = "<!--courly-signature-->";
-/// The marker drafts saved before the rename to Courly carry.
-const LEGACY_SIGNATURE_MARKER: &str = "<!--ratatoskr-signature-->";
-
 const TEXT_RULE: &str = "________________________________";
 
 /// The message a reply or forward is built on.
@@ -117,9 +110,7 @@ impl HtmlBlock {
         (has_image || !text.trim().is_empty()).then(|| {
             // As it is sent: tables free to fit their content, blank lines
             // kept, links plain.
-            let html = crate::signature_html::free_measured_table_widths(html);
-            let html = crate::signature_html::keep_blank_lines(&html);
-            Self::new(crate::signature_html::plain_links(&html), text)
+            Self::new(crate::signature_html::mail_signature(html), text)
         })
     }
 
@@ -173,11 +164,6 @@ impl HtmlBlock {
     }
 }
 
-/// The space always sent between the message and its signature: two blank
-/// lines, each a paragraph with a line break so every mail client gives it
-/// its height.
-const SIGNATURE_GAP: &str = "<p style=\"margin:0\"><br></p><p style=\"margin:0\"><br></p>";
-
 /// HTML and plain text sent to the recipient: the editor content, the
 /// signature, then the quoted original.
 pub fn outgoing_body(
@@ -186,33 +172,18 @@ pub fn outgoing_body(
     signature: Option<&HtmlBlock>,
     quote: Option<&HtmlBlock>,
 ) -> (String, String) {
-    // The reply is sent as the editor shows it: paragraphs one under the
-    // other with the empty lines that were typed, and links told apart by
-    // their colour, without the underline each mail client would add.
-    let mut html =
-        crate::signature_html::plain_links(&crate::signature_html::mail_paragraphs(editor_html));
+    let html = crate::signature_html::outgoing_html(
+        editor_html,
+        signature.map(|signature| signature.html.as_str()),
+        crate::ui::widgets::mail_font_defaults(),
+        quote.map(|quote| quote.html.as_str()),
+    );
     let mut text = editor_text.trim_end().to_string();
     if let Some(signature) = signature {
-        // A signature never sits right under the last line typed: two
-        // blank lines always keep it apart, whatever the signature holds.
-        // The writer does not set them, and the signature editor does not
-        // show them.
-        html.push_str(SIGNATURE_GAP);
-        html.push_str(&format!("<div id=\"Signature\">{}</div>", signature.html));
         text.push_str("\n\n\n");
         text.push_str(signature.text.trim_end());
     }
-    // What the writer wrote reads in the mail's font and size wherever its
-    // text sets none, as the editor showed it; the quoted history keeps
-    // the fonts it came with.
-    let mut html = format!(
-        "<div style=\"font-family:{};font-size:{}px\">{html}</div>",
-        crate::ui::widgets::MAIL_FONT.css(),
-        crate::ui::widgets::MAIL_FONT_SIZE,
-    );
     if let Some(quote) = quote {
-        html.push_str("<br>");
-        html.push_str(&quote.html);
         text.push_str("\n\n");
         text.push_str(&quote.text);
     }
@@ -225,16 +196,11 @@ pub fn draft_html(
     signature: Option<&HtmlBlock>,
     quote: Option<&HtmlBlock>,
 ) -> String {
-    let mut html = editor_html.to_string();
-    if let Some(signature) = signature {
-        html.push_str(SIGNATURE_MARKER);
-        html.push_str(&signature.html);
-    }
-    if let Some(quote) = quote {
-        html.push_str(QUOTE_MARKER);
-        html.push_str(&quote.html);
-    }
-    html
+    crate::signature_html::join_draft(
+        editor_html,
+        signature.map(|signature| signature.html.as_str()),
+        quote.map(|quote| quote.html.as_str()),
+    )
 }
 
 /// A saved draft split back into its parts.
@@ -245,25 +211,13 @@ pub struct DraftParts<'a> {
 }
 
 pub fn split_draft_html(html: &str) -> DraftParts<'_> {
-    let (rest, quote) = match html.split_once(QUOTE_MARKER) {
-        Some((rest, quoted)) => {
-            let quote = (!quoted.trim().is_empty())
-                .then(|| HtmlBlock::quoted(quoted.to_string(), html_to_text(quoted)));
-            (rest, quote)
-        }
-        None => (html, None),
-    };
-    let (editor_html, signature) = match rest
-        .split_once(SIGNATURE_MARKER)
-        .or_else(|| rest.split_once(LEGACY_SIGNATURE_MARKER))
-    {
-        Some((editor, signature)) => (editor, HtmlBlock::signature(signature)),
-        None => (rest, None),
-    };
+    let sections = crate::signature_html::split_draft(html);
     DraftParts {
-        editor_html,
-        signature,
-        quote,
+        editor_html: sections.editor_html,
+        signature: sections.signature.and_then(HtmlBlock::signature),
+        quote: sections
+            .quote
+            .map(|quoted| HtmlBlock::quoted(quoted.to_string(), html_to_text(quoted))),
     }
 }
 
@@ -352,6 +306,7 @@ fn escape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::signature_html::{LEGACY_SIGNATURE_MARKER, SIGNATURE_GAP, SIGNATURE_MARKER};
 
     fn source<'a>(html: Option<&'a str>, text: Option<&'a str>) -> ReplySource<'a> {
         ReplySource {

@@ -122,7 +122,7 @@ impl ReadyApp {
                 Task::batch([
                     self.select_pending_notified_thread(),
                     self.resume_after_list_loaded(false),
-                    self.open_first_draft_if_none(),
+                    self.open_first_if_none(),
                     self.schedule_window_save(),
                     self.reload_unfolded_conversations(),
                 ])
@@ -271,9 +271,33 @@ impl ReadyApp {
                 Task::none()
             }
             Message::AgentServerStatus(result) => self.handle_agent_server_status(result),
+            Message::MigrationsLoaded(result) => {
+                self.settings.apply_migrations(result);
+                Task::none()
+            }
+            Message::MigrationCallDone(result) => self.handle_migration_call_done(result),
+            Message::BackupLoaded(result) => {
+                self.settings.apply_backup_status(result);
+                Task::none()
+            }
+            Message::BackupCallDone(result) => self.handle_backup_call_done(result),
+            Message::BackupPasswordLoaded(result) => self.handle_backup_password_loaded(result),
+            Message::AgentLinksLoaded(links) => {
+                self.settings.agent_links = links;
+                self.migrate_agent_accesses()
+            }
+            Message::AgentConnected(agent, result) => self.handle_agent_connected(agent, result),
+            Message::AgentRestarted(agent, result) => self.handle_agent_restarted(agent, result),
+            Message::RulesAnswered(op, result) => self.handle_rules_answered(op, result),
+            Message::AgentsAnswered(op, seq, result) => {
+                self.handle_agents_answered(op, seq, result)
+            }
             Message::SubscriptionsLoaded(result) => {
                 self.handle_subscriptions_loaded(result);
                 Task::none()
+            }
+            Message::AttachmentDragReady(key, result) => {
+                self.handle_attachment_drag_ready(key, result)
             }
             Message::AttachmentSaveFolderRemembered(key, folder) => {
                 self.attachment_last_folders.remember(key, folder);
@@ -605,6 +629,9 @@ impl ReadyApp {
                             Message::SearchStateReady,
                         )
                     }
+                    service_api::Notification::AgentApprovalPending(pending) => {
+                        self.handle_agent_approval_pending(&pending)
+                    }
                 }
             }
             Message::ActionDispatched { plan_id, outcome } => {
@@ -703,6 +730,7 @@ impl ReadyApp {
             Message::MoveMenu(msg) => self.handle_move_menu(msg),
             Message::CategoryMenu(msg) => self.handle_category_menu(msg),
             Message::ThreadDrag(msg) => self.handle_thread_drag(msg),
+            Message::CrossAccountCopied(result) => self.handle_cross_account_copied(result),
             Message::SearchSuggest(msg) => self.handle_search_suggest(msg),
             Message::FolderMarkedRead(result) => self.finish_folder_mark_read(result),
             Message::Toolbar(msg) => self.handle_toolbar(msg),
@@ -743,6 +771,29 @@ impl ReadyApp {
             Message::FocusSearch => self.update(Message::FocusSearchBar),
             Message::ShowHelp => self.open_settings(crate::ui::settings::Tab::Shortcuts),
             Message::ShowTranslator => self.open_settings(crate::ui::settings::Tab::Translator),
+            Message::InstallFonts(origin) => {
+                Task::perform(crate::font_install::pick_and_install(), move |outcome| {
+                    Message::FontsInstalled(origin, outcome)
+                })
+            }
+            Message::FontsInstalled(origin, outcome) => {
+                self.handle_fonts_installed(origin, outcome)
+            }
+            Message::FontsLoaded(origin, count, errors) => {
+                self.handle_fonts_loaded(origin, count, errors);
+                Task::none()
+            }
+            Message::OpenFontManager(origin) => Task::perform(
+                crate::font_install::open_font_manager(),
+                move |result| match result {
+                    Ok(()) => Message::Noop,
+                    Err(error) => Message::FontManagerFailed(origin, error),
+                },
+            ),
+            Message::FontManagerFailed(origin, error) => {
+                self.show_font_feedback(origin, error);
+                Task::none()
+            }
             Message::SyncCurrentFolder => {
                 // Manual "sync now" bypasses staleness gates: explicit
                 // request fan-out for both email and calendar.

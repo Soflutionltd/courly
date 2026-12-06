@@ -1,11 +1,12 @@
 use std::collections::{HashMap, HashSet};
 
-use iced::widget::{Space, button, column, container, row, scrollable, text, text_input};
+use iced::widget::{Space, button, column, container, row, scrollable, text, text_input, tooltip};
 use iced::{Element, Length, Task};
 use rust_i18n::t;
 
 use crate::component::Component;
 use crate::db::Thread;
+use crate::icon;
 use crate::ui::layout::*;
 use crate::ui::theme;
 use crate::ui::thread_date_groups::{DateGroup, GroupKey};
@@ -104,6 +105,8 @@ pub enum ThreadListMessage {
     SearchInput(String),
     /// The user pressed Enter in the search bar.
     SearchSubmit,
+    /// A press in the search field, which keeps the press for its focus.
+    SearchFieldPressed,
     /// Move selection up by one.
     SelectPrevious,
     /// Move selection down by one.
@@ -118,6 +121,8 @@ pub enum ThreadListMessage {
     Deselect,
     /// Widen search scope to "All" accounts.
     WidenSearchScope,
+    /// Show the oldest mail first, or the newest.
+    SetOldestFirst(bool),
     /// Auto-advance after an email action removed the actioned thread(s).
     AutoAdvance,
     /// Navigate typeahead suggestions up or down.
@@ -175,10 +180,13 @@ pub enum ThreadListEvent {
     SearchQueryChanged(String),
     /// The user pressed Enter - execute search immediately.
     SearchExecute,
+    SearchFieldPressed,
     /// Thread deselected.
     ThreadDeselected,
     /// User clicked "All" to widen search scope.
     WidenSearchScope,
+    /// The order was switched from the list header: save it and reload.
+    OldestFirstChanged(bool),
     /// Multi-selection changed - App may want to update action availability.
     MultiSelectionChanged(usize),
     /// Auto-advance selected a new thread after action.
@@ -270,6 +278,10 @@ pub struct ThreadList {
     /// The search already covers every mailbox, so the widen link is hidden.
     pub search_covers_all: bool,
     pub server_search: ServerSearchStatus,
+    /// A new search replaced the list and its results are not in yet: the
+    /// list stays blank rather than showing the previous results or saying
+    /// nothing was found.
+    pub awaiting_results: bool,
     /// `updated_at` of the active pinned search (unix seconds), when the
     /// thread list is showing a pinned-search snapshot. Drives the
     /// "Last updated …" indicator under the search bar. `None` means
@@ -285,6 +297,8 @@ pub struct ThreadList {
     pub typeahead: TypeaheadState,
     /// Show Today / Yesterday / ... headers. Mirrors the user preference.
     pub date_groups: bool,
+    /// The oldest mail is listed first. Mirrors the user preference.
+    pub oldest_first: bool,
     /// Row density. Mirrors the user preference.
     pub density: Density,
     /// Date headers folded by the user, for every folder of the session.
@@ -317,11 +331,13 @@ impl ThreadList {
             search_query: String::new(),
             search_covers_all: true,
             server_search: ServerSearchStatus::Idle,
+            awaiting_results: false,
             pinned_search_updated_at: None,
             pins_on_top: true,
             auto_advance_direction: AutoAdvanceDirection::Next,
             typeahead: TypeaheadState::default(),
             date_groups: true,
+            oldest_first: false,
             density: Density::default(),
             collapsed_groups: HashSet::new(),
             row_menu: None,
@@ -338,17 +354,22 @@ impl ThreadList {
     }
 
     /// Put the rows back in the order the list loads them in: pinned mail
-    /// first where pins go on top, then newest first. Called as soon as a
-    /// mail is pinned or unpinned, so it moves at the click instead of at
-    /// the next reload. The selection stays on its rows.
+    /// first where pins go on top, then by date in the order chosen. Called
+    /// as soon as a mail is pinned or unpinned, so it moves at the click
+    /// instead of at the next reload. The selection stays on its rows.
     pub fn reorder_pins(&mut self) {
         let pins_on_top = self.pins_on_top;
+        let oldest_first = self.oldest_first;
         let mut threads = self.threads.clone();
-        threads.sort_by_key(|thread| {
-            (
-                !(pins_on_top && thread.is_pinned),
-                std::cmp::Reverse(thread.last_message_at),
-            )
+        threads.sort_by(|a, b| {
+            let by_date = if oldest_first {
+                a.last_message_at.cmp(&b.last_message_at)
+            } else {
+                b.last_message_at.cmp(&a.last_message_at)
+            };
+            (!(pins_on_top && a.is_pinned))
+                .cmp(&!(pins_on_top && b.is_pinned))
+                .then(by_date)
         });
         self.set_threads(threads);
     }
@@ -419,14 +440,17 @@ impl ThreadList {
     /// in the list header. Keeps the `search-bar` id that focus commands
     /// target.
     pub fn search_bar(&self) -> Element<'_, ThreadListMessage> {
-        text_input(t!("main.search.placeholder"), &self.search_query)
-            .id("search-bar")
-            .on_input(ThreadListMessage::SearchInput)
-            .on_submit(ThreadListMessage::SearchSubmit)
-            .size(TEXT_MD)
-            .padding(PAD_INPUT)
-            .style(theme::TextInputClass::TitleSearch.style())
-            .into()
+        crate::ui::widgets::press_through::press_through(
+            text_input(t!("main.search.placeholder"), &self.search_query)
+                .id("search-bar")
+                .on_input(ThreadListMessage::SearchInput)
+                .on_submit(ThreadListMessage::SearchSubmit)
+                .size(TEXT_MD)
+                .padding(PAD_INPUT)
+                .style(theme::TextInputClass::TitleSearch.style()),
+            ThreadListMessage::SearchFieldPressed,
+        )
+        .into()
     }
 
     /// The distinct sender addresses of the list, once per list: `None`
@@ -449,6 +473,7 @@ impl ThreadList {
     /// user reads, so an index kept as-is would jump to a neighbour as soon
     /// as a thread above it is added or removed.
     pub fn set_threads(&mut self, threads: Vec<Thread>) {
+        self.awaiting_results = false;
         self.pressed = None;
         self.senders_unseen = true;
         // A row is its thread, and its message in a list showing one row
@@ -898,6 +923,9 @@ impl Component for ThreadList {
                 Some(ThreadListEvent::SearchQueryChanged(query)),
             ),
             ThreadListMessage::SearchSubmit => (Task::none(), Some(ThreadListEvent::SearchExecute)),
+            ThreadListMessage::SearchFieldPressed => {
+                (Task::none(), Some(ThreadListEvent::SearchFieldPressed))
+            }
             ThreadListMessage::SelectNext => {
                 let event = self.select_next();
                 (Task::none(), event)
@@ -925,6 +953,16 @@ impl Component for ThreadList {
                 self.selected_thread = None;
                 self.clear_multi_select();
                 (Task::none(), Some(ThreadListEvent::ThreadDeselected))
+            }
+            ThreadListMessage::SetOldestFirst(oldest_first) => {
+                if oldest_first == self.oldest_first {
+                    return (Task::none(), None);
+                }
+                self.oldest_first = oldest_first;
+                (
+                    Task::none(),
+                    Some(ThreadListEvent::OldestFirstChanged(oldest_first)),
+                )
             }
             ThreadListMessage::WidenSearchScope => {
                 (Task::none(), Some(ThreadListEvent::WidenSearchScope))
@@ -1071,7 +1109,9 @@ impl Component for ThreadList {
     fn view(&self) -> Element<'_, ThreadListMessage> {
         let header = thread_list_header(self);
 
-        let body: Element<'_, ThreadListMessage> = if self.threads.is_empty() {
+        let body: Element<'_, ThreadListMessage> = if self.awaiting_results {
+            Space::new().width(Length::Fill).height(Length::Fill).into()
+        } else if self.threads.is_empty() {
             let (title, subtitle) = match self.mode {
                 ThreadListMode::Scope => (
                     t!("main.thread_list.empty_title"),
@@ -1141,10 +1181,12 @@ fn thread_list_header<'a>(state: &'a ThreadList) -> Element<'a, ThreadListMessag
                     .size(TEXT_TITLE)
                     .font(crate::font::text_semibold()),
                 Space::new().width(Length::Fill),
+                order_buttons(state.oldest_first),
                 text(scope_name)
                     .size(TEXT_SM)
                     .style(theme::TextClass::Tertiary.style()),
             ]
+            .spacing(SPACE_XS)
             .align_y(iced::Alignment::Center)
             .into(),
             ThreadListMode::Search => {
@@ -1198,6 +1240,50 @@ fn thread_list_header<'a>(state: &'a ThreadList) -> Element<'a, ThreadListMessag
     container(header_col).padding(PAD_PANEL_HEADER).into()
 }
 
+/// The two arrows of the list order: down for the newest mail first, up
+/// for the oldest first. The order shown is lit; the other switches to it.
+fn order_buttons<'a>(oldest_first: bool) -> Element<'a, ThreadListMessage> {
+    let arrow = |glyph: iced::widget::Text<'a>, oldest: bool, tip: String| {
+        let current = oldest == oldest_first;
+        let glyph = glyph.size(ICON_MD).style(if current {
+            theme::TextClass::Accent.style()
+        } else {
+            theme::TextClass::Tertiary.style()
+        });
+        let mut arrow = button(glyph)
+            .padding(PAD_ICON_BTN)
+            .style(theme::ButtonClass::Ghost.style());
+        if !current {
+            arrow = arrow.on_press(ThreadListMessage::SetOldestFirst(oldest));
+        }
+        tooltip(
+            arrow,
+            container(
+                text(tip)
+                    .size(TEXT_XS)
+                    .style(theme::TextClass::OnPrimary.style()),
+            )
+            .padding(PAD_BADGE)
+            .style(theme::ContainerClass::Floating.style()),
+            tooltip::Position::Bottom,
+        )
+    };
+    row![
+        arrow(
+            icon::arrow_down(),
+            false,
+            t!("main.thread_list.newest_first").into_owned()
+        ),
+        arrow(
+            icon::arrow_up(),
+            true,
+            t!("main.thread_list.oldest_first").into_owned()
+        ),
+    ]
+    .align_y(iced::Alignment::Center)
+    .into()
+}
+
 #[cfg_attr(feature = "hotpath", hotpath::measure)]
 fn thread_list_body(state: &ThreadList) -> Element<'_, ThreadListMessage> {
     let row_groups = state.row_groups();
@@ -1219,19 +1305,17 @@ fn thread_list_body(state: &ThreadList) -> Element<'_, ThreadListMessage> {
     for (i, thread) in state.threads.iter().enumerate() {
         match group_headers.get(i).copied().flatten() {
             Some(group) => {
-                // Each group ends with a line across the list, stronger than
-                // the one between two mails: Pinned, Today, Last Week...
-                // read as parts of their own.
+                // As in Outlook, a header sits between two lines across the
+                // list, stronger than the one between two mails, so Pinned,
+                // Today, Last Week... read apart from the mails. A folded
+                // group's lower line is the next header's upper one.
                 if i > 0 {
-                    list = list.push(
-                        container(
-                            iced::widget::rule::horizontal(THREAD_GROUP_RULE)
-                                .style(theme::RuleClass::SidebarDivider.style()),
-                        )
-                        .padding(PAD_THREAD_GROUP_RULE),
-                    );
+                    list = list.push(group_rule());
                 }
                 list = list.push(date_group_header(group, is_folded(i)));
+                if !is_folded(i) {
+                    list = list.push(group_rule());
+                }
             }
             None if is_folded(i) => {}
             None if i > 0 => {
@@ -1324,6 +1408,16 @@ fn thread_list_body(state: &ThreadList) -> Element<'_, ThreadListMessage> {
 /// down the list is.
 pub(crate) const THREAD_LIST_SCROLL_ID: &str = "thread-list-rows";
 
+/// The line above and below a date header.
+fn group_rule<'a>() -> Element<'a, ThreadListMessage> {
+    container(
+        iced::widget::rule::horizontal(THREAD_GROUP_RULE)
+            .style(theme::RuleClass::SidebarDivider.style()),
+    )
+    .padding(PAD_THREAD_GROUP_RULE)
+    .into()
+}
+
 /// "Today", "Yesterday", ... with a chevron; a click folds the group.
 fn date_group_header<'a>(group: DateGroup, folded: bool) -> Element<'a, ThreadListMessage> {
     let chevron = if folded {
@@ -1371,6 +1465,7 @@ mod tests {
             is_starred: false,
             is_replied: false,
             is_forwarded: false,
+            is_undelivered: false,
             is_pinned: false,
             is_muted: false,
             is_flag_complete: false,
@@ -1424,6 +1519,16 @@ mod tests {
         let (_, event) = threads.update(ThreadListMessage::ToggleConversation(1));
         assert_eq!(event, None);
         assert!(threads.unfolded_conversations().is_empty());
+    }
+
+    #[test]
+    fn a_list_awaiting_a_search_waits_only_until_its_results_land() {
+        let mut threads = ThreadList::new();
+        threads.set_threads(Vec::new());
+        threads.awaiting_results = true;
+        threads.set_threads(list(&["a"]));
+        assert!(!threads.awaiting_results);
+        assert_eq!(threads.threads.len(), 1);
     }
 
     #[test]

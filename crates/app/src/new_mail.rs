@@ -95,9 +95,18 @@ pub(crate) fn thread_of(identifier: &str) -> Option<(String, String)> {
     Some((account_id, thread_id))
 }
 
+/// The code of the newest verification email among `rows`, newest first as
+/// the query returns them: what goes to the clipboard when codes are copied
+/// as they arrive.
+pub(crate) fn newest_code(rows: &[NewMailRow]) -> Option<String> {
+    rows.iter().find_map(code_of)
+}
+
 /// Banners for `rows`, newest first as the query returns them: one per
 /// message, or one summary pointing at the newest when there are many.
-pub(crate) fn banners(rows: &[NewMailRow]) -> Vec<DesktopNotification> {
+/// `copied` is the code already put in the clipboard, which its banner
+/// says instead of offering it.
+pub(crate) fn banners(rows: &[NewMailRow], copied: Option<&str>) -> Vec<DesktopNotification> {
     let Some(newest) = rows.first() else {
         return Vec::new();
     };
@@ -128,6 +137,9 @@ pub(crate) fn banners(rows: &[NewMailRow]) -> Vec<DesktopNotification> {
                 title: sender_of(row),
                 subtitle: subject_of(row),
                 body: match &code {
+                    Some(code) if copied == Some(code.as_str()) => {
+                        t!("main.notifications.code_copied", code = code).into_owned()
+                    }
                     Some(code) => t!("main.reading_pane.code_found", code = code).into_owned(),
                     None => row.snippet.clone().unwrap_or_default(),
                 },
@@ -251,14 +263,14 @@ mod tests {
         let rows: Vec<_> = (0..5)
             .map(|i| row(&i.to_string(), "a@x.io", "Primary"))
             .collect();
-        let summary = banners(&rows);
+        let summary = banners(&rows, None);
         assert_eq!(summary.len(), 1);
         assert_eq!(
             thread_of(&summary[0].identifier),
             Some(("acc".into(), "t-0".into()))
         );
 
-        let few = banners(&rows[..2]);
+        let few = banners(&rows[..2], None);
         assert_eq!(few.len(), 2);
         assert_eq!(few[0].title, "a@x.io");
         assert_eq!(
@@ -273,7 +285,7 @@ mod tests {
         let mut code_mail = row("9", "login@x.io", "Primary");
         code_mail.subject = Some("Your verification code".into());
         code_mail.snippet = Some("Use 482913 to sign in. It expires in 10 minutes.".into());
-        let shown = banners(&[code_mail, row("8", "a@x.io", "Primary")]);
+        let shown = banners(&[code_mail, row("8", "a@x.io", "Primary")], None);
 
         assert_eq!(shown[0].code, None);
         assert_eq!(shown[0].body, "Body");
@@ -287,5 +299,34 @@ mod tests {
             crate::desktop_notifications::copied_code(&shown[1].identifier),
             None
         );
+    }
+
+    #[test]
+    fn the_newest_code_is_the_one_copied_and_its_banner_says_so() {
+        let mut older = row("7", "login@x.io", "Primary");
+        older.subject = Some("Your verification code".into());
+        older.snippet = Some("Use 111222 to sign in.".into());
+        let mut newer = row("9", "login@x.io", "Primary");
+        newer.subject = Some("Your verification code".into());
+        newer.snippet = Some("Use 482913 to sign in.".into());
+        let plain = row("8", "a@x.io", "Primary");
+
+        assert_eq!(newest_code(std::slice::from_ref(&plain)), None);
+        let rows = [newer, plain, older];
+        let copied = newest_code(&rows);
+        assert_eq!(copied.as_deref(), Some("482913"));
+
+        let shown = banners(&rows, copied.as_deref());
+        let copied_banner = shown
+            .iter()
+            .find(|banner| banner.code.as_deref() == Some("482913"))
+            .expect("the newest code has a banner");
+        let older_banner = shown
+            .iter()
+            .find(|banner| banner.code.as_deref() == Some("111222"))
+            .expect("the older code has a banner");
+        assert_ne!(copied_banner.body, older_banner.body);
+        assert!(copied_banner.body.contains("482913"));
+        assert!(older_banner.body.contains("111222"));
     }
 }

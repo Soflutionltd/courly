@@ -176,6 +176,7 @@ pub(super) fn nav_items<'a>(
                                 account_ids: scope_accounts(sidebar, scope),
                                 folder_id: holds_messages(&folder.id).then(|| folder.id.clone()),
                             },
+                            favorite: favorite_folder(scope, &folder.id),
                         }),
                     ));
                 } else if let Some(root) = forest.roots.iter().find(|r| r.folder.id == *id) {
@@ -219,6 +220,7 @@ pub(super) fn nav_items<'a>(
                             root_index: index,
                             shift: Some(shift(index)),
                             folder: MenuFolder::own(scope, root.folder),
+                            favorite: favorite_folder(scope, &root.folder.id),
                         }),
                     ));
                     for child in forest.descendant_rows(sidebar, scope, root, index) {
@@ -248,6 +250,42 @@ pub(super) struct FolderMenu {
     /// Top-level rows only: whether the row can move up, and down.
     pub shift: Option<(bool, bool)>,
     pub folder: MenuFolder,
+    /// The row as a favourite, when it can be one.
+    pub favorite: Option<crate::favorites::FavoriteFolder>,
+}
+
+/// "Add to Favorites", or "Remove from Favorites" when it already is one.
+pub(super) fn favorite_menu_item<'a>(
+    sidebar: &Sidebar,
+    place: crate::favorites::Favorite,
+) -> Element<'a, SidebarMessage> {
+    let label = if sidebar.favorites.contains(&place) {
+        t!("main.sidebar.remove_favorite")
+    } else {
+        t!("main.sidebar.add_favorite")
+    };
+    menu_item(
+        icon::star(),
+        label,
+        SidebarMessage::ToggleFavoritePlace(place),
+    )
+}
+
+/// A folder of `scope` as a favourite: a folder of one account, or a row
+/// of All Accounts. Shared mailboxes and public folders are not offered.
+pub(super) fn favorite_folder(
+    scope: &ViewScope,
+    folder_id: &str,
+) -> Option<crate::favorites::FavoriteFolder> {
+    let account_id = match scope {
+        ViewScope::Account(id) => Some(id.clone()),
+        ViewScope::AllAccounts => None,
+        _ => return None,
+    };
+    Some(crate::favorites::FavoriteFolder {
+        account_id,
+        folder_id: folder_id.to_owned(),
+    })
 }
 
 pub(super) enum MenuFolder {
@@ -315,8 +353,8 @@ fn reorderable_row<'a>(
     menu: RowMenu,
 ) -> Element<'a, SidebarMessage> {
     let hit = mouse_area(content)
-        .on_press(SidebarMessage::RowPress(scope.clone(), index))
-        .on_release(SidebarMessage::RowRelease(scope.clone(), index))
+        .on_press(SidebarMessage::RowPress(scope.clone(), entry.clone()))
+        .on_release(SidebarMessage::RowRelease(scope.clone(), entry.clone()))
         .on_enter(SidebarMessage::RowHover(scope.clone(), index))
         .on_exit(SidebarMessage::RowExit(scope.clone(), index))
         .on_right_press(SidebarMessage::OpenRowMenu(scope.clone(), index));
@@ -377,6 +415,13 @@ pub(super) fn folder_menu_items<'a>(
         SidebarMessage::SearchHere(menu.query_prefix),
     )]
     .spacing(SPACE_XXS);
+
+    if let Some(favorite) = menu.favorite.clone() {
+        items = items.push(favorite_menu_item(
+            sidebar,
+            crate::favorites::Favorite::Folder(favorite),
+        ));
+    }
 
     // A folder of mail offers the other way of listing it: conversations,
     // or one row per message. Drafts list one message per row already.
@@ -440,16 +485,7 @@ pub(super) fn folder_menu_items<'a>(
                 ));
         }
         MenuFolder::System { account_ids, .. } => {
-            if let [account_id] = account_ids.as_slice() {
-                items = items.push(menu_item(
-                    icon::plus(),
-                    t!("main.sidebar.new_folder"),
-                    folder(FolderCommand::Create {
-                        account_id: account_id.clone(),
-                        parent: None,
-                    }),
-                ));
-            }
+            items = push_new_folder(items, account_ids);
         }
         MenuFolder::Unmanaged => {}
     }
@@ -555,9 +591,19 @@ fn menu_card<'a>(
 /// Menu for a right-click outside the folder rows: the separator goes
 /// after the last folder of the selected section, from where it can be
 /// dragged.
-pub(super) fn background_menu(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
+pub(super) fn background_menu<'a>(
+    sidebar: &'a Sidebar,
+    clicked_account: Option<&str>,
+) -> Element<'a, SidebarMessage> {
     let scope = &sidebar.selected_scope;
-    let mut items = column![].spacing(SPACE_XXS);
+    // In the tree, the account whose part was clicked; otherwise the one
+    // account the column shows.
+    let accounts = if sidebar.shows_tree() {
+        clicked_account.map(str::to_owned).into_iter().collect()
+    } else {
+        scope_accounts(sidebar, scope)
+    };
+    let mut items = push_new_folder(column![].spacing(SPACE_XXS), &accounts);
     if let Some(last) = current_order(sidebar, scope).len().checked_sub(1) {
         items = items.push(menu_item(
             icon::minus(),
@@ -566,6 +612,27 @@ pub(super) fn background_menu(sidebar: &Sidebar) -> Element<'_, SidebarMessage> 
         ));
     }
     menu_card(scope, items)
+}
+
+/// "New Folder" at the top level of the account, when exactly one account
+/// is meant: a folder belongs to one mailbox, so a place shared by several
+/// accounts (the unified section) or by none (a shared mailbox, a public
+/// folder) offers none, as in Outlook.
+fn push_new_folder<'a>(
+    items: iced::widget::Column<'a, SidebarMessage>,
+    account_ids: &[String],
+) -> iced::widget::Column<'a, SidebarMessage> {
+    let [account_id] = account_ids else {
+        return items;
+    };
+    items.push(menu_item(
+        icon::plus(),
+        t!("main.sidebar.new_folder"),
+        SidebarMessage::Folder(FolderCommand::Create {
+            account_id: account_id.clone(),
+            parent: None,
+        }),
+    ))
 }
 
 /// Menu of an account's section header: everything in it targets that
@@ -628,13 +695,15 @@ pub(super) fn with_item_menu<'a>(
 }
 
 /// The menu of a Smart Folders or Labels section: one item per row it
-/// hides, each showing it again, or a line saying it hides none.
+/// hides, each showing it again, or a line saying it hides none, then the
+/// item hiding the whole section (the settings show it again).
 pub(super) fn hidden_items_menu<'a>(
+    section: crate::sidebar_sections::SidebarSection,
     hidden: Vec<(crate::sidebar_sections::HiddenItem, String)>,
 ) -> iced::widget::Column<'a, SidebarMessage> {
     let mut items = column![].spacing(SPACE_XXS);
     if hidden.is_empty() {
-        return items.push(
+        items = items.push(
             container(
                 text(t!("main.sidebar.nothing_hidden"))
                     .size(TEXT_MD)
@@ -650,7 +719,11 @@ pub(super) fn hidden_items_menu<'a>(
             SidebarMessage::SetItemShown(item, true),
         ));
     }
-    items
+    items.push(menu_item(
+        icon::eye_off(),
+        t!("main.sidebar.hide_section"),
+        SidebarMessage::SetSectionShown(section, false),
+    ))
 }
 
 pub(super) fn menu_item<'a>(

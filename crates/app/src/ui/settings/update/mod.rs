@@ -9,9 +9,13 @@ use crate::ui::settings::tabs::settings_view;
 use crate::ui::settings::types::*;
 
 mod accounts;
+mod agents;
+mod backup;
 mod contacts_groups;
 mod helpers;
 mod list_drag;
+mod migration;
+mod rules;
 mod signatures;
 mod undo_redo;
 
@@ -83,6 +87,31 @@ impl Component for Settings {
             }
             SettingsMessage::OpenGithub => {
                 return (Task::none(), Some(SettingsEvent::OpenGithub));
+            }
+            // The font or size menu opens with the caret in its search
+            // field.
+            SettingsMessage::SignatureEditorToggleFormatMenu(menu) => {
+                let Some(ref mut editor) = self.signature_editor else {
+                    return (Task::none(), None);
+                };
+                editor.format_bar.toggle(menu);
+                return (editor.format_bar.focus_field(), None);
+            }
+            SettingsMessage::MailFontToggleMenu(menu) => {
+                self.mail_font_bar.toggle(menu);
+                return (self.mail_font_bar.focus_field(), None);
+            }
+            SettingsMessage::MailFontChanged(change) => {
+                self.mail_font_bar.close();
+                return (Task::none(), Some(SettingsEvent::MailFontChanged(change)));
+            }
+            SettingsMessage::InstallFonts => {
+                self.close_font_menus();
+                return (Task::none(), Some(SettingsEvent::InstallFonts));
+            }
+            SettingsMessage::OpenFontManager => {
+                self.close_font_menus();
+                return (Task::none(), Some(SettingsEvent::OpenFontManager));
             }
             SettingsMessage::AccountCardClicked(id) => {
                 self.open_account_editor(&id);
@@ -197,8 +226,60 @@ impl Component for Settings {
                     Some(SettingsEvent::SetAgentServerEnabled(enabled)),
                 );
             }
-            SettingsMessage::RegenerateAgentToken => {
-                return (Task::none(), Some(SettingsEvent::RegenerateAgentToken));
+            SettingsMessage::CreateAgentAccess => {
+                self.delete_access_armed = None;
+                return (Task::none(), Some(SettingsEvent::CreateAgentAccess));
+            }
+            SettingsMessage::DeleteAgentAccess(id) => {
+                if self.delete_access_armed.as_deref() != Some(id.as_str()) {
+                    self.delete_access_armed = Some(id);
+                    return (Task::none(), None);
+                }
+                self.delete_access_armed = None;
+                return (Task::none(), Some(SettingsEvent::DeleteAgentAccess(id)));
+            }
+            SettingsMessage::ConnectAgent(agent) => {
+                if self.connecting_agent.is_some() {
+                    return (Task::none(), None);
+                }
+                self.restart_armed = None;
+                self.connecting_agent = Some(agent);
+                return (Task::none(), Some(SettingsEvent::ConnectAgent(agent)));
+            }
+            SettingsMessage::RestartAgent(agent) => {
+                if self.connecting_agent.is_some() {
+                    return (Task::none(), None);
+                }
+                if self.restart_armed != Some(agent) {
+                    self.restart_armed = Some(agent);
+                    return (Task::none(), None);
+                }
+                self.restart_armed = None;
+                self.connecting_agent = Some(agent);
+                return (Task::none(), Some(SettingsEvent::RestartAgent(agent)));
+            }
+            SettingsMessage::Rules(message) => {
+                return (Task::none(), self.update_rules(message));
+            }
+            SettingsMessage::Agents(message) => {
+                return (Task::none(), self.update_agents(message));
+            }
+            SettingsMessage::Migration(message) => {
+                return (Task::none(), self.update_migration(message));
+            }
+            SettingsMessage::Backup(message) => {
+                return self.update_backup(message);
+            }
+            SettingsMessage::SelectTab(Tab::Migration) => {
+                if self.active_sheet.is_some() && self.any_editor_dirty() {
+                    self.pending_discard = Some(PendingDiscard::SwitchTab(Tab::Migration));
+                    return (Task::none(), None);
+                }
+                self.active_tab = Tab::Migration;
+                self.hovered_help = None;
+                self.active_sheet = None;
+                self.sheet_anim.go_mut(false, Instant::now());
+                return (Task::none(), Some(SettingsEvent::LoadMigrations));
             }
             SettingsMessage::LeaveList(message_id) => {
                 use crate::unsubscribe::UnsubscribeStatus;
@@ -567,6 +648,15 @@ impl Component for Settings {
 }
 
 impl Settings {
+    /// Close the font lists of the writing font row and of the signature
+    /// editor: an action at their bottom was picked.
+    fn close_font_menus(&mut self) {
+        self.mail_font_bar.close();
+        if let Some(ref mut editor) = self.signature_editor {
+            editor.format_bar.close();
+        }
+    }
+
     fn label_save_event(&mut self) -> Option<SettingsEvent> {
         let editor = self.editing_label.as_mut()?;
         if editor.pending {
@@ -805,6 +895,12 @@ impl Settings {
                     prefs.auto_translate = v;
                 }
             }
+            SettingsMessage::ToggleSearchHistory(v) => {
+                self.search_history = v;
+                if let Some(ref mut prefs) = self.editing_preferences {
+                    prefs.search_history = v;
+                }
+            }
             SettingsMessage::ToggleComposeAlwaysShowCc(v) => {
                 self.compose_always_show_cc = v;
                 if let Some(ref mut prefs) = self.editing_preferences {
@@ -822,6 +918,25 @@ impl Settings {
                 if let Some(ref mut prefs) = self.editing_preferences {
                     prefs.compose_send_check = v;
                 }
+            }
+            SettingsMessage::ToggleProofread(v) => {
+                self.proofread_enabled = v;
+                if let Some(ref mut prefs) = self.editing_preferences {
+                    prefs.proofread_enabled = v;
+                }
+            }
+            SettingsMessage::ToggleProofreadAutocorrect(v) => {
+                self.proofread_autocorrect = v;
+                if let Some(ref mut prefs) = self.editing_preferences {
+                    prefs.proofread_autocorrect = v;
+                }
+            }
+            SettingsMessage::ProofreadLanguageChanged(v) => {
+                if let Some(ref mut prefs) = self.editing_preferences {
+                    prefs.proofread_language.clone_from(&v);
+                }
+                self.proofread_language = v;
+                self.open_select = None;
             }
             SettingsMessage::ToggleSyncStatusBar(v) => {
                 self.sync_status_bar = v;
@@ -892,6 +1007,12 @@ impl Settings {
                     prefs.smart_notifications = v;
                 }
             }
+            SettingsMessage::ToggleAutoCopyCodes(v) => {
+                self.auto_copy_codes = v;
+                if let Some(ref mut prefs) = self.editing_preferences {
+                    prefs.auto_copy_codes = v;
+                }
+            }
             SettingsMessage::ToggleNotifyCategory(cat) => {
                 if let Some(pos) = self.notify_categories.iter().position(|c| c == &cat) {
                     self.notify_categories.remove(pos);
@@ -920,30 +1041,6 @@ impl Settings {
                 }
             }
             SettingsMessage::BlockedSendersLoaded(senders) => self.blocked_senders = senders,
-            SettingsMessage::AiProviderChanged(v) => {
-                self.ai_provider = v;
-                self.open_select = None;
-            }
-            SettingsMessage::AiModelChanged(v) => {
-                self.ai_model = v;
-                self.open_select = None;
-            }
-            SettingsMessage::ToggleAiEnabled(v) => self.ai_enabled = v,
-            SettingsMessage::ToggleAiAutoCategorize(v) => self.ai_auto_categorize = v,
-            SettingsMessage::ToggleAiAutoSummarize(v) => self.ai_auto_summarize = v,
-            SettingsMessage::ToggleAiAutoDraft(v) => self.ai_auto_draft = v,
-            SettingsMessage::ToggleAiWritingStyle(v) => self.ai_writing_style = v,
-            SettingsMessage::ToggleAiAutoArchiveUpdates(v) => self.ai_auto_archive_updates = v,
-            SettingsMessage::ToggleAiAutoArchivePromotions(v) => {
-                self.ai_auto_archive_promotions = v;
-            }
-            SettingsMessage::ToggleAiAutoArchiveSocial(v) => self.ai_auto_archive_social = v,
-            SettingsMessage::ToggleAiAutoArchiveNewsletters(v) => {
-                self.ai_auto_archive_newsletters = v;
-            }
-            SettingsMessage::AiApiKeyChanged(v) => self.ai_api_key.set_text(v),
-            SettingsMessage::OllamaUrlChanged(v) => self.ai_ollama_url.set_text(v),
-            SettingsMessage::OllamaModelChanged(v) => self.ai_ollama_model.set_text(v),
             SettingsMessage::ListGripPress(list_id, index) => {
                 self.drag_state = Some(DragState {
                     list_id,
@@ -1041,15 +1138,13 @@ impl Settings {
                     editor.dirty = true;
                 }
             }
-            SettingsMessage::SignatureEditorToggleFormatMenu(menu) => {
-                if let Some(ref mut editor) = self.signature_editor {
-                    editor.format_bar.toggle(menu);
-                }
-            }
             SettingsMessage::SignatureEditorFormatQuery(query) => {
                 if let Some(ref mut editor) = self.signature_editor {
                     editor.format_bar.set_query(query);
                 }
+            }
+            SettingsMessage::MailFontQuery(query) => {
+                self.mail_font_bar.set_query(query);
             }
             SettingsMessage::SignatureEditorPasteHtml(html) => {
                 if let Some(ref mut editor) = self.signature_editor {

@@ -18,6 +18,7 @@ pub mod document;
 pub mod html_parse;
 pub mod html_serialize;
 pub mod image;
+pub mod mail_html;
 pub mod normalize;
 pub mod operations;
 pub mod rules;
@@ -27,6 +28,7 @@ pub mod undo;
 #[cfg(feature = "widget")]
 pub mod widget;
 
+pub use document::MailFont;
 pub use document::{
     Block, BlockAttrs, BlockKind, CellStep, DocPosition, DocSelection, DocSlice, Document,
     FontFamily, FormatChange, HeadingLevel, HtmlAttrs, InlineImage, InlineStyle, LINE_HEIGHT_RANGE,
@@ -39,4 +41,4 @@ pub use rules::{EditAction, PendingFormat};
 pub use undo::UndoStack;
 
 #[cfg(feature = "widget")]
-pub use widget::{Action, EditorState, RichTextEditor, rich_text_editor};
+pub use widget::{Action, EditorState, Mark, RichTextEditor, rich_text_editor};

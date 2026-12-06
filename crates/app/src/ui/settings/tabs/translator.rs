@@ -2,7 +2,7 @@
 //! with the room it takes and a way to remove it, then the others, each
 //! with a way to download it.
 
-use iced::widget::{button, column, container, row, text};
+use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Element, Length};
 use rust_i18n::t;
 
@@ -104,9 +104,14 @@ pub(super) fn translator_tab(state: &Settings) -> Element<'_, SettingsMessage> {
                 .width(Length::Fill),
         );
     }
-    if installed.is_empty() {
-        downloaded = downloaded.push(note(t!("settings.translator.none").into_owned()));
-    }
+    // English is the language every model translates through: it ships
+    // with the translator, so it heads the list with nothing to download
+    // or remove.
+    downloaded = downloaded.push(language_row(
+        "English",
+        Some(t!("settings.translator.built_in").into_owned()),
+        Space::new().into(),
+    ));
     for (code, name) in &installed {
         let action = match state.language_work.get(*code) {
             Some(LanguageWork::Removing) => working(t!("settings.translator.removing")),

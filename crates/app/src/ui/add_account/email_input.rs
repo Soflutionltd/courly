@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use iced::widget::{Space, column, container, svg, text, text_input};
+use iced::widget::{Space, column, container, row, svg, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 use rust_i18n::t;
 
@@ -132,6 +132,26 @@ impl AddAccountWizard {
                 .padding(PAD_INPUT)
                 .style(theme::TextInputClass::Settings.style())
                 .width(Length::Fill),
+        );
+
+        col = col.push(
+            column![
+                row![
+                    iced::widget::checkbox(self.mailbox_access)
+                        .on_toggle(AddAccountMessage::ToggleMailboxAccess)
+                        .size(RADIO_SIZE),
+                    text(t!("account_setup.mailbox_access"))
+                        .size(TEXT_LG)
+                        .style(text::base),
+                ]
+                .spacing(SPACE_XS)
+                .align_y(Alignment::Center),
+                text(t!("account_setup.mailbox_access_hint"))
+                    .size(TEXT_SM)
+                    .style(text::secondary),
+            ]
+            .spacing(SPACE_XXS)
+            .width(Length::Fill),
         );
 
         if let Some(ref err) = self.error {

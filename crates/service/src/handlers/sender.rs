@@ -1,11 +1,13 @@
 //! Blocked sender handlers: `sender.block` and `sender.unblock`.
 //!
-//! The blocked list lives in `blocked_senders`. On a Microsoft (Graph)
+//! The blocked list lives in `blocked_senders`, and a block holds on every
+//! account, whichever one it was made from. On each Microsoft (Graph)
 //! account the block is also enforced server-side by an inbox rule that moves
 //! the sender's mail to Junk Email, so it applies on every device even while
-//! Courly is closed; the rule id is stored with the block so unblocking can
-//! delete it. Other providers rely on the blocked sender sweep alone: Gmail
-//! filters cannot target Spam, and IMAP and JMAP have no rule Courly sets.
+//! Courly is closed; each account's rule id is stored on its row so
+//! unblocking can delete it. Other providers rely on the blocked sender sweep
+//! alone: Gmail filters cannot target Spam, and IMAP and JMAP have no rule
+//! Courly sets.
 //!
 //! Moving mail is not done here: the open thread goes to Spam through the
 //! regular action pipeline and later mail through the sweep.
@@ -39,37 +41,21 @@ pub(crate) async fn handle_block(
         .await
         .map_err(ServiceError::Internal)?;
 
-    if newly_blocked
-        && let Some(runtime) = boot_state.sync_runtime()
-        && let Some((account, filters)) = graph_account(&runtime, &params.account_id).await
-    {
-        // The local block already holds: if the rule cannot be created the
-        // sweep still sends this sender's mail to Spam while Courly runs.
-        match create_junk_rule(
-            &account,
-            &filters,
-            &params.account_id,
-            &params.sender_address,
-        )
-        .await
-        {
-            Ok(rule_id) => {
-                let account_id = params.account_id.clone();
-                let address = params.sender_address.clone();
-                write_db
-                    .with_write(move |conn| {
-                        db::db::queries_extra::set_blocked_sender_rule_id(
-                            conn,
-                            &account_id,
-                            &address,
-                            Some(&rule_id.0),
-                        )
-                    })
-                    .await
-                    .map_err(ServiceError::Internal)?;
-            }
-            Err(error) => log::warn!("sender.block: junk rule not created: {error}"),
-        }
+    // A fresh block asks for its rules again, even when an earlier block of
+    // the same address was tried in this run and then lifted.
+    let normalized = db::db::queries_extra::normalize_sender_address(&params.sender_address);
+    TRIED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .retain(|(_, tried)| *tried != normalized);
+    // Mail already in any inbox from this sender goes to Spam at once.
+    crate::blocked_sender_runner::queue_catch_up(&normalized);
+    boot_state.notify_action_worker();
+    // The local block already holds on every account: a server rule that
+    // cannot be created leaves the sweep to send the mail to Spam while
+    // Courly runs.
+    if let Some(runtime) = boot_state.sync_runtime() {
+        create_missing_junk_rules(&runtime, &write_db).await;
     }
 
     serde_json::to_value(SenderBlockAck { newly_blocked })
@@ -81,45 +67,38 @@ pub(crate) async fn handle_unblock(
     params: SenderBlockParams,
 ) -> Result<Value, ServiceError> {
     let write_db = boot_state.write_db_state()?;
-    let account_id = params.account_id.clone();
-    let rule_id = write_db
-        .with_write(move |conn| db::db::queries_extra::list_blocked_senders(conn, &account_id))
+    let address = params.sender_address.clone();
+    let rows = write_db
+        .with_write(move |conn| db::db::queries_extra::blocked_sender_rows(conn, &address))
         .await
-        .map_err(ServiceError::Internal)?
-        .into_iter()
-        .find(|blocked| {
-            blocked.sender_address
-                == db::db::queries_extra::normalize_sender_address(&params.sender_address)
-        })
-        .and_then(|blocked| blocked.provider_rule_id);
+        .map_err(ServiceError::Internal)?;
 
-    // The server rule goes first: if it stayed behind, the sender's mail
-    // would keep landing in Junk after the user unblocked them. A failure
-    // leaves the block in place so the user can retry.
-    if let Some(rule_id) = rule_id {
-        let runtime = boot_state.sync_runtime();
-        let reachable = match runtime {
-            Some(runtime) => graph_account(&runtime, &params.account_id).await,
+    // The server rules go first: one left behind would keep sending the
+    // sender's mail to Junk after the user unblocked them. A failure leaves
+    // the block in place on every account so the user can retry.
+    for row in &rows {
+        let Some(rule_id) = row.provider_rule_id.clone() else {
+            continue;
+        };
+        let reachable = match boot_state.sync_runtime() {
+            Some(runtime) => graph_account(&runtime, &row.account_id).await,
             None => None,
         };
-        let (_, filters) = reachable
-            .ok_or_else(|| {
-                ServiceError::Internal(
-                    "the account is not connected; its junk rule cannot be removed yet".into(),
-                )
-            })?;
-        delete_junk_rule(&filters, &params.account_id, rule_id).await?;
+        let (_, filters) = reachable.ok_or_else(|| {
+            ServiceError::Internal(
+                "an account is not connected; its junk rule cannot be removed yet".into(),
+            )
+        })?;
+        delete_junk_rule(&filters, &row.account_id, rule_id).await?;
     }
 
-    let account_id = params.account_id.clone();
+    let address = params.sender_address.clone();
     let removed = write_db
-        .with_write(move |conn| {
-            db::db::queries_extra::unblock_sender(conn, &account_id, &params.sender_address)
-        })
+        .with_write(move |conn| db::db::queries_extra::unblock_sender(conn, &address))
         .await
         .map_err(ServiceError::Internal)?;
     serde_json::to_value(SenderUnblockAck {
-        was_blocked: removed.is_some(),
+        was_blocked: !removed.is_empty(),
     })
     .map_err(|e| ServiceError::Internal(e.to_string()))
 }
@@ -143,6 +122,10 @@ async fn graph_account(
     }
 }
 
+/// Blocks whose server rule was already asked for in this service run, as
+/// (account id, normalized address).
+static TRIED: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
 /// Give every block that no server rule enforces one more try at its rule.
 ///
 /// A block whose rule could not be created, the account being offline or
@@ -151,8 +134,6 @@ async fn graph_account(
 /// devices untouched. Each block is tried once per service run, so a rule
 /// the server keeps refusing is not asked for on every wakeup.
 pub(crate) async fn create_missing_junk_rules(runtime: &SyncRuntime, write_db: &WriteDbState) {
-    static TRIED: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
-
     let pending = match write_db
         .with_write(db::db::queries_extra::blocked_senders_without_rule)
         .await
@@ -171,7 +152,9 @@ pub(crate) async fn create_missing_junk_rules(runtime: &SyncRuntime, write_db: &
             continue;
         };
         {
-            let mut tried = TRIED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut tried = TRIED
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if tried.contains(&key) {
                 continue;
             }

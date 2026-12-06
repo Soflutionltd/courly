@@ -320,6 +320,23 @@ impl FocusState {
     }
 }
 
+// ── Marks ───────────────────────────────────────────────
+
+/// A dotted underline under part of a block of the document, as a spelling
+/// or grammar checker draws one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mark {
+    /// The index of the block in the document (not in a table cell).
+    pub block_index: usize,
+    /// The characters underlined, as offsets in the block.
+    pub range: std::ops::Range<usize>,
+    pub color: Color,
+}
+
+/// Diameter of one dot of a mark, and the distance from one dot to the next.
+const MARK_DOT: f32 = 2.5;
+const MARK_DOT_STEP: f32 = 4.0;
+
 // ── RichTextEditor widget ───────────────────────────────
 
 /// A rich text editor widget for iced.
@@ -331,6 +348,7 @@ pub struct RichTextEditor<'a, Message> {
     state: &'a EditorState,
     on_action: Option<Box<dyn Fn(Action) -> Message + 'a>>,
     on_paste_html: Option<Box<dyn Fn(String) -> Message + 'a>>,
+    marks: &'a [Mark],
     font: Font,
     text_color: Color,
     link_color: Color,
@@ -353,6 +371,7 @@ impl<'a, Message> RichTextEditor<'a, Message> {
             state,
             on_action: None,
             on_paste_html: None,
+            marks: &[],
             font: Font::DEFAULT,
             text_color: Color::BLACK,
             link_color: Color::from_rgb(0.2, 0.4, 0.8),
@@ -379,6 +398,12 @@ impl<'a, Message> RichTextEditor<'a, Message> {
     /// becomes. A clipboard without HTML pastes its text as usual.
     pub fn on_paste_html(mut self, f: impl Fn(String) -> Message + 'a) -> Self {
         self.on_paste_html = Some(Box::new(f));
+        self
+    }
+
+    /// Underline these parts of the document with dots.
+    pub fn marks(mut self, marks: &'a [Mark]) -> Self {
+        self.marks = marks;
         self
     }
 
@@ -889,6 +914,12 @@ impl<Message> RichTextEditor<'_, Message> {
                     shell.publish(on_action(Action::Blur));
                 }
             }
+            Event::Mouse(mouse::Event::ButtonPressed {
+                button: mouse::Button::Right,
+                ..
+            }) => {
+                self.handle_right_press(widget_state, bounds, cursor_pos, on_action, shell);
+            }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if widget_state.resizing.is_some() => {
                 if let Some(resize) = widget_state.resizing.as_mut()
                     && let Some(position) = cursor_pos.position()
@@ -958,6 +989,53 @@ impl<Message> RichTextEditor<'_, Message> {
     }
 }
 
+impl<Message> RichTextEditor<'_, Message> {
+    /// A right click puts the caret where it lands, as a left click does, so
+    /// that a menu opened there acts on that word; a click inside the
+    /// selection keeps it, for the menu to copy or cut. The event is left
+    /// uncaptured for the widget around the editor to open its menu.
+    fn handle_right_press(
+        &self,
+        widget_state: &mut WidgetState,
+        bounds: Rectangle,
+        cursor_pos: mouse::Cursor,
+        on_action: &dyn Fn(Action) -> Message,
+        shell: &mut Shell<'_, Message>,
+    ) {
+        let Some(position) = cursor_pos.position_in(bounds) else {
+            return;
+        };
+        let content_pos = Point::new(
+            position.x - self.padding.left,
+            position.y - self.padding.top + widget_state.scroll_offset,
+        );
+        let content_width = bounds.width - self.padding.left - self.padding.right;
+        let (scope, placed) = scope_at(&widget_state.cache, content_width, content_pos);
+        let document = self
+            .state
+            .document
+            .cell_document(&scope)
+            .unwrap_or_else(|| self.state.document.clone());
+        let doc_pos = hit_test_content_point(placed.local(content_pos), placed.cache, &document);
+
+        widget_state.focus = Some(FocusState::now());
+        widget_state.dragging = false;
+        shell.publish(on_action(Action::Focus));
+        let selection = self.state.selection;
+        let in_selection = scope == self.state.scope()
+            && !selection.is_collapsed()
+            && selection.start() <= doc_pos
+            && doc_pos <= selection.end();
+        if in_selection {
+            return;
+        }
+        if scope != self.state.scope() {
+            shell.publish(on_action(Action::EnterCell(scope)));
+        }
+        shell.publish(on_action(Action::Click(doc_pos)));
+    }
+}
+
 // ── Drawing helper ──────────────────────────────────────
 
 impl<Message> RichTextEditor<'_, Message> {
@@ -975,6 +1053,7 @@ impl<Message> RichTextEditor<'_, Message> {
         let blocks = &self.state.document.blocks;
         self.draw_highlights(renderer, blocks, cache, text_bounds);
         self.draw_blocks(renderer, blocks, cache, &widget_state.images, text_bounds);
+        self.draw_marks(renderer, blocks, cache, text_bounds);
 
         // The selection and the caret belong to the blocks being edited:
         // those of a table cell, or the document's own.
@@ -1169,6 +1248,57 @@ impl<Message> RichTextEditor<'_, Message> {
                         },
                         Color::from_rgb8(background.r, background.g, background.b),
                     );
+                }
+            }
+        }
+    }
+
+    /// Draw the dotted underline of every mark, just under the text.
+    fn draw_marks(
+        &self,
+        renderer: &mut iced::Renderer,
+        blocks: &[std::sync::Arc<Block>],
+        cache: &ParagraphCache<IcedParagraph>,
+        text_bounds: &Rectangle,
+    ) {
+        for mark in self.marks {
+            let Some(block) = blocks.get(mark.block_index) else {
+                continue;
+            };
+            let Some(entry) = cache.get(mark.block_index) else {
+                continue;
+            };
+            let Some(paragraph) = entry.paragraph() else {
+                continue;
+            };
+            let end = mark.range.end.min(block.char_len());
+            if mark.range.start >= end {
+                continue;
+            }
+            let rects = compute_selection_rects(
+                paragraph,
+                mark.range.start,
+                end,
+                text_bounds.x + block_content_x_offset(block) + entry.x_shift(),
+                text_bounds.y + entry.y_offset(),
+                text_bounds.width,
+            );
+            for rect in &rects {
+                let y = rect.y + rect.height - MARK_DOT;
+                let mut x = rect.x;
+                while x + MARK_DOT <= rect.x + rect.width {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds: Rectangle::new(Point::new(x, y), Size::new(MARK_DOT, MARK_DOT)),
+                            border: iced::Border {
+                                radius: (MARK_DOT / 2.0).into(),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        },
+                        mark.color,
+                    );
+                    x += MARK_DOT_STEP;
                 }
             }
         }
@@ -1555,7 +1685,7 @@ impl<Message> RichTextEditor<'_, Message> {
             let lh = paragraph_line_height_px(paragraph);
             (para_origin_x + gp.x, para_origin_y + gp.y, lh)
         } else {
-            let lh = render::FONT_SIZE_BODY * render::LINE_HEIGHT_MULTIPLIER;
+            let lh = render::body_font_size() * render::LINE_HEIGHT_MULTIPLIER;
             (para_origin_x, para_origin_y, lh)
         };
 
@@ -1671,7 +1801,10 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for RichTextEditor<'_
                     let glyph_pos = grapheme_pixel_position(para, focus_pos.offset);
                     (glyph_pos.y, paragraph_line_height_px(para))
                 } else {
-                    (0.0, render::FONT_SIZE_BODY * render::LINE_HEIGHT_MULTIPLIER)
+                    (
+                        0.0,
+                        render::body_font_size() * render::LINE_HEIGHT_MULTIPLIER,
+                    )
                 };
 
                 let cursor_y = placed.origin.y + entry.y_offset() + caret_y_in_block;

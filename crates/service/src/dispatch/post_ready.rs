@@ -107,6 +107,40 @@ pub(crate) fn spawn_post_ready_mcp_startup(
     })
 }
 
+/// How often the backup schedule checks whether an account is owed a run.
+const BACKUP_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(600);
+/// Room left to the launch's own work (sync attach, calendar, prefetch)
+/// before the first backup check.
+const BACKUP_FIRST_CHECK_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Post-ready: start again every mailbox migration a previous run left half
+/// done, then check the backup schedule until shutdown, so a backup missed
+/// while Courly was closed runs shortly after launch.
+pub(crate) fn spawn_post_ready_mailbox_startup(
+    boot_state: Arc<boot::BootSharedState>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        if boot_state.wait_for_ready().await.is_err() {
+            log::debug!("post-ready mailbox startup: boot failed, skipping");
+            return;
+        }
+        if let Err(error) = boot_state.migration_service() {
+            log::warn!("post-ready mailbox startup: open migrations: {error}");
+        }
+        tokio::time::sleep(BACKUP_FIRST_CHECK_AFTER).await;
+        loop {
+            let checked = boot_state
+                .backup_service()
+                .map_err(|error| error.to_string())
+                .and_then(|service| service.tick());
+            if let Err(error) = checked {
+                log::warn!("backup schedule check: {error}");
+            }
+            tokio::time::sleep(BACKUP_CHECK_EVERY).await;
+        }
+    })
+}
+
 /// Phase 5 task 8: post-ready calendar startup.
 ///
 /// Parks until `boot.ready`, constructs the `CalendarRuntime`, and
