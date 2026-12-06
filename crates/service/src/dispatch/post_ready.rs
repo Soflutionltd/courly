@@ -140,7 +140,10 @@ pub(crate) fn spawn_post_ready_calendar_startup(
             return;
         };
         let encryption_key = crypto_key::SecretKey::from_bytes(key_bytes);
-        let notification_tx = crate::boot_progress::NotificationSender::new(out_tx);
+        let notification_tx = crate::boot_progress::NotificationSender::with_activity(
+            out_tx,
+            boot_state.idle_activity(),
+        );
 
         let calendar_runtime = Arc::new(crate::calendar::CalendarRuntime::new(
             db_state,
@@ -194,7 +197,10 @@ pub(crate) fn spawn_post_ready_extract_startup(
                 return;
             }
         };
-        let notification_tx = crate::boot_progress::NotificationSender::new(out_tx);
+        let notification_tx = crate::boot_progress::NotificationSender::with_activity(
+            out_tx,
+            boot_state.idle_activity(),
+        );
 
         // ExtractRuntime shares the parent shutdown token via a child:
         // when `Subsystems::drain_runtimes` fires the parent at step 0,
@@ -257,7 +263,10 @@ pub(crate) fn spawn_post_ready_prefetch_startup(
                 return;
             }
         };
-        let notification_tx = crate::boot_progress::NotificationSender::new(out_tx);
+        let notification_tx = crate::boot_progress::NotificationSender::with_activity(
+            out_tx,
+            boot_state.idle_activity(),
+        );
         let cancellation = boot_state.shutdown_token().child_token();
         let runtime = crate::prefetch::PrefetchRuntime::new(
             db_state.clone(),

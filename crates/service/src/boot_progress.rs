@@ -34,11 +34,31 @@ use tokio::sync::mpsc;
 #[derive(Clone)]
 pub struct NotificationSender {
     out_tx: mpsc::Sender<Vec<u8>>,
+    activity: Option<crate::memory_trim::IdleActivity>,
 }
 
 impl NotificationSender {
     pub fn new(out_tx: mpsc::Sender<Vec<u8>>) -> Self {
-        Self { out_tx }
+        Self {
+            out_tx,
+            activity: None,
+        }
+    }
+
+    pub(crate) fn with_activity(
+        out_tx: mpsc::Sender<Vec<u8>>,
+        activity: crate::memory_trim::IdleActivity,
+    ) -> Self {
+        Self {
+            out_tx,
+            activity: Some(activity),
+        }
+    }
+
+    pub(crate) fn record_activity(&self) {
+        if let Some(activity) = &self.activity {
+            activity.record();
+        }
     }
 
     /// Class-aware send. MustDeliver notifications await queue
@@ -48,6 +68,7 @@ impl NotificationSender {
         &self,
         notification: Notification,
     ) -> Result<(), mpsc::error::SendError<Vec<u8>>> {
+        self.record_activity();
         let class = notification.class();
         let method = notification.method_name();
         let bytes = match serialize_notification(&notification) {

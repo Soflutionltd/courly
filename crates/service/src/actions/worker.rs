@@ -117,6 +117,10 @@ async fn run(
             return;
         }
     };
+    boot_state.register_action_stores(
+        action_ctx.body_store.clone(),
+        action_ctx.inline_images.clone(),
+    );
 
     // On startup, replay any unemitted terminal outcomes from the
     // previous incarnation. The UI's per-plan applied_outcomes set

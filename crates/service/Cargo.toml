@@ -119,6 +119,7 @@ windows-sys = { version = "0.61.2", features = [
 [dev-dependencies]
 base64.workspace = true
 tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }
 # `tests/mcp_agent.rs`: a real MCP client over HTTP against the Service
 # booted on the demo data set.
 dev-seed = { path = "../dev-seed" }

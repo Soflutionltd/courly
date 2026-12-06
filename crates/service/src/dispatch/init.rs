@@ -116,6 +116,7 @@ where
     ));
     #[cfg(not(target_os = "macos"))]
     let device_contacts_handle = None;
+    let idle_trim_handle = crate::memory_trim::spawn_idle_trim(Arc::clone(&boot_state));
 
     DispatchState {
         started_at,
@@ -140,6 +141,7 @@ where
             schema_rebuild: Some(schema_rebuild_handle),
             mcp_startup: Some(mcp_startup_handle),
             device_contacts: device_contacts_handle,
+            idle_trim: Some(idle_trim_handle),
         },
         pending_shutdown_id: None,
         boot_exit_code: None,

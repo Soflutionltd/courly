@@ -130,6 +130,14 @@ impl BodyStoreReadState {
         Arc::clone(&self.conn)
     }
 
+    /// Release unused SQLite page-cache memory without blocking.
+    pub fn try_shrink_memory(&self) -> bool {
+        let Ok(conn) = self.conn.try_lock() else {
+            return false;
+        };
+        conn.execute_batch("PRAGMA shrink_memory;").is_ok()
+    }
+
     /// Open (or create) the body store database. The Service writer
     /// half (Phase 3) opens its own connection against the same on-disk
     /// file via `open_body_store_connection`; SQLite's WAL handles

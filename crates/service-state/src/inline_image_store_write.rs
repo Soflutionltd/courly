@@ -30,6 +30,14 @@ impl InlineImageStoreWriteState {
         })
     }
 
+    /// Release unused SQLite page-cache memory without blocking.
+    pub fn try_shrink_memory(&self) -> bool {
+        let Ok(conn) = self.conn.try_lock() else {
+            return false;
+        };
+        conn.execute_batch("PRAGMA shrink_memory;").is_ok()
+    }
+
     /// Run a closure on the writer connection via `spawn_blocking`.
     pub async fn with_conn<F, T>(&self, f: F) -> Result<T, String>
     where

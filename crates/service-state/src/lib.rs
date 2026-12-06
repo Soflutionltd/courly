@@ -74,6 +74,11 @@ impl WriteDbState {
     {
         self.pool.with_read_sync(f)
     }
+
+    /// Release unused SQLite page-cache memory without blocking.
+    pub fn try_shrink_memory(&self) -> bool {
+        self.pool.try_shrink_memory()
+    }
 }
 
 #[cfg(test)]

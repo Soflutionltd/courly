@@ -180,6 +180,16 @@ impl ReadDbState {
         let read = ReadConn::from_raw(&conn);
         f(&read)
     }
+
+    /// Release unused SQLite page-cache memory on this connection without
+    /// blocking. Returns `false` if the connection is currently in use or the
+    /// pragma fails.
+    pub fn try_shrink_memory(&self) -> bool {
+        let Ok(conn) = self.conn.try_lock() else {
+            return false;
+        };
+        conn.execute_batch("PRAGMA shrink_memory;").is_ok()
+    }
 }
 
 pub(crate) fn apply_reader_pragmas(conn: &Connection) -> Result<(), String> {

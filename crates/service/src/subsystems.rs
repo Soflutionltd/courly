@@ -62,6 +62,9 @@ pub(crate) struct Subsystems {
     /// Post-ready: imports the Mac's address book, then rereads it on a
     /// timer until shutdown. `None` off macOS.
     pub device_contacts: Option<JoinHandle<()>>,
+    /// Post-ready: trims idle SQLite caches and allocator pages after 10 s of
+    /// inactivity.
+    pub idle_trim: Option<JoinHandle<()>>,
 }
 
 impl Subsystems {
@@ -105,6 +108,7 @@ impl Subsystems {
         // Defensive: clear the slots that handlers may have populated
         // without a runtime ever taking ownership. The takes return
         // Option<...>; dropping them releases the clones.
+        boot_state.clear_action_stores();
         let _ = boot_state.take_search_write();
         let _ = boot_state.take_out_tx();
         // Search-writer task observes EOF when every SearchWriteHandle
@@ -173,6 +177,9 @@ impl Subsystems {
         }
         if let Some(handle) = self.device_contacts.take() {
             abort_and_await(handle, "device_contacts").await;
+        }
+        if let Some(handle) = self.idle_trim.take() {
+            abort_and_await(handle, "idle_trim").await;
         }
     }
 

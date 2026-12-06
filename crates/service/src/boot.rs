@@ -253,6 +253,12 @@ pub(crate) struct BootSharedState {
     /// startup task and the `mcp.*` handlers start and stop its listener,
     /// and `Subsystems::drain_runtimes` stops it first on shutdown.
     mcp: crate::mcp::McpRuntime,
+    /// Activity signal for the 10 s idle SQLite cache trim timer.
+    idle_activity: crate::memory_trim::IdleActivity,
+    /// Action worker store handles registered post-boot so idle memory trim
+    /// shrinks them alongside the other open SQLite connections.
+    action_body_read: Mutex<Option<store::body_store::BodyStoreReadState>>,
+    action_inline_read: Mutex<Option<store::inline_image_store::InlineImageStoreReadState>>,
 }
 
 /// Phase 7-9: tracking state for an in-flight `index.rebuild` task.
@@ -297,7 +303,101 @@ impl BootSharedState {
             compress_attachments: std::sync::atomic::AtomicBool::new(true),
             allow_lossy_compression: std::sync::atomic::AtomicBool::new(false),
             mcp,
+            idle_activity: crate::memory_trim::IdleActivity::new(),
+            action_body_read: Mutex::new(None),
+            action_inline_read: Mutex::new(None),
         })
+    }
+
+    pub(crate) fn idle_activity(&self) -> crate::memory_trim::IdleActivity {
+        self.idle_activity.clone()
+    }
+
+    pub(crate) fn record_activity(&self) {
+        self.idle_activity.record();
+    }
+
+    pub(crate) fn register_action_stores(
+        &self,
+        body_read: store::body_store::BodyStoreReadState,
+        inline_read: store::inline_image_store::InlineImageStoreReadState,
+    ) {
+        if self.is_shutting_down() {
+            return;
+        }
+        *self
+            .action_body_read
+            .lock()
+            .expect("action_body_read mutex poisoned") = Some(body_read);
+        *self
+            .action_inline_read
+            .lock()
+            .expect("action_inline_read mutex poisoned") = Some(inline_read);
+    }
+
+    pub(crate) fn clear_action_stores(&self) {
+        *self
+            .action_body_read
+            .lock()
+            .expect("action_body_read mutex poisoned") = None;
+        *self
+            .action_inline_read
+            .lock()
+            .expect("action_inline_read mutex poisoned") = None;
+    }
+
+    /// Run `PRAGMA shrink_memory` across every currently-idle SQLite
+    /// connection owned by the Service. Connections currently locked by an
+    /// active query are skipped without waiting.
+    pub(crate) fn shrink_sqlite_caches(&self) -> usize {
+        let mut shrunk = 0usize;
+
+        if let Ok(ctx_guard) = self.context.try_lock()
+            && let Some(ctx) = ctx_guard.as_ref()
+        {
+            shrunk += usize::from(ctx.write_db.try_shrink_memory());
+            shrunk += usize::from(ctx.db_read.try_shrink_memory());
+        }
+
+        if let Ok(pack_guard) = self.pack_store.try_lock()
+            && let Some(pack) = pack_guard.as_ref()
+        {
+            shrunk += usize::from(pack.try_shrink_memory());
+        }
+
+        if let Ok(sync_guard) = self.sync_runtime.try_lock()
+            && let Some(sync_rt) = sync_guard.as_ref()
+        {
+            shrunk += usize::from(sync_rt.body_write().try_shrink_memory());
+            shrunk += usize::from(sync_rt.inline_write().try_shrink_memory());
+        }
+
+        if let Ok(inline_guard) = self.inline_image_read.try_lock()
+            && let Some(inline_read) = inline_guard.as_ref()
+        {
+            shrunk += usize::from(inline_read.try_shrink_memory());
+        }
+
+        if let Ok(extract_guard) = self.extract_runtime.try_lock()
+            && let Some(extract_rt) = extract_guard.as_ref()
+        {
+            shrunk += usize::from(extract_rt.body_read().try_shrink_memory());
+        }
+
+        if let Ok(body_guard) = self.action_body_read.try_lock()
+            && let Some(body_read) = body_guard.as_ref()
+        {
+            shrunk += usize::from(body_read.try_shrink_memory());
+        }
+
+        if let Ok(inline_guard) = self.action_inline_read.try_lock()
+            && let Some(inline_read) = inline_guard.as_ref()
+        {
+            shrunk += usize::from(inline_read.try_shrink_memory());
+        }
+
+        shrunk += self.mcp.try_shrink_memory();
+        shrunk
     }
 
     /// The local MCP server's runtime.
@@ -433,11 +533,12 @@ impl BootSharedState {
     /// installed the sender yet (boot still in progress) or has
     /// cleared it (drain in progress).
     pub(crate) fn notification_sender(&self) -> Option<crate::boot_progress::NotificationSender> {
+        let activity = self.idle_activity();
         self.out_tx
             .lock()
             .expect("out_tx mutex poisoned")
             .clone()
-            .map(crate::boot_progress::NotificationSender::new)
+            .map(|tx| crate::boot_progress::NotificationSender::with_activity(tx, activity))
     }
 
     /// Phase 7-9: clear the `out_tx` slot. The dispatch-side drain
@@ -1370,7 +1471,8 @@ async fn run_boot_sequence_inner(
         return Err(BootFailure::MigrationFailure);
     }
 
-    let notification_tx = boot_progress::NotificationSender::new(out_tx.clone());
+    let notification_tx =
+        boot_progress::NotificationSender::with_activity(out_tx.clone(), state.idle_activity());
     let (search_write, search_writer_handle) = match crate::search_writer::spawn(
         &app_data_dir,
         db_read.clone(),

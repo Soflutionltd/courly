@@ -135,6 +135,16 @@ impl McpRuntime {
         Ok(state)
     }
 
+    pub(crate) fn try_shrink_memory(&self) -> usize {
+        let Ok(slot) = self.bodies.try_lock() else {
+            return 0;
+        };
+        usize::from(
+            slot.as_ref()
+                .is_some_and(store::body_store::BodyStoreReadState::try_shrink_memory),
+        )
+    }
+
     fn snapshot(&self, enabled: bool) -> McpStatusAck {
         let inner = lock(&self.inner);
         McpStatusAck {

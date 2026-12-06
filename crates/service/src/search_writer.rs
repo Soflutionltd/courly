@@ -167,6 +167,7 @@ async fn run_writer_task(
         tokio::select! {
             cmd = rx.recv() => match cmd {
                 Some(c) => {
+                    notification_tx.record_activity();
                     apply_command(
                         &mut writer,
                         &fields,

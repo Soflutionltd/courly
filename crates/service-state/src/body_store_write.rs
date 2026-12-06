@@ -56,6 +56,14 @@ impl BodyStoreWriteState {
         Arc::clone(&self.conn)
     }
 
+    /// Release unused SQLite page-cache memory without blocking.
+    pub fn try_shrink_memory(&self) -> bool {
+        let Ok(conn) = self.conn.try_lock() else {
+            return false;
+        };
+        conn.execute_batch("PRAGMA shrink_memory;").is_ok()
+    }
+
     /// Run a closure on the writer connection via `spawn_blocking`.
     /// Test helper / janitor escape hatch; production paths should
     /// prefer the typed methods below.

@@ -141,6 +141,9 @@ async fn handle_line(
             HandleOutcome::Shutdown(id)
         }
         Ok(ParsedClientMessage::Request { id, params }) => {
+            if !matches!(*params, RequestParams::HealthPing) {
+                boot_state.record_activity();
+            }
             let params = *params;
             // Bypass the admission gate for heartbeat-class requests
             // so a flood of slow handlers can't starve the UI's health
@@ -163,6 +166,7 @@ async fn handle_line(
             HandleOutcome::Continue
         }
         Ok(ParsedClientMessage::Notification(notification)) => {
+            boot_state.record_activity();
             // Drop-class admission. If the notification pool is at
             // capacity, drop the new inbound. The UI's tick policy
             // will retry on its next firing; missing one tick is the

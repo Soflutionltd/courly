@@ -175,6 +175,10 @@ impl ExtractRuntime {
         Self { inner }
     }
 
+    pub(crate) fn body_read(&self) -> BodyStoreReadState {
+        self.inner.body_read.clone()
+    }
+
     /// Enqueue an extraction work item. Idempotent against
     /// `in_flight_hashes`: a duplicate enqueue while the same hash is
     /// already in flight is a no-op. The worker's status-aware

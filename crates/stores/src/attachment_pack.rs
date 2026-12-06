@@ -208,6 +208,15 @@ impl PackStore {
         })
     }
 
+    /// Release unused SQLite page-cache memory on the pack index connection
+    /// without blocking.
+    pub fn try_shrink_memory(&self) -> bool {
+        let Ok(conn) = self.inner.conn.try_lock() else {
+            return false;
+        };
+        conn.execute_batch("PRAGMA shrink_memory;").is_ok()
+    }
+
     /// Force-rotate the currently-open pack: seal the current
     /// `.pack.open` and start a fresh one at the next id. No-op if
     /// the current open pack is empty (offset == 0). Used by the

@@ -208,6 +208,15 @@ impl WriterPool {
         let read = ReadConn::from_raw(&conn);
         f(&read)
     }
+
+    /// Release unused SQLite page-cache memory without waiting for an in-flight
+    /// query.
+    pub fn try_shrink_memory(&self) -> bool {
+        let Ok(conn) = self.conn.try_lock() else {
+            return false;
+        };
+        conn.execute_batch("PRAGMA shrink_memory;").is_ok()
+    }
 }
 
 pub struct WriteConn<'a> {

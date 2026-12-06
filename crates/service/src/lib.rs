@@ -17,6 +17,7 @@ mod extract;
 mod gc;
 mod markers;
 mod mcp;
+mod memory_trim;
 mod prefetch;
 pub(crate) mod progress;
 pub(crate) mod rebuild;
