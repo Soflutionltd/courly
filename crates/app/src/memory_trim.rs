@@ -267,11 +267,6 @@ impl ReadyApp {
             sqlite_shrunk += 1;
         }
 
-        let layers_cleared = if self.app_hidden {
-            platform::release_hidden_window_layers()
-        } else {
-            0
-        };
         release_allocator_memory();
         self.caches_trimmed = true;
 
@@ -279,7 +274,7 @@ impl ReadyApp {
             "App memory trim: html_bodies={html_bytes}B, inline_images={inline_bytes}B, \
              contact_photos={photos_count} ({photos_bytes}B), sender_logos={logos_count} ({logos_bytes}B), \
              chat_images={chat_count} ({chat_bytes}B), sqlite_shrunk={sqlite_shrunk}/3, \
-             translator_unloaded={translator_unloaded}, layers_cleared={layers_cleared}"
+             translator_unloaded={translator_unloaded}"
         );
     }
 
@@ -344,16 +339,16 @@ mod platform {
 
     use block2::RcBlock;
     use iced::futures::channel::mpsc::UnboundedSender;
+    use objc2::MainThreadMarker;
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject};
-    use objc2::{MainThreadMarker, msg_send};
+    use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
     use objc2_app_kit::{
         NSApplication, NSApplicationDidBecomeActiveNotification, NSApplicationDidHideNotification,
         NSApplicationDidUnhideNotification, NSWindowDidDeminiaturizeNotification,
         NSWindowDidMiniaturizeNotification,
     };
     use objc2_foundation::{
-        NSArray, NSNotification, NSNotificationCenter, NSNotificationName, NSOperationQueue,
+        NSNotification, NSNotificationCenter, NSNotificationName, NSOperationQueue,
     };
 
     use super::AppVisibility;
@@ -399,53 +394,6 @@ mod platform {
         } else {
             Some(AppVisibility::Hidden)
         }
-    }
-
-    /// Clear `CALayer.contents` on every hidden or minimized window's
-    /// `contentView` layer tree so CoreAnimation drops its strong reference to
-    /// the last presented `CAMetalLayer` IOSurface immediately.
-    pub(super) fn release_hidden_window_layers() -> usize {
-        let Some(mtm) = MainThreadMarker::new() else {
-            return 0;
-        };
-        let app = NSApplication::sharedApplication(mtm);
-        let app_hidden = app.isHidden();
-        let windows = app.windows();
-        let mut cleared = 0usize;
-
-        for window in &windows {
-            if !app_hidden && window.isVisible() && !window.isMiniaturized() {
-                continue;
-            }
-            // SAFETY: AppKit `contentView`, `layer`, `sublayers`, and `setContents:`
-            // are standard main-thread Objective-C properties on NSWindow/NSView/CALayer.
-            unsafe {
-                let view: Option<Retained<AnyObject>> = msg_send![&*window, contentView];
-                let Some(view) = view else { continue };
-                let layer: Option<Retained<AnyObject>> = msg_send![&*view, layer];
-                let Some(layer) = layer else { continue };
-                let _: () = msg_send![&*layer, setContents: std::ptr::null::<AnyObject>()];
-                cleared += 1;
-                let sublayers: Option<Retained<NSArray<AnyObject>>> = msg_send![&*layer, sublayers];
-                if let Some(sublayers) = sublayers {
-                    for sublayer in &sublayers {
-                        let _: () =
-                            msg_send![&*sublayer, setContents: std::ptr::null::<AnyObject>()];
-                        cleared += 1;
-                    }
-                }
-            }
-        }
-
-        if cleared > 0
-            && let Some(ca_tx) = AnyClass::get(c"CATransaction")
-        {
-            // SAFETY: `+[CATransaction flush]` is a documented main-thread class method.
-            unsafe {
-                let _: () = msg_send![ca_tx, flush];
-            }
-        }
-        cleared
     }
 
     pub(super) fn register_visibility_observers(
@@ -584,10 +532,6 @@ mod platform {
 
     pub(super) fn register_memory_pressure(_sender: UnboundedSender<()>) -> MemoryPressureGuard {
         MemoryPressureGuard
-    }
-
-    pub(super) fn release_hidden_window_layers() -> usize {
-        0
     }
 }
 
