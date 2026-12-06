@@ -37,9 +37,9 @@ Systems: macOS 13 or later, Apple silicon or Intel. Interface in English and Fre
 
 ## Performance
 
-| Client | Idle memory (`phys_footprint`, all processes) | HTML rendering engine | Measured dataset |
+| Client | Memory (`phys_footprint`, all processes) | HTML rendering engine | Measured dataset |
 | --- | --- | --- | --- |
-| **Courly** | **50.0 - 51.8 MiB** (app 34.6 MiB + service 15.5 - 17.3 MiB; 50.3 - 52.0 MiB minimized 30 s) | Blitz (static Rust engine, no JS) | 4 accounts, 501 threads, 1,462 messages (`dev-seed`) |
+| **Courly** | **50.0 - 51.8 MiB** idle / background (app 34.6 MiB + service 15.5 - 17.3 MiB); **124 MiB** active `2560x1600` Retina window with HTML newsletter open (app 107 MiB incl. 69 MiB Metal GPU swapchain/atlases + service 17 MiB) | Blitz (static Rust engine, no JS) | 4 accounts, 501 threads, 1,462 messages (`dev-seed`) |
 | **Flectar Mail** (`v0.1.0-beta.1`, macOS arm64) | **85.5 MiB** (1 process: 48 MB Malloc Large + 16 MB CoreAnimation + 13 MB Malloc Small) | CPU rasterizer | 0 accounts, 0 messages (no shared test IMAP account provisioned) |
 
 Measured on 2026-12-06 on the same Apple Silicon Mac using macOS `/usr/bin/footprint` (`phys_footprint` summed across every process of each client, 60 s idle across two passes; second scenario minimized to the Dock for 30 s). Cold start of Courly from service `boot.ready` to inbox loaded: 152 - 185 ms (`boot.ready` 65 - 107 ms; 600 - 1,024 ms when generating the `dev-seed` database from scratch). Full methodology and per-optimization breakdown are recorded in `docs/performance.md`.
