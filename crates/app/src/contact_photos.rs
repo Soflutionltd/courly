@@ -82,6 +82,20 @@ pub fn photo_of(address: &str) -> Option<Handle> {
     photos.get(&key_of(address)?).cloned()
 }
 
+/// Evict all cached contact photo handles from memory. Reloaded on demand via
+/// [`load`] when the window returns. Returns `(entries_cleared, bytes_freed)`.
+pub fn clear() -> (usize, usize) {
+    let mut photos = PHOTOS.write().unwrap_or_else(PoisonError::into_inner);
+    let count = photos.len();
+    let bytes: usize = photos
+        .values()
+        .map(crate::memory_trim::image_handle_bytes)
+        .sum();
+    photos.clear();
+    photos.shrink_to_fit();
+    (count, bytes)
+}
+
 /// Make `source` the photo of `address`: cropped to a centered square,
 /// reduced, and stored in the data directory. Blocking.
 pub fn set_from_file(app_data_dir: &Path, address: &str, source: &Path) -> Result<(), String> {

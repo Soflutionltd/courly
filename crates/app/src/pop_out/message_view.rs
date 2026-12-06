@@ -137,6 +137,8 @@ pub struct MessageViewState {
     /// until pop-out wires up the inline image store; the HTML pipeline
     /// just falls back to alt text for unknown CIDs.
     pub inline_images: std::collections::HashMap<String, iced::widget::image::Handle>,
+    /// True when `inline_images` was evicted during a background memory trim.
+    pub inline_images_evicted: bool,
 
     // ── Attachments ──
     pub attachments: Vec<MessageViewAttachment>,
@@ -199,6 +201,7 @@ impl MessageViewState {
             snippet: msg.snippet.clone(),
             raw_source: None,
             inline_images: std::collections::HashMap::new(),
+            inline_images_evicted: false,
             attachments: Vec::new(),
             hovered_attachment_id: None,
             rendering_mode: default_rendering_mode,
@@ -250,6 +253,7 @@ impl MessageViewState {
             snippet: None,
             raw_source: None,
             inline_images: std::collections::HashMap::new(),
+            inline_images_evicted: false,
             attachments: Vec::new(),
             hovered_attachment_id: None,
             rendering_mode: default_rendering_mode,
@@ -296,6 +300,7 @@ impl MessageViewState {
             snippet: None,
             raw_source: None,
             inline_images: std::collections::HashMap::new(),
+            inline_images_evicted: false,
             attachments: Vec::new(),
             hovered_attachment_id: None,
             rendering_mode: default_rendering_mode,

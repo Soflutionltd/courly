@@ -14,6 +14,8 @@ impl ReadyApp {
             appearance::subscription().map(Message::AppearanceChanged),
             iced::window::resize_events().map(|(id, size)| Message::WindowResized(id, size)),
             iced::window::close_requests().map(Message::WindowCloseRequested),
+            iced::window::close_events().map(Message::WindowClosed),
+            crate::memory_trim::visibility_subscription().map(Message::AppVisibilityChanged),
             iced::event::listen_with(|event, _status, id| match event {
                 iced::Event::Window(iced::window::Event::Moved(point)) => {
                     Some(Message::WindowMoved(id, point))

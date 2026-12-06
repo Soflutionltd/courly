@@ -199,6 +199,30 @@ impl std::fmt::Debug for RenderedBody {
 }
 
 impl RenderedBody {
+    /// Approximate heap bytes held by rendered image tiles and layout buffers.
+    pub fn byte_size(&self) -> usize {
+        let tile_bytes: usize = self
+            .cards
+            .iter()
+            .flat_map(|card| card.tiles.iter())
+            .map(|(handle, _)| crate::memory_trim::image_handle_bytes(handle))
+            .sum();
+        let text_bytes: usize = self
+            .text
+            .iter()
+            .map(|line| {
+                line.text.len() + line.cells.len() * std::mem::size_of::<mail_html::TextCell>()
+            })
+            .sum();
+        let link_bytes: usize = self
+            .cards
+            .iter()
+            .flat_map(|card| card.links.iter())
+            .map(|link| link.href.len() + std::mem::size_of::<LinkArea>())
+            .sum();
+        tile_bytes + text_bytes + link_bytes
+    }
+
     /// Cut a render into its cards at `mail.quote_starts`.
     fn from_mail(mail: mail_html::RenderedMail) -> Self {
         let mut tops = vec![0.0];
@@ -546,6 +570,25 @@ impl HtmlBodyState {
         }
         self.allow_remote = true;
         self.in_flight.is_none()
+    }
+
+    /// Drop the rendered body and cancel any in-flight render to reclaim
+    /// memory while the window is hidden or minimized. Keeps layout width and
+    /// user options so returning to the window can re-render immediately.
+    /// Returns the approximate heap bytes freed.
+    pub fn evict_render(&mut self) -> usize {
+        let bytes = self.rendered.take().map_or(0, |body| body.byte_size());
+        self.in_flight = None;
+        self.stale = false;
+        self.link_menu = None;
+        self.drop_selection();
+        bytes
+    }
+
+    /// Whether the body has a known layout width and no render or in-flight
+    /// pass (e.g. after [`Self::evict_render`]).
+    pub fn needs_render(&self) -> bool {
+        self.rendered.is_none() && self.in_flight.is_none() && self.desired_width.is_some()
     }
 
     /// Drop the current render after the content changed. Returns true when

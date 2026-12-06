@@ -13,6 +13,7 @@ mod quote_lines;
 mod quotes;
 mod text;
 
+pub use fonts::clear_font_cache;
 pub use quote_header::QuoteHeader;
 pub use text::{TextCell, TextLine};
 

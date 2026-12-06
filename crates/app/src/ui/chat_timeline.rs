@@ -91,6 +91,20 @@ impl ChatTimeline {
             }
         }
     }
+
+    /// Evict cached image handles from memory. Rebuilt on demand via
+    /// [`refresh_image_handles`]. Returns `(entries_cleared, bytes_freed)`.
+    pub fn clear_image_handles(&mut self) -> (usize, usize) {
+        let count = self.image_handles.len();
+        let bytes: usize = self
+            .image_handles
+            .values()
+            .map(crate::memory_trim::image_handle_bytes)
+            .sum();
+        self.image_handles.clear();
+        self.image_handles.shrink_to_fit();
+        (count, bytes)
+    }
 }
 
 impl Component for ChatTimeline {

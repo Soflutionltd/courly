@@ -379,6 +379,9 @@ pub struct ReadingPane {
     html_bodies: Vec<super::mail_body::HtmlBodyState>,
     /// Inline images for CID resolution in HTML bodies, keyed by Content-ID.
     inline_image_bytes: HashMap<String, mail_html::Bytes>,
+    /// True when `inline_image_bytes` was evicted during a background memory
+    /// trim and must be reloaded from `InlineImageStore` on restore.
+    inline_images_evicted: bool,
     /// Meeting request cards, keyed by message id.
     invites: HashMap<String, super::invite_card::InviteCard>,
     /// How each open message lets its reader leave its list, by message id.
@@ -990,6 +993,7 @@ impl ReadingPane {
             attachment_menu: None,
             html_bodies: Vec::new(),
             inline_image_bytes: HashMap::new(),
+            inline_images_evicted: false,
             invites: HashMap::new(),
             unsubscribe_methods: HashMap::new(),
             unsubscribe_status: HashMap::new(),
@@ -1036,6 +1040,7 @@ impl ReadingPane {
         self.attachment_menu = None;
         self.html_bodies.clear();
         self.inline_image_bytes.clear();
+        self.inline_images_evicted = false;
         self.invites.clear();
         self.unsubscribe_methods.clear();
         self.verification_codes.clear();
@@ -1149,6 +1154,73 @@ impl ReadingPane {
         self.attachment_menu = None;
         self.thread_labels = detail.labels;
         self.inline_image_bytes = super::mail_body::inline_image_bytes(&detail.inline_images);
+        self.inline_images_evicted = false;
+    }
+
+    /// Evict rendered HTML bodies and inline image bytes to reclaim RAM while
+    /// the app is hidden or minimized. Returns `(html_bytes, inline_image_bytes)`.
+    pub fn trim_caches(&mut self) -> (usize, usize) {
+        let html_bytes: usize = self
+            .html_bodies
+            .iter_mut()
+            .map(super::mail_body::HtmlBodyState::evict_render)
+            .sum();
+        let inline_bytes: usize = self
+            .inline_image_bytes
+            .values()
+            .map(mail_html::Bytes::len)
+            .sum();
+        if !self.inline_image_bytes.is_empty() {
+            self.inline_image_bytes.clear();
+            self.inline_image_bytes.shrink_to_fit();
+            self.inline_images_evicted = true;
+        }
+        (html_bytes, inline_bytes)
+    }
+
+    /// Returns `(account_id, thread_id)` when inline CID images were evicted
+    /// and must be reloaded before re-rendering HTML bodies.
+    pub fn needs_inline_image_reload(&self) -> Option<(String, String)> {
+        if !self.inline_images_evicted {
+            return None;
+        }
+        let thread = self.current_thread.as_ref()?;
+        Some((thread.account_id.clone(), thread.id.clone()))
+    }
+
+    /// Re-populate evicted inline CID images for the open thread (if still the
+    /// same thread) and kick off HTML re-renders.
+    pub fn restore_inline_images(
+        &mut self,
+        account_id: &str,
+        thread_id: &str,
+        images: HashMap<String, mail_html::Bytes>,
+    ) -> Task<ReadingPaneMessage> {
+        let same_thread = self
+            .current_thread
+            .as_ref()
+            .is_some_and(|t| t.account_id == account_id && t.id == thread_id);
+        if !same_thread {
+            return Task::none();
+        }
+        self.inline_image_bytes = images;
+        self.inline_images_evicted = false;
+        self.restore_html_renders()
+    }
+
+    /// Restart HTML renders for every message whose render was evicted.
+    pub fn restore_html_renders(&mut self) -> Task<ReadingPaneMessage> {
+        let starts: Vec<usize> = self
+            .html_bodies
+            .iter()
+            .enumerate()
+            .filter_map(|(index, state)| state.needs_render().then_some(index))
+            .collect();
+        Task::batch(
+            starts
+                .into_iter()
+                .map(|index| self.start_html_render(index, true)),
+        )
     }
 
     /// Open the loaded conversation on the message a search result was

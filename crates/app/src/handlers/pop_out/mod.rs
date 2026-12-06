@@ -16,7 +16,7 @@ mod dispatcher;
 mod file_drop;
 mod forward_attachment;
 pub(crate) use forward_attachment::ForwardAsAttachment;
-mod message_view;
+pub(crate) mod message_view;
 mod save_as;
 mod session;
 mod window_lifecycle;

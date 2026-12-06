@@ -1795,7 +1795,7 @@ impl ReadyApp {
                         for window_id in composes {
                             self.save_compose_draft_sync(window_id);
                         }
-                        return Task::none();
+                        return self.schedule_background_trim();
                     }
                     Err(error) => log::info!("Closing the main window quits: {error}"),
                 }

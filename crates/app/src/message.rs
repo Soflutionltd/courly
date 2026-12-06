@@ -579,6 +579,26 @@ pub enum Message {
 
     /// A window of the app came to the front.
     WindowFocused(iced::window::Id),
+    /// A window finished closing (used to detect the last window closing
+    /// while the process stays running).
+    WindowClosed(iced::window::Id),
+    /// Platform visibility transition (all windows hidden/minimized vs visible).
+    AppVisibilityChanged(crate::memory_trim::AppVisibility),
+    /// Fired 5 s after the app became hidden/minimized to release caches.
+    BackgroundTrimElapsed,
+    /// Contact photos finished reloading from disk after a background trim.
+    ContactPhotosReloaded,
+    /// Evicted inline CID images finished reloading for the reading pane.
+    ReadingPaneInlineImagesRestored {
+        account_id: String,
+        thread_id: String,
+        images: Result<std::collections::HashMap<String, mail_html::Bytes>, String>,
+    },
+    /// Evicted inline CID images finished reloading for a message-view pop-out.
+    PopOutInlineImagesRestored {
+        window_id: iced::window::Id,
+        images: Result<std::collections::HashMap<String, mail_html::Bytes>, String>,
+    },
     /// Files are dragged over a window (`true`), or left it.
     FilesHovering(iced::window::Id, bool),
     /// A file was dropped on a window.

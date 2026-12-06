@@ -72,8 +72,16 @@ pub(crate) fn context_for(html: &str) -> FontContext {
     library.ctx.clone()
 }
 
+/// Drop cached system and Office font blobs while keeping the Office file
+/// index so subsequent renders rebuild font data on demand without re-scanning
+/// application bundles.
+pub fn clear_font_cache() {
+    let mut library = LIBRARY.lock().unwrap_or_else(PoisonError::into_inner);
+    library.reset_context();
+}
+
 impl FontLibrary {
-    fn new() -> Self {
+    fn fresh_context() -> FontContext {
         let mut ctx = FontContext {
             source_cache: SourceCache::new_shared(),
             collection: Collection::new(CollectionOptions {
@@ -83,11 +91,21 @@ impl FontLibrary {
         };
         ctx.collection
             .register_fonts(Blob::new(Arc::new(blitz_dom::BULLET_FONT) as _), None);
+        ctx
+    }
+
+    fn new() -> Self {
         Self {
-            ctx,
+            ctx: Self::fresh_context(),
             office: index_office_fonts(),
             settled: HashSet::new(),
         }
+    }
+
+    fn reset_context(&mut self) {
+        self.ctx = Self::fresh_context();
+        self.settled.clear();
+        self.settled.shrink_to_fit();
     }
 
     /// Make `family` available: the installed font first, then Office's

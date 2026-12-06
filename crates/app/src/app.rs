@@ -220,6 +220,12 @@ pub struct ReadyApp {
     pub(crate) pending_notified_thread: Option<(String, String)>,
     /// When the last window-focus re-read of every account ran.
     pub(crate) last_focus_sync: Option<std::time::Instant>,
+    /// Abort handle for the 5 s background memory-trim timer when all windows
+    /// are minimized, hidden, or closed.
+    pub(crate) background_trim_task: Option<iced::task::Handle>,
+    /// True once background caches have been evicted and need on-demand
+    /// restoration when a window returns to the foreground.
+    pub(crate) caches_trimmed: bool,
     pub(crate) search_generation: GenerationCounter<Search>,
     pub(crate) search_query: UndoableText,
     /// Sender picked from the suggestions, shown as a pill in front of the
@@ -587,6 +593,8 @@ impl ReadyApp {
             new_mail: crate::new_mail::NewMailWatch::new(jiff::Timestamp::now().as_millisecond()),
             pending_notified_thread: None,
             last_focus_sync: None,
+            background_trim_task: None,
+            caches_trimmed: false,
             chat_timeline: None,
             chat_generation: GenerationCounter::new(),
             search_generation: GenerationCounter::new(),

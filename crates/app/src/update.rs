@@ -1293,7 +1293,35 @@ impl ReadyApp {
                     self.update(Message::Updater(crate::updater::UpdaterMessage::Check {
                         forced: false,
                     }));
-                Task::batch([updater, self.sync_on_window_focus()])
+                let restore = self.handle_app_foregrounded();
+                Task::batch([updater, self.sync_on_window_focus(), restore])
+            }
+            Message::WindowClosed(id) => {
+                if id != self.main_window_id {
+                    self.pop_out_windows.remove(&id);
+                }
+                if id == self.main_window_id && self.pop_out_windows.is_empty() {
+                    return self.schedule_background_trim();
+                }
+                Task::none()
+            }
+            Message::AppVisibilityChanged(visibility) => match visibility {
+                crate::memory_trim::AppVisibility::Hidden => self.schedule_background_trim(),
+                crate::memory_trim::AppVisibility::Visible => self.handle_app_foregrounded(),
+            },
+            Message::BackgroundTrimElapsed => {
+                self.background_trim_task = None;
+                self.trim_app_caches();
+                Task::none()
+            }
+            Message::ContactPhotosReloaded => Task::none(),
+            Message::ReadingPaneInlineImagesRestored {
+                account_id,
+                thread_id,
+                images,
+            } => self.handle_reading_pane_inline_images_restored(&account_id, &thread_id, images),
+            Message::PopOutInlineImagesRestored { window_id, images } => {
+                self.handle_pop_out_inline_images_restored(window_id, images)
             }
             #[cfg(target_os = "macos")]
             Message::MenuBar(id) => self.handle_menu_bar(&id),

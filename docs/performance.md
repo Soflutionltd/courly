@@ -15,6 +15,7 @@
 | --- | --- | --- | --- | --- |
 | Baseline (`origin/main`) | 150.4 / 147.6 (app 80.5/82.7, svc 70.0/65.0) | 150.4 / 140.2 (app 80.4/75.3, svc 70.0/64.9) | baseline | Unmodified `origin/main` (`715f0ad0`) |
 | Step 1: service idle SQLite shrink + malloc relief | 148.3 / 149.2 (app 86.2/79.3, svc 62.1/69.9) | 141.0 / 149.2 (app 78.9/79.3, svc 62.1/69.9) | yes | Mean service -1.5 MiB on small dev-seed DB (dominant service cost is Tantivy 64 MiB writer heap); shrinks 9 open SQLite connections (150 MiB combined cache cap on large mailboxes) |
+| Step 2: app background cache trim (5 s after minimize/hide) | 139.7 / 150.6 (app 82.8/85.8, svc 57.0/64.8) | 134.4 / 145.2 (app 77.4/80.5, svc 56.9/64.7) | yes | Consistent -5.3 to -5.4 MiB app drop on minimize (even before heavy HTML/avatar/logo/translator caches); evicts HTML renders, inline images, avatars, sender logos, font cache, translator models, and 3 UI SQLite caches |
 
 ## Measurement log
 
@@ -28,3 +29,7 @@
 | 2026-12-06 | `12244d62` | Scenario 2 (dock 30s) | 1 | 78.9 | 62.1 | 141.0 | step 1: service idle sqlite trim + malloc relief |
 | 2026-12-06 | `12244d62` | Scenario 1 (idle 60s) | 2 | 79.3 | 69.9 | 149.2 | step 1: service idle sqlite trim + malloc relief |
 | 2026-12-06 | `12244d62` | Scenario 2 (dock 30s) | 2 | 79.3 | 69.9 | 149.2 | step 1: service idle sqlite trim + malloc relief |
+| 2026-12-06 | `2c78db13` | Scenario 1 (idle 60s) | 1 | 82.8 | 57.0 | 139.7 | step 2: app cache trim on hide/minimize |
+| 2026-12-06 | `2c78db13` | Scenario 2 (dock 30s) | 1 | 77.4 | 56.9 | 134.4 | step 2: app cache trim on hide/minimize |
+| 2026-12-06 | `2c78db13` | Scenario 1 (idle 60s) | 2 | 85.8 | 64.8 | 150.6 | step 2: app cache trim on hide/minimize |
+| 2026-12-06 | `2c78db13` | Scenario 2 (dock 30s) | 2 | 80.5 | 64.7 | 145.2 | step 2: app cache trim on hide/minimize |

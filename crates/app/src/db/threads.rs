@@ -191,6 +191,37 @@ pub async fn load_thread_detail(
     .map_err(|e| format!("spawn_blocking: {e}"))?
 }
 
+/// Reload only the inline CID image bytes for an already-open thread after
+/// background memory trimming evicted them.
+pub async fn load_thread_inline_image_bytes(
+    db: &Db,
+    inline_image_store: Option<&InlineImageStoreReadState>,
+    account_id: String,
+    thread_id: String,
+) -> Result<HashMap<String, mail_html::Bytes>, String> {
+    let Some(iis_conn) = inline_image_store.map(InlineImageStoreReadState::conn) else {
+        return Ok(HashMap::new());
+    };
+    let cid_hashes = db
+        .with_read(move |conn| query_inline_cid_hashes(conn, &account_id, &thread_id))
+        .await?;
+    if cid_hashes.is_empty() {
+        return Ok(HashMap::new());
+    }
+    tokio::task::spawn_blocking(move || {
+        let iis = iis_conn
+            .lock()
+            .map_err(|e| format!("inline image store lock: {e}"))?;
+        let map = InlineImageStoreReadState::get_batch_sync(&iis, &cid_hashes)?
+            .into_iter()
+            .map(|(cid, bytes)| (cid, mail_html::Bytes::from(bytes)))
+            .collect();
+        Ok(map)
+    })
+    .await
+    .map_err(|e| format!("spawn_blocking: {e}"))?
+}
+
 // ── Per-message queries - delegated to core ─────────────
 //
 // These thin wrappers call core's `message_queries` module and convert

@@ -102,6 +102,21 @@ pub fn logo_of(address: &str) -> Option<Handle> {
     store.logos.get(domain).cloned()
 }
 
+/// Evict cached logo image handles while preserving DMARC verdicts and domain
+/// mappings. Reloaded on demand via [`load`]. Returns `(entries_cleared, bytes_freed)`.
+pub fn clear() -> (usize, usize) {
+    let mut store = STORE.write().unwrap_or_else(PoisonError::into_inner);
+    let count = store.logos.len();
+    let bytes: usize = store
+        .logos
+        .values()
+        .map(crate::memory_trim::image_handle_bytes)
+        .sum();
+    store.logos.clear();
+    store.logos.shrink_to_fit();
+    (count, bytes)
+}
+
 /// Whether a brand logo may stand beside mail from an address with this
 /// history: the address is no newcomer (it has written for [`KNOWN_AFTER`],
 /// or it is a contact), its recent mail passed DMARC at least once, and

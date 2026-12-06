@@ -51,6 +51,7 @@ mod icon;
 mod install_location;
 mod keep_running;
 mod main_view;
+mod memory_trim;
 #[cfg(target_os = "macos")]
 mod menu_bar;
 mod message;

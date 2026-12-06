@@ -207,7 +207,7 @@ pub(super) fn set_message_view_appearance(
 }
 
 /// Start a background render of the HTML body when `start` is set.
-fn start_html_render(
+pub(crate) fn start_html_render(
     window_id: iced::window::Id,
     state: &mut MessageViewState,
     start: bool,

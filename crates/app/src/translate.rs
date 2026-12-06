@@ -382,6 +382,17 @@ struct Job {
 /// and two at once would only slow each other.
 static TRANSLATOR: Mutex<Option<mpsc::Sender<Job>>> = Mutex::new(None);
 
+/// Stop the background translator thread so loaded models are dropped and
+/// their RAM returned to the allocator. The next translation restarts it
+/// transparently. Returns `true` if a translator thread was running.
+pub fn unload_engines() -> bool {
+    TRANSLATOR
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+        .is_some()
+}
+
 fn translator() -> Result<mpsc::Sender<Job>, String> {
     let mut slot = TRANSLATOR.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(jobs) = slot.as_ref() {
