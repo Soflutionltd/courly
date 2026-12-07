@@ -738,6 +738,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         }
         ComposeMessage::FilesSelected(files) => {
             state.attachments.extend(files);
+            super::types::link_oversized_attachments(&mut state.attachments);
             if state.shrink_photos {
                 state.populate_shrunk_photos();
             }
@@ -745,6 +746,18 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         ComposeMessage::RemoveAttachment(idx) => {
             if idx < state.attachments.len() {
                 state.attachments.remove(idx);
+            }
+        }
+        ComposeMessage::ToggleAttachmentDelivery(idx) => {
+            if let Some(attachment) = state.attachments.get_mut(idx) {
+                attachment.delivery = match attachment.delivery {
+                    service_api::AttachmentDelivery::Attached => {
+                        service_api::AttachmentDelivery::CloudLink
+                    }
+                    service_api::AttachmentDelivery::CloudLink => {
+                        service_api::AttachmentDelivery::Attached
+                    }
+                };
             }
         }
         ComposeMessage::ToggleShrinkPhotos => {
@@ -780,6 +793,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         ComposeMessage::FileDropped { file, limit } => {
             state.file_hover = false;
             state.rejected_file = accept_dropped_file(&mut state.attachments, file, limit);
+            super::types::link_oversized_attachments(&mut state.attachments);
             if state.shrink_photos {
                 state.populate_shrunk_photos();
             }
@@ -871,7 +885,15 @@ fn accept_dropped_file(
     let limit_label = megabytes(limit);
     match file {
         DroppedFile::Read(attachment) => {
-            let carried: usize = attachments.iter().map(|attached| attached.data.len()).sum();
+            if attachment.delivery == service_api::AttachmentDelivery::CloudLink {
+                attachments.push(attachment);
+                return None;
+            }
+            let carried: usize = attachments
+                .iter()
+                .filter(|attached| attached.delivery == service_api::AttachmentDelivery::Attached)
+                .map(|attached| attached.data.len())
+                .sum();
             let total = encoded_size(carried + attachment.data.len());
             if total > limit {
                 return Some(
@@ -916,6 +938,7 @@ mod tests {
             name: name.to_owned(),
             mime_type: "application/pdf".to_owned(),
             data: Arc::new(vec![0; bytes]),
+            delivery: service_api::AttachmentDelivery::Attached,
         })
     }
 

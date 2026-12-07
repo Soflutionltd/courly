@@ -43,7 +43,7 @@ pub async fn send_scheduled(
 async fn send_email_inner(
     ctx: &ActionContext,
     sync_runtime: Option<&SyncRuntime>,
-    request: SendRequest,
+    mut request: SendRequest,
     scheduled_at: Option<SystemTime>,
 ) -> ActionOutcome {
     let mut mlog = MutationLog::begin("send_email", &request.account_id, &request.draft_id);
@@ -181,6 +181,13 @@ async fn send_email_inner(
         }
     }
 
+    if let Err(error) = host_cloud_attachments(&action_account, &mut request).await {
+        let _ = mark_draft_failed(&ctx.write_db, draft_id_outer).await;
+        let outcome = ActionOutcome::Failed { error };
+        mlog.emit(&outcome);
+        return outcome;
+    }
+
     let conduit_request = match to_conduit_send_request(&request, scheduled_at) {
         Ok(request) => request,
         Err(error) => {
@@ -260,16 +267,14 @@ async fn send_email_inner(
                     )
                 })
                 .await
-            {
-                if let Err(e) = action_account
+                && let Err(e) = action_account
                     .engine
                     .draft_discard(&account, DraftHandle(remote_draft_id))
                     .await
-                {
-                    log::warn!(
-                        "Post-send remote draft discard failed for {account_id_outer}/{draft_id_outer}: {e}"
-                    );
-                }
+            {
+                log::warn!(
+                    "Post-send remote draft discard failed for {account_id_outer}/{draft_id_outer}: {e}"
+                );
             }
             let _ = delete_local_draft(&ctx.write_db, draft_id_outer).await;
             ActionOutcome::Success
@@ -286,6 +291,169 @@ async fn send_email_inner(
     };
     mlog.emit(&outcome);
     outcome
+}
+
+/// Upload every attachment marked `CloudLink` and replace it in the outgoing
+/// message with a download card appended to both the HTML and plain-text
+/// bodies:
+/// - Microsoft Graph -> OneDrive (`host_attachment`)
+/// - Gmail -> Google Drive (`host_attachment`)
+/// - Accounts without a built-in drive (IMAP, iCloud, JMAP) -> Gofile
+///   (zero-config anonymous public link retained 10 days of inactivity).
+async fn host_cloud_attachments(
+    action_account: &crate::conduit::resident::ResidentActionAccount,
+    request: &mut SendRequest,
+) -> Result<(), ActionError> {
+    let (linked, attached): (Vec<_>, Vec<_>) = std::mem::take(&mut request.attachments)
+        .into_iter()
+        .partition(|att| att.delivery == service_api::AttachmentDelivery::CloudLink);
+    request.attachments = attached;
+    if linked.is_empty() {
+        return Ok(());
+    }
+
+    let account = AccountId(request.account_id.clone());
+    let has_drive = action_account
+        .engine
+        .account_capabilities(&account)
+        .map_err(engine_error_to_action_error)?
+        .pim_methods
+        .host_attachment;
+
+    let host_label = match action_account.provider {
+        crate::conduit::ConduitProviderKind::Graph => "OneDrive",
+        crate::conduit::ConduitProviderKind::Gmail => "Google Drive",
+        _ => "Gofile",
+    };
+
+    let mut hosted = Vec::with_capacity(linked.len());
+    for att in linked {
+        let size = att.data.len() as u64;
+        let url = if has_drive {
+            let meta = conduit_types::CloudUploadMeta::new(
+                &att.filename,
+                &att.mime_type,
+                size,
+                conduit_types::ShareScope::Anyone,
+            );
+            let link = action_account
+                .engine
+                .host_attachment(&account, att.data, meta)
+                .map_err(engine_error_to_action_error)?
+                .await
+                .map_err(|error| crate::conduit::account_error_to_action_error(&error))?;
+            link.share_url
+        } else {
+            crate::gofile::upload_attachment(&att.filename, &att.mime_type, att.data)
+                .await
+                .map_err(ActionError::invalid_state)?
+        };
+        hosted.push(CloudLink {
+            filename: att.filename,
+            size,
+            url,
+            host_label,
+        });
+    }
+
+    request.body_html = append_before_body_end(&request.body_html, &cloud_links_html(&hosted));
+    request.body_text = format!("{}{}", request.body_text, cloud_links_text(&hosted));
+    Ok(())
+}
+
+struct CloudLink {
+    filename: String,
+    size: u64,
+    url: String,
+    host_label: &'static str,
+}
+
+fn cloud_links_html(links: &[CloudLink]) -> String {
+    let mut html = String::from(
+        "<div style=\"margin-top:20px;padding:14px 16px;border:1px solid #d0d7de;\
+         border-radius:10px;background-color:#f6f8fa;\
+         font-family:-apple-system,Segoe UI,Arial,sans-serif;font-size:14px;color:#1f2328\">",
+    );
+    for (idx, link) in links.iter().enumerate() {
+        let top_border = if idx > 0 {
+            "border-top:1px solid #e5e7eb;padding-top:10px;margin-top:10px;"
+        } else {
+            ""
+        };
+        html.push_str(&format!(
+            "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" \
+             style=\"border-collapse:collapse;{top_border}\"><tr>\
+             <td style=\"vertical-align:middle;padding-right:12px\">\
+               <div style=\"font-weight:600;color:#1f2328\">{name}</div>\
+               <div style=\"font-size:12px;color:#57606a;margin-top:2px\">{size} &middot; {host}</div>\
+             </td>\
+             <td align=\"right\" style=\"vertical-align:middle;white-space:nowrap\">\
+               <a href=\"{url}\" style=\"display:inline-block;padding:8px 14px;\
+                 background-color:#16b3b0;color:#ffffff;text-decoration:none;\
+                 border-radius:6px;font-weight:600;font-size:13px\">Download</a>\
+             </td>\
+             </tr></table>",
+            url = escape_html(&link.url),
+            name = escape_html(&link.filename),
+            size = human_size(link.size),
+            host = escape_html(link.host_label),
+        ));
+    }
+    html.push_str("</div>");
+    html
+}
+
+fn cloud_links_text(links: &[CloudLink]) -> String {
+    let mut text = String::from("\n\n");
+    for link in links {
+        text.push_str(&format!(
+            "{} ({}, {}): {}\n",
+            link.filename,
+            human_size(link.size),
+            link.host_label,
+            link.url
+        ));
+    }
+    text
+}
+
+/// Insert `block` just before the last `</body>` so it renders inside the
+/// document; a fragment without a body tag gets it appended.
+fn append_before_body_end(html: &str, block: &str) -> String {
+    match html.to_ascii_lowercase().rfind("</body>") {
+        Some(index) => format!("{}{}{}", &html[..index], block, &html[index..]),
+        None => format!("{html}{block}"),
+    }
+}
+
+fn escape_html(raw: &str) -> String {
+    let mut escaped = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
+fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
 }
 
 /// Delete a local draft. If it has a `remote_draft_id`, also deletes
@@ -704,5 +872,48 @@ mod tests {
         // `to_conduit_send_request` schedule round-trip test in
         // `crate::send`).
         assert!(scheduled_send_gate(true).is_ok());
+    }
+
+    fn sample_link() -> CloudLink {
+        CloudLink {
+            filename: "plans <final>.zip".to_string(),
+            size: 300 * 1024 * 1024,
+            url: "https://example.com/s?a=1&b=2".to_string(),
+            host_label: "OneDrive",
+        }
+    }
+
+    #[test]
+    fn cloud_link_block_lands_inside_the_body() {
+        let html = append_before_body_end(
+            "<html><BODY><p>Hi</p></BODY></html>",
+            &cloud_links_html(&[sample_link()]),
+        );
+        let block_at = html.find("plans &lt;final&gt;.zip").expect("escaped name");
+        let body_end = html.find("</BODY>").expect("body end kept");
+        assert!(
+            block_at < body_end,
+            "block must render inside the body: {html}"
+        );
+        assert!(html.contains("href=\"https://example.com/s?a=1&amp;b=2\""));
+        assert!(html.contains("300.0 MB"));
+        assert!(html.contains("OneDrive"));
+        assert!(html.contains(">Download</a>"));
+    }
+
+    #[test]
+    fn cloud_link_block_appends_to_a_fragment() {
+        let html = append_before_body_end("<p>Hi</p>", "<div>x</div>");
+        assert_eq!(html, "<p>Hi</p><div>x</div>");
+    }
+
+    #[test]
+    fn cloud_link_text_lists_name_size_host_and_url() {
+        assert_eq!(
+            cloud_links_text(&[sample_link()]),
+            "\n\nplans <final>.zip (300.0 MB, OneDrive): https://example.com/s?a=1&b=2\n"
+        );
+        assert_eq!(human_size(512), "512 B");
+        assert_eq!(human_size(1536), "1.5 KB");
     }
 }

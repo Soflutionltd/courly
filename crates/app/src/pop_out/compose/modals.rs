@@ -474,16 +474,58 @@ pub(super) fn attachment_list<'a>(
             .padding(PAD_ICON_BTN)
             .style(theme::ButtonClass::BareIcon.style());
 
-        let att_row = row![
-            icon::paperclip().size(ICON_SM).style(text::secondary),
+        let as_link = att.delivery == service_api::AttachmentDelivery::CloudLink;
+        let host_badge = if as_link {
+            let provider = state
+                .from_account
+                .as_ref()
+                .map(|a| a.provider.as_str())
+                .unwrap_or("");
+            Some(match provider {
+                "graph" | "microsoft" | "outlook" | "exchange" => {
+                    t!("compose.cloud_host_onedrive").into_owned()
+                }
+                "gmail_api" | "gmail" | "google" => t!("compose.cloud_host_gdrive").into_owned(),
+                _ => t!("compose.cloud_host_gofile").into_owned(),
+            })
+        } else {
+            None
+        };
+        let (leading_icon, toggle_label) = if as_link {
+            (icon::cloud(), t!("compose.attach_instead"))
+        } else {
+            (icon::paperclip(), t!("compose.send_as_link"))
+        };
+        let delivery_btn = button(
+            row![
+                icon::cloud().size(ICON_XS).style(text::secondary),
+                text(toggle_label).size(TEXT_XS).style(text::secondary),
+            ]
+            .spacing(SPACE_XXS)
+            .align_y(Alignment::Center),
+        )
+        .on_press(Message::PopOut(
+            window_id,
+            PopOutMessage::Compose(ComposeMessage::ToggleAttachmentDelivery(idx)),
+        ))
+        .padding(PAD_ICON_BTN)
+        .style(theme::ButtonClass::Ghost.style());
+
+        let mut att_row = row![
+            leading_icon.size(ICON_SM).style(text::secondary),
             text(&att.name).size(TEXT_SM),
             text(size_label)
                 .size(TEXT_XS)
                 .style(theme::TextClass::Tertiary.style()),
-            remove_btn,
         ]
         .spacing(SPACE_XS)
         .align_y(Alignment::Center);
+
+        if let Some(badge) = host_badge {
+            att_row = att_row.push(text(badge).size(TEXT_XS).style(text::primary));
+        }
+
+        let att_row = att_row.push(delivery_btn).push(remove_btn);
 
         items = items.push(att_row);
     }

@@ -772,6 +772,7 @@ fn stage_and_build_wire(
             mime: att.mime_type,
             filename: att.filename,
             content_id: att.content_id,
+            delivery: att.delivery,
         });
     }
 
@@ -892,12 +893,14 @@ fn prepare_compose_send(
             mime_type: a.mime_type.clone(),
             data: state.attachment_bytes(a).as_ref().clone().into(),
             content_id: None,
+            delivery: a.delivery,
         })
         .chain(inline_images.into_iter().map(|image| SendAttachment {
             filename: image.filename,
             mime_type: image.mime_type,
             data: image.data.into(),
             content_id: Some(image.content_id),
+            delivery: service_api::AttachmentDelivery::Attached,
         }))
         .collect();
 
@@ -941,6 +944,7 @@ mod tests {
             email: "me@example.com".to_string(),
             display_name: Some("Me".to_string()),
             account_name: None,
+            provider: "microsoft".to_string(),
         });
         state.subject = subject.to_string();
         state.body = rte::EditorState::from_html(body_html);

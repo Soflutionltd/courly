@@ -20,8 +20,8 @@ pub use state::{ComposeState, PendingTranslation};
 #[cfg(test)]
 pub use types::AccountInfo;
 pub use types::{
-    ComposeAttachment, DroppedFile, GroupSaveSuccess, RecipientField, attachment_limit,
-    encoded_size,
+    CLOUD_LINK_MAX_BYTES, ComposeAttachment, DroppedFile, GroupSaveSuccess, RecipientField,
+    attachment_limit, encoded_size,
 };
 pub use update::{click_on_translated_text, update_compose};
 pub use view::view_compose_window;

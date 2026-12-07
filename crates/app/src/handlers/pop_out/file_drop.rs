@@ -98,15 +98,21 @@ async fn read_dropped_file(path: PathBuf, limit: usize) -> DroppedFile {
         };
     }
     let size = metadata.len();
-    let encoded = usize::try_from(size).map(crate::pop_out::compose::encoded_size);
-    if encoded.is_err() || encoded.is_ok_and(|encoded| encoded > limit) {
+    if size > crate::pop_out::compose::CLOUD_LINK_MAX_BYTES {
         return DroppedFile::TooLarge { name, size };
     }
+    let encoded = usize::try_from(size).map(crate::pop_out::compose::encoded_size);
+    let delivery = if encoded.is_err() || encoded.is_ok_and(|encoded| encoded > limit) {
+        service_api::AttachmentDelivery::CloudLink
+    } else {
+        service_api::AttachmentDelivery::Attached
+    };
     match tokio::fs::read(&path).await {
         Ok(data) => DroppedFile::Read(ComposeAttachment {
             mime_type: mime_from_extension(&name),
             name,
             data: Arc::new(data),
+            delivery,
         }),
         Err(error) => DroppedFile::Unreadable {
             name,

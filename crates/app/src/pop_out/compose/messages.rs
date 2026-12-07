@@ -139,6 +139,9 @@ pub enum ComposeMessage {
     FilesSelected(Vec<ComposeAttachment>),
     /// Remove an attachment by index.
     RemoveAttachment(usize),
+    /// Switch an attachment between travelling in the message and being
+    /// sent as a cloud download link.
+    ToggleAttachmentDelivery(usize),
     /// Toggle shrinking oversized attached photos to 1600 px before sending.
     ToggleShrinkPhotos,
     // ── Schedule send (Send later) ──

@@ -166,6 +166,7 @@ fn stage(
                 mime: image.mime_type,
                 filename: image.filename,
                 content_id: Some(image.content_id),
+                delivery: service_api::AttachmentDelivery::Attached,
             })
         })
         .collect()

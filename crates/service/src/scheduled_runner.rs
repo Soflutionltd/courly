@@ -118,6 +118,7 @@ pub(crate) async fn drain_due_scheduled(
                         mime_type: att.mime.clone(),
                         data: bytes.into(),
                         content_id: att.content_id.clone(),
+                        delivery: att.delivery,
                     }),
                     Err(e) => {
                         vault_error = Some(format!(

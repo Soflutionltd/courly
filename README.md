@@ -24,7 +24,7 @@
 
 **Courly** is a desktop client for mail, calendar and contacts on macOS, written in Rust. It is a fork of [Ratatoskr](https://github.com/folknor/ratatoskr) by folknor, published by Soflution.
 
-**Status: early, pre-1.0 (0.2.x).** Signed builds for macOS are published on GitHub Releases, often several a day. Microsoft 365 and Outlook.com accounts are the path the maintainer uses. IMAP and JMAP are implemented and covered by automated tests against scripted servers. Several things this project used to announce are not usable yet: sign-in with a Google account, CalDAV calendars and cloud attachments ([What it does](#what-it-does)). The project has one maintainer and has not been audited by a third party.
+**Status: early, pre-1.0 (0.2.x).** Signed builds for macOS are published on GitHub Releases, often several a day. Microsoft 365 and Outlook.com accounts are the path the maintainer uses. IMAP and JMAP are implemented and covered by automated tests against scripted servers. Several things this project used to announce are not usable yet: sign-in with a Google account and CalDAV calendars ([What it does](#what-it-does)). The project has one maintainer and has not been audited by a third party.
 
 ## Is it for you?
 
@@ -109,7 +109,7 @@ Microsoft mailboxes are polled, every 2 seconds by default. The settings offer 2
 | Built-in AI assistant (thread summaries, suggested replies, compose rewrite) | Works, off by default (Settings > AI). Supports local Ollama/OpenAI-compatible servers as well as OpenAI, Claude and Gemini API keys. |
 | Unsubscribe from the reading pane, phishing warnings, sender logos | Works |
 | Light and dark themes, text size, density | Works |
-| Cloud attachments (OneDrive, Google Drive) | Not available. The compose window does not offer them, and the sign-in does not ask for the file scopes. |
+| Large file links (OneDrive, Google Drive, Gofile) | Works. Files over 18 MiB automatically switch to a download link (or click the cloud toggle on any attachment). Microsoft accounts upload to OneDrive (`Files.ReadWrite`), Gmail accounts to Google Drive (`drive.file`), and IMAP/JMAP accounts fall back to Gofile (anonymous public link retained 10 days of inactivity). |
 | Automatic replies | Not available in the interface. |
 | PGP, S/MIME | Not implemented |
 
@@ -184,6 +184,7 @@ The desktop app has no Courly server, no account to create with Soflution, no te
 | You click Unsubscribe | The mailing list's server | The unsubscribe request, or a message to the list. |
 | You click a link | Your browser | The link, with known tracking parameters removed. |
 | You print a message | The servers named in the message | The message's HTML is handed as received to the system's WebKit, with scripts off and no sanitizing pass. WebKit loads every remote resource the message refers to: images, style sheets, fonts, backgrounds. |
+| You send a file as a cloud link on an IMAP or JMAP account | `upload.gofile.io` | The attachment bytes and filename, uploaded to an anonymous Gofile link (retained 10 days of inactivity). Microsoft and Google accounts upload to your own OneDrive or Google Drive instead. |
 
 ### AI
 

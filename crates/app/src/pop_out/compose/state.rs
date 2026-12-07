@@ -487,11 +487,18 @@ impl ComposeState {
     /// front of the From dropdown and selects it. The `parent_account_id` is
     /// the authenticated account that will actually perform the send.
     pub fn set_shared_mailbox_from(&mut self, parent_account_id: &str, shared_email: &str) {
+        let parent_provider = self
+            .from_accounts
+            .iter()
+            .find(|a| a.id == parent_account_id)
+            .map(|a| a.provider.clone())
+            .unwrap_or_else(|| "graph".to_string());
         let shared_info = AccountInfo {
             id: parent_account_id.to_string(),
             email: shared_email.to_string(),
             display_name: None,
             account_name: Some(t!("compose.shared_mailbox", email = shared_email).into_owned()),
+            provider: parent_provider,
         };
         self.from_accounts.insert(0, shared_info.clone());
         self.from_account = Some(shared_info);
@@ -567,7 +574,7 @@ impl ComposeState {
     /// Bytes to send for `attachment`: the shrunk copy when `shrink_photos`
     /// is enabled and available, otherwise the original bytes.
     pub fn attachment_bytes(&self, attachment: &ComposeAttachment) -> std::sync::Arc<Vec<u8>> {
-        if self.shrink_photos {
+        if self.shrink_photos && attachment.delivery == service_api::AttachmentDelivery::Attached {
             let key = super::photo_shrink::photo_cache_key(&attachment.data);
             if let Some(shrunk) = self.shrunk_photos.get(&key) {
                 return std::sync::Arc::clone(shrunk);

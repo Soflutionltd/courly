@@ -41,7 +41,7 @@ const MICROSOFT_GRAPH_TOKEN_URL: &str =
     "https://login.microsoftonline.com/common/oauth2/v2.0/token";
 const MICROSOFT_GRAPH_ME_URL: &str =
     "https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName,displayName,proxyAddresses";
-const MICROSOFT_GRAPH_SCOPES: [&str; 13] = [
+const MICROSOFT_GRAPH_SCOPES: [&str; 14] = [
     "Mail.ReadWrite",
     "Mail.ReadWrite.Shared",
     "Mail.Send",
@@ -50,6 +50,7 @@ const MICROSOFT_GRAPH_SCOPES: [&str; 13] = [
     "MailboxSettings.ReadWrite",
     "Calendars.ReadWrite",
     "Contacts.ReadWrite",
+    "Files.ReadWrite",
     "offline_access",
     "openid",
     "profile",

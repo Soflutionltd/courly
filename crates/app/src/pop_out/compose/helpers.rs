@@ -44,6 +44,7 @@ pub(super) fn accounts_to_info(accounts: &[db::Account]) -> Vec<AccountInfo> {
             email: a.email.clone(),
             display_name: a.display_name.clone(),
             account_name: a.account_name.clone(),
+            provider: a.provider.clone(),
         })
         .collect()
 }
