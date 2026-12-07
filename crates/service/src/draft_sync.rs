@@ -39,9 +39,10 @@ impl DraftSyncCoordinator {
 
     fn lock_for(&self, draft_id: &str) -> Arc<tokio::sync::Mutex<()>> {
         let mut map = self.locks.lock().expect("draft_sync locks poisoned");
-        map.entry(draft_id.to_string())
-            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
-            .clone()
+        Arc::clone(
+            map.entry(draft_id.to_string())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+        )
     }
 }
 
@@ -230,14 +231,12 @@ async fn sync_draft_once(state: &Arc<BootSharedState>, account_id: &str, draft_i
 
     if let Some(old_id) = old_to_discard
         && old_id != remote_id
-    {
-        if let Err(e) = action_account
+        && let Err(e) = action_account
             .engine
             .draft_discard(&account, DraftHandle(old_id))
             .await
-        {
-            log::warn!("draft_sync: discard previous IMAP draft for {draft_id} failed: {e}");
-        }
+    {
+        log::warn!("draft_sync: discard previous IMAP draft for {draft_id} failed: {e}");
     }
 
     crate::mcp::notify_mailbox_changed(state, account_id).await;

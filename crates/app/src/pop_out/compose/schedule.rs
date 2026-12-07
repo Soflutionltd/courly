@@ -124,7 +124,7 @@ fn parse_custom_schedule_at(
 pub fn format_scheduled_confirmation(when: SystemTime) -> String {
     let secs = when
         .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
+        .map_or(0, |d| d.as_secs().cast_signed());
     let tz = TimeZone::system();
     let zoned = Timestamp::from_second(secs)
         .unwrap_or_else(|_| Timestamp::now())
@@ -147,7 +147,7 @@ fn local_datetime_to_ts(date: Date, time: Time, tz: &TimeZone, fallback: Timesta
 }
 
 fn timestamp_to_system_time(ts: Timestamp) -> SystemTime {
-    let secs = ts.as_second().max(0) as u64;
+    let secs = ts.as_second().max(0).cast_unsigned();
     SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
 }
 

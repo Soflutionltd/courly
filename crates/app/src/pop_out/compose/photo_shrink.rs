@@ -134,9 +134,9 @@ mod tests {
 
     fn make_jpeg(w: u32, h: u32, quality: u8) -> Vec<u8> {
         let buf: ImageBuffer<Rgb<u8>, Vec<u8>> = ImageBuffer::from_fn(w, h, |x, y| {
-            let r = ((x * 7 + y * 3) % 256) as u8;
-            let g = ((x * 11 + y * 5) % 256) as u8;
-            let b = ((x * 13 + y * 17) % 256) as u8;
+            let r = u8::try_from((x * 7 + y * 3) % 256).expect("mod 256 fits in u8");
+            let g = u8::try_from((x * 11 + y * 5) % 256).expect("mod 256 fits in u8");
+            let b = u8::try_from((x * 13 + y * 17) % 256).expect("mod 256 fits in u8");
             Rgb([r, g, b])
         });
         let mut out = Vec::new();

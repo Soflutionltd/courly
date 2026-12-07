@@ -426,7 +426,7 @@ impl ReadyApp {
             ),
             ReadingPaneEvent::SummarizeThread => self.handle_summarize_current_thread(),
             ReadingPaneEvent::ReplyWithSuggestedText(reply_text) => {
-                self.handle_reply_with_suggested_text(reply_text)
+                self.handle_reply_with_suggested_text(&reply_text)
             }
             ReadingPaneEvent::ReplyAllToMessage { message_index } => self
                 .handle_reading_pane_compose(

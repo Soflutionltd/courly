@@ -39,7 +39,7 @@ impl ReadyApp {
         let Some(client) = self.service_client.clone() else {
             return links;
         };
-        let client_ai = client.clone();
+        let client_ai = std::sync::Arc::clone(&client);
         Task::batch([
             Task::perform(
                 async move { client.mcp_status().await.map_err(|e| e.to_string()) },
@@ -341,7 +341,7 @@ impl ReadyApp {
             })
             .collect();
 
-        let client_replies = client.clone();
+        let client_replies = std::sync::Arc::clone(&client);
         let items_replies = items.clone();
         let tid_summary = thread_id.clone();
         let tid_replies = thread_id;
@@ -376,7 +376,7 @@ impl ReadyApp {
         ])
     }
 
-    pub(crate) fn handle_reply_with_suggested_text(&mut self, reply_text: String) -> Task<Message> {
+    pub(crate) fn handle_reply_with_suggested_text(&mut self, reply_text: &str) -> Task<Message> {
         let Some(last_idx) = self.reading_pane.thread_messages.len().checked_sub(1) else {
             return Task::none();
         };
@@ -390,7 +390,7 @@ impl ReadyApp {
             && let Some(crate::pop_out::PopOutWindow::Compose(state)) =
                 self.pop_out_windows.get_mut(&id)
         {
-            state.body.replace_with_translation(&reply_text, false);
+            state.body.replace_with_translation(reply_text, false);
         }
         task
     }

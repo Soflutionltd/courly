@@ -214,22 +214,18 @@ pub(crate) async fn handle_save_config(
 
     write_db
         .with_write(move |conn| {
-            db::db::queries::set_setting(conn, "ai_enabled", &enabled_str)
-                .map_err(|e| e.to_string())?;
-            db::db::queries::set_setting(conn, "ai_provider", &provider_str)
-                .map_err(|e| e.to_string())?;
+            db::db::queries::set_setting(conn, "ai_enabled", &enabled_str)?;
+            db::db::queries::set_setting(conn, "ai_provider", &provider_str)?;
             if !model_val.is_empty() {
-                db::db::queries::set_setting(conn, model_key, &model_val)
-                    .map_err(|e| e.to_string())?;
+                db::db::queries::set_setting(conn, model_key, &model_val)?;
             }
             if let Some(url) = server_url_val
                 && !url.is_empty()
             {
-                db::db::queries::set_setting(conn, "ollama_server_url", &url)
-                    .map_err(|e| e.to_string())?;
+                db::db::queries::set_setting(conn, "ollama_server_url", &url)?;
             }
             if let Some((key_name, val)) = encrypted_key {
-                db::db::queries::set_setting(conn, key_name, &val).map_err(|e| e.to_string())?;
+                db::db::queries::set_setting(conn, key_name, &val)?;
             }
             Ok(())
         })

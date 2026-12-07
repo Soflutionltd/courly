@@ -42,7 +42,7 @@ fn collect_from_path(path: &Path, out: &mut Vec<ParsedArchiveMessage>) -> Result
             .map_err(|e| format!("read directory {}: {e}", path.display()))?
             .filter_map(Result::ok)
             .collect();
-        entries.sort_by_key(|e| e.file_name());
+        entries.sort_by_key(std::fs::DirEntry::file_name);
         for entry in entries {
             let child = entry.path();
             let name = entry.file_name();
@@ -114,18 +114,19 @@ fn collect_from_file(path: &Path, out: &mut Vec<ParsedArchiveMessage>) -> Result
                         out.push(msg);
                     }
                 }
-            } else if is_inside_maildir(path) || looks_like_rfc822(&bytes) {
-                if let Some(msg) = parse_rfc822_message(bytes, maildir_seen) {
-                    out.push(msg);
-                }
+            } else if (is_inside_maildir(path) || looks_like_rfc822(&bytes))
+                && let Some(msg) = parse_rfc822_message(bytes, maildir_seen)
+            {
+                out.push(msg);
             }
         }
         _ => {
             // Maildir filenames often contain dots (e.g. `1700000000.M123P456.host:2,S`).
-            if is_inside_maildir(path) && looks_like_rfc822(&bytes) {
-                if let Some(msg) = parse_rfc822_message(bytes, maildir_seen) {
-                    out.push(msg);
-                }
+            if is_inside_maildir(path)
+                && looks_like_rfc822(&bytes)
+                && let Some(msg) = parse_rfc822_message(bytes, maildir_seen)
+            {
+                out.push(msg);
             }
         }
     }
@@ -285,7 +286,7 @@ fn trim_trailing_blank_line(mut raw: Vec<u8>) -> Vec<u8> {
 }
 
 fn parse_rfc822_message(raw: Vec<u8>, maildir_seen: Option<bool>) -> Option<ParsedArchiveMessage> {
-    if raw.iter().all(|b| b.is_ascii_whitespace()) {
+    if raw.iter().all(u8::is_ascii_whitespace) {
         return None;
     }
     let parser = MessageParser::default();
@@ -296,7 +297,7 @@ fn parse_rfc822_message(raw: Vec<u8>, maildir_seen: Option<bool>) -> Option<Pars
                 .message_id()
                 .map(normalize_message_id)
                 .filter(|s| !s.is_empty());
-            let ts = msg.date().map(|d| d.to_timestamp());
+            let ts = msg.date().map(mail_parser::DateTime::to_timestamp);
             let seen = detect_seen_from_headers(&msg);
             (mid, ts, seen)
         }
@@ -318,13 +319,12 @@ fn detect_seen_from_headers(msg: &mail_parser::Message<'_>) -> Option<bool> {
             if let HeaderValue::Text(val) = header.value() {
                 return Some(val.contains('R'));
             }
-        } else if name.eq_ignore_ascii_case("x-mozilla-status") {
-            if let HeaderValue::Text(val) = header.value()
-                && let Ok(bits) = u32::from_str_radix(val.trim(), 16)
-            {
-                // Thunderbird MSG_FLAG_READ = 0x0001.
-                return Some((bits & 0x0001) != 0);
-            }
+        } else if name.eq_ignore_ascii_case("x-mozilla-status")
+            && let HeaderValue::Text(val) = header.value()
+            && let Ok(bits) = u32::from_str_radix(val.trim(), 16)
+        {
+            // Thunderbird MSG_FLAG_READ = 0x0001.
+            return Some((bits & 0x0001) != 0);
         }
     }
     None
@@ -336,7 +336,7 @@ mod tests {
 
     #[test]
     fn parses_single_eml_with_metadata() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("tempdir");
         let eml = dir.path().join("invoice.eml");
         fs::write(
             &eml,
@@ -349,9 +349,9 @@ mod tests {
               \r\n\
               Hello Bob!\r\n",
         )
-        .unwrap();
+        .expect("write eml");
 
-        let msgs = extract_messages_from_path(&eml).unwrap();
+        let msgs = extract_messages_from_path(&eml).expect("extract eml");
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].message_id.as_deref(), Some("inv-001@example.com"));
         assert!(msgs[0].received_at.is_some());
@@ -383,7 +383,7 @@ Second body\n";
         assert!(first_text.contains("From the desk of Alice"));
         assert!(first_text.contains(">From nested quote"));
 
-        let parsed = parse_rfc822_message(chunks[1].clone(), None).unwrap();
+        let parsed = parse_rfc822_message(chunks[1].clone(), None).expect("parse second chunk");
         assert_eq!(parsed.message_id.as_deref(), Some("m2@example.com"));
         assert!(!parsed.seen, "X-Mozilla-Status: 0000 means unread");
     }
@@ -402,42 +402,42 @@ Second body\n";
 
     #[test]
     fn walks_apple_mail_bundle_thunderbird_sbd_and_maildir() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().expect("tempdir");
 
         // Apple Mail .mbox bundle with Messages/*.emlx + Info.plist
         let apple_msgs = dir.path().join("Archive.mbox").join("Messages");
-        fs::create_dir_all(&apple_msgs).unwrap();
+        fs::create_dir_all(&apple_msgs).expect("create apple dir");
         fs::write(
             dir.path().join("Archive.mbox").join("Info.plist"),
             b"<plist/>",
         )
-        .unwrap();
+        .expect("write plist");
         let raw_apple = b"From: a@example.com\nSubject: Apple\nMessage-ID: <a1@ex.com>\n\nBody\n";
         let mut emlx = format!("{}\n", raw_apple.len()).into_bytes();
         emlx.extend_from_slice(raw_apple);
         emlx.extend_from_slice(b"<plist/>");
-        fs::write(apple_msgs.join("101.emlx"), emlx).unwrap();
+        fs::write(apple_msgs.join("101.emlx"), emlx).expect("write emlx");
 
         // Thunderbird .sbd folder with extensionless mbox + .msf index
         let tb = dir.path().join("Inbox.sbd");
-        fs::create_dir_all(&tb).unwrap();
-        fs::write(tb.join("Projects.msf"), b"// mork index").unwrap();
+        fs::create_dir_all(&tb).expect("create tb dir");
+        fs::write(tb.join("Projects.msf"), b"// mork index").expect("write msf");
         fs::write(
             tb.join("Projects"),
             b"From x@ex.com Mon Dec  2 10:00:00 2024\nFrom: x@ex.com\nSubject: TB\nMessage-ID: <tb1@ex.com>\n\nHi\n",
         )
-        .unwrap();
+        .expect("write tb mbox");
 
         // Maildir cur/ with unread filename
         let maildir_cur = dir.path().join("Maildir").join("cur");
-        fs::create_dir_all(&maildir_cur).unwrap();
+        fs::create_dir_all(&maildir_cur).expect("create maildir");
         fs::write(
             maildir_cur.join("1700000000.M1P1.host:2,"),
             b"From: m@ex.com\nSubject: MD\nMessage-ID: <md1@ex.com>\n\nUnread\n",
         )
-        .unwrap();
+        .expect("write maildir msg");
 
-        let extracted = extract_messages_from_path(dir.path()).unwrap();
+        let extracted = extract_messages_from_path(dir.path()).expect("extract tree");
         assert_eq!(extracted.len(), 3);
         let ids: Vec<_> = extracted
             .iter()
@@ -449,7 +449,7 @@ Second body\n";
         let md = extracted
             .iter()
             .find(|m| m.message_id.as_deref() == Some("md1@ex.com"))
-            .unwrap();
+            .expect("find maildir msg");
         assert!(!md.seen);
     }
 }
