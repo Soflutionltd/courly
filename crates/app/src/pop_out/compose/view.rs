@@ -52,7 +52,7 @@ pub fn view_compose_window<'a>(
         .push(crate::ui::widgets::divider())
         .push(body);
 
-    if !state.attachments.is_empty() {
+    if !state.attachments.is_empty() || state.pending_folder_archives > 0 {
         content = content.push(crate::ui::widgets::divider());
         content = content.push(attachment_list(window_id, state));
     }

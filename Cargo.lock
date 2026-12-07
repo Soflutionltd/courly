@@ -402,6 +402,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "whatlang",
+ "zip",
 ]
 
 [[package]]
