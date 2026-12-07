@@ -272,6 +272,9 @@ impl ReadyApp {
             }
             Message::AgentServerStatus(result) => self.handle_agent_server_status(result),
             Message::AiConfigLoaded(result) => self.handle_ai_config_loaded(result),
+            Message::CloudStorageConfigLoaded(result) => {
+                self.handle_cloud_storage_config_loaded(result)
+            }
             Message::AiThreadSummaryLoaded { thread_id, result } => {
                 self.reading_pane.apply_ai_summary(&thread_id, result);
                 Task::none()

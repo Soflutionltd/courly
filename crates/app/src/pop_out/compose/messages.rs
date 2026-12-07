@@ -142,6 +142,10 @@ pub enum ComposeMessage {
     /// Switch an attachment between travelling in the message and being
     /// sent as a cloud download link.
     ToggleAttachmentDelivery(usize),
+    /// Open or close the inline cloud-host chooser for attachment `idx`.
+    ToggleAttachmentHostMenu(usize),
+    /// Pick an explicit cloud host for attachment `idx`.
+    SetAttachmentCloudHost(usize, service_api::CloudAttachmentHost),
     /// Toggle shrinking oversized attached photos to 1600 px before sending.
     ToggleShrinkPhotos,
     // ── Schedule send (Send later) ──

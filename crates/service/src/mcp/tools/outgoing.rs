@@ -167,6 +167,7 @@ fn stage(
                 filename: image.filename,
                 content_id: Some(image.content_id),
                 delivery: service_api::AttachmentDelivery::Attached,
+                cloud_host: service_api::CloudAttachmentHost::Auto,
             })
         })
         .collect()

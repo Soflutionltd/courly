@@ -700,7 +700,7 @@ fn hint_microsoft_account(params: &mut Vec<(String, String)>, address: &str) {
     params.push(("login_hint".to_string(), address.to_string()));
 }
 
-pub(super) fn open_browser_url(url: &str) -> Result<(), String> {
+pub(crate) fn open_browser_url(url: &str) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
         std::process::Command::new("xdg-open")

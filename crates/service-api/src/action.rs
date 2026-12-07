@@ -395,6 +395,10 @@ pub struct SendWireAttachment {
     /// How the file reaches the recipients. Absent means attached.
     #[serde(default)]
     pub delivery: AttachmentDelivery,
+    /// Optional target host when `delivery == AttachmentDelivery::CloudLink`.
+    /// Absent means `CloudAttachmentHost::Auto`.
+    #[serde(default)]
+    pub cloud_host: CloudAttachmentHost,
 }
 
 /// How one attachment reaches the recipients.
@@ -404,10 +408,28 @@ pub enum AttachmentDelivery {
     /// A copy of the file travels inside the message.
     #[default]
     Attached,
-    /// The file is uploaded to the sending account's cloud drive (OneDrive
-    /// or Google Drive), or to Gofile for accounts without a built-in drive,
-    /// and the message carries a download link anyone can open.
+    /// The file is uploaded to a cloud drive (OneDrive, Google Drive) or to
+    /// Gofile, and the message carries a download link anyone can open.
     CloudLink,
+}
+
+/// Where a `CloudLink` attachment is uploaded when the message is sent.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CloudAttachmentHost {
+    /// Follow the user's global default setting, or fall back to the sending
+    /// account's own drive (OneDrive / Google Drive) and finally Gofile.
+    #[default]
+    Auto,
+    /// Upload using a connected mail account's cloud drive (e.g. a Gmail
+    /// account's Google Drive when sending from Outlook).
+    MailAccount { account_id: String },
+    /// Upload using a standalone storage-only cloud connection configured in
+    /// Settings.
+    StorageAccount { storage_id: String },
+    /// Upload to Gofile (free anonymous public link, retained 10 days of
+    /// inactivity).
+    Gofile,
 }
 
 /// Where the Service should look for the attachment bytes during the
@@ -753,6 +775,7 @@ mod tests {
                 filename: "report.pdf".into(),
                 content_id: None,
                 delivery: AttachmentDelivery::CloudLink,
+                cloud_host: CloudAttachmentHost::Gofile,
             }],
             scheduled_at: None,
         };
@@ -773,6 +796,7 @@ mod tests {
         }))
         .expect("deserialize");
         assert_eq!(attachment.delivery, AttachmentDelivery::Attached);
+        assert_eq!(attachment.cloud_host, CloudAttachmentHost::Auto);
     }
 
     #[test]

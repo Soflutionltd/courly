@@ -3695,6 +3695,7 @@ fn parse_send_attachment(
                 )));
             }
         },
+        cloud_host: service_api::CloudAttachmentHost::Auto,
     })
 }
 

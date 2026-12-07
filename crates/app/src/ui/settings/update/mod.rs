@@ -264,6 +264,42 @@ impl Component for Settings {
                 let params = self.build_ai_config_update();
                 return (Task::none(), Some(SettingsEvent::SaveAiConfig(params)));
             }
+            SettingsMessage::SetCloudDefaultHost(host) => {
+                self.cloud_default_host = host.clone();
+                self.cloud_storage_status_note = None;
+                return (
+                    Task::none(),
+                    Some(SettingsEvent::SetCloudStorageDefault(host)),
+                );
+            }
+            SettingsMessage::ConnectCloudStorage(provider) => {
+                self.cloud_storage_status_note = None;
+                return (
+                    Task::none(),
+                    Some(SettingsEvent::ConnectCloudStorage {
+                        provider,
+                        google_client_id: self.cloud_storage_google_client_id.clone(),
+                        google_client_secret: self.cloud_storage_google_client_secret.clone(),
+                    }),
+                );
+            }
+            SettingsMessage::DisconnectCloudStorage(storage_id) => {
+                self.cloud_storage_status_note = None;
+                return (
+                    Task::none(),
+                    Some(SettingsEvent::DisconnectCloudStorage(storage_id)),
+                );
+            }
+            SettingsMessage::SetCloudGoogleClientId(v) => {
+                self.cloud_storage_google_client_id = v;
+                self.cloud_storage_status_note = None;
+                return (Task::none(), None);
+            }
+            SettingsMessage::SetCloudGoogleClientSecret(v) => {
+                self.cloud_storage_google_client_secret = v;
+                self.cloud_storage_status_note = None;
+                return (Task::none(), None);
+            }
             SettingsMessage::CreateAgentAccess => {
                 self.delete_access_armed = None;
                 return (Task::none(), Some(SettingsEvent::CreateAgentAccess));
@@ -1492,6 +1528,16 @@ impl Settings {
         self.ai_has_api_key = summary.has_api_key;
         self.ai_api_key_input.clear();
         self.ai_saving = false;
+    }
+
+    pub fn apply_cloud_storage_config(&mut self, summary: service_api::CloudStorageConfigSummary) {
+        self.cloud_default_host = summary.default_host;
+        self.cloud_storage_accounts = summary.storage_accounts;
+        self.cloud_storage_has_google_client = summary.has_google_oauth_client;
+        if summary.has_google_oauth_client {
+            self.cloud_storage_show_google_client_fields = false;
+        }
+        self.cloud_storage_busy = false;
     }
 }
 

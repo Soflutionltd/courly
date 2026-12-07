@@ -258,6 +258,8 @@ pub struct SendAttachment {
     pub content_id: Option<String>,
     /// Whether the file travels in the message or as a cloud link.
     pub delivery: crate::AttachmentDelivery,
+    /// Target host when `delivery == AttachmentDelivery::CloudLink`.
+    pub cloud_host: crate::CloudAttachmentHost,
 }
 
 /// Everything needed to send a single email.

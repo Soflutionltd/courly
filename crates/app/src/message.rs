@@ -198,6 +198,7 @@ pub enum Message {
     /// after Settings switched it or replaced its token.
     AgentServerStatus(Result<service_api::McpStatusAck, String>),
     AiConfigLoaded(Result<service_api::AiConfigSummary, String>),
+    CloudStorageConfigLoaded(Result<service_api::CloudStorageConfigSummary, String>),
     AiThreadSummaryLoaded {
         thread_id: String,
         result: Result<String, String>,

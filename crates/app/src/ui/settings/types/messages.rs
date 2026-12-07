@@ -87,6 +87,12 @@ pub enum SettingsMessage {
     SetAiServerUrl(String),
     SetAiApiKey(String),
     SaveAiConfig,
+    // Large file cloud links
+    SetCloudDefaultHost(service_api::CloudAttachmentHost),
+    ConnectCloudStorage(service_api::CloudStorageProvider),
+    DisconnectCloudStorage(String),
+    SetCloudGoogleClientId(String),
+    SetCloudGoogleClientSecret(String),
     /// The user asked for an access made by hand.
     CreateAgentAccess,
     /// The user clicked Remove next to an access. The first click only asks
@@ -369,6 +375,16 @@ pub enum SettingsEvent {
     SetAgentServerEnabled(bool),
     /// Request the App to persist built-in AI assistant settings via Service.
     SaveAiConfig(service_api::AiConfigUpdateParams),
+    /// Request the App to save the default cloud host for large attachments.
+    SetCloudStorageDefault(service_api::CloudAttachmentHost),
+    /// Request the App to start a storage-only OAuth sign-in for OneDrive or Google Drive.
+    ConnectCloudStorage {
+        provider: service_api::CloudStorageProvider,
+        google_client_id: String,
+        google_client_secret: String,
+    },
+    /// Request the App to disconnect a standalone storage-only Drive/OneDrive account.
+    DisconnectCloudStorage(String),
     /// Request the App to create an access made by hand.
     CreateAgentAccess,
     /// Request the App to remove an access.

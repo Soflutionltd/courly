@@ -37,6 +37,8 @@ pub struct ComposeAttachment {
     pub data: Arc<Vec<u8>>,
     /// Whether the file travels in the message or as a cloud download link.
     pub delivery: service_api::AttachmentDelivery,
+    /// Optional explicit cloud host override when `delivery == CloudLink`.
+    pub cloud_host: service_api::CloudAttachmentHost,
 }
 
 /// Largest total of attached file bytes a message carries before the
@@ -228,6 +230,7 @@ mod tests {
             mime_type: "application/octet-stream".to_string(),
             data: Arc::new(vec![0; mib * 1024 * 1024]),
             delivery,
+            cloud_host: service_api::CloudAttachmentHost::Auto,
         }
     }
 

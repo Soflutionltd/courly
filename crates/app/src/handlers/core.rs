@@ -1328,6 +1328,15 @@ impl ReadyApp {
             } => self.unblock_sender(account_id, address),
             SettingsEvent::SetAgentServerEnabled(enabled) => self.set_agent_server_enabled(enabled),
             SettingsEvent::SaveAiConfig(params) => self.save_ai_config(params),
+            SettingsEvent::SetCloudStorageDefault(host) => self.set_cloud_storage_default(host),
+            SettingsEvent::ConnectCloudStorage {
+                provider,
+                google_client_id,
+                google_client_secret,
+            } => self.connect_cloud_storage(provider, &google_client_id, &google_client_secret),
+            SettingsEvent::DisconnectCloudStorage(storage_id) => {
+                self.disconnect_cloud_storage(storage_id)
+            }
             SettingsEvent::CreateAgentAccess => self.create_agent_access(),
             SettingsEvent::DeleteAgentAccess(id) => self.delete_agent_access(id),
             SettingsEvent::ConnectAgent(agent) => self.connect_agent(agent),

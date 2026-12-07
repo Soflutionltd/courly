@@ -113,6 +113,7 @@ async fn read_dropped_file(path: PathBuf, limit: usize) -> DroppedFile {
             name,
             data: Arc::new(data),
             delivery,
+            cloud_host: service_api::CloudAttachmentHost::Auto,
         }),
         Err(error) => DroppedFile::Unreadable {
             name,

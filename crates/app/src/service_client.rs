@@ -1674,6 +1674,47 @@ impl ServiceClient {
             .await
     }
 
+    /// Read standalone cloud storage accounts and default large-file host.
+    pub async fn cloud_storage_get_config(
+        &self,
+    ) -> Result<service_api::CloudStorageConfigSummary, ClientError> {
+        self.request(RequestParams::CloudStorageGetConfig).await
+    }
+
+    /// Exchange a browser-captured OAuth code for a standalone OneDrive or
+    /// Google Drive connection stored encrypted Service-side.
+    pub async fn cloud_storage_connect(
+        &self,
+        params: service_api::CloudStorageConnectParams,
+    ) -> Result<service_api::CloudStorageConfigSummary, ClientError> {
+        self.request(RequestParams::CloudStorageConnect {
+            params: Box::new(params),
+        })
+        .await
+    }
+
+    /// Disconnect a standalone storage-only Drive/OneDrive connection.
+    pub async fn cloud_storage_disconnect(
+        &self,
+        storage_id: String,
+    ) -> Result<service_api::CloudStorageConfigSummary, ClientError> {
+        self.request(RequestParams::CloudStorageDisconnect {
+            params: service_api::CloudStorageDisconnectParams { storage_id },
+        })
+        .await
+    }
+
+    /// Persist the global default large-file cloud host preference.
+    pub async fn cloud_storage_set_default(
+        &self,
+        default_host: service_api::CloudAttachmentHost,
+    ) -> Result<service_api::CloudStorageConfigSummary, ClientError> {
+        self.request(RequestParams::CloudStorageSetDefault {
+            params: service_api::CloudStorageSetDefaultParams { default_host },
+        })
+        .await
+    }
+
     /// Switch the local MCP server on or off via `mcp.set_enabled`. The
     /// answer carries the state that results, port conflict included.
     pub async fn mcp_set_enabled(

@@ -40,6 +40,7 @@ impl ReadyApp {
             return links;
         };
         let client_ai = std::sync::Arc::clone(&client);
+        let client_cloud = std::sync::Arc::clone(&client);
         Task::batch([
             Task::perform(
                 async move { client.mcp_status().await.map_err(|e| e.to_string()) },
@@ -48,6 +49,15 @@ impl ReadyApp {
             Task::perform(
                 async move { client_ai.ai_get_config().await.map_err(|e| e.to_string()) },
                 Message::AiConfigLoaded,
+            ),
+            Task::perform(
+                async move {
+                    client_cloud
+                        .cloud_storage_get_config()
+                        .await
+                        .map_err(|e| e.to_string())
+                },
+                Message::CloudStorageConfigLoaded,
             ),
             links,
         ])
@@ -309,6 +319,207 @@ impl ReadyApp {
                     self.settings.ai_status_note = Some(error);
                 } else {
                     log::warn!("AI config not loaded: {error}");
+                }
+            }
+        }
+        Task::none()
+    }
+
+    pub(crate) fn set_cloud_storage_default(
+        &mut self,
+        default_host: service_api::CloudAttachmentHost,
+    ) -> Task<Message> {
+        let Some(client) = self.service_client.clone() else {
+            self.settings.cloud_storage_status_note =
+                Some(t!("settings.cloud_links.service_unavailable").into_owned());
+            return Task::none();
+        };
+        self.settings.cloud_storage_busy = true;
+        self.settings.cloud_storage_status_note = None;
+        Task::perform(
+            async move {
+                client
+                    .cloud_storage_set_default(default_host)
+                    .await
+                    .map_err(|e| e.to_string())
+            },
+            Message::CloudStorageConfigLoaded,
+        )
+    }
+
+    pub(crate) fn disconnect_cloud_storage(&mut self, storage_id: String) -> Task<Message> {
+        let Some(client) = self.service_client.clone() else {
+            self.settings.cloud_storage_status_note =
+                Some(t!("settings.cloud_links.service_unavailable").into_owned());
+            return Task::none();
+        };
+        self.settings.cloud_storage_busy = true;
+        self.settings.cloud_storage_status_note = None;
+        Task::perform(
+            async move {
+                client
+                    .cloud_storage_disconnect(storage_id)
+                    .await
+                    .map_err(|e| e.to_string())
+            },
+            Message::CloudStorageConfigLoaded,
+        )
+    }
+
+    pub(crate) fn connect_cloud_storage(
+        &mut self,
+        provider: service_api::CloudStorageProvider,
+        google_client_id: &str,
+        google_client_secret: &str,
+    ) -> Task<Message> {
+        let Some(client) = self.service_client.clone() else {
+            self.settings.cloud_storage_status_note =
+                Some(t!("settings.cloud_links.service_unavailable").into_owned());
+            return Task::none();
+        };
+
+        let (client_id, client_secret) = match provider {
+            service_api::CloudStorageProvider::OneDrive => {
+                (rtsk::oauth::MICROSOFT_DEFAULT_CLIENT_ID.to_string(), None)
+            }
+            service_api::CloudStorageProvider::GoogleDrive => {
+                let mut cid = google_client_id.trim().to_string();
+                if cid.is_empty()
+                    && let Some(env_id) = option_env!("COURLY_GOOGLE_CLIENT_ID")
+                        .map(str::to_string)
+                        .or_else(|| std::env::var("COURLY_GOOGLE_CLIENT_ID").ok())
+                        .filter(|s| !s.trim().is_empty())
+                {
+                    cid = env_id.trim().to_string();
+                }
+                if cid.is_empty() {
+                    let db_cid = self
+                        .db
+                        .with_read_sync(|conn| {
+                            Ok(conn
+                                .query_row(
+                                    "SELECT oauth_client_id FROM accounts WHERE oauth_provider = 'google' AND oauth_client_id IS NOT NULL AND oauth_client_id != '' LIMIT 1",
+                                    [],
+                                    |row| row.get::<_, String>(0),
+                                )
+                                .ok())
+                        })
+                        .ok()
+                        .flatten();
+                    if let Some(found) = db_cid {
+                        cid = found;
+                    }
+                }
+                if cid.is_empty() {
+                    self.settings.cloud_storage_show_google_client_fields = true;
+                    self.settings.cloud_storage_status_note =
+                        Some(t!("settings.cloud_links.google_client_id_required").into_owned());
+                    return Task::none();
+                }
+                let secret = Some(google_client_secret.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        option_env!("COURLY_GOOGLE_CLIENT_SECRET")
+                            .map(str::to_string)
+                            .or_else(|| std::env::var("COURLY_GOOGLE_CLIENT_SECRET").ok())
+                            .filter(|s| !s.trim().is_empty())
+                    });
+                (cid, secret)
+            }
+        };
+
+        self.settings.cloud_storage_busy = true;
+        self.settings.cloud_storage_status_note =
+            Some(t!("settings.cloud_links.waiting_browser").into_owned());
+
+        Task::perform(
+            async move {
+                let auth_request = match provider {
+                    service_api::CloudStorageProvider::OneDrive => {
+                        rtsk::oauth::OAuthAuthorizationRequest {
+                            auth_url:
+                                "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
+                                    .to_string(),
+                            client_id: client_id.clone(),
+                            scopes: vec![
+                                "Files.ReadWrite".to_string(),
+                                "offline_access".to_string(),
+                                "openid".to_string(),
+                                "profile".to_string(),
+                                "User.Read".to_string(),
+                            ],
+                            use_pkce: true,
+                            extra_auth_params: vec![
+                                ("prompt".to_string(), "select_account".to_string()),
+                                ("response_mode".to_string(), "query".to_string()),
+                            ],
+                        }
+                    }
+                    service_api::CloudStorageProvider::GoogleDrive => {
+                        rtsk::oauth::OAuthAuthorizationRequest {
+                            auth_url: "https://accounts.google.com/o/oauth2/v2/auth".to_string(),
+                            client_id: client_id.clone(),
+                            scopes: vec![
+                                "https://www.googleapis.com/auth/drive.file".to_string(),
+                                "openid".to_string(),
+                                "email".to_string(),
+                                "profile".to_string(),
+                            ],
+                            use_pkce: true,
+                            extra_auth_params: vec![
+                                ("access_type".to_string(), "offline".to_string()),
+                                ("prompt".to_string(), "consent".to_string()),
+                            ],
+                        }
+                    }
+                };
+                let open_url = |url: &str| -> Result<(), String> {
+                    crate::ui::add_account::open_browser_url(url)
+                };
+                let flow =
+                    rtsk::oauth::run_oauth_authorization_flow(auth_request, &open_url).await?;
+                let params = service_api::CloudStorageConnectParams {
+                    provider,
+                    code: service_api::RedactedString::new(flow.code),
+                    redirect_uri: flow.redirect_uri,
+                    code_verifier: flow.code_verifier,
+                    client_id,
+                    client_secret: client_secret.map(service_api::RedactedString::new),
+                };
+                client
+                    .cloud_storage_connect(params)
+                    .await
+                    .map_err(|e| e.to_string())
+            },
+            Message::CloudStorageConfigLoaded,
+        )
+    }
+
+    pub(crate) fn handle_cloud_storage_config_loaded(
+        &mut self,
+        result: Result<service_api::CloudStorageConfigSummary, String>,
+    ) -> Task<Message> {
+        let was_busy = self.settings.cloud_storage_busy;
+        self.settings.cloud_storage_busy = false;
+        match result {
+            Ok(summary) => {
+                self.settings.apply_cloud_storage_config(summary.clone());
+                for window in self.pop_out_windows.values_mut() {
+                    if let crate::pop_out::PopOutWindow::Compose(compose) = window {
+                        compose.cloud_storage_accounts = summary.storage_accounts.clone();
+                        compose.cloud_default_host = summary.default_host.clone();
+                    }
+                }
+                if was_busy {
+                    self.settings.cloud_storage_status_note =
+                        Some(t!("settings.cloud_links.saved").into_owned());
+                }
+            }
+            Err(error) => {
+                if was_busy {
+                    self.settings.cloud_storage_status_note = Some(error);
+                } else {
+                    log::warn!("Cloud storage config not loaded: {error}");
                 }
             }
         }

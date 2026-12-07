@@ -181,7 +181,9 @@ async fn send_email_inner(
         }
     }
 
-    if let Err(error) = host_cloud_attachments(&action_account, &mut request).await {
+    if let Err(error) =
+        host_cloud_attachments(ctx, sync_runtime, &action_account, &mut request).await
+    {
         let _ = mark_draft_failed(&ctx.write_db, draft_id_outer).await;
         let outcome = ActionOutcome::Failed { error };
         mlog.emit(&outcome);
@@ -296,11 +298,15 @@ async fn send_email_inner(
 /// Upload every attachment marked `CloudLink` and replace it in the outgoing
 /// message with a download card appended to both the HTML and plain-text
 /// bodies:
-/// - Microsoft Graph -> OneDrive (`host_attachment`)
-/// - Gmail -> Google Drive (`host_attachment`)
-/// - Accounts without a built-in drive (IMAP, iCloud, JMAP) -> Gofile
-///   (zero-config anonymous public link retained 10 days of inactivity).
+/// - Explicit `Gofile` -> Gofile (free anonymous public link, 10d inactivity)
+/// - Explicit `MailAccount { account_id }` -> that mail account's OneDrive or
+///   Google Drive via `host_attachment`
+/// - Explicit `StorageAccount { storage_id }` -> standalone storage-only
+///   OneDrive or Google Drive configured in Settings
+/// - `Auto` -> global default from Settings, or sender's drive -> Gofile.
 async fn host_cloud_attachments(
+    ctx: &ActionContext,
+    sync_runtime: &SyncRuntime,
     action_account: &crate::conduit::resident::ResidentActionAccount,
     request: &mut SendRequest,
 ) -> Result<(), ActionError> {
@@ -312,42 +318,96 @@ async fn host_cloud_attachments(
         return Ok(());
     }
 
-    let account = AccountId(request.account_id.clone());
-    let has_drive = action_account
-        .engine
-        .account_capabilities(&account)
-        .map_err(engine_error_to_action_error)?
-        .pim_methods
-        .host_attachment;
-
-    let host_label = match action_account.provider {
-        crate::conduit::ConduitProviderKind::Graph => "OneDrive",
-        crate::conduit::ConduitProviderKind::Gmail => "Google Drive",
-        _ => "Gofile",
-    };
+    let default_host = crate::cloud_storage::load_default_host(&ctx.write_db).await;
+    let sender_account_id = request.account_id.clone();
 
     let mut hosted = Vec::with_capacity(linked.len());
     for att in linked {
         let size = att.data.len() as u64;
-        let url = if has_drive {
-            let meta = conduit_types::CloudUploadMeta::new(
-                &att.filename,
-                &att.mime_type,
-                size,
-                conduit_types::ShareScope::Anyone,
-            );
-            let link = action_account
-                .engine
-                .host_attachment(&account, att.data, meta)
-                .map_err(engine_error_to_action_error)?
-                .await
-                .map_err(|error| crate::conduit::account_error_to_action_error(&error))?;
-            link.share_url
-        } else {
-            crate::gofile::upload_attachment(&att.filename, &att.mime_type, att.data)
+        let effective_host = match att.cloud_host {
+            service_api::CloudAttachmentHost::Auto => default_host.clone(),
+            explicit => explicit,
+        };
+
+        let (url, host_label) = match effective_host {
+            service_api::CloudAttachmentHost::Auto => {
+                let account = AccountId(sender_account_id.clone());
+                let has_drive = action_account
+                    .engine
+                    .account_capabilities(&account)
+                    .map_err(engine_error_to_action_error)?
+                    .pim_methods
+                    .host_attachment;
+                if has_drive {
+                    let url = upload_via_mail_account(
+                        action_account,
+                        &account,
+                        &att.filename,
+                        &att.mime_type,
+                        size,
+                        att.data,
+                    )
+                    .await?;
+                    (url, provider_host_label(action_account.provider))
+                } else {
+                    let url =
+                        crate::gofile::upload_attachment(&att.filename, &att.mime_type, att.data)
+                            .await
+                            .map_err(ActionError::invalid_state)?;
+                    (url, "Gofile")
+                }
+            }
+            service_api::CloudAttachmentHost::MailAccount { account_id } => {
+                if account_id == sender_account_id {
+                    let account = AccountId(account_id);
+                    let url = upload_via_mail_account(
+                        action_account,
+                        &account,
+                        &att.filename,
+                        &att.mime_type,
+                        size,
+                        att.data,
+                    )
+                    .await?;
+                    (url, provider_host_label(action_account.provider))
+                } else {
+                    let target = sync_runtime
+                        .resident_action_account(&account_id)
+                        .await
+                        .map_err(ActionError::remote)?;
+                    let account = AccountId(account_id);
+                    let url = upload_via_mail_account(
+                        &target,
+                        &account,
+                        &att.filename,
+                        &att.mime_type,
+                        size,
+                        att.data,
+                    )
+                    .await?;
+                    (url, provider_host_label(target.provider))
+                }
+            }
+            service_api::CloudAttachmentHost::StorageAccount { storage_id } => {
+                crate::cloud_storage::upload_to_storage_account(
+                    &ctx.write_db,
+                    &ctx.encryption_key,
+                    &storage_id,
+                    &att.filename,
+                    &att.mime_type,
+                    att.data,
+                )
                 .await
                 .map_err(ActionError::invalid_state)?
+            }
+            service_api::CloudAttachmentHost::Gofile => {
+                let url = crate::gofile::upload_attachment(&att.filename, &att.mime_type, att.data)
+                    .await
+                    .map_err(ActionError::invalid_state)?;
+                (url, "Gofile")
+            }
         };
+
         hosted.push(CloudLink {
             filename: att.filename,
             size,
@@ -359,6 +419,49 @@ async fn host_cloud_attachments(
     request.body_html = append_before_body_end(&request.body_html, &cloud_links_html(&hosted));
     request.body_text = format!("{}{}", request.body_text, cloud_links_text(&hosted));
     Ok(())
+}
+
+fn provider_host_label(provider: crate::conduit::ConduitProviderKind) -> &'static str {
+    match provider {
+        crate::conduit::ConduitProviderKind::Graph => "OneDrive",
+        crate::conduit::ConduitProviderKind::Gmail => "Google Drive",
+        _ => "Cloud",
+    }
+}
+
+async fn upload_via_mail_account(
+    target: &crate::conduit::resident::ResidentActionAccount,
+    account: &AccountId,
+    filename: &str,
+    mime_type: &str,
+    size: u64,
+    data: bytes::Bytes,
+) -> Result<String, ActionError> {
+    let has_drive = target
+        .engine
+        .account_capabilities(account)
+        .map_err(engine_error_to_action_error)?
+        .pim_methods
+        .host_attachment;
+    if !has_drive {
+        return Err(ActionError::invalid_state(format!(
+            "Selected account '{}' does not support cloud drive hosting",
+            account.0
+        )));
+    }
+    let meta = conduit_types::CloudUploadMeta::new(
+        filename,
+        mime_type,
+        size,
+        conduit_types::ShareScope::Anyone,
+    );
+    let link = target
+        .engine
+        .host_attachment(account, data, meta)
+        .map_err(engine_error_to_action_error)?
+        .await
+        .map_err(|error| crate::conduit::account_error_to_action_error(&error))?;
+    Ok(link.share_url)
 }
 
 struct CloudLink {

@@ -773,6 +773,7 @@ fn stage_and_build_wire(
             filename: att.filename,
             content_id: att.content_id,
             delivery: att.delivery,
+            cloud_host: att.cloud_host,
         });
     }
 
@@ -894,6 +895,7 @@ fn prepare_compose_send(
             data: state.attachment_bytes(a).as_ref().clone().into(),
             content_id: None,
             delivery: a.delivery,
+            cloud_host: a.cloud_host.clone(),
         })
         .chain(inline_images.into_iter().map(|image| SendAttachment {
             filename: image.filename,
@@ -901,6 +903,7 @@ fn prepare_compose_send(
             data: image.data.into(),
             content_id: Some(image.content_id),
             delivery: service_api::AttachmentDelivery::Attached,
+            cloud_host: service_api::CloudAttachmentHost::Auto,
         }))
         .collect();
 

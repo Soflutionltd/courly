@@ -476,18 +476,7 @@ pub(super) fn attachment_list<'a>(
 
         let as_link = att.delivery == service_api::AttachmentDelivery::CloudLink;
         let host_badge = if as_link {
-            let provider = state
-                .from_account
-                .as_ref()
-                .map(|a| a.provider.as_str())
-                .unwrap_or("");
-            Some(match provider {
-                "graph" | "microsoft" | "outlook" | "exchange" => {
-                    t!("compose.cloud_host_onedrive").into_owned()
-                }
-                "gmail_api" | "gmail" | "google" => t!("compose.cloud_host_gdrive").into_owned(),
-                _ => t!("compose.cloud_host_gofile").into_owned(),
-            })
+            Some(describe_effective_cloud_host(state, &att.cloud_host))
         } else {
             None
         };
@@ -522,18 +511,150 @@ pub(super) fn attachment_list<'a>(
         .align_y(Alignment::Center);
 
         if let Some(badge) = host_badge {
-            att_row = att_row.push(text(badge).size(TEXT_XS).style(text::primary));
+            let host_btn = button(
+                row![
+                    text(badge).size(TEXT_XS).style(text::primary),
+                    icon::chevron_down().size(ICON_XS).style(text::secondary),
+                ]
+                .spacing(SPACE_XXS)
+                .align_y(Alignment::Center),
+            )
+            .on_press(Message::PopOut(
+                window_id,
+                PopOutMessage::Compose(ComposeMessage::ToggleAttachmentHostMenu(idx)),
+            ))
+            .padding(PAD_BADGE)
+            .style(
+                theme::ButtonClass::ToggleIcon {
+                    active: state.open_attachment_host_menu == Some(idx),
+                }
+                .style(),
+            );
+            att_row = att_row.push(host_btn);
         }
 
         let att_row = att_row.push(delivery_btn).push(remove_btn);
 
         items = items.push(att_row);
+
+        if as_link && state.open_attachment_host_menu == Some(idx) {
+            let mut host_choices = row![].spacing(SPACE_XXS).align_y(Alignment::Center);
+            for (choice, label) in available_cloud_hosts(state) {
+                let selected = att.cloud_host == choice;
+                let btn_class = if selected {
+                    theme::ButtonClass::Primary
+                } else {
+                    theme::ButtonClass::Secondary
+                };
+                host_choices = host_choices.push(
+                    button(text(label).size(TEXT_XS))
+                        .on_press(Message::PopOut(
+                            window_id,
+                            PopOutMessage::Compose(ComposeMessage::SetAttachmentCloudHost(
+                                idx, choice,
+                            )),
+                        ))
+                        .padding(PAD_BADGE)
+                        .style(btn_class.style()),
+                );
+            }
+            items = items.push(
+                container(host_choices)
+                    .padding(iced::Padding::from([SPACE_XXS, SPACE_MD]))
+                    .width(Length::Fill),
+            );
+        }
     }
 
     container(items)
         .padding(PAD_CONTENT)
         .width(Length::Fill)
         .into()
+}
+
+fn describe_effective_cloud_host(
+    state: &ComposeState,
+    explicit: &service_api::CloudAttachmentHost,
+) -> String {
+    let effective = match explicit {
+        service_api::CloudAttachmentHost::Auto => &state.cloud_default_host,
+        other => other,
+    };
+    match effective {
+        service_api::CloudAttachmentHost::Auto => {
+            let provider = state
+                .from_account
+                .as_ref()
+                .map(|a| a.provider.as_str())
+                .unwrap_or("");
+            match provider {
+                "graph" | "microsoft" | "outlook" | "exchange" => {
+                    t!("compose.cloud_host_onedrive").into_owned()
+                }
+                "gmail_api" | "gmail" | "google" => t!("compose.cloud_host_gdrive").into_owned(),
+                _ => t!("compose.cloud_host_gofile").into_owned(),
+            }
+        }
+        service_api::CloudAttachmentHost::MailAccount { account_id } => {
+            if let Some(acc) = state.from_accounts.iter().find(|a| a.id == *account_id) {
+                let drive = match acc.provider.as_str() {
+                    "graph" | "microsoft" | "outlook" | "exchange" => "OneDrive",
+                    "gmail_api" | "gmail" | "google" => "Google Drive",
+                    _ => "Cloud",
+                };
+                format!("{drive} ({})", acc.email)
+            } else {
+                t!("compose.cloud_host_auto").into_owned()
+            }
+        }
+        service_api::CloudAttachmentHost::StorageAccount { storage_id } => {
+            if let Some(s) = state
+                .cloud_storage_accounts
+                .iter()
+                .find(|s| s.id == *storage_id)
+            {
+                format!("{} ({})", s.provider.display_name(), s.email)
+            } else {
+                t!("compose.cloud_host_auto").into_owned()
+            }
+        }
+        service_api::CloudAttachmentHost::Gofile => t!("compose.cloud_host_gofile").into_owned(),
+    }
+}
+
+fn available_cloud_hosts(state: &ComposeState) -> Vec<(service_api::CloudAttachmentHost, String)> {
+    let mut options = vec![(
+        service_api::CloudAttachmentHost::Auto,
+        t!("compose.cloud_host_auto").into_owned(),
+    )];
+    for acc in &state.from_accounts {
+        let drive = match acc.provider.as_str() {
+            "graph" | "microsoft" | "outlook" | "exchange" => Some("OneDrive"),
+            "gmail_api" | "gmail" | "google" => Some("Google Drive"),
+            _ => None,
+        };
+        if let Some(drive) = drive {
+            options.push((
+                service_api::CloudAttachmentHost::MailAccount {
+                    account_id: acc.id.clone(),
+                },
+                format!("{drive} ({})", acc.email),
+            ));
+        }
+    }
+    for storage in &state.cloud_storage_accounts {
+        options.push((
+            service_api::CloudAttachmentHost::StorageAccount {
+                storage_id: storage.id.clone(),
+            },
+            format!("{} ({})", storage.provider.display_name(), storage.email),
+        ));
+    }
+    options.push((
+        service_api::CloudAttachmentHost::Gofile,
+        t!("compose.cloud_host_gofile").into_owned(),
+    ));
+    options
 }
 
 pub(super) fn autocomplete_dropdown<'a>(

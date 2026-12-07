@@ -238,6 +238,7 @@ pub fn load_attachments(
                     mime_type: entry.mime_type.clone(),
                     data: std::sync::Arc::new(data),
                     delivery: entry.delivery,
+                    cloud_host: service_api::CloudAttachmentHost::Auto,
                 }
             })
         })
@@ -275,6 +276,7 @@ mod tests {
             mime_type: "application/pdf".to_string(),
             data: std::sync::Arc::new(data.to_vec()),
             delivery: service_api::AttachmentDelivery::Attached,
+            cloud_host: service_api::CloudAttachmentHost::Auto,
         }
     }
 

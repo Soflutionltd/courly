@@ -423,6 +423,15 @@ pub struct Settings {
     pub ai_has_api_key: bool,
     pub ai_saving: bool,
     pub ai_status_note: Option<String>,
+    /// Standalone storage-only cloud connections and default host for large files.
+    pub cloud_default_host: service_api::CloudAttachmentHost,
+    pub cloud_storage_accounts: Vec<service_api::CloudStorageAccountSummary>,
+    pub cloud_storage_has_google_client: bool,
+    pub cloud_storage_show_google_client_fields: bool,
+    pub cloud_storage_google_client_id: String,
+    pub cloud_storage_google_client_secret: String,
+    pub cloud_storage_busy: bool,
+    pub cloud_storage_status_note: Option<String>,
     /// Each AI assistant and whether Courly is in its configuration, read
     /// from disk when the AI tab's state is loaded.
     pub agent_links: Vec<(
@@ -922,6 +931,14 @@ impl Default for Settings {
             ai_has_api_key: false,
             ai_saving: false,
             ai_status_note: None,
+            cloud_default_host: service_api::CloudAttachmentHost::Auto,
+            cloud_storage_accounts: Vec::new(),
+            cloud_storage_has_google_client: false,
+            cloud_storage_show_google_client_fields: false,
+            cloud_storage_google_client_id: String::new(),
+            cloud_storage_google_client_secret: String::new(),
+            cloud_storage_busy: false,
+            cloud_storage_status_note: None,
             agent_links: Vec::new(),
             connecting_agent: None,
             restart_armed: None,

@@ -176,6 +176,8 @@ impl ReadyApp {
         state.show_cc |= self.settings.compose_always_show_cc;
         state.request_read_receipt = self.settings.compose_request_read_receipt;
         state.ai_enabled = self.settings.ai_enabled;
+        state.cloud_storage_accounts = self.settings.cloud_storage_accounts.clone();
+        state.cloud_default_host = self.settings.cloud_default_host.clone();
         let id = iced::window::Id::unique();
         self.pop_out_windows
             .insert(id, PopOutWindow::Compose(Box::new(state)));
@@ -333,6 +335,8 @@ impl ReadyApp {
         state.show_cc |= self.settings.compose_always_show_cc;
         state.request_read_receipt = self.settings.compose_request_read_receipt;
         state.ai_enabled = self.settings.ai_enabled;
+        state.cloud_storage_accounts = self.settings.cloud_storage_accounts.clone();
+        state.cloud_default_host = self.settings.cloud_default_host.clone();
         let settings = iced::window::Settings {
             size: Size::new(COMPOSE_DEFAULT_WIDTH, COMPOSE_DEFAULT_HEIGHT),
             min_size: Some(Size::new(COMPOSE_MIN_WIDTH, COMPOSE_MIN_HEIGHT)),

@@ -13,6 +13,7 @@ mod backup;
 mod boot;
 mod cal_action;
 mod calendar;
+mod cloud_storage;
 mod commitment;
 mod contacts;
 pub(crate) mod extract;
@@ -109,6 +110,16 @@ pub(crate) async fn dispatch(
         }
         RequestParams::MailImportArchive { params } => {
             mail_import::handle_import_archive(&boot_state, params).await
+        }
+        RequestParams::CloudStorageGetConfig => cloud_storage::handle_get_config(&boot_state).await,
+        RequestParams::CloudStorageConnect { params } => {
+            cloud_storage::handle_connect(&boot_state, params).await
+        }
+        RequestParams::CloudStorageDisconnect { params } => {
+            cloud_storage::handle_disconnect(&boot_state, params).await
+        }
+        RequestParams::CloudStorageSetDefault { params } => {
+            cloud_storage::handle_set_default(&boot_state, params).await
         }
         RequestParams::SyncStartAccount { params } => {
             sync::handle_start_account(&boot_state, params).await

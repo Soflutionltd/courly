@@ -758,7 +758,25 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                         service_api::AttachmentDelivery::Attached
                     }
                 };
+                if attachment.delivery == service_api::AttachmentDelivery::Attached
+                    && state.open_attachment_host_menu == Some(idx)
+                {
+                    state.open_attachment_host_menu = None;
+                }
             }
+        }
+        ComposeMessage::ToggleAttachmentHostMenu(idx) => {
+            state.open_attachment_host_menu = if state.open_attachment_host_menu == Some(idx) {
+                None
+            } else {
+                Some(idx)
+            };
+        }
+        ComposeMessage::SetAttachmentCloudHost(idx, host) => {
+            if let Some(attachment) = state.attachments.get_mut(idx) {
+                attachment.cloud_host = host;
+            }
+            state.open_attachment_host_menu = None;
         }
         ComposeMessage::ToggleShrinkPhotos => {
             state.shrink_photos = !state.shrink_photos;
@@ -939,6 +957,7 @@ mod tests {
             mime_type: "application/pdf".to_owned(),
             data: Arc::new(vec![0; bytes]),
             delivery: service_api::AttachmentDelivery::Attached,
+            cloud_host: service_api::CloudAttachmentHost::Auto,
         })
     }
 

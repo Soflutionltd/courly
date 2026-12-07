@@ -87,6 +87,8 @@ pub(crate) struct JournaledAttachment {
     /// in the message.
     #[serde(default)]
     pub delivery: service_api::AttachmentDelivery,
+    #[serde(default)]
+    pub cloud_host: service_api::CloudAttachmentHost,
 }
 
 pub(super) async fn handle(
@@ -193,6 +195,7 @@ pub(crate) fn transfer_attachments(
             size: att.size,
             content_hash,
             delivery: att.delivery,
+            cloud_host: att.cloud_host,
         });
     }
 

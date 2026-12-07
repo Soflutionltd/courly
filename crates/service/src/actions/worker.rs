@@ -466,6 +466,7 @@ async fn build_send_request(
                 data: data.into(),
                 content_id: att.content_id,
                 delivery: att.delivery,
+                cloud_host: att.cloud_host,
             });
         }
         Ok::<_, String>(crate::send::SendRequest {

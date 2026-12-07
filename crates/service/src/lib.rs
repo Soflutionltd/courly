@@ -9,6 +9,7 @@ mod boot;
 mod boot_progress;
 pub(crate) mod cal_actions;
 pub(crate) mod calendar;
+mod cloud_storage;
 pub mod conduit;
 #[cfg(target_os = "macos")]
 mod device_contacts;

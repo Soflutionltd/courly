@@ -9,6 +9,7 @@ mod boot;
 mod cal_action;
 mod calendar;
 mod client_notification;
+mod cloud_storage;
 mod commitment;
 mod contacts;
 mod draft_wal;
@@ -45,10 +46,10 @@ pub use account::{
 };
 pub use action::{
     ActionCompleted, ActionPlanAck, ActionWireOperation, ActionWirePlan, AttachmentDelivery,
-    JobStatusResponse, MarkChatReadAck, OperationId, OperationOutcome, OperationResult, PlanId,
-    PlanSummary, RemoteFailure, SendAck, SendAttachmentSource, SendIntent, SendWireAttachment,
-    SendWireMessage, SendWireRequest, SyncProgress, WireFolderId, WireJobStatus, WireLabelGroupId,
-    WireLabelId, WireMailOperation,
+    CloudAttachmentHost, JobStatusResponse, MarkChatReadAck, OperationId, OperationOutcome,
+    OperationResult, PlanId, PlanSummary, RemoteFailure, SendAck, SendAttachmentSource, SendIntent,
+    SendWireAttachment, SendWireMessage, SendWireRequest, SyncProgress, WireFolderId,
+    WireJobStatus, WireLabelGroupId, WireLabelId, WireMailOperation,
 };
 pub use agent::{
     AgentAck, AgentApprovalPending, AgentApprovalRow, AgentCapability, AgentGrant, AgentLevel,
@@ -78,6 +79,10 @@ pub use calendar::{
     CalendarStartAccountSyncParams, CalendarStartAck, CalendarSyncResult,
 };
 pub use client_notification::{ClientNotification, JsonRpcClientNotification};
+pub use cloud_storage::{
+    CloudStorageAccountSummary, CloudStorageConfigSummary, CloudStorageConnectParams,
+    CloudStorageDisconnectParams, CloudStorageProvider, CloudStorageSetDefaultParams,
+};
 pub use commitment::{CommitmentAck, CommitmentDeleteParams, CommitmentSaveParams};
 pub use contacts::{
     ContactDeleteAck, ContactDeleteParams, ContactGroupDeleteAck, ContactGroupDeleteParams,

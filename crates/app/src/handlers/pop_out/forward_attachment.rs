@@ -116,6 +116,7 @@ async fn fetch_eml(
         mime_type: "message/rfc822".to_string(),
         data: Arc::new(bytes),
         delivery: service_api::AttachmentDelivery::Attached,
+        cloud_host: service_api::CloudAttachmentHost::Auto,
     })
 }
 

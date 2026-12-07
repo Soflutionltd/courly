@@ -945,6 +945,7 @@ fn handle_compose_attach_files(window_id: iced::window::Id) -> Task<Message> {
                     mime_type,
                     data: Arc::new(data),
                     delivery: service_api::AttachmentDelivery::Attached,
+                    cloud_host: service_api::CloudAttachmentHost::Auto,
                 });
             }
             attachments

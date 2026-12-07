@@ -19,6 +19,9 @@ use crate::cal_action::CalendarActionPlan;
 use crate::calendar::{
     CalendarCancelAccountSyncParams, CalendarSetVisibilityParams, CalendarStartAccountSyncParams,
 };
+use crate::cloud_storage::{
+    CloudStorageConnectParams, CloudStorageDisconnectParams, CloudStorageSetDefaultParams,
+};
 use crate::commitment::{CommitmentDeleteParams, CommitmentSaveParams};
 use crate::contacts::{
     ContactDeleteParams, ContactGroupDeleteParams, ContactGroupSaveParams, ContactSaveParams,
@@ -1282,6 +1285,21 @@ pub enum RequestParams {
     MailImportArchive {
         params: MailArchiveImportParams,
     },
+    /// Read standalone cloud storage accounts and default large-file host.
+    CloudStorageGetConfig,
+    /// Exchange a browser-captured OAuth code for a storage-only Drive/OneDrive
+    /// connection and store tokens encrypted Service-side.
+    CloudStorageConnect {
+        params: Box<CloudStorageConnectParams>,
+    },
+    /// Disconnect a standalone storage-only Drive/OneDrive account.
+    CloudStorageDisconnect {
+        params: CloudStorageDisconnectParams,
+    },
+    /// Save the global default large-file cloud host preference.
+    CloudStorageSetDefault {
+        params: CloudStorageSetDefaultParams,
+    },
     /// Phase 3 plan scope item 1: kick a sync run for the given account.
     /// The handler returns within microseconds (acquires the per-account
     /// map lock, spawns a runner if one is not already in flight, acks).
@@ -1993,6 +2011,10 @@ impl RequestParams {
             Self::AiSuggestReplies { .. } => "ai.suggest_replies",
             Self::AiTransformText { .. } => "ai.transform_text",
             Self::MailImportArchive { .. } => "mail_import.archive",
+            Self::CloudStorageGetConfig => "cloud_storage.get_config",
+            Self::CloudStorageConnect { .. } => "cloud_storage.connect",
+            Self::CloudStorageDisconnect { .. } => "cloud_storage.disconnect",
+            Self::CloudStorageSetDefault { .. } => "cloud_storage.set_default",
             Self::SyncStartAccount { .. } => "sync.start_account",
             Self::SyncCancelAccount { .. } => "sync.cancel_account",
             Self::SyncResumeAccount { .. } => "sync.resume_account",
@@ -2152,7 +2174,13 @@ impl RequestParams {
             | Self::ActionDeleteDraft { .. }
             | Self::ActionSaveDraft { .. }
             | Self::AiGetConfig
-            | Self::AiSaveConfig { .. } => RequestTimeoutKind::Finite(Duration::from_secs(30)),
+            | Self::AiSaveConfig { .. }
+            | Self::CloudStorageGetConfig
+            | Self::CloudStorageConnect { .. }
+            | Self::CloudStorageDisconnect { .. }
+            | Self::CloudStorageSetDefault { .. } => {
+                RequestTimeoutKind::Finite(Duration::from_secs(30))
+            }
             Self::AiSummarizeThread { .. }
             | Self::AiSuggestReplies { .. }
             | Self::AiTransformText { .. } => RequestTimeoutKind::Finite(Duration::from_secs(90)),
@@ -2383,6 +2411,9 @@ impl RequestParams {
             | Self::ActionCancelScheduledSend { .. }
             | Self::ActionRescheduleSend { .. }
             | Self::OauthExchangeCode { .. }
+            | Self::CloudStorageConnect { .. }
+            | Self::CloudStorageDisconnect { .. }
+            | Self::CloudStorageSetDefault { .. }
             | Self::SyncCancelAccount { .. }
             | Self::SyncResumeAccount { .. }
             | Self::SyncResyncAccount { .. }
@@ -2449,6 +2480,7 @@ impl RequestParams {
 
             Self::TestPanic
             | Self::AiGetConfig
+            | Self::CloudStorageGetConfig
             | Self::AiSummarizeThread { .. }
             | Self::AiSuggestReplies { .. }
             | Self::AiTransformText { .. }
@@ -2513,6 +2545,7 @@ impl RequestParams {
             Self::HealthPing
                 | Self::BootReady
                 | Self::OauthExchangeCode { .. }
+                | Self::CloudStorageConnect { .. }
                 | Self::AccountVerify { .. },
         )
     }
@@ -2553,6 +2586,10 @@ impl RequestParams {
                 serde_json::json!({ "text": text, "kind": kind })
             }
             Self::MailImportArchive { params } => serde_json::json!({ "params": params }),
+            Self::CloudStorageGetConfig => serde_json::json!({}),
+            Self::CloudStorageConnect { params } => serde_json::json!({ "params": params }),
+            Self::CloudStorageDisconnect { params } => serde_json::json!({ "params": params }),
+            Self::CloudStorageSetDefault { params } => serde_json::json!({ "params": params }),
             Self::SyncStartAccount { params } => serde_json::json!({ "params": params }),
             Self::SyncCancelAccount { params } => serde_json::json!({ "params": params }),
             Self::SyncResumeAccount { params } => serde_json::json!({ "params": params }),
@@ -2803,6 +2840,36 @@ impl RequestParams {
                 Ok(Self::ActionSaveDraft { params: p.params })
             }
             "ai.get_config" => Ok(Self::AiGetConfig),
+            "cloud_storage.get_config" => Ok(Self::CloudStorageGetConfig),
+            "cloud_storage.connect" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: CloudStorageConnectParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("cloud_storage.connect params: {e}"))?;
+                Ok(Self::CloudStorageConnect {
+                    params: Box::new(p.params),
+                })
+            }
+            "cloud_storage.disconnect" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: CloudStorageDisconnectParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("cloud_storage.disconnect params: {e}"))?;
+                Ok(Self::CloudStorageDisconnect { params: p.params })
+            }
+            "cloud_storage.set_default" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: CloudStorageSetDefaultParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("cloud_storage.set_default params: {e}"))?;
+                Ok(Self::CloudStorageSetDefault { params: p.params })
+            }
             "ai.save_config" => {
                 #[derive(Deserialize)]
                 struct P {
@@ -4024,6 +4091,7 @@ mod tests {
                 filename: "x.pdf".into(),
                 content_id: None,
                 delivery: crate::action::AttachmentDelivery::Attached,
+                cloud_host: crate::action::CloudAttachmentHost::Auto,
             }],
             scheduled_at: None,
         };

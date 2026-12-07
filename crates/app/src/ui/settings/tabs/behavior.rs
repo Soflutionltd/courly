@@ -1,4 +1,4 @@
-use iced::widget::{Space, button, column, container, row, text};
+use iced::widget::{Space, button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length};
 use rust_i18n::t;
 
@@ -41,6 +41,7 @@ pub(super) fn composing_tab(state: &Settings) -> Element<'_, SettingsMessage> {
     ));
     col = col.push(proofreading_section(state));
     col = col.push(super::general::sending_section(state));
+    col = col.push(cloud_links_section(state));
     col = col.push(section(
         tr(t!("settings.behavior.recipients")),
         vec![toggle_row(
@@ -104,6 +105,167 @@ fn proofread_language_label(value: &str) -> Option<&'static str> {
         "en" => Some(tr(t!("settings.behavior.proofread_language_en"))),
         _ => None,
     }
+}
+
+fn cloud_links_section(state: &Settings) -> Element<'_, SettingsMessage> {
+    let mut options: Vec<(service_api::CloudAttachmentHost, String)> = vec![(
+        service_api::CloudAttachmentHost::Auto,
+        t!("settings.cloud_links.host_auto").into_owned(),
+    )];
+
+    for acc in &state.managed_accounts {
+        let drive_name = match acc.provider.as_str() {
+            "graph" | "microsoft" | "outlook" | "exchange" => Some("OneDrive"),
+            "gmail_api" | "gmail" | "google" => Some("Google Drive"),
+            _ => None,
+        };
+        if let Some(drive) = drive_name {
+            options.push((
+                service_api::CloudAttachmentHost::MailAccount {
+                    account_id: acc.id.clone(),
+                },
+                format!("{drive} ({})", acc.email),
+            ));
+        }
+    }
+
+    for storage in &state.cloud_storage_accounts {
+        options.push((
+            service_api::CloudAttachmentHost::StorageAccount {
+                storage_id: storage.id.clone(),
+            },
+            format!("{} ({})", storage.provider.display_name(), storage.email),
+        ));
+    }
+
+    options.push((
+        service_api::CloudAttachmentHost::Gofile,
+        t!("settings.cloud_links.host_gofile").into_owned(),
+    ));
+
+    let mut host_col = column![
+        text(t!("settings.cloud_links.default_host_label"))
+            .size(TEXT_SM)
+            .style(text::secondary),
+        text(t!("settings.cloud_links.default_host_description"))
+            .size(TEXT_XS)
+            .style(theme::TextClass::Tertiary.style()),
+    ]
+    .spacing(SPACE_XXS);
+
+    for (host, label) in options {
+        let active = state.cloud_default_host == host;
+        let btn_class = if active {
+            theme::ButtonClass::Primary
+        } else {
+            theme::ButtonClass::Secondary
+        };
+        host_col = host_col.push(
+            button(text(label).size(TEXT_SM))
+                .on_press(SettingsMessage::SetCloudDefaultHost(host))
+                .padding(PAD_BADGE)
+                .style(btn_class.style()),
+        );
+    }
+
+    let mut storage_col = column![
+        text(t!("settings.cloud_links.standalone_title"))
+            .size(TEXT_SM)
+            .style(text::secondary),
+        text(t!("settings.cloud_links.standalone_description"))
+            .size(TEXT_XS)
+            .style(theme::TextClass::Tertiary.style()),
+    ]
+    .spacing(SPACE_XS);
+
+    for storage in &state.cloud_storage_accounts {
+        let storage_id = storage.id.clone();
+        storage_col = storage_col.push(
+            row![
+                text(format!(
+                    "{} - {}",
+                    storage.provider.display_name(),
+                    storage.email
+                ))
+                .size(TEXT_SM)
+                .width(Length::Fill),
+                button(
+                    text(t!("settings.cloud_links.disconnect"))
+                        .size(TEXT_SM)
+                        .style(text::danger)
+                )
+                .on_press(SettingsMessage::DisconnectCloudStorage(storage_id))
+                .padding(PAD_ICON_BTN)
+                .style(theme::ButtonClass::Action.style()),
+            ]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center),
+        );
+    }
+
+    let connect_onedrive = button(text(t!("settings.cloud_links.connect_onedrive")).size(TEXT_SM))
+        .on_press_maybe((!state.cloud_storage_busy).then_some(
+            SettingsMessage::ConnectCloudStorage(service_api::CloudStorageProvider::OneDrive),
+        ))
+        .padding(PAD_BADGE)
+        .style(theme::ButtonClass::Secondary.style());
+
+    let connect_gdrive = button(text(t!("settings.cloud_links.connect_gdrive")).size(TEXT_SM))
+        .on_press_maybe((!state.cloud_storage_busy).then_some(
+            SettingsMessage::ConnectCloudStorage(service_api::CloudStorageProvider::GoogleDrive),
+        ))
+        .padding(PAD_BADGE)
+        .style(theme::ButtonClass::Secondary.style());
+
+    storage_col = storage_col.push(
+        row![connect_onedrive, connect_gdrive]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center),
+    );
+
+    if state.cloud_storage_show_google_client_fields {
+        storage_col = storage_col.push(
+            column![
+                text(t!("settings.cloud_links.google_client_help"))
+                    .size(TEXT_XS)
+                    .style(theme::TextClass::Tertiary.style()),
+                text_input(
+                    tr(t!("settings.cloud_links.google_client_id_placeholder")),
+                    &state.cloud_storage_google_client_id,
+                )
+                .on_input(SettingsMessage::SetCloudGoogleClientId)
+                .size(TEXT_SM)
+                .padding(PAD_INPUT)
+                .style(theme::TextInputClass::Settings.style()),
+                text_input(
+                    tr(t!("settings.cloud_links.google_client_secret_placeholder")),
+                    &state.cloud_storage_google_client_secret,
+                )
+                .on_input(SettingsMessage::SetCloudGoogleClientSecret)
+                .secure(true)
+                .size(TEXT_SM)
+                .padding(PAD_INPUT)
+                .style(theme::TextInputClass::Settings.style()),
+            ]
+            .spacing(SPACE_XXS),
+        );
+    }
+
+    if let Some(note) = &state.cloud_storage_status_note {
+        storage_col = storage_col.push(
+            text(note)
+                .size(TEXT_XS)
+                .style(theme::TextClass::Tertiary.style()),
+        );
+    }
+
+    section(
+        tr(t!("settings.cloud_links.title")),
+        vec![
+            static_row(container(host_col).padding(PAD_SETTINGS_ROW)),
+            static_row(container(storage_col).padding(PAD_SETTINGS_ROW)),
+        ],
+    )
 }
 
 pub(super) fn notifications_tab(state: &Settings) -> Element<'_, SettingsMessage> {
