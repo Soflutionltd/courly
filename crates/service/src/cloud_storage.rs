@@ -15,20 +15,61 @@ use service_api::{
     CloudAttachmentHost, CloudStorageAccountSummary, CloudStorageConfigSummary,
     CloudStorageConnectParams, CloudStorageProvider, RedactedString,
 };
+use std::io::SeekFrom;
+use std::path::PathBuf;
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use service_state::WriteDbState;
+
+/// Attachment bytes source for cloud-hosting uploads. Large attachments live
+/// on disk inside the Service vault so uploads stream in fixed-size chunks
+/// instead of allocating gigabytes of RAM.
+#[derive(Debug, Clone)]
+pub(crate) enum UploadPayload {
+    Memory(Bytes),
+    File { path: PathBuf, size: u64 },
+}
+
+impl UploadPayload {
+    pub(crate) fn len(&self) -> u64 {
+        match self {
+            Self::Memory(bytes) => bytes.len() as u64,
+            Self::File { size, .. } => *size,
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Materialize the payload into memory (used only by paths whose upstream
+    /// API currently requires a contiguous `Bytes` buffer).
+    pub(crate) async fn read_all(self) -> Result<Bytes, String> {
+        match self {
+            Self::Memory(bytes) => Ok(bytes),
+            Self::File { path, .. } => tokio::fs::read(&path)
+                .await
+                .map(Bytes::from)
+                .map_err(|e| format!("read upload payload {}: {e}", path.display())),
+        }
+    }
+}
 
 pub(crate) const SETTING_ACCOUNTS: &str = "cloud_storage_accounts_v1";
 pub(crate) const SETTING_DEFAULT_HOST: &str = "cloud_attachment_default_host";
 
 const ONEDRIVE_TOKEN_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
 const ONEDRIVE_ATTACHMENTS_FOLDER: &str = "Attachments";
+/// 5 MiB (exact multiple of OneDrive's 320 KiB chunk alignment).
 const ONEDRIVE_CHUNK_SIZE: usize = 5 * 1024 * 1024;
 const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const GOOGLE_USERINFO_URL: &str = "https://www.googleapis.com/oauth2/v2/userinfo";
 const GOOGLE_DRIVE_UPLOAD_URL: &str =
     "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable";
+/// 8 MiB (exact multiple of Google Drive's 256 KiB resumable chunk alignment).
+const GOOGLE_DRIVE_CHUNK_SIZE: usize = 8 * 1024 * 1024;
+/// Per-request / per-chunk timeout (each chunk is at most 8 MiB).
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -287,7 +328,7 @@ pub(crate) async fn upload_to_storage_account(
     storage_id: &str,
     filename: &str,
     mime_type: &str,
-    data: Bytes,
+    payload: UploadPayload,
 ) -> Result<(String, &'static str), String> {
     let mut accounts = load_stored_accounts(write_db).await?;
     let idx = accounts
@@ -300,9 +341,9 @@ pub(crate) async fn upload_to_storage_account(
         ensure_valid_access_token(write_db, encryption_key, &mut accounts, idx).await?;
 
     let url = match provider {
-        CloudStorageProvider::OneDrive => upload_onedrive(&access_token, filename, data).await?,
+        CloudStorageProvider::OneDrive => upload_onedrive(&access_token, filename, payload).await?,
         CloudStorageProvider::GoogleDrive => {
-            upload_google_drive(&access_token, filename, mime_type, data).await?
+            upload_google_drive(&access_token, filename, mime_type, payload).await?
         }
     };
     Ok((url, provider.display_name()))
@@ -402,14 +443,88 @@ async fn ensure_valid_access_token(
     Ok(parsed.access_token)
 }
 
+enum ChunkReader {
+    Memory { bytes: Bytes },
+    File { file: tokio::fs::File, total: u64 },
+}
+
+impl ChunkReader {
+    async fn open(payload: UploadPayload) -> Result<Self, String> {
+        match payload {
+            UploadPayload::Memory(bytes) => Ok(Self::Memory { bytes }),
+            UploadPayload::File { path, .. } => {
+                let file = tokio::fs::File::open(&path)
+                    .await
+                    .map_err(|e| format!("open upload payload {}: {e}", path.display()))?;
+                let meta = file
+                    .metadata()
+                    .await
+                    .map_err(|e| format!("stat upload payload {}: {e}", path.display()))?;
+                Ok(Self::File {
+                    file,
+                    total: meta.len(),
+                })
+            }
+        }
+    }
+
+    fn total_len(&self) -> u64 {
+        match self {
+            Self::Memory { bytes } => bytes.len() as u64,
+            Self::File { total, .. } => *total,
+        }
+    }
+
+    /// Read up to `max_len` bytes starting at `offset`.
+    async fn read_chunk(&mut self, offset: u64, max_len: usize) -> Result<Bytes, String> {
+        match self {
+            Self::Memory { bytes } => {
+                let start = usize::try_from(offset).unwrap_or(bytes.len());
+                let end = start.saturating_add(max_len).min(bytes.len());
+                Ok(bytes.slice(start..end))
+            }
+            Self::File { file, total } => {
+                let remaining = total.saturating_sub(offset);
+                let target_len = usize::try_from(remaining).unwrap_or(max_len).min(max_len);
+                if target_len == 0 {
+                    return Ok(Bytes::new());
+                }
+                file.seek(SeekFrom::Start(offset))
+                    .await
+                    .map_err(|e| format!("seek upload payload to {offset}: {e}"))?;
+                let mut buf = vec![0u8; target_len];
+                let mut filled = 0usize;
+                while filled < target_len {
+                    let n = file
+                        .read(&mut buf[filled..])
+                        .await
+                        .map_err(|e| format!("read upload payload at {offset}: {e}"))?;
+                    if n == 0 {
+                        break;
+                    }
+                    filled += n;
+                }
+                buf.truncate(filled);
+                Ok(Bytes::from(buf))
+            }
+        }
+    }
+}
+
 async fn upload_onedrive(
     access_token: &str,
     filename: &str,
-    data: Bytes,
+    payload: UploadPayload,
 ) -> Result<String, String> {
-    if data.is_empty() {
+    if payload.is_empty() {
         return Err("cannot upload an empty attachment to OneDrive".to_string());
     }
+    let mut reader = ChunkReader::open(payload).await?;
+    let total = reader.total_len();
+    if total == 0 {
+        return Err("cannot upload an empty attachment to OneDrive".to_string());
+    }
+
     let client = common::http::shared_http_client();
     let encoded = percent_encode_path_segment(filename);
     let session_url = format!(
@@ -444,16 +559,19 @@ async fn upload_onedrive(
     }
     let upload_url = parse_onedrive_upload_url(&text)?;
 
-    let total = data.len();
-    let mut offset = 0usize;
+    let mut offset = 0u64;
     let mut item_id: Option<String> = None;
     while offset < total {
-        let end = (offset + ONEDRIVE_CHUNK_SIZE).min(total);
-        let chunk = data.slice(offset..end);
+        let chunk = reader.read_chunk(offset, ONEDRIVE_CHUNK_SIZE).await?;
+        if chunk.is_empty() {
+            return Err("OneDrive upload payload truncated before declared size".to_string());
+        }
+        let chunk_len = chunk.len() as u64;
+        let end = offset + chunk_len;
         let content_range = format!("bytes {offset}-{}/{total}", end - 1);
         let put_resp = client
             .put(&upload_url)
-            .header(CONTENT_LENGTH, chunk.len().to_string())
+            .header(CONTENT_LENGTH, chunk_len.to_string())
             .header(CONTENT_RANGE, content_range)
             .body(chunk)
             .timeout(UPLOAD_TIMEOUT)
@@ -511,11 +629,17 @@ async fn upload_google_drive(
     access_token: &str,
     filename: &str,
     mime_type: &str,
-    data: Bytes,
+    payload: UploadPayload,
 ) -> Result<String, String> {
-    if data.is_empty() {
+    if payload.is_empty() {
         return Err("cannot upload an empty attachment to Google Drive".to_string());
     }
+    let mut reader = ChunkReader::open(payload).await?;
+    let total = reader.total_len();
+    if total == 0 {
+        return Err("cannot upload an empty attachment to Google Drive".to_string());
+    }
+
     let client = common::http::shared_http_client();
     let metadata = serde_json::json!({
         "name": filename,
@@ -526,7 +650,7 @@ async fn upload_google_drive(
         .post(GOOGLE_DRIVE_UPLOAD_URL)
         .header(AUTHORIZATION, format!("Bearer {access_token}"))
         .header("X-Upload-Content-Type", mime_type)
-        .header("X-Upload-Content-Length", data.len().to_string())
+        .header("X-Upload-Content-Length", total.to_string())
         .json(&metadata)
         .timeout(UPLOAD_TIMEOUT)
         .send()
@@ -550,28 +674,68 @@ async fn upload_google_drive(
         .filter(|u| u.starts_with("https://"))
         .ok_or_else(|| "Google Drive did not return a valid HTTPS upload Location".to_string())?;
 
-    let put_resp = client
-        .put(&upload_url)
-        .header(CONTENT_TYPE, mime_type)
-        .header(CONTENT_LENGTH, data.len().to_string())
-        .body(data)
-        .timeout(UPLOAD_TIMEOUT)
-        .send()
-        .await
-        .map_err(|e| format!("Google Drive upload failed: {e}"))?;
-    let put_status = put_resp.status();
-    let put_body = put_resp
-        .text()
-        .await
-        .map_err(|e| format!("Google Drive upload response: {e}"))?;
-    if !put_status.is_success() {
-        return Err(format!(
-            "Google Drive upload failed (HTTP {}): {}",
-            put_status.as_u16(),
-            put_body.chars().take(200).collect::<String>()
-        ));
+    // Stream in 8 MiB chunks (multiple of Drive's 256 KiB alignment) so
+    // multi-gigabyte uploads use constant RAM and each chunk gets its own timeout.
+    let mut offset = 0u64;
+    let mut file_id: Option<String> = None;
+    while offset < total {
+        let chunk = reader.read_chunk(offset, GOOGLE_DRIVE_CHUNK_SIZE).await?;
+        if chunk.is_empty() {
+            return Err("Google Drive upload payload truncated before declared size".to_string());
+        }
+        let chunk_len = chunk.len() as u64;
+        let end = offset + chunk_len;
+        let content_range = format!("bytes {offset}-{}/{total}", end - 1);
+
+        let put_resp = client
+            .put(&upload_url)
+            .header(CONTENT_TYPE, mime_type)
+            .header(CONTENT_LENGTH, chunk_len.to_string())
+            .header(CONTENT_RANGE, content_range)
+            .body(chunk)
+            .timeout(UPLOAD_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| format!("Google Drive upload failed: {e}"))?;
+        let put_status = put_resp.status();
+        let range_header = put_resp
+            .headers()
+            .get(reqwest::header::RANGE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let put_body = put_resp
+            .text()
+            .await
+            .map_err(|e| format!("Google Drive upload response: {e}"))?;
+
+        match put_status.as_u16() {
+            200 | 201 => {
+                file_id = Some(parse_google_file_id(&put_body)?);
+                break;
+            }
+            308 => {
+                let next_offset = range_header
+                    .as_deref()
+                    .and_then(parse_google_range_end)
+                    .map(|last_accepted| last_accepted.saturating_add(1))
+                    .unwrap_or(end);
+                if next_offset <= offset || next_offset > end {
+                    return Err(format!(
+                        "Google Drive returned unexpected resume range {range_header:?} for offset {offset}..{end}"
+                    ));
+                }
+                offset = next_offset;
+            }
+            code => {
+                return Err(format!(
+                    "Google Drive upload failed (HTTP {code}): {}",
+                    put_body.chars().take(200).collect::<String>()
+                ));
+            }
+        }
     }
-    let file_id = parse_google_file_id(&put_body)?;
+    let file_id =
+        file_id.ok_or_else(|| "Google Drive upload completed without file ID".to_string())?;
 
     let perm_url = format!("https://www.googleapis.com/drive/v3/files/{file_id}/permissions");
     let perm_resp = client
@@ -612,6 +776,14 @@ async fn upload_google_drive(
         ));
     }
     parse_google_web_view_link(&get_body)
+}
+
+/// Parse Google Drive's `308 Resume Incomplete` `Range: bytes=0-<end>` header
+/// and return the inclusive last accepted byte offset.
+fn parse_google_range_end(header: &str) -> Option<u64> {
+    let range = header.trim().strip_prefix("bytes=")?;
+    let (_, end) = range.split_once('-')?;
+    end.trim().parse::<u64>().ok()
 }
 
 fn percent_encode_path_segment(input: &str) -> String {
@@ -735,5 +907,28 @@ mod tests {
             .expect("view link"),
             "https://drive.google.com/file/d/42/view"
         );
+    }
+
+    #[test]
+    fn parses_google_resume_range_header() {
+        assert_eq!(parse_google_range_end("bytes=0-8388607"), Some(8_388_607));
+        assert_eq!(parse_google_range_end("bytes=0-0"), Some(0));
+        assert_eq!(parse_google_range_end("invalid"), None);
+    }
+
+    #[tokio::test]
+    async fn chunk_reader_reads_file_in_slices_without_loading_whole_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("chunked.bin");
+        tokio::fs::write(&path, b"abcdefghij").await.expect("write");
+
+        let mut reader = ChunkReader::open(UploadPayload::File { path, size: 10 })
+            .await
+            .expect("open");
+        assert_eq!(reader.total_len(), 10);
+        assert_eq!(reader.read_chunk(0, 4).await.expect("c1").as_ref(), b"abcd");
+        assert_eq!(reader.read_chunk(4, 4).await.expect("c2").as_ref(), b"efgh");
+        assert_eq!(reader.read_chunk(8, 4).await.expect("c3").as_ref(), b"ij");
+        assert!(reader.read_chunk(10, 4).await.expect("eof").is_empty());
     }
 }

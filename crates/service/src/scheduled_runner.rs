@@ -112,21 +112,48 @@ pub(crate) async fn drain_due_scheduled(
         let mut vault_error = None;
         if let Some(ref m) = meta {
             for att in &m.attachments {
-                match std::fs::read(&att.vault_path) {
-                    Ok(bytes) => attachments.push(SendAttachment {
-                        filename: att.filename.clone(),
-                        mime_type: att.mime.clone(),
-                        data: bytes.into(),
-                        content_id: att.content_id.clone(),
-                        delivery: att.delivery,
-                        cloud_host: att.cloud_host.clone(),
-                    }),
-                    Err(e) => {
-                        vault_error = Some(format!(
-                            "failed to read scheduled attachment {}: {e}",
-                            att.filename
-                        ));
-                        break;
+                if att.delivery == service_api::AttachmentDelivery::CloudLink {
+                    match std::fs::metadata(&att.vault_path) {
+                        Ok(fs_meta) => attachments.push(SendAttachment {
+                            filename: att.filename.clone(),
+                            mime_type: att.mime.clone(),
+                            data: bytes::Bytes::new(),
+                            file_path: Some(att.vault_path.clone()),
+                            size: fs_meta.len(),
+                            content_id: att.content_id.clone(),
+                            delivery: att.delivery,
+                            cloud_host: att.cloud_host.clone(),
+                        }),
+                        Err(e) => {
+                            vault_error = Some(format!(
+                                "failed to access scheduled attachment {}: {e}",
+                                att.filename
+                            ));
+                            break;
+                        }
+                    }
+                } else {
+                    match std::fs::read(&att.vault_path) {
+                        Ok(bytes) => {
+                            let size = bytes.len() as u64;
+                            attachments.push(SendAttachment {
+                                filename: att.filename.clone(),
+                                mime_type: att.mime.clone(),
+                                data: bytes.into(),
+                                file_path: None,
+                                size,
+                                content_id: att.content_id.clone(),
+                                delivery: att.delivery,
+                                cloud_host: att.cloud_host.clone(),
+                            });
+                        }
+                        Err(e) => {
+                            vault_error = Some(format!(
+                                "failed to read scheduled attachment {}: {e}",
+                                att.filename
+                            ));
+                            break;
+                        }
                     }
                 }
             }

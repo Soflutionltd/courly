@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use iced::Point;
@@ -26,6 +27,52 @@ impl std::fmt::Display for AccountInfo {
     }
 }
 
+/// Backing store for a queued compose attachment.
+///
+/// Small files (attached inline, forwarded, or <= `ATTACHED_BYTES_LIMIT`) stay
+/// in memory so photo-shrinking and MIME assembly stay fast. Oversized files
+/// destined for cloud links stay on disk and stream to staging + cloud hosts
+/// in chunks so attaching up to 2 GiB never allocates gigabytes of RAM.
+#[derive(Debug, Clone)]
+pub enum AttachmentData {
+    Memory(Arc<Vec<u8>>),
+    File { path: PathBuf, size: u64 },
+}
+
+impl AttachmentData {
+    pub fn size_bytes(&self) -> u64 {
+        match self {
+            Self::Memory(bytes) => bytes.len() as u64,
+            Self::File { size, .. } => *size,
+        }
+    }
+
+    pub fn as_bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Memory(bytes) => Some(bytes.as_slice()),
+            Self::File { .. } => None,
+        }
+    }
+
+    pub fn as_arc(&self) -> Option<Arc<Vec<u8>>> {
+        match self {
+            Self::Memory(bytes) => Some(Arc::clone(bytes)),
+            Self::File { .. } => None,
+        }
+    }
+
+    pub fn file_path(&self) -> Option<&Path> {
+        match self {
+            Self::Memory(_) => None,
+            Self::File { path, .. } => Some(path.as_path()),
+        }
+    }
+
+    pub fn is_disk_backed(&self) -> bool {
+        matches!(self, Self::File { .. })
+    }
+}
+
 /// An attachment queued for sending.
 #[derive(Debug, Clone)]
 pub struct ComposeAttachment {
@@ -33,8 +80,8 @@ pub struct ComposeAttachment {
     pub name: String,
     /// MIME type (guessed from extension).
     pub mime_type: String,
-    /// File contents.
-    pub data: Arc<Vec<u8>>,
+    /// File contents (in-memory for regular attachments, on-disk for large cloud links).
+    pub data: AttachmentData,
     /// Whether the file travels in the message or as a cloud download link.
     pub delivery: service_api::AttachmentDelivery,
     /// Optional explicit cloud host override when `delivery == CloudLink`.
@@ -48,26 +95,32 @@ pub struct ComposeAttachment {
 /// on the wire, under both.
 pub const ATTACHED_BYTES_LIMIT: usize = 18 * 1024 * 1024;
 
-/// Maximum single-file size accepted for cloud-link hosting via drag-and-drop
-/// (512 MiB) so oversized files can switch to cloud links without exhausting RAM.
-pub const CLOUD_LINK_MAX_BYTES: u64 = 512 * 1024 * 1024;
+/// Maximum single-file size accepted for cloud-link hosting (2 GiB).
+/// Large files stay on disk and stream in chunks rather than loading into RAM.
+pub const CLOUD_LINK_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Switch the largest attached files to cloud links until what stays in
-/// the message fits under `ATTACHED_BYTES_LIMIT`. A file the user already
-/// set to a link is left alone, and so is everything once it fits.
+/// the message fits under `ATTACHED_BYTES_LIMIT`. Disk-backed files always
+/// travel as cloud links. A file the user already set to a link is left alone,
+/// and so is everything once it fits.
 pub fn link_oversized_attachments(attachments: &mut [ComposeAttachment]) {
-    let attached_total = |attachments: &[ComposeAttachment]| -> usize {
+    for att in attachments.iter_mut() {
+        if att.is_disk_backed() || att.size_bytes() > ATTACHED_BYTES_LIMIT as u64 {
+            att.delivery = service_api::AttachmentDelivery::CloudLink;
+        }
+    }
+    let attached_total = |attachments: &[ComposeAttachment]| -> u64 {
         attachments
             .iter()
             .filter(|att| att.delivery == service_api::AttachmentDelivery::Attached)
-            .map(|att| att.data.len())
+            .map(ComposeAttachment::size_bytes)
             .sum()
     };
-    while attached_total(attachments) > ATTACHED_BYTES_LIMIT {
+    while attached_total(attachments) > ATTACHED_BYTES_LIMIT as u64 {
         let Some(largest) = attachments
             .iter_mut()
             .filter(|att| att.delivery == service_api::AttachmentDelivery::Attached)
-            .max_by_key(|att| att.data.len())
+            .max_by_key(|att| att.size_bytes())
         else {
             return;
         };
@@ -75,19 +128,39 @@ pub fn link_oversized_attachments(attachments: &mut [ComposeAttachment]) {
     }
 }
 
+/// Human-readable byte size formatted using compose locale units (B/KB/MB/GB).
+pub fn format_size_bytes(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * KB;
+    const GB: u64 = 1024 * MB;
+    if bytes < KB {
+        t!("compose.size_bytes", size = bytes).into_owned()
+    } else if bytes < MB {
+        let size = format!("{:.1}", bytes as f64 / KB as f64);
+        t!("compose.size_kb", size = size).into_owned()
+    } else if bytes < GB {
+        let size = format!("{:.1}", bytes as f64 / MB as f64);
+        t!("compose.size_mb", size = size).into_owned()
+    } else {
+        let size = format!("{:.2}", bytes as f64 / GB as f64);
+        t!("compose.size_gb", size = size).into_owned()
+    }
+}
+
 impl ComposeAttachment {
+    /// Total payload size in bytes (in memory or on disk).
+    pub fn size_bytes(&self) -> u64 {
+        self.data.size_bytes()
+    }
+
+    /// True when the payload stays on disk (oversized cloud-link file).
+    pub fn is_disk_backed(&self) -> bool {
+        self.data.is_disk_backed()
+    }
+
     /// Human-readable file size.
     pub fn display_size(&self) -> String {
-        let bytes = self.data.len();
-        if bytes < 1024 {
-            t!("compose.size_bytes", size = bytes).into_owned()
-        } else if bytes < 1024 * 1024 {
-            let size = format!("{:.1}", bytes as f64 / 1024.0);
-            t!("compose.size_kb", size = size).into_owned()
-        } else {
-            let size = format!("{:.1}", bytes as f64 / (1024.0 * 1024.0));
-            t!("compose.size_mb", size = size).into_owned()
-        }
+        format_size_bytes(self.size_bytes())
     }
 }
 
@@ -228,7 +301,7 @@ mod tests {
         ComposeAttachment {
             name: name.to_string(),
             mime_type: "application/octet-stream".to_string(),
-            data: Arc::new(vec![0; mib * 1024 * 1024]),
+            data: AttachmentData::Memory(Arc::new(vec![0; mib * 1024 * 1024])),
             delivery,
             cloud_host: service_api::CloudAttachmentHost::Auto,
         }
@@ -264,5 +337,23 @@ mod tests {
         let mut attachments = vec![file("linked", 100, CloudLink), file("doc", 10, Attached)];
         link_oversized_attachments(&mut attachments);
         assert_eq!(deliveries(&attachments), vec![CloudLink, Attached]);
+    }
+
+    #[test]
+    fn disk_backed_attachments_always_stay_cloud_links_and_cap_is_2_gib() {
+        assert_eq!(CLOUD_LINK_MAX_BYTES, 2 * 1024 * 1024 * 1024);
+        let mut attachments = vec![ComposeAttachment {
+            name: "video.mov".to_string(),
+            mime_type: "video/quicktime".to_string(),
+            data: AttachmentData::File {
+                path: PathBuf::from("video.mov"),
+                size: 1_500_000_000,
+            },
+            delivery: Attached,
+            cloud_host: service_api::CloudAttachmentHost::Auto,
+        }];
+        link_oversized_attachments(&mut attachments);
+        assert_eq!(deliveries(&attachments), vec![CloudLink]);
+        assert!(attachments[0].is_disk_backed());
     }
 }

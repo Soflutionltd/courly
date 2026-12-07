@@ -932,36 +932,58 @@ fn handle_compose_attach_files(window_id: iced::window::Id) -> Task<Message> {
                 .await;
 
             let Some(handles) = handles else {
-                return Vec::new();
+                return (Vec::new(), None);
             };
 
             let mut attachments = Vec::new();
+            let mut rejected: Option<String> = None;
             for handle in handles {
                 let name = handle.file_name();
-                let data = handle.read().await;
+                let path = handle.path().to_path_buf();
                 let mime_type = crate::pop_out::compose::mime_from_extension(&name);
+                if let Ok(meta) = tokio::fs::metadata(&path).await {
+                    let size = meta.len();
+                    if size > crate::pop_out::compose::CLOUD_LINK_MAX_BYTES {
+                        rejected = Some(
+                            t!(
+                                "compose.drop_too_large_cloud",
+                                name = name,
+                                size = crate::pop_out::compose::format_size_bytes(size),
+                                limit = crate::pop_out::compose::format_size_bytes(
+                                    crate::pop_out::compose::CLOUD_LINK_MAX_BYTES
+                                )
+                            )
+                            .into_owned(),
+                        );
+                        continue;
+                    }
+                    if size > crate::pop_out::compose::ATTACHED_BYTES_LIMIT as u64 {
+                        attachments.push(ComposeAttachment {
+                            name,
+                            mime_type,
+                            data: crate::pop_out::compose::AttachmentData::File { path, size },
+                            delivery: service_api::AttachmentDelivery::CloudLink,
+                            cloud_host: service_api::CloudAttachmentHost::Auto,
+                        });
+                        continue;
+                    }
+                }
+                let data = handle.read().await;
                 attachments.push(ComposeAttachment {
                     name,
                     mime_type,
-                    data: Arc::new(data),
+                    data: crate::pop_out::compose::AttachmentData::Memory(Arc::new(data)),
                     delivery: service_api::AttachmentDelivery::Attached,
                     cloud_host: service_api::CloudAttachmentHost::Auto,
                 });
             }
-            attachments
+            (attachments, rejected)
         },
-        move |files| {
-            if files.is_empty() {
-                Message::PopOut(
-                    window_id,
-                    PopOutMessage::Compose(ComposeMessage::FilesSelected(Vec::new())),
-                )
-            } else {
-                Message::PopOut(
-                    window_id,
-                    PopOutMessage::Compose(ComposeMessage::FilesSelected(files)),
-                )
-            }
+        move |(files, rejected)| {
+            Message::PopOut(
+                window_id,
+                PopOutMessage::Compose(ComposeMessage::FilesSelected { files, rejected }),
+            )
         },
     )
 }

@@ -455,19 +455,39 @@ async fn build_send_request(
     tokio::task::spawn_blocking(move || {
         let mut attachments = Vec::with_capacity(payload.attachments.len());
         for att in payload.attachments {
-            let data = std::fs::read(&att.vault_path)
-                .map_err(|e| format!("read vault file {}: {e}", att.vault_path.display()))?;
-            attachments.push(crate::send::SendAttachment {
-                filename: att.filename,
-                mime_type: att.mime,
-                // `Bytes::from(Vec<u8>)` reuses the read buffer's allocation
-                // (no copy); from here the payload rides by ref-count all the
-                // way into conduit's `AttachmentInline`.
-                data: data.into(),
-                content_id: att.content_id,
-                delivery: att.delivery,
-                cloud_host: att.cloud_host,
-            });
+            if att.delivery == service_api::AttachmentDelivery::CloudLink {
+                // Keep multi-gigabyte cloud attachments on disk inside the vault
+                // so the uploader streams them in chunks without allocating RAM.
+                let meta = std::fs::metadata(&att.vault_path)
+                    .map_err(|e| format!("stat vault file {}: {e}", att.vault_path.display()))?;
+                attachments.push(crate::send::SendAttachment {
+                    filename: att.filename,
+                    mime_type: att.mime,
+                    data: bytes::Bytes::new(),
+                    file_path: Some(att.vault_path),
+                    size: meta.len(),
+                    content_id: att.content_id,
+                    delivery: att.delivery,
+                    cloud_host: att.cloud_host,
+                });
+            } else {
+                let data = std::fs::read(&att.vault_path)
+                    .map_err(|e| format!("read vault file {}: {e}", att.vault_path.display()))?;
+                let size = data.len() as u64;
+                attachments.push(crate::send::SendAttachment {
+                    filename: att.filename,
+                    mime_type: att.mime,
+                    // `Bytes::from(Vec<u8>)` reuses the read buffer's allocation
+                    // (no copy); from here the payload rides by ref-count all the
+                    // way into conduit's `AttachmentInline`.
+                    data: data.into(),
+                    file_path: None,
+                    size,
+                    content_id: att.content_id,
+                    delivery: att.delivery,
+                    cloud_host: att.cloud_host,
+                });
+            }
         }
         Ok::<_, String>(crate::send::SendRequest {
             draft_id: payload.message.draft_id,

@@ -114,7 +114,7 @@ async fn fetch_eml(
     Ok(ComposeAttachment {
         name: eml_name(&request.subject),
         mime_type: "message/rfc822".to_string(),
-        data: Arc::new(bytes),
+        data: crate::pop_out::compose::AttachmentData::Memory(Arc::new(bytes)),
         delivery: service_api::AttachmentDelivery::Attached,
         cloud_host: service_api::CloudAttachmentHost::Auto,
     })

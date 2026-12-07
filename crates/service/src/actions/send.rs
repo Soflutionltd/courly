@@ -83,7 +83,7 @@ async fn send_email_inner(
                     "filename": att.filename,
                     "mime_type": att.mime_type,
                     "content_id": att.content_id,
-                    "bytes": att.data.len()
+                    "bytes": att.byte_len()
                 })
             })
             .collect::<Vec<_>>(),
@@ -323,7 +323,11 @@ async fn host_cloud_attachments(
 
     let mut hosted = Vec::with_capacity(linked.len());
     for att in linked {
-        let size = att.data.len() as u64;
+        let size = att.byte_len();
+        let payload = match att.file_path {
+            Some(path) => crate::cloud_storage::UploadPayload::File { path, size },
+            None => crate::cloud_storage::UploadPayload::Memory(att.data),
+        };
         let effective_host = match att.cloud_host {
             service_api::CloudAttachmentHost::Auto => default_host.clone(),
             explicit => explicit,
@@ -345,13 +349,13 @@ async fn host_cloud_attachments(
                         &att.filename,
                         &att.mime_type,
                         size,
-                        att.data,
+                        payload,
                     )
                     .await?;
                     (url, provider_host_label(action_account.provider))
                 } else {
                     let url =
-                        crate::gofile::upload_attachment(&att.filename, &att.mime_type, att.data)
+                        crate::gofile::upload_attachment(&att.filename, &att.mime_type, payload)
                             .await
                             .map_err(ActionError::invalid_state)?;
                     (url, "Gofile")
@@ -366,7 +370,7 @@ async fn host_cloud_attachments(
                         &att.filename,
                         &att.mime_type,
                         size,
-                        att.data,
+                        payload,
                     )
                     .await?;
                     (url, provider_host_label(action_account.provider))
@@ -382,7 +386,7 @@ async fn host_cloud_attachments(
                         &att.filename,
                         &att.mime_type,
                         size,
-                        att.data,
+                        payload,
                     )
                     .await?;
                     (url, provider_host_label(target.provider))
@@ -395,13 +399,13 @@ async fn host_cloud_attachments(
                     &storage_id,
                     &att.filename,
                     &att.mime_type,
-                    att.data,
+                    payload,
                 )
                 .await
                 .map_err(ActionError::invalid_state)?
             }
             service_api::CloudAttachmentHost::Gofile => {
-                let url = crate::gofile::upload_attachment(&att.filename, &att.mime_type, att.data)
+                let url = crate::gofile::upload_attachment(&att.filename, &att.mime_type, payload)
                     .await
                     .map_err(ActionError::invalid_state)?;
                 (url, "Gofile")
@@ -435,7 +439,7 @@ async fn upload_via_mail_account(
     filename: &str,
     mime_type: &str,
     size: u64,
-    data: bytes::Bytes,
+    payload: crate::cloud_storage::UploadPayload,
 ) -> Result<String, ActionError> {
     let has_drive = target
         .engine
@@ -449,6 +453,10 @@ async fn upload_via_mail_account(
             account.0
         )));
     }
+    let data = payload
+        .read_all()
+        .await
+        .map_err(ActionError::invalid_state)?;
     let meta = conduit_types::CloudUploadMeta::new(
         filename,
         mime_type,
@@ -658,7 +666,7 @@ async fn mark_scheduled_delegated(
                     "filename": att.filename,
                     "mime_type": att.mime_type,
                     "content_id": att.content_id,
-                    "bytes": att.data.len()
+                    "bytes": att.byte_len()
                 })
             })
             .collect::<Vec<_>>(),

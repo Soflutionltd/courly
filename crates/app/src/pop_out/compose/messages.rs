@@ -135,8 +135,12 @@ pub enum ComposeMessage {
     // ── Attachments ──
     /// User clicked the attach button - opens file picker.
     AttachFiles,
-    /// File picker returned selected files (read asynchronously).
-    FilesSelected(Vec<ComposeAttachment>),
+    /// File picker returned selected files (read asynchronously) plus an
+    /// optional rejection notice if a chosen file exceeded the 2 GiB cap.
+    FilesSelected {
+        files: Vec<ComposeAttachment>,
+        rejected: Option<String>,
+    },
     /// Remove an attachment by index.
     RemoveAttachment(usize),
     /// Switch an attachment between travelling in the message and being

@@ -580,27 +580,44 @@ impl ComposeState {
         !trimmed.is_empty()
     }
 
-    /// Bytes to send for `attachment`: the shrunk copy when `shrink_photos`
-    /// is enabled and available, otherwise the original bytes.
-    pub fn attachment_bytes(&self, attachment: &ComposeAttachment) -> std::sync::Arc<Vec<u8>> {
+    /// Bytes to send for an in-memory `attachment`: the shrunk copy when
+    /// `shrink_photos` is enabled and available, otherwise the original bytes.
+    /// Returns `None` for disk-backed oversized attachments (streamed directly
+    /// from disk at send time).
+    pub fn attachment_bytes(
+        &self,
+        attachment: &ComposeAttachment,
+    ) -> Option<std::sync::Arc<Vec<u8>>> {
+        let bytes = attachment.data.as_arc()?;
         if self.shrink_photos && attachment.delivery == service_api::AttachmentDelivery::Attached {
-            let key = super::photo_shrink::photo_cache_key(&attachment.data);
+            let key = super::photo_shrink::photo_cache_key(&bytes);
             if let Some(shrunk) = self.shrunk_photos.get(&key) {
-                return std::sync::Arc::clone(shrunk);
+                return Some(std::sync::Arc::clone(shrunk));
             }
         }
-        std::sync::Arc::clone(&attachment.data)
+        Some(bytes)
+    }
+
+    /// Effective byte count displayed in the compose attachment strip.
+    pub fn attachment_effective_size(&self, attachment: &ComposeAttachment) -> u64 {
+        match self.attachment_bytes(attachment) {
+            Some(bytes) => bytes.len() as u64,
+            None => attachment.size_bytes(),
+        }
     }
 
     /// Shrink any oversized attached photos (> 1600 px) not yet cached.
     pub fn populate_shrunk_photos(&mut self) {
         for att in &self.attachments {
-            let key = super::photo_shrink::photo_cache_key(&att.data);
+            let Some(raw) = att.data.as_bytes() else {
+                continue;
+            };
+            let key = super::photo_shrink::photo_cache_key(raw);
             if self.shrunk_photos.contains_key(&key) {
                 continue;
             }
             if let Some(shrunk) =
-                super::photo_shrink::shrink_photo_bytes(&att.mime_type, &att.name, &att.data)
+                super::photo_shrink::shrink_photo_bytes(&att.mime_type, &att.name, raw)
             {
                 self.shrunk_photos.insert(key, std::sync::Arc::new(shrunk));
             }
@@ -613,14 +630,14 @@ impl ComposeState {
         let mut original_total = 0usize;
         let mut shrunk_total = 0usize;
         for att in &self.attachments {
-            if super::photo_shrink::is_shrinkable_photo(&att.mime_type, &att.name, &att.data) {
+            let Some(raw) = att.data.as_bytes() else {
+                continue;
+            };
+            if super::photo_shrink::is_shrinkable_photo(&att.mime_type, &att.name, raw) {
                 count += 1;
-                original_total += att.data.len();
-                let key = super::photo_shrink::photo_cache_key(&att.data);
-                shrunk_total += self
-                    .shrunk_photos
-                    .get(&key)
-                    .map_or(att.data.len(), |s| s.len());
+                original_total += raw.len();
+                let key = super::photo_shrink::photo_cache_key(raw);
+                shrunk_total += self.shrunk_photos.get(&key).map_or(raw.len(), |s| s.len());
             }
         }
         (count, original_total, shrunk_total)

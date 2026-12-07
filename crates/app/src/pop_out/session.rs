@@ -101,8 +101,10 @@ pub struct CaretEntry {
     pub focused: bool,
 }
 
-/// A file attached to a message being written. Its bytes are kept in
-/// `compose-attachments/<file>` of the data directory.
+/// A file attached to a message being written. Small files keep their bytes in
+/// `compose-attachments/<file>` of the data directory; oversized cloud-link
+/// files record their original disk path in `source_path` instead of copying
+/// gigabytes into the session directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttachmentEntry {
     pub name: String,
@@ -111,6 +113,9 @@ pub struct AttachmentEntry {
     /// A session saved before this field existed attached every file.
     #[serde(default)]
     pub delivery: service_api::AttachmentDelivery,
+    /// Original disk path when the attachment was kept on disk (oversized cloud link).
+    #[serde(default)]
+    pub source_path: Option<std::path::PathBuf>,
 }
 
 /// Minimal data needed to restore a message view window.
@@ -198,24 +203,34 @@ pub fn store_attachments(
     }
     attachments
         .iter()
-        .filter_map(|attachment| {
-            let file = blake3::hash(&attachment.data).to_hex().to_string();
-            let path = dir.join(&file);
-            if !path.is_file() {
-                let temporary = dir.join(format!("{file}.part"));
-                let written = std::fs::write(&temporary, attachment.data.as_slice())
-                    .and_then(|()| std::fs::rename(&temporary, &path));
-                if let Err(error) = written {
-                    log::warn!("session: cannot keep an attachment: {error}");
-                    return None;
-                }
-            }
-            Some(AttachmentEntry {
+        .filter_map(|attachment| match &attachment.data {
+            crate::pop_out::compose::AttachmentData::File { path, .. } => Some(AttachmentEntry {
                 name: attachment.name.clone(),
                 mime_type: attachment.mime_type.clone(),
-                file,
+                file: String::new(),
                 delivery: attachment.delivery,
-            })
+                source_path: Some(path.clone()),
+            }),
+            crate::pop_out::compose::AttachmentData::Memory(bytes) => {
+                let file = blake3::hash(bytes).to_hex().to_string();
+                let path = dir.join(&file);
+                if !path.is_file() {
+                    let temporary = dir.join(format!("{file}.part"));
+                    let written = std::fs::write(&temporary, bytes.as_slice())
+                        .and_then(|()| std::fs::rename(&temporary, &path));
+                    if let Err(error) = written {
+                        log::warn!("session: cannot keep an attachment: {error}");
+                        return None;
+                    }
+                }
+                Some(AttachmentEntry {
+                    name: attachment.name.clone(),
+                    mime_type: attachment.mime_type.clone(),
+                    file,
+                    delivery: attachment.delivery,
+                    source_path: None,
+                })
+            }
         })
         .collect()
 }
@@ -229,14 +244,34 @@ pub fn load_attachments(
     let dir = data_dir.join(ATTACHMENTS_DIR);
     entries
         .iter()
-        .filter(|entry| is_content_name(&entry.file))
         .filter_map(|entry| {
+            if let Some(ref source_path) = entry.source_path {
+                let meta = std::fs::metadata(source_path).ok()?;
+                if !meta.is_file() || meta.len() > crate::pop_out::compose::CLOUD_LINK_MAX_BYTES {
+                    return None;
+                }
+                return Some(crate::pop_out::compose::ComposeAttachment {
+                    name: entry.name.clone(),
+                    mime_type: entry.mime_type.clone(),
+                    data: crate::pop_out::compose::AttachmentData::File {
+                        path: source_path.clone(),
+                        size: meta.len(),
+                    },
+                    delivery: service_api::AttachmentDelivery::CloudLink,
+                    cloud_host: service_api::CloudAttachmentHost::Auto,
+                });
+            }
+            if !is_content_name(&entry.file) {
+                return None;
+            }
             let data = std::fs::read(dir.join(&entry.file)).ok()?;
             (blake3::hash(&data).to_hex().as_str() == entry.file).then(|| {
                 crate::pop_out::compose::ComposeAttachment {
                     name: entry.name.clone(),
                     mime_type: entry.mime_type.clone(),
-                    data: std::sync::Arc::new(data),
+                    data: crate::pop_out::compose::AttachmentData::Memory(std::sync::Arc::new(
+                        data,
+                    )),
                     delivery: entry.delivery,
                     cloud_host: service_api::CloudAttachmentHost::Auto,
                 }
@@ -274,7 +309,9 @@ mod tests {
         ComposeAttachment {
             name: name.to_string(),
             mime_type: "application/pdf".to_string(),
-            data: std::sync::Arc::new(data.to_vec()),
+            data: crate::pop_out::compose::AttachmentData::Memory(std::sync::Arc::new(
+                data.to_vec(),
+            )),
             delivery: service_api::AttachmentDelivery::Attached,
             cloud_host: service_api::CloudAttachmentHost::Auto,
         }
@@ -293,9 +330,9 @@ mod tests {
         let back = load_attachments(dir.path(), &kept);
         assert_eq!(back.len(), 2);
         assert_eq!(back[0].name, "a.pdf");
-        assert_eq!(back[0].data.as_slice(), b"first");
+        assert_eq!(back[0].data.as_bytes(), Some(b"first".as_slice()));
         assert_eq!(back[1].name, "b.pdf");
-        assert_eq!(back[1].data.as_slice(), b"second");
+        assert_eq!(back[1].data.as_bytes(), Some(b"second".as_slice()));
     }
 
     #[test]
@@ -319,6 +356,7 @@ mod tests {
             mime_type: "application/pdf".to_string(),
             file: "../secret".to_string(),
             delivery: service_api::AttachmentDelivery::Attached,
+            source_path: None,
         };
         assert!(load_attachments(dir.path(), &[entry]).is_empty());
     }

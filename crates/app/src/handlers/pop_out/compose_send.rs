@@ -1,4 +1,4 @@
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 
 use iced::Task;
@@ -293,15 +293,7 @@ impl ReadyApp {
         };
 
         let send_id = service_api::PlanId::new_v7();
-        let mut wire = match stage_and_build_wire(data_dir, send_id, send_req) {
-            Ok(w) => w,
-            Err(err) => {
-                state.schedule_error = Some(err);
-                return Task::none();
-            }
-        };
-        wire.scheduled_at = Some(scheduled_at);
-        wire.message.scheduled_at = Some(scheduled_at);
+        let data_dir = data_dir.clone();
 
         let Some(PopOutWindow::Compose(_compose)) = self.pop_out_windows.remove(&window_id) else {
             return Task::none();
@@ -321,6 +313,24 @@ impl ReadyApp {
 
         let rpc_task = Task::perform(
             async move {
+                let staging_dir = data_dir.join("staging").join(send_id.to_string());
+                let staged = tokio::task::spawn_blocking(move || {
+                    stage_and_build_wire(&data_dir, send_id, send_req)
+                })
+                .await
+                .map_err(|e| format!("stage task panicked: {e}"))
+                .and_then(|res| res);
+                let mut wire = match staged {
+                    Ok(w) => w,
+                    Err(e) => {
+                        let _ = std::fs::remove_dir_all(&staging_dir);
+                        log::warn!("Scheduled send staging failed: {e}");
+                        return;
+                    }
+                };
+                wire.scheduled_at = Some(scheduled_at);
+                wire.message.scheduled_at = Some(scheduled_at);
+
                 if server_delegated {
                     if let Err(e) = client.send_email(wire).await {
                         log::warn!("Server scheduled send failed: {e}");
@@ -328,6 +338,7 @@ impl ReadyApp {
                 } else if let Err(e) = client.schedule_local_send(wire).await {
                     log::warn!("Local scheduled send failed: {e}");
                 }
+                let _ = std::fs::remove_dir_all(&staging_dir);
             },
             |()| Message::SnoozeTick,
         );
@@ -593,19 +604,6 @@ impl ReadyApp {
             .expect("APP_DATA_DIR set before send")
             .clone();
 
-        // Stage every attachment to disk and build the wire request.
-        // Returns the wire request on success, an error string on
-        // first per-attachment failure.
-        let wire = match stage_and_build_wire(&app_data_dir, send_id, request) {
-            Ok(w) => w,
-            Err(error) => {
-                return self.fail_send(
-                    origin,
-                    t!("compose.send_failed", error = error).into_owned(),
-                );
-            }
-        };
-
         // Track the in-flight send so the ActionCompleted notification
         // reaches where it came from.
         self.in_flight_sends.insert(send_id, origin);
@@ -613,7 +611,18 @@ impl ReadyApp {
         let staging_dir = app_data_dir.join("staging").join(send_id.to_string());
         Task::perform(
             async move {
-                let result = client.send_email(wire).await;
+                // Stage off the UI thread so streaming multi-gigabyte files
+                // into `<app_data>/staging/<send_id>/` never stalls rendering.
+                let staged = tokio::task::spawn_blocking(move || {
+                    stage_and_build_wire(&app_data_dir, send_id, request)
+                })
+                .await
+                .map_err(|e| format!("stage task panicked: {e}"))
+                .and_then(|res| res);
+                let result = match staged {
+                    Ok(wire) => client.send_email(wire).await.map_err(|e| e.to_string()),
+                    Err(error) => Err(error),
+                };
                 (send_id, staging_dir, result)
             },
             move |(send_id, staging_dir, result)| {
@@ -629,12 +638,8 @@ impl ReadyApp {
                     // compose window. Nothing to do at the UI layer
                     // here.
                     Ok(_ack) => Message::Noop,
-                    // IPC failure (ServiceCrashed / Timeout / handler
-                    // returned ServiceError): back to the compose.
-                    Err(error) => Message::SendDispatchFailed {
-                        send_id,
-                        error: error.to_string(),
-                    },
+                    // Staging or IPC failure: back to the compose.
+                    Err(error) => Message::SendDispatchFailed { send_id, error },
                 }
             },
         )
@@ -757,12 +762,28 @@ fn stage_and_build_wire(
     for (index, att) in request.attachments.into_iter().enumerate() {
         let relative = format!("{index}.bin");
         let staged_path = staging_dir.join(&relative);
-        if let Err(error) = write_atomic(&staged_path, &att.data) {
-            let _ = std::fs::remove_dir_all(&staging_dir);
-            return Err(format!("write staging {}: {error}", staged_path.display()));
-        }
-        let content_hash = *rtsk::blob_hash::BlobHash::hash(&att.data).as_bytes();
-        let size = att.data.len() as u64;
+        let (content_hash, size) = if let Some(src_path) = att.file_path {
+            match copy_and_hash_file(&src_path, &staged_path) {
+                Ok(pair) => pair,
+                Err(error) => {
+                    let _ = std::fs::remove_dir_all(&staging_dir);
+                    return Err(format!(
+                        "stage {} -> {}: {error}",
+                        src_path.display(),
+                        staged_path.display()
+                    ));
+                }
+            }
+        } else {
+            if let Err(error) = write_atomic(&staged_path, &att.data) {
+                let _ = std::fs::remove_dir_all(&staging_dir);
+                return Err(format!("write staging {}: {error}", staged_path.display()));
+            }
+            (
+                *rtsk::blob_hash::BlobHash::hash(&att.data).as_bytes(),
+                att.data.len() as u64,
+            )
+        };
         wire_attachments.push(service_api::SendWireAttachment {
             source: service_api::SendAttachmentSource::StagingFile {
                 relative_path: relative,
@@ -817,6 +838,29 @@ fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut file = std::fs::File::create(path)?;
     file.write_all(bytes)?;
     Ok(())
+}
+
+/// Stream a disk-backed file into staging while computing its BLAKE3 hash
+/// in a single 256 KiB buffered pass, avoiding gigabyte RAM allocations.
+fn copy_and_hash_file(
+    src: &std::path::Path,
+    dst: &std::path::Path,
+) -> std::io::Result<([u8; 32], u64)> {
+    let mut reader = std::fs::File::open(src)?;
+    let mut writer = std::fs::File::create(dst)?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        writer.write_all(&buf[..n])?;
+        total = total.saturating_add(n as u64);
+    }
+    Ok((*hasher.finalize().as_bytes(), total))
 }
 
 fn send_intent_from_mode(mode: &ComposeMode) -> SendIntent {
@@ -889,21 +933,48 @@ fn prepare_compose_send(
     let attachments: Vec<SendAttachment> = state
         .attachments
         .iter()
-        .map(|a| SendAttachment {
-            filename: a.name.clone(),
-            mime_type: a.mime_type.clone(),
-            data: state.attachment_bytes(a).as_ref().clone().into(),
-            content_id: None,
-            delivery: a.delivery,
-            cloud_host: a.cloud_host.clone(),
+        .map(|a| {
+            if let Some(path) = a.data.file_path() {
+                SendAttachment {
+                    filename: a.name.clone(),
+                    mime_type: a.mime_type.clone(),
+                    data: Default::default(),
+                    file_path: Some(path.to_path_buf()),
+                    size: a.size_bytes(),
+                    content_id: None,
+                    delivery: a.delivery,
+                    cloud_host: a.cloud_host.clone(),
+                }
+            } else {
+                let raw = state
+                    .attachment_bytes(a)
+                    .map(|arc| arc.as_ref().clone())
+                    .unwrap_or_default();
+                let size = raw.len() as u64;
+                SendAttachment {
+                    filename: a.name.clone(),
+                    mime_type: a.mime_type.clone(),
+                    data: raw.into(),
+                    file_path: None,
+                    size,
+                    content_id: None,
+                    delivery: a.delivery,
+                    cloud_host: a.cloud_host.clone(),
+                }
+            }
         })
-        .chain(inline_images.into_iter().map(|image| SendAttachment {
-            filename: image.filename,
-            mime_type: image.mime_type,
-            data: image.data.into(),
-            content_id: Some(image.content_id),
-            delivery: service_api::AttachmentDelivery::Attached,
-            cloud_host: service_api::CloudAttachmentHost::Auto,
+        .chain(inline_images.into_iter().map(|image| {
+            let size = image.data.len() as u64;
+            SendAttachment {
+                filename: image.filename,
+                mime_type: image.mime_type,
+                data: image.data.into(),
+                file_path: None,
+                size,
+                content_id: Some(image.content_id),
+                delivery: service_api::AttachmentDelivery::Attached,
+                cloud_host: service_api::CloudAttachmentHost::Auto,
+            }
         }))
         .collect();
 
@@ -1025,5 +1096,51 @@ mod tests {
         let result = prepare_compose_send(&mut state, false, false);
         assert!(result.is_ok());
         assert!(state.send_check_warnings.is_empty());
+    }
+
+    #[test]
+    fn stage_streams_disk_backed_attachment_with_matching_blake3_hash() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let src_path = dir.path().join("big.bin");
+        let content = vec![0xABu8; 600 * 1024];
+        std::fs::write(&src_path, &content).expect("write source");
+        let expected_hash = *blake3::hash(&content).as_bytes();
+
+        let mut state = sample_compose("Big file", "<p>Link attached.</p>");
+        state
+            .attachments
+            .push(crate::pop_out::compose::ComposeAttachment {
+                name: "big.bin".to_string(),
+                mime_type: "application/octet-stream".to_string(),
+                data: crate::pop_out::compose::AttachmentData::File {
+                    path: src_path,
+                    size: content.len() as u64,
+                },
+                delivery: service_api::AttachmentDelivery::CloudLink,
+                cloud_host: service_api::CloudAttachmentHost::Gofile,
+            });
+
+        let req = prepare_compose_send(&mut state, false, true).expect("prepare");
+        assert!(req.attachments[0].data.is_empty());
+        assert!(req.attachments[0].file_path.is_some());
+        assert_eq!(req.attachments[0].byte_len(), content.len() as u64);
+
+        let send_id = service_api::PlanId::new_v7();
+        let wire = stage_and_build_wire(dir.path(), send_id, req).expect("stage");
+        assert_eq!(wire.attachments.len(), 1);
+        assert_eq!(wire.attachments[0].size, content.len() as u64);
+        let service_api::SendAttachmentSource::StagingFile {
+            relative_path,
+            content_hash,
+        } = &wire.attachments[0].source;
+        assert_eq!(content_hash, &expected_hash);
+        let staged_bytes = std::fs::read(
+            dir.path()
+                .join("staging")
+                .join(send_id.to_string())
+                .join(relative_path),
+        )
+        .expect("read staged");
+        assert_eq!(staged_bytes, content);
     }
 }

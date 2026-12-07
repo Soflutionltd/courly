@@ -233,6 +233,8 @@ mod tests {
             filename: "test.txt".to_string(),
             mime_type: "text/plain".to_string(),
             data: b"file content".to_vec().into(),
+            file_path: None,
+            size: b"file content".len() as u64,
             content_id: None,
             delivery: service_api::AttachmentDelivery::Attached,
             cloud_host: service_api::CloudAttachmentHost::Auto,

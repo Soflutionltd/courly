@@ -249,17 +249,35 @@ pub struct SendAttachment {
     pub filename: String,
     /// MIME type (e.g. `application/pdf`).
     pub mime_type: String,
-    /// Raw file bytes. `Bytes` (not `Vec<u8>`) so the mapping into
-    /// conduit's `AttachmentInline` is an O(1) ref-count bump sharing one
-    /// heap buffer, rather than a full re-copy of a (potentially 50 MB+)
-    /// payload. See `crate::send::to_conduit_send_request`.
+    /// Raw file bytes for in-memory attachments. `Bytes` (not `Vec<u8>`) so
+    /// the mapping into conduit's `AttachmentInline` is an O(1) ref-count bump
+    /// sharing one heap buffer. Empty when `file_path` is `Some`.
     pub data: bytes::Bytes,
+    /// Optional disk path holding the payload for large `CloudLink`
+    /// attachments so multi-gigabyte files stream from disk without being
+    /// buffered in RAM.
+    pub file_path: Option<std::path::PathBuf>,
+    /// Total byte length of the attachment (`data.len()` for in-memory
+    /// payloads, or the on-disk file length when `file_path` is `Some`).
+    pub size: u64,
     /// Optional Content-ID for inline images (without angle brackets).
     pub content_id: Option<String>,
     /// Whether the file travels in the message or as a cloud link.
     pub delivery: crate::AttachmentDelivery,
     /// Target host when `delivery == AttachmentDelivery::CloudLink`.
     pub cloud_host: crate::CloudAttachmentHost,
+}
+
+impl SendAttachment {
+    /// Effective payload byte count regardless of whether the bytes live in
+    /// memory or on disk.
+    pub fn byte_len(&self) -> u64 {
+        if self.file_path.is_some() {
+            self.size
+        } else {
+            self.data.len() as u64
+        }
+    }
 }
 
 /// Everything needed to send a single email.

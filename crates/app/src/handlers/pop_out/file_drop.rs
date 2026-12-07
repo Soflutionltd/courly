@@ -102,17 +102,26 @@ async fn read_dropped_file(path: PathBuf, limit: usize) -> DroppedFile {
         return DroppedFile::TooLarge { name, size };
     }
     let encoded = usize::try_from(size).map(crate::pop_out::compose::encoded_size);
-    let delivery = if encoded.is_err() || encoded.is_ok_and(|encoded| encoded > limit) {
-        service_api::AttachmentDelivery::CloudLink
-    } else {
-        service_api::AttachmentDelivery::Attached
-    };
+    let oversized_for_mail = size > crate::pop_out::compose::ATTACHED_BYTES_LIMIT as u64
+        || encoded.is_err()
+        || encoded.is_ok_and(|encoded| encoded > limit);
+    if oversized_for_mail {
+        // Keep oversized files on disk so multi-gigabyte cloud links never
+        // allocate gigabytes of RAM in the compose UI.
+        return DroppedFile::Read(ComposeAttachment {
+            mime_type: mime_from_extension(&name),
+            name,
+            data: crate::pop_out::compose::AttachmentData::File { path, size },
+            delivery: service_api::AttachmentDelivery::CloudLink,
+            cloud_host: service_api::CloudAttachmentHost::Auto,
+        });
+    }
     match tokio::fs::read(&path).await {
         Ok(data) => DroppedFile::Read(ComposeAttachment {
             mime_type: mime_from_extension(&name),
             name,
-            data: Arc::new(data),
-            delivery,
+            data: crate::pop_out::compose::AttachmentData::Memory(Arc::new(data)),
+            delivery: service_api::AttachmentDelivery::Attached,
             cloud_host: service_api::CloudAttachmentHost::Auto,
         }),
         Err(error) => DroppedFile::Unreadable {

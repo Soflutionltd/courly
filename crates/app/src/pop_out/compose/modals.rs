@@ -460,11 +460,11 @@ pub(super) fn attachment_list<'a>(
     }
 
     for (idx, att) in state.attachments.iter().enumerate() {
-        let effective = state.attachment_bytes(att);
-        let size_label = if effective.len() == att.data.len() {
+        let effective_size = state.attachment_effective_size(att);
+        let size_label = if effective_size == att.size_bytes() {
             att.display_size()
         } else {
-            super::photo_shrink::format_size_short(effective.len())
+            super::types::format_size_bytes(effective_size)
         };
         let remove_btn = button(icon::x().size(ICON_XS).style(text::secondary))
             .on_press(Message::PopOut(
@@ -485,20 +485,26 @@ pub(super) fn attachment_list<'a>(
         } else {
             (icon::paperclip(), t!("compose.send_as_link"))
         };
-        let delivery_btn = button(
-            row![
-                icon::cloud().size(ICON_XS).style(text::secondary),
-                text(toggle_label).size(TEXT_XS).style(text::secondary),
-            ]
-            .spacing(SPACE_XXS)
-            .align_y(Alignment::Center),
-        )
-        .on_press(Message::PopOut(
-            window_id,
-            PopOutMessage::Compose(ComposeMessage::ToggleAttachmentDelivery(idx)),
-        ))
-        .padding(PAD_ICON_BTN)
-        .style(theme::ButtonClass::Ghost.style());
+        let delivery_btn = if att.is_disk_backed() {
+            None
+        } else {
+            Some(
+                button(
+                    row![
+                        icon::cloud().size(ICON_XS).style(text::secondary),
+                        text(toggle_label).size(TEXT_XS).style(text::secondary),
+                    ]
+                    .spacing(SPACE_XXS)
+                    .align_y(Alignment::Center),
+                )
+                .on_press(Message::PopOut(
+                    window_id,
+                    PopOutMessage::Compose(ComposeMessage::ToggleAttachmentDelivery(idx)),
+                ))
+                .padding(PAD_ICON_BTN)
+                .style(theme::ButtonClass::Ghost.style()),
+            )
+        };
 
         let mut att_row = row![
             leading_icon.size(ICON_SM).style(text::secondary),
@@ -533,7 +539,10 @@ pub(super) fn attachment_list<'a>(
             att_row = att_row.push(host_btn);
         }
 
-        let att_row = att_row.push(delivery_btn).push(remove_btn);
+        if let Some(delivery_btn) = delivery_btn {
+            att_row = att_row.push(delivery_btn);
+        }
+        let att_row = att_row.push(remove_btn);
 
         items = items.push(att_row);
 

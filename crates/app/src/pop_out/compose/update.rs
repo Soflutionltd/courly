@@ -736,8 +736,11 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         ComposeMessage::AttachFiles => {
             // Handled by the pop-out handler (async file picker)
         }
-        ComposeMessage::FilesSelected(files) => {
+        ComposeMessage::FilesSelected { files, rejected } => {
             state.attachments.extend(files);
+            if rejected.is_some() {
+                state.rejected_file = rejected;
+            }
             super::types::link_oversized_attachments(&mut state.attachments);
             if state.shrink_photos {
                 state.populate_shrunk_photos();
@@ -750,14 +753,20 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         }
         ComposeMessage::ToggleAttachmentDelivery(idx) => {
             if let Some(attachment) = state.attachments.get_mut(idx) {
-                attachment.delivery = match attachment.delivery {
-                    service_api::AttachmentDelivery::Attached => {
-                        service_api::AttachmentDelivery::CloudLink
-                    }
-                    service_api::AttachmentDelivery::CloudLink => {
-                        service_api::AttachmentDelivery::Attached
-                    }
-                };
+                if attachment.is_disk_backed() {
+                    // Files exceeding the inline mail limit stay on disk and
+                    // always travel as cloud links.
+                    attachment.delivery = service_api::AttachmentDelivery::CloudLink;
+                } else {
+                    attachment.delivery = match attachment.delivery {
+                        service_api::AttachmentDelivery::Attached => {
+                            service_api::AttachmentDelivery::CloudLink
+                        }
+                        service_api::AttachmentDelivery::CloudLink => {
+                            service_api::AttachmentDelivery::Attached
+                        }
+                    };
+                }
                 if attachment.delivery == service_api::AttachmentDelivery::Attached
                     && state.open_attachment_host_menu == Some(idx)
                 {
@@ -899,7 +908,7 @@ fn accept_dropped_file(
     limit: usize,
 ) -> Option<String> {
     use super::DroppedFile;
-    use super::types::{encoded_size, megabytes};
+    use super::types::{CLOUD_LINK_MAX_BYTES, encoded_size, format_size_bytes, megabytes};
     let limit_label = megabytes(limit);
     match file {
         DroppedFile::Read(attachment) => {
@@ -907,18 +916,19 @@ fn accept_dropped_file(
                 attachments.push(attachment);
                 return None;
             }
+            let att_len = usize::try_from(attachment.size_bytes()).unwrap_or(usize::MAX);
             let carried: usize = attachments
                 .iter()
                 .filter(|attached| attached.delivery == service_api::AttachmentDelivery::Attached)
-                .map(|attached| attached.data.len())
+                .map(|attached| usize::try_from(attached.size_bytes()).unwrap_or(usize::MAX))
                 .sum();
-            let total = encoded_size(carried + attachment.data.len());
+            let total = encoded_size(carried.saturating_add(att_len));
             if total > limit {
                 return Some(
                     t!(
                         "compose.drop_too_large",
                         name = attachment.name,
-                        size = megabytes(attachment.data.len()),
+                        size = megabytes(att_len),
                         limit = limit_label
                     )
                     .into_owned(),
@@ -929,10 +939,10 @@ fn accept_dropped_file(
         }
         DroppedFile::TooLarge { name, size } => Some(
             t!(
-                "compose.drop_too_large",
+                "compose.drop_too_large_cloud",
                 name = name,
-                size = megabytes(usize::try_from(size).unwrap_or(usize::MAX)),
-                limit = limit_label
+                size = format_size_bytes(size),
+                limit = format_size_bytes(CLOUD_LINK_MAX_BYTES)
             )
             .into_owned(),
         ),
@@ -947,7 +957,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::accept_dropped_file;
-    use crate::pop_out::compose::{ComposeAttachment, DroppedFile};
+    use crate::pop_out::compose::{AttachmentData, ComposeAttachment, DroppedFile};
 
     const MB: usize = 1024 * 1024;
 
@@ -955,7 +965,7 @@ mod tests {
         DroppedFile::Read(ComposeAttachment {
             name: name.to_owned(),
             mime_type: "application/pdf".to_owned(),
-            data: Arc::new(vec![0; bytes]),
+            data: AttachmentData::Memory(Arc::new(vec![0; bytes])),
             delivery: service_api::AttachmentDelivery::Attached,
             cloud_host: service_api::CloudAttachmentHost::Auto,
         })

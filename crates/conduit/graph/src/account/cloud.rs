@@ -242,8 +242,9 @@ async fn cancel_upload_session(
 
 /// Overall wall-clock budget for the whole chunked upload. A server that
 /// keeps returning 202 (or hangs) without ever completing must not stall
-/// the send pipeline indefinitely.
-const UPLOAD_TOTAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+/// the send pipeline indefinitely. Sized to accommodate up to 2 GiB uploads
+/// on modest uplinks.
+const UPLOAD_TOTAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// Response from creating a sharing link.
 #[derive(Debug, Deserialize)]
