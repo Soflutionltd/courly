@@ -1325,6 +1325,33 @@ mod tests {
         assert!(scopes.iter().any(|scope| scope == SCOPE));
     }
 
+    /// Cloud attachment links upload to OneDrive `/me/drive/root:/Attachments/`,
+    /// which Graph refuses without `Files.ReadWrite`.
+    #[test]
+    fn microsoft_graph_scopes_allow_onedrive_attachments() {
+        const SCOPE: &str = "Files.ReadWrite";
+        assert!(MICROSOFT_GRAPH_SCOPES.contains(&SCOPE));
+        let registry = crate::discovery::registry::oauth_config_for_provider("microsoft_graph")
+            .expect("microsoft_graph registry entry");
+        let crate::discovery::types::AuthMethod::OAuth2 { scopes, .. } = registry else {
+            panic!("microsoft_graph must be an OAuth2 entry");
+        };
+        assert!(scopes.iter().any(|scope| scope == SCOPE));
+    }
+
+    /// Cloud attachment links upload to Google Drive via `drive.file`.
+    #[test]
+    fn google_scopes_allow_drive_attachments() {
+        const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
+        assert!(super::GOOGLE_SCOPES.contains(SCOPE));
+        let registry = crate::discovery::registry::oauth_config_for_provider("google")
+            .expect("google registry entry");
+        let crate::discovery::types::AuthMethod::OAuth2 { scopes, .. } = registry else {
+            panic!("google must be an OAuth2 entry");
+        };
+        assert!(scopes.iter().any(|scope| scope == SCOPE));
+    }
+
     #[test]
     fn microsoft_userinfo_prefers_mail() {
         let user = microsoft_userinfo_from_me(MicrosoftGraphMe {
