@@ -27,6 +27,7 @@ BUNDLE_ID="com.soflution.mail"
 TOOLCHAIN="+1.99.0"
 SIGN_IDENTITY="${SIGN_IDENTITY:-Developer ID Application: Soflution ltd (TB8CC687M3)}"
 UPDATER_KEY="${UPDATER_KEY:-$HOME/.tauri/courly_updater.key}"
+GOOGLE_OAUTH_JSON="${GOOGLE_OAUTH_JSON:-$HOME/.tauri/courly_google_oauth.json}"
 NOTARY_KEY_ID="${NOTARY_KEY_ID:-77ZLGAGK7W}"
 NOTARY_ISSUER="${NOTARY_ISSUER:-ab5aeb0f-f6b3-43e8-bf3f-5ed0dc325471}"
 NOTARY_KEY="${NOTARY_KEY:-$HOME/.appstoreconnect/private_keys/AuthKey_${NOTARY_KEY_ID}.p8}"
@@ -40,6 +41,12 @@ die() {
 [[ "$(uname -s)" == "Darwin" && "$(uname -m)" == "arm64" ]] || die "run this on an Apple silicon Mac"
 [[ -f "$UPDATER_KEY" ]] || die "updater key not found at $UPDATER_KEY"
 [[ -f "$NOTARY_KEY" ]] || die "notarization key not found at $NOTARY_KEY"
+if [[ -z "${COURLY_GOOGLE_CLIENT_ID:-}" || -z "${COURLY_GOOGLE_CLIENT_SECRET:-}" ]]; then
+  [[ -f "$GOOGLE_OAUTH_JSON" ]] || die "Google Desktop OAuth JSON not found at $GOOGLE_OAUTH_JSON (backup in 1Password vault Soflution)"
+  COURLY_GOOGLE_CLIENT_ID="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["installed"]["client_id"])' "$GOOGLE_OAUTH_JSON")"
+  COURLY_GOOGLE_CLIENT_SECRET="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["installed"]["client_secret"])' "$GOOGLE_OAUTH_JSON")"
+  export COURLY_GOOGLE_CLIENT_ID COURLY_GOOGLE_CLIENT_SECRET
+fi
 gh auth status >/dev/null 2>&1 || die "gh is not authenticated"
 command -v create-dmg >/dev/null || die "create-dmg is missing: brew install create-dmg"
 command -v rsvg-convert >/dev/null || die "rsvg-convert is missing: brew install librsvg"

@@ -468,7 +468,7 @@ impl ReadyApp {
                             use_pkce: true,
                             extra_auth_params: vec![
                                 ("access_type".to_string(), "offline".to_string()),
-                                ("prompt".to_string(), "consent".to_string()),
+                                ("prompt".to_string(), "select_account consent".to_string()),
                             ],
                         }
                     }
