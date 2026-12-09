@@ -1,6 +1,9 @@
 //! Scope pill at the left of the title-bar search field: the active
-//! folder, one added mailbox, or every mailbox. The choice is persisted
-//! and never follows sidebar navigation.
+//! folder, one added mailbox, or every mailbox. From the inbox and the
+//! views that are not folders, the stored choice applies. From a folder
+//! (Sent, Trash, a folder of one's own) the search looks in that folder,
+//! as Outlook does, unless a scope was picked by hand while in it; that
+//! pick holds for the folder and leaves the stored choice alone.
 
 use iced::widget::{Space, button, column, container, row, rule, text};
 use iced::{Alignment, Element, Length};
@@ -17,6 +20,7 @@ use crate::ui::layout::{
 };
 use crate::ui::search_suggest::SearchSuggestMessage;
 use crate::ui::theme;
+use types::SidebarSelection;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -61,8 +65,36 @@ impl SearchScopeChoice {
 
 #[derive(Debug, Default)]
 pub struct SearchScopeState {
+    /// The stored choice, for the inbox and the views that are not folders.
     pub choice: SearchScopeChoice,
+    /// A scope picked by hand while a folder was open, for that folder only.
+    pub folder_pick: Option<(SidebarSelection, SearchScopeChoice)>,
     pub menu_open: bool,
+}
+
+/// Whether `selection` is a folder the search narrows to by itself.
+pub fn is_folder(selection: &SidebarSelection) -> bool {
+    matches!(
+        selection,
+        SidebarSelection::Folder(_) | SidebarSelection::ProviderFolder(_)
+    )
+}
+
+impl SearchScopeState {
+    /// The scope the search covers with `selection` open in the sidebar.
+    pub fn in_effect(
+        &self,
+        accounts: &[Account],
+        selection: &SidebarSelection,
+    ) -> SearchScopeChoice {
+        if !is_folder(selection) {
+            return self.choice.effective(accounts);
+        }
+        match &self.folder_pick {
+            Some((picked_in, choice)) if picked_in == selection => choice.effective(accounts),
+            _ => SearchScopeChoice::ActiveFolder,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -95,19 +127,19 @@ fn choice_label(choice: &SearchScopeChoice, accounts: &[Account]) -> String {
     }
 }
 
-/// The search box: scope pill, the picked sender if any, `input`, then a
-/// cross that empties the search when there is one.
+/// The search box: scope pill showing `current`, the picked sender if any,
+/// `input`, then a cross that empties the search when there is one.
 pub fn search_field<'a>(
     state: &SearchScopeState,
+    current: &SearchScopeChoice,
     accounts: &'a [Account],
     sender: Option<&'a str>,
     input: Element<'a, Message>,
     clearable: bool,
 ) -> Element<'a, Message> {
-    let current = state.choice.effective(accounts);
     let pill = button(
         row![
-            text(choice_label(&current, accounts)).size(TEXT_SM),
+            text(choice_label(current, accounts)).size(TEXT_SM),
             icon::chevron_down().size(ICON_SM),
         ]
         .spacing(SPACE_XXS)
@@ -119,7 +151,7 @@ pub fn search_field<'a>(
 
     let pill: Element<'a, Message> = if state.menu_open {
         anchored_overlay(pill)
-            .popup(menu(&current, accounts))
+            .popup(menu(current, accounts))
             .popup_width(SEARCH_SCOPE_MENU_WIDTH)
             .on_dismiss(Message::SearchScope(SearchScopeMessage::CloseMenu))
             .into()
@@ -275,6 +307,40 @@ mod tests {
         ] {
             assert_eq!(SearchScopeChoice::parse(Some(&choice.to_json())), choice);
         }
+    }
+
+    #[test]
+    fn a_folder_narrows_the_search_to_itself() {
+        let state = SearchScopeState::default();
+        let accounts = [account("acc1")];
+        let sent = SidebarSelection::Folder(types::SystemFolder::Sent);
+        assert_eq!(
+            state.in_effect(&accounts, &sent),
+            SearchScopeChoice::ActiveFolder
+        );
+        assert_eq!(
+            state.in_effect(&accounts, &SidebarSelection::Inbox),
+            SearchScopeChoice::AllMailboxes
+        );
+    }
+
+    #[test]
+    fn a_scope_picked_in_a_folder_holds_for_that_folder_only() {
+        let accounts = [account("acc1")];
+        let sent = SidebarSelection::Folder(types::SystemFolder::Sent);
+        let trash = SidebarSelection::Folder(types::SystemFolder::Trash);
+        let state = SearchScopeState {
+            folder_pick: Some((sent.clone(), SearchScopeChoice::AllMailboxes)),
+            ..SearchScopeState::default()
+        };
+        assert_eq!(
+            state.in_effect(&accounts, &sent),
+            SearchScopeChoice::AllMailboxes
+        );
+        assert_eq!(
+            state.in_effect(&accounts, &trash),
+            SearchScopeChoice::ActiveFolder
+        );
     }
 
     #[test]

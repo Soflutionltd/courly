@@ -231,6 +231,7 @@ impl ReadyApp {
     pub(crate) fn view_main_layout(&self) -> Element<'_, Message> {
         let search = ui::search_scope::search_field(
             &self.search_scope,
+            &self.search_scope_in_effect(),
             &self.sidebar.accounts,
             self.search_sender.as_deref(),
             self.thread_list.search_bar().map(Message::ThreadList),
