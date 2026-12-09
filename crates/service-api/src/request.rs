@@ -26,6 +26,9 @@ use crate::commitment::{CommitmentDeleteParams, CommitmentSaveParams};
 use crate::contacts::{
     ContactDeleteParams, ContactGroupDeleteParams, ContactGroupSaveParams, ContactSaveParams,
 };
+use crate::extension_data::{
+    ExtensionDataDeleteParams, ExtensionDataListParams, ExtensionDataSetParams,
+};
 use crate::extract::{ExtractStatusParams, IndexRebuildParams};
 use crate::folder::{
     FolderContentsParams, FolderCreateParams, FolderDeleteParams, FolderMoveParams,
@@ -1438,6 +1441,25 @@ pub enum RequestParams {
     TemplateDelete {
         params: TemplateDeleteParams,
     },
+    /// List synchronized extension entries filtered by optional namespace and scope.
+    ///
+    /// 5 s timeout: handler is one bounded query.
+    ExtensionDataList {
+        params: ExtensionDataListParams,
+    },
+    /// Upsert one synchronized extension entry `(namespace, account_id, entry_id)`.
+    /// Idempotent.
+    ///
+    /// 5 s timeout: handler is one bounded statement.
+    ExtensionDataSet {
+        params: ExtensionDataSetParams,
+    },
+    /// Delete one synchronized extension entry. Idempotent.
+    ///
+    /// 5 s timeout: handler is one bounded statement.
+    ExtensionDataDelete {
+        params: ExtensionDataDeleteParams,
+    },
     /// Create a commitment, or replace the content of the one with this
     /// id. Idempotent: saving the same content twice leaves one row.
     ///
@@ -2032,6 +2054,9 @@ impl RequestParams {
             Self::SignatureReorder { .. } => "signature.reorder",
             Self::TemplateSave { .. } => "template.save",
             Self::TemplateDelete { .. } => "template.delete",
+            Self::ExtensionDataList { .. } => "extension_data.list",
+            Self::ExtensionDataSet { .. } => "extension_data.set",
+            Self::ExtensionDataDelete { .. } => "extension_data.delete",
             Self::CommitmentSave { .. } => "commitment.save",
             Self::CommitmentDelete { .. } => "commitment.delete",
             Self::SenderBlock { .. } => "sender.block",
@@ -2221,6 +2246,9 @@ impl RequestParams {
             | Self::SignatureReorder { .. }
             | Self::TemplateSave { .. }
             | Self::TemplateDelete { .. }
+            | Self::ExtensionDataList { .. }
+            | Self::ExtensionDataSet { .. }
+            | Self::ExtensionDataDelete { .. }
             | Self::CommitmentSave { .. }
             | Self::CommitmentDelete { .. }
             | Self::SenderBlock { .. }
@@ -2396,6 +2424,9 @@ impl RequestParams {
             | Self::BackupSetConfig { .. }
             | Self::BackupRunNow { .. }
             | Self::BackupPassword { .. }
+            | Self::ExtensionDataList { .. }
+            | Self::ExtensionDataSet { .. }
+            | Self::ExtensionDataDelete { .. }
             | Self::SyncServerSearch { .. } => Idempotency::Idempotent,
 
             Self::Shutdown
@@ -2609,6 +2640,9 @@ impl RequestParams {
             Self::SignatureReorder { params } => serde_json::json!({ "params": params }),
             Self::TemplateSave { params } => serde_json::json!({ "params": params }),
             Self::TemplateDelete { params } => serde_json::json!({ "params": params }),
+            Self::ExtensionDataList { params } => serde_json::json!({ "params": params }),
+            Self::ExtensionDataSet { params } => serde_json::json!({ "params": params }),
+            Self::ExtensionDataDelete { params } => serde_json::json!({ "params": params }),
             Self::CommitmentSave { params } => serde_json::json!({ "params": params }),
             Self::CommitmentDelete { params } => serde_json::json!({ "params": params }),
             Self::SenderBlock { params } | Self::SenderUnblock { params } => {
@@ -3075,6 +3109,34 @@ impl RequestParams {
                 let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
                     .map_err(|e| format!("template.delete params: {e}"))?;
                 Ok(Self::TemplateDelete { params: p.params })
+            }
+            "extension_data.list" => {
+                #[derive(Deserialize)]
+                struct P {
+                    #[serde(default)]
+                    params: ExtensionDataListParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("extension_data.list params: {e}"))?;
+                Ok(Self::ExtensionDataList { params: p.params })
+            }
+            "extension_data.set" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: ExtensionDataSetParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("extension_data.set params: {e}"))?;
+                Ok(Self::ExtensionDataSet { params: p.params })
+            }
+            "extension_data.delete" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: ExtensionDataDeleteParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|e| format!("extension_data.delete params: {e}"))?;
+                Ok(Self::ExtensionDataDelete { params: p.params })
             }
             "commitment.save" => {
                 #[derive(Deserialize)]
@@ -5876,6 +5938,7 @@ mod tests {
         let save = RequestParams::TemplateSave {
             params: TemplateSaveParams {
                 id: Some("tpl-1".into()),
+                account_id: Some("acc-1".into()),
                 name: "Relance".into(),
                 subject: Some("Devis".into()),
                 body_html: "<p>Bonjour,</p>".into(),
@@ -5884,7 +5947,28 @@ mod tests {
         let delete = RequestParams::TemplateDelete {
             params: TemplateDeleteParams { id: "tpl-1".into() },
         };
-        for original in [save, delete] {
+        let ext_list = RequestParams::ExtensionDataList {
+            params: ExtensionDataListParams {
+                namespace: Some("ext.notes".into()),
+                scope_id: Some(String::new()),
+            },
+        };
+        let ext_set = RequestParams::ExtensionDataSet {
+            params: ExtensionDataSetParams {
+                namespace: "ext.notes".into(),
+                account_id: Some("acc-1".into()),
+                entry_id: "t-1".into(),
+                payload_json: r#"{"ok":true}"#.into(),
+            },
+        };
+        let ext_delete = RequestParams::ExtensionDataDelete {
+            params: ExtensionDataDeleteParams {
+                namespace: "ext.notes".into(),
+                account_id: Some("acc-1".into()),
+                entry_id: "t-1".into(),
+            },
+        };
+        for original in [save, delete, ext_list, ext_set, ext_delete] {
             let parsed = RequestParams::from_method_params(
                 original.method_name(),
                 Some(original.params_value()),

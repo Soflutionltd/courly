@@ -194,13 +194,21 @@ pub trait Account: Send + Sync {
         &self,
         _definition: CategoryDefinition,
     ) -> AccountFuture<Result<(), AccountError>> {
-        Box::pin(async { Err(unsupported_error(AccountOperation::CategoryDefinitionUpsert)) })
+        Box::pin(async {
+            Err(unsupported_error(
+                AccountOperation::CategoryDefinitionUpsert,
+            ))
+        })
     }
 
     /// Delete the category named `name`. Messages keep the name in their
     /// own category list; only the definition (and its colour) goes.
     fn category_definition_delete(&self, _name: String) -> AccountFuture<Result<(), AccountError>> {
-        Box::pin(async { Err(unsupported_error(AccountOperation::CategoryDefinitionDelete)) })
+        Box::pin(async {
+            Err(unsupported_error(
+                AccountOperation::CategoryDefinitionDelete,
+            ))
+        })
     }
 
     /// Read the application document stored in the mailbox under `key`,
@@ -219,6 +227,15 @@ pub trait Account: Send + Sync {
         _value: Option<String>,
     ) -> AccountFuture<Result<(), AccountError>> {
         Box::pin(async { Err(unsupported_error(AccountOperation::AppDataSet)) })
+    }
+
+    /// Read every application document currently stored in the mailbox in
+    /// one listing pass. Keys map to their decoded payload; an absent
+    /// store yields an empty map without creating it.
+    fn app_data_list(
+        &self,
+    ) -> AccountFuture<Result<std::collections::BTreeMap<String, String>, AccountError>> {
+        Box::pin(async { Err(unsupported_error(AccountOperation::AppDataList)) })
     }
 
     /// Read reaction state. Providers preserving per-item failures override this.

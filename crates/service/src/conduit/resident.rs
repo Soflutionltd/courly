@@ -457,7 +457,7 @@ impl ResidentEngine {
                 Arc::clone(&slot),
                 account_id.to_string(),
             ));
-            tokio::spawn(signature_sync_loop(
+            tokio::spawn(app_data_sync_loop(
                 Arc::clone(&self.inner),
                 Arc::clone(&slot),
                 account_id.to_string(),
@@ -1552,14 +1552,16 @@ async fn category_refresh_loop(
 /// How often the signature table is checked for a change to send to the
 /// mailbox. The check reads the table only, so a signature edited here
 /// reaches the mailbox within this delay at no cost when nothing changed.
-const SIGNATURE_PUSH_INTERVAL: Duration = Duration::from_secs(20);
+/// Interval between pending-change checks for mailbox app-data sync
+/// (signatures, templates, rules, smart folders and extensions).
+const APP_DATA_PUSH_INTERVAL: Duration = Duration::from_secs(20);
 
-/// Every this many checks the mailbox document is read whatever the table
-/// holds, to pick up what another Courly wrote: once every five minutes,
-/// two requests each.
-const SIGNATURE_PULL_EVERY: u32 = 15;
+/// Every this many checks the hidden mailbox folder is listed in one batched
+/// call whatever the local tables hold, to pick up edits written by another
+/// Courly: once every five minutes, two Graph requests total.
+const APP_DATA_PULL_EVERY: u32 = 15;
 
-async fn signature_sync_loop(
+async fn app_data_sync_loop(
     inner: Arc<ResidentEngineInner>,
     slot: Arc<ResidentSlot>,
     account_id: String,
@@ -1569,18 +1571,18 @@ async fn signature_sync_loop(
     // so a store that refuses writes is not asked again every few seconds.
     let mut failed = false;
     loop {
-        let full_pass = checks.is_multiple_of(SIGNATURE_PULL_EVERY);
+        let full_pass = checks.is_multiple_of(APP_DATA_PULL_EVERY);
         checks = checks.wrapping_add(1);
         if failed && !full_pass {
             tokio::select! {
                 () = slot.cancel.cancelled() => return,
-                () = tokio::time::sleep(SIGNATURE_PUSH_INTERVAL) => {}
+                () = tokio::time::sleep(APP_DATA_PUSH_INTERVAL) => {}
             }
             continue;
         }
         let only_if_pending = !full_pass;
         failed = false;
-        match super::mailbox_signatures::sync_mailbox_signatures(
+        match super::mailbox_sync::sync_account_app_data(
             &inner.engine.engine(),
             &account_id,
             &inner.read_db,
@@ -1593,14 +1595,12 @@ async fn signature_sync_loop(
             Ok(_) => {}
             Err(error) => {
                 failed = true;
-                log::warn!(
-                    "Signature sync with the mailbox failed for account {account_id}: {error}"
-                );
+                log::warn!("Mailbox app-data sync failed for account {account_id}: {error}");
             }
         }
         tokio::select! {
             () = slot.cancel.cancelled() => return,
-            () = tokio::time::sleep(SIGNATURE_PUSH_INTERVAL) => {}
+            () = tokio::time::sleep(APP_DATA_PUSH_INTERVAL) => {}
         }
     }
 }

@@ -278,6 +278,44 @@ static MIGRATIONS: &[Migration] = &[
                 ON messages(account_id, in_reply_to_header)
                 WHERE in_reply_to_header IS NOT NULL;",
     },
+    Migration {
+        version: 115,
+        description: "Mailbox app-data sync for templates, rules, smart folders and extensions",
+        // `templates.account_id` scopes a template either to one mailbox
+        // (shared by every client attached to that mailbox) or NULL for
+        // personal cross-account templates synced via the user's vault
+        // account. `sync_entry_state` and `sync_tombstones` track 3-way
+        // merge state per (scope_id, namespace, entry_id) where scope_id
+        // is "" for personal/global scope or an account_id for a mailbox.
+        // `extension_data` stores arbitrary JSON entries per extension
+        // namespace so built-in modules and extensions sync uniformly.
+        sql: "ALTER TABLE templates ADD COLUMN account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE;
+              CREATE INDEX idx_templates_account ON templates(account_id);
+              CREATE TABLE sync_entry_state (
+                scope_id TEXT NOT NULL,
+                namespace TEXT NOT NULL,
+                entry_id TEXT NOT NULL,
+                synced_hash TEXT NOT NULL,
+                updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                PRIMARY KEY (scope_id, namespace, entry_id)
+              );
+              CREATE TABLE sync_tombstones (
+                scope_id TEXT NOT NULL,
+                namespace TEXT NOT NULL,
+                entry_id TEXT NOT NULL,
+                deleted_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                PRIMARY KEY (scope_id, namespace, entry_id)
+              );
+              CREATE TABLE extension_data (
+                namespace TEXT NOT NULL,
+                scope_id TEXT NOT NULL,
+                entry_id TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                PRIMARY KEY (namespace, scope_id, entry_id)
+              );
+              CREATE INDEX idx_extension_data_scope ON extension_data(scope_id, namespace);",
+    },
 ];
 
 /// Run all pending migrations. Called once at startup.

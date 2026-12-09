@@ -394,6 +394,7 @@ impl ReadyApp {
                     &self.side_panel,
                     self.calendar.week_start,
                     ui::side_panel::my_day::by_account(&self.calendar.calendars, &accounts),
+                    &accounts,
                 ))
                 .width(SIDE_PANEL_WIDTH)
                 .height(Length::Fill),

@@ -43,7 +43,8 @@ pub async fn db_get_all_templates(db: &ReadDbState) -> Result<Vec<DbTemplate>, S
     db.with_read(move |conn| {
         query_as::<DbTemplate>(
             conn,
-            "SELECT id, name, subject, body_html FROM templates ORDER BY name COLLATE NOCASE",
+            "SELECT id, account_id, name, subject, body_html FROM templates \
+             ORDER BY name COLLATE NOCASE",
             &[],
         )
     })

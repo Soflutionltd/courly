@@ -54,6 +54,7 @@ pub enum SettingsMessage {
     /// Show every folder as conversations, or one row per message.
     ToggleConversations(bool),
     MailCheckIntervalChanged(String),
+    SyncVaultAccountChanged(String),
     ToggleSelect(SelectField),
     // About
     CheckForUpdates,
@@ -531,5 +532,6 @@ pub enum SelectField {
     EmailBodyBg,
     EmailZoom,
     MailCheckInterval,
+    SyncVaultAccount,
     ProofreadLanguage,
 }

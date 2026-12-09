@@ -387,6 +387,7 @@ impl_from_row!(DbPhishingAllowlistEntry {
 
 impl_from_row!(DbTemplate {
     id,
+    account_id,
     name,
     subject,
     body_html,

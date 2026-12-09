@@ -1318,6 +1318,7 @@ const OPERATIONS: &[AccountOperation] = &[
     AccountOperation::AppDataGet,
     AccountOperation::AppDataSet,
     AccountOperation::ImportMessage,
+    AccountOperation::AppDataList,
 ];
 
 fn encode_operation(operation: AccountOperation) -> u8 {
