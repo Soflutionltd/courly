@@ -1,9 +1,10 @@
-use cmdk::{CommandContext, CommandRegistry};
+use cmdk::{CommandContext, CommandId, CommandRegistry};
 use iced::widget::{
     Space, button, checkbox, column, container, mouse_area, responsive, row, scrollable, text,
 };
 use iced::{Alignment, Element, Length, Padding, Size, Vector, mouse};
 use rust_i18n::t;
+use types::SidebarSelection;
 
 use super::{DragSource, DropTarget, LabelMode, Toolbar, ToolbarItem, ToolbarMenu, ToolbarMessage};
 use crate::icon;
@@ -61,6 +62,7 @@ pub fn toolbar<'a>(
     registry: &CommandRegistry,
     ctx: &CommandContext,
     side_panel_open: bool,
+    selection: &SidebarSelection,
     move_menu: Option<&'a MoveMenu>,
     category_menu: Option<&'a CategoryMenu>,
 ) -> Element<'a, Message> {
@@ -78,14 +80,16 @@ pub fn toolbar<'a>(
     })
     .height(Length::Shrink);
 
-    let content = row![
+    let mut content = row![
         widgets::primary_icon_button(icon::pencil(), t!("main.ribbon.new_mail"), Message::Compose),
         Space::new().width(SPACE_XS),
-        bar,
-        side_panel_toggle(side_panel_open),
     ]
     .spacing(SPACE_XXS)
     .align_y(Alignment::Center);
+    if super::shows_not_junk(selection, state.customizing) {
+        content = content.push(not_junk_button(registry, ctx, labels));
+    }
+    let content = content.push(bar).push(side_panel_toggle(side_panel_open));
 
     let mut ribbon = anchored_overlay(
         container(content)
@@ -128,6 +132,25 @@ pub fn toolbar<'a>(
             .into(),
         None => ribbon.into(),
     }
+}
+
+/// The button that sends the selected mail back to the Inbox, shown ahead
+/// of the user's own buttons while the Junk folder is open, as Outlook
+/// does. It is not part of the saved layout, so it cannot be moved away.
+fn not_junk_button<'a>(
+    registry: &CommandRegistry,
+    ctx: &CommandContext,
+    labels: LabelMode,
+) -> Element<'a, Message> {
+    let available = registry
+        .get(CommandId::EmailSpam)
+        .is_some_and(|desc| (desc.is_available)(ctx));
+    let label = t!("main.row_menu.not_junk");
+    button(button_face(icon::inbox(), &label, labels, available))
+        .on_press_maybe(available.then_some(Message::ExecuteCommand(CommandId::EmailSpam)))
+        .padding(PAD_ICON_BTN)
+        .style(theme::ButtonClass::Action.style())
+        .into()
 }
 
 /// The fixed button at the right end that opens and closes the side panel.
@@ -216,7 +239,7 @@ fn bar_button<'a>(
     hanging: Option<HangingMenu<'a>>,
 ) -> Element<'a, Message> {
     let mut face = button(button_face(
-        resolved.item,
+        resolved.item.icon(),
         &resolved.label,
         labels,
         resolved.available,
@@ -343,8 +366,13 @@ fn editable_bar<'a>(
         let slot: Element<'a, Message> = if dragged {
             gap.into()
         } else {
-            let face = container(button_face(resolved.item, &resolved.label, labels, true))
-                .padding(PAD_ICON_BTN);
+            let face = container(button_face(
+                resolved.item.icon(),
+                &resolved.label,
+                labels,
+                true,
+            ))
+            .padding(PAD_ICON_BTN);
             row![gap, face].align_y(Alignment::Center).into()
         };
         bar = bar.push(
@@ -481,7 +509,7 @@ fn catalog_tile<'a>(item: ToolbarItem, label: String) -> Element<'a, Message> {
 }
 
 fn drag_ghost<'a>(item: ToolbarItem, label: &str, labels: LabelMode) -> Element<'a, Message> {
-    container(button_face(item, label, labels, true))
+    container(button_face(item.icon(), label, labels, true))
         .padding(PAD_ICON_BTN)
         .style(theme::ContainerClass::SelectMenu.style())
         .into()
@@ -490,7 +518,7 @@ fn drag_ghost<'a>(item: ToolbarItem, label: &str, labels: LabelMode) -> Element<
 // ── Shared pieces ───────────────────────────────────────
 
 fn button_face<'a>(
-    item: ToolbarItem,
+    glyph: iced::widget::Text<'a>,
     label: &str,
     labels: LabelMode,
     available: bool,
@@ -500,7 +528,7 @@ fn button_face<'a>(
     } else {
         theme::TextClass::Tertiary.style()
     };
-    let mut face = row![item.icon().size(ICON_MD).style(style)]
+    let mut face = row![glyph.size(ICON_MD).style(style)]
         .spacing(SPACE_XXS)
         .align_y(Alignment::Center);
     if labels == LabelMode::Always {

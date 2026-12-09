@@ -306,6 +306,7 @@ impl ReadyApp {
             &self.registry,
             &ctx,
             self.side_panel.open,
+            &self.sidebar.selection,
             self.move_menu.as_ref(),
             self.category_menu.as_ref(),
         );
