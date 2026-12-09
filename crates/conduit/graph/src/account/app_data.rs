@@ -12,6 +12,8 @@
 //! moment each file a message; the next read takes the most recently
 //! modified one and the next set removes the others.
 
+use std::collections::BTreeMap;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use conduit_types::{AccountError, AccountOperation};
@@ -136,12 +138,8 @@ async fn create_folder(account: &GraphAccount) -> Result<String, GraphError> {
     Ok(folder.id)
 }
 
-/// Every message filed under `key`, most recently modified first.
-async fn documents(
-    account: &GraphAccount,
-    folder: &str,
-    key: &str,
-) -> Result<Vec<Document>, GraphError> {
+/// Every message stored in the hidden folder.
+async fn all_documents(account: &GraphAccount, folder: &str) -> Result<Vec<Document>, GraphError> {
     let prefix = account.client.api_path_prefix();
     let page: DocumentPage = account
         .client
@@ -158,14 +156,41 @@ async fn documents(
             "Graph application folder: more than {DOCUMENT_PAGE} documents"
         )));
     }
-    let mut found: Vec<Document> = page
-        .value
+    Ok(page.value)
+}
+
+/// Every message filed under `key`, most recently modified first.
+async fn documents(
+    account: &GraphAccount,
+    folder: &str,
+    key: &str,
+) -> Result<Vec<Document>, GraphError> {
+    let mut found: Vec<Document> = all_documents(account, folder)
+        .await?
         .into_iter()
         .filter(|document| document.subject == key)
         .collect();
     // ISO 8601 UTC timestamps order as text.
     found.sort_by(|a, b| b.last_modified_date_time.cmp(&a.last_modified_date_time));
     Ok(found)
+}
+
+async fn list(account: &GraphAccount) -> Result<BTreeMap<String, String>, GraphError> {
+    let Some(folder) = find_folder(account).await? else {
+        return Ok(BTreeMap::new());
+    };
+    let mut docs = all_documents(account, &folder).await?;
+    // ISO 8601 UTC timestamps order as text: newest copy wins per key.
+    docs.sort_by(|a, b| b.last_modified_date_time.cmp(&a.last_modified_date_time));
+    let mut out = BTreeMap::new();
+    for document in docs {
+        if document.subject.is_empty() || out.contains_key(&document.subject) {
+            continue;
+        }
+        let decoded = decode(&document)?;
+        out.insert(document.subject, decoded);
+    }
+    Ok(out)
 }
 
 fn decode(document: &Document) -> Result<String, GraphError> {
@@ -285,6 +310,14 @@ pub(crate) async fn app_data_set(
     set(&account, &key, value.as_deref())
         .await
         .map_err(|e| into_account_error(e, GraphErrorContext::graph(AccountOperation::AppDataSet)))
+}
+
+pub(crate) async fn app_data_list(
+    account: GraphAccount,
+) -> Result<BTreeMap<String, String>, AccountError> {
+    list(&account)
+        .await
+        .map_err(|e| into_account_error(e, GraphErrorContext::graph(AccountOperation::AppDataList)))
 }
 
 #[cfg(test)]
@@ -546,6 +579,35 @@ mod tests {
             .await
             .expect_err("an unreadable listing must not create a second store");
         assert_eq!(error.operation(), Some(AccountOperation::AppDataSet));
+        assert_eq!(script.requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn list_reads_every_key_in_one_folder_fetch_and_keeps_newest_per_key() {
+        let (account, script) = scripted(vec![
+            ok(folders_with_store()),
+            ok(json!({ "value": [
+                document("old-sig", "signatures", "2026-11-01T10:00:00Z", "old"),
+                document("new-sig", "signatures", "2026-12-01T10:00:00Z", "new"),
+                document("tpl", "templates", "2026-12-02T10:00:00Z", "{\"v\":1}"),
+                document("blank", "", "2026-12-03T10:00:00Z", "ignored"),
+            ] })),
+        ]);
+        let listed = app_data_list(account).await.expect("list succeeds");
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed.get("signatures").map(String::as_str), Some("new"));
+        assert_eq!(
+            listed.get("templates").map(String::as_str),
+            Some("{\"v\":1}")
+        );
+        assert_eq!(script.requests().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn list_on_absent_store_returns_empty_without_creating_folder() {
+        let (account, script) = scripted(vec![ok(folders_without_store())]);
+        let listed = app_data_list(account).await.expect("list succeeds");
+        assert!(listed.is_empty());
         assert_eq!(script.requests().len(), 1);
     }
 }

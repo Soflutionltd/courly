@@ -937,6 +937,13 @@ impl Settings {
                 }
                 self.open_select = None;
             }
+            SettingsMessage::SyncVaultAccountChanged(v) => {
+                self.sync_vault_account_id = v.clone();
+                if let Some(ref mut prefs) = self.editing_preferences {
+                    prefs.sync_vault_account_id = v;
+                }
+                self.open_select = None;
+            }
             SettingsMessage::ThemeSelected(i) => {
                 self.selected_theme = Some(i);
                 self.theme = "Theme".into();

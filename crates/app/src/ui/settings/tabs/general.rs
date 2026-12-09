@@ -448,5 +448,55 @@ pub(super) fn sync_tab(state: &Settings) -> iced::Element<'_, SettingsMessage> {
         ],
     ));
 
+    let auto_label = tr(t!("settings.general.sync_vault_auto"));
+    let disabled_label = tr(t!("settings.general.sync_vault_disabled"));
+    let mut vault_options: Vec<widgets::SelectOption<'_>> = vec![widgets::SelectOption {
+        value: DEFAULT_SYNC_VAULT_ACCOUNT_ID.to_owned(),
+        label: auto_label,
+        icon: None,
+    }];
+    for account in &state.managed_accounts {
+        if account.provider != "graph" || account.health == AccountHealth::Disabled {
+            continue;
+        }
+        let label = account
+            .account_name
+            .as_deref()
+            .or(account.display_name.as_deref())
+            .unwrap_or(&account.email);
+        let icon = account
+            .account_color
+            .as_deref()
+            .map(|hex| widgets::SelectIcon::ColorDot(theme::hex_to_color(hex)));
+        vault_options.push(widgets::SelectOption {
+            value: account.id.clone(),
+            label,
+            icon,
+        });
+    }
+    vault_options.push(widgets::SelectOption {
+        value: SYNC_VAULT_DISABLED.to_owned(),
+        label: disabled_label,
+        icon: None,
+    });
+
+    col = col.push(section(
+        tr(t!("settings.general.app_data_sync")),
+        vec![setting_row_with_description(
+            tr(t!("settings.general.sync_vault_account")),
+            Some(tr(t!("settings.general.sync_vault_account_description"))),
+            widgets::select_with_icons(
+                vault_options,
+                Some(state.sync_vault_account_id.as_str()),
+                state.open_select == Some(SelectField::SyncVaultAccount),
+                true,
+                auto_label,
+                SettingsMessage::ToggleSelect(SelectField::SyncVaultAccount),
+                SettingsMessage::SyncVaultAccountChanged,
+            ),
+            SettingsMessage::ToggleSelect(SelectField::SyncVaultAccount),
+        )],
+    ));
+
     col.into()
 }

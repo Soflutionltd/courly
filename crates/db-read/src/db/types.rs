@@ -550,6 +550,7 @@ pub struct DbPhishingAllowlistEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DbTemplate {
     pub id: String,
+    pub account_id: Option<String>,
     pub name: String,
     pub subject: Option<String>,
     pub body_html: String,

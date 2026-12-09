@@ -1,6 +1,7 @@
 //! Email template wire types: `template.save` creates or updates one
-//! template, `template.delete` removes one. Templates live only in the
-//! local database; no provider sees them.
+//! template, `template.delete` removes one. `account_id: Some(id)` scopes
+//! the template to that mailbox so every client attached to it shares it;
+//! `None` marks a personal cross-account template.
 
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +11,8 @@ use serde::{Deserialize, Serialize};
 pub struct TemplateSaveParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
@@ -40,6 +43,7 @@ mod tests {
     fn save_params_omit_absent_id_and_subject() {
         let params = TemplateSaveParams {
             id: None,
+            account_id: None,
             name: "Relance".to_string(),
             subject: None,
             body_html: "<p>Bonjour,</p>".to_string(),
@@ -47,6 +51,7 @@ mod tests {
         let json = serde_json::to_value(&params).expect("serialize");
         let object = json.as_object().expect("object");
         assert!(!object.contains_key("id"));
+        assert!(!object.contains_key("account_id"));
         assert!(!object.contains_key("subject"));
         let recovered: TemplateSaveParams = serde_json::from_value(json).expect("deserialize");
         assert_eq!(params, recovered);

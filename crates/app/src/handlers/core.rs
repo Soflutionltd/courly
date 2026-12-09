@@ -791,6 +791,7 @@ impl ReadyApp {
             SettingValue::AutoCapitalize(prefs.auto_capitalize),
             SettingValue::ProofreadLanguage(prefs.proofread_language.clone()),
             SettingValue::MailCheckInterval(prefs.mail_check_interval.clone()),
+            SettingValue::SyncVaultAccountId(prefs.sync_vault_account_id.clone()),
             SettingValue::EmailBodyBackground(prefs.email_body_background.label().into()),
             SettingValue::DateDisplay(
                 crate::ui::settings::types::date_display_setting(prefs.date_display).into(),

@@ -79,6 +79,7 @@ pub fn view<'a>(
     panel: &'a SidePanel,
     week_start: Weekday,
     calendars: Vec<my_day::AccountCalendars<'a>>,
+    accounts: &[(&'a str, &'a str)],
 ) -> Element<'a, Message> {
     let mut tabs = row![].spacing(SPACE_XXS).align_y(Alignment::Center);
     for module in Module::ALL {
@@ -105,7 +106,7 @@ pub fn view<'a>(
     let body = match panel.module {
         Module::MyDay => my_day::view(&panel.my_day, week_start, calendars)
             .map(|message| panel_message(SidePanelMessage::MyDay(message))),
-        Module::Templates => templates::view(&panel.templates)
+        Module::Templates => templates::view(&panel.templates, accounts)
             .map(|message| panel_message(SidePanelMessage::Templates(message))),
     };
 

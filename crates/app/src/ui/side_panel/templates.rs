@@ -17,6 +17,7 @@ const PREVIEW_CHARS: usize = 120;
 #[derive(Debug, Clone)]
 pub struct Template {
     pub id: String,
+    pub account_id: Option<String>,
     pub name: String,
     pub subject: Option<String>,
     pub body_html: String,
@@ -24,7 +25,13 @@ pub struct Template {
 }
 
 impl Template {
-    pub fn new(id: String, name: String, subject: Option<String>, body_html: String) -> Self {
+    pub fn new(
+        id: String,
+        account_id: Option<String>,
+        name: String,
+        subject: Option<String>,
+        body_html: String,
+    ) -> Self {
         let document = rte::html_parse::from_html(&body_html);
         let text: Vec<String> = document
             .blocks
@@ -35,6 +42,7 @@ impl Template {
         let preview = text.join(" ").chars().take(PREVIEW_CHARS).collect();
         Self {
             id,
+            account_id,
             name,
             subject,
             body_html,
@@ -57,6 +65,8 @@ impl Template {
 /// The template being written or changed.
 pub struct Editor {
     pub id: Option<String>,
+    pub account_id: Option<String>,
+    pub scope_open: bool,
     pub name: String,
     pub subject: String,
     pub body: rte::EditorState,
@@ -84,10 +94,12 @@ impl Templates {
         self.templates.iter().find(|template| template.id == id)
     }
 
-    pub fn start_new(&mut self) {
+    pub fn start_new(&mut self, default_account_id: Option<String>) {
         self.confirm_delete = None;
         self.editor = Some(Editor {
             id: None,
+            account_id: default_account_id,
+            scope_open: false,
             name: String::new(),
             subject: String::new(),
             body: rte::EditorState::new(),
@@ -102,6 +114,8 @@ impl Templates {
         };
         let editor = Editor {
             id: Some(template.id.clone()),
+            account_id: template.account_id.clone(),
+            scope_open: false,
             name: template.name.clone(),
             subject: template.subject.clone().unwrap_or_default(),
             body: rte::EditorState::from_html(&template.body_html),
@@ -120,6 +134,8 @@ pub enum TemplatesMessage {
     New,
     Edit(String),
     Name(String),
+    ToggleScopeMenu,
+    AccountScope(Option<String>),
     Subject(String),
     Body(RteAction),
     /// Open the color, font or size menu, or close it if it is the open one.
@@ -140,15 +156,35 @@ pub enum TemplatesMessage {
     Insert(String),
 }
 
-pub fn view(state: &Templates) -> Element<'_, TemplatesMessage> {
+pub fn view<'a>(
+    state: &'a Templates,
+    accounts: &[(&'a str, &'a str)],
+) -> Element<'a, TemplatesMessage> {
     let content = match &state.editor {
-        Some(editor) => editor_view(editor),
-        None => list_view(state),
+        Some(editor) => editor_view(editor, accounts),
+        None => list_view(state, accounts),
     };
     container(content).padding(PAD_SIDE_PANEL).into()
 }
 
-fn list_view(state: &Templates) -> Element<'_, TemplatesMessage> {
+fn scope_label<'a>(
+    account_id: Option<&str>,
+    accounts: &[(&'a str, &'a str)],
+) -> std::borrow::Cow<'a, str> {
+    match account_id {
+        Some(id) => accounts
+            .iter()
+            .find(|(acc_id, _)| *acc_id == id)
+            .map(|(_, name)| std::borrow::Cow::Borrowed(*name))
+            .unwrap_or_else(|| t!("main.side_panel.templates.scope_personal")),
+        None => t!("main.side_panel.templates.scope_personal"),
+    }
+}
+
+fn list_view<'a>(
+    state: &'a Templates,
+    accounts: &[(&'a str, &'a str)],
+) -> Element<'a, TemplatesMessage> {
     let search = text_input(t!("main.side_panel.templates.search"), &state.query)
         .on_input(TemplatesMessage::Query)
         .padding(PAD_INPUT)
@@ -185,7 +221,7 @@ fn list_view(state: &Templates) -> Element<'_, TemplatesMessage> {
             if state.confirm_delete.as_deref() == Some(template.id.as_str()) {
                 confirm_row(template)
             } else {
-                template_row(template)
+                template_row(template, accounts)
             },
         );
     }
@@ -205,18 +241,27 @@ fn hint<'a>(message: std::borrow::Cow<'a, str>) -> Element<'a, TemplatesMessage>
         .into()
 }
 
-fn template_row(template: &Template) -> Element<'_, TemplatesMessage> {
+fn template_row<'a>(
+    template: &'a Template,
+    accounts: &[(&'a str, &'a str)],
+) -> Element<'a, TemplatesMessage> {
     let detail = template
         .subject
         .as_deref()
         .filter(|subject| !subject.is_empty())
         .unwrap_or(&template.preview);
+    let scope = scope_label(template.account_id.as_deref(), accounts);
+    let subtitle = if detail.is_empty() {
+        scope.into_owned()
+    } else {
+        format!("{scope} · {detail}")
+    };
     let summary = column![
         text(&template.name)
             .size(TEXT_MD)
             .font(crate::font::text_semibold())
             .wrapping(text::Wrapping::None),
-        text(detail)
+        text(subtitle)
             .size(TEXT_SM)
             .style(theme::TextClass::Tertiary.style())
             .wrapping(text::Wrapping::None),
@@ -282,7 +327,10 @@ fn text_button<'a>(
         .into()
 }
 
-fn editor_view(editor: &Editor) -> Element<'_, TemplatesMessage> {
+fn editor_view<'a>(
+    editor: &'a Editor,
+    accounts: &[(&'a str, &'a str)],
+) -> Element<'a, TemplatesMessage> {
     let title = if editor.id.is_some() {
         t!("main.side_panel.templates.edit_title")
     } else {
@@ -295,6 +343,40 @@ fn editor_view(editor: &Editor) -> Element<'_, TemplatesMessage> {
     .on_input(TemplatesMessage::Name)
     .padding(PAD_INPUT)
     .size(TEXT_SM);
+    let personal_label: &'static str = match t!("main.side_panel.templates.scope_personal_long") {
+        std::borrow::Cow::Borrowed(s) => s,
+        std::borrow::Cow::Owned(s) => s.leak(),
+    };
+    let mut scope_options = Vec::with_capacity(accounts.len() + 1);
+    scope_options.push(widgets::SelectOption {
+        value: String::new(),
+        label: personal_label,
+        icon: None,
+    });
+    for (acc_id, acc_name) in accounts {
+        scope_options.push(widgets::SelectOption {
+            value: (*acc_id).to_owned(),
+            label: acc_name,
+            icon: None,
+        });
+    }
+    let selected_scope = editor.account_id.as_deref().unwrap_or("");
+    let scope_picker = widgets::select_with_icons(
+        scope_options,
+        Some(selected_scope),
+        editor.scope_open,
+        true,
+        personal_label,
+        TemplatesMessage::ToggleScopeMenu,
+        |value| TemplatesMessage::AccountScope((!value.is_empty()).then_some(value)),
+    );
+    let scope_section = column![
+        scope_picker,
+        text(t!("main.side_panel.templates.scope_hint"))
+            .size(TEXT_XS)
+            .style(theme::TextClass::Tertiary.style()),
+    ]
+    .spacing(SPACE_XXS);
     let subject = text_input(
         t!("main.side_panel.templates.subject_placeholder"),
         &editor.subject,
@@ -332,6 +414,7 @@ fn editor_view(editor: &Editor) -> Element<'_, TemplatesMessage> {
     column![
         text(title).size(TEXT_XL).font(crate::font::text_semibold()),
         field(t!("main.side_panel.templates.name"), name.into()),
+        field(t!("main.side_panel.templates.scope"), scope_section.into()),
         field(t!("main.side_panel.templates.subject"), subject.into()),
         field(
             t!("main.side_panel.templates.body"),
@@ -437,6 +520,7 @@ mod tests {
     fn template(name: &str, subject: Option<&str>, body: &str) -> Template {
         Template::new(
             "id".to_string(),
+            None,
             name.to_string(),
             subject.map(str::to_string),
             body.to_string(),

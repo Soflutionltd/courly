@@ -302,6 +302,12 @@ async fn every_false_pim_flag_refuses_without_touching_the_wire() {
     );
     refuses!(
         caps,
+        app_data,
+        AccountOperation::AppDataList,
+        account.app_data_list()
+    );
+    refuses!(
+        caps,
         message_reactions,
         AccountOperation::MessageReactionsRead,
         account.message_reactions(&[ObjectId("m1".to_string())])
