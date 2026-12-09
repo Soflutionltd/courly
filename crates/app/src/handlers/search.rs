@@ -1753,7 +1753,11 @@ fn messages_of_person(
                      WHERE mf.account_id = m.account_id AND mf.message_id = m.id
                      ORDER BY f.sort_order
                      LIMIT 1),
-                    m.id
+                    m.id,
+                    m.to_addresses,
+                    EXISTS (SELECT 1 FROM attachments a
+                            WHERE a.account_id = m.account_id AND a.message_id = m.id
+                              AND a.is_inline = 0)
              FROM messages m
              WHERE m.account_id = ?1 AND m.thread_id = ?2
                AND {matches_person}
@@ -1780,6 +1784,10 @@ fn messages_of_person(
                 is_read: row.get(5).map_err(read)?,
                 folder_name: row.get(6).map_err(read)?,
                 message_id: Some(row.get(7).map_err(read)?),
+                // The recipients and paper clip of this message, not of its
+                // conversation.
+                to_addresses: row.get(8).map_err(read)?,
+                has_attachments: row.get(9).map_err(read)?,
                 message_count: 1,
                 ..conversation.clone()
             });
@@ -1914,7 +1922,8 @@ impl ReadyApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{PersonSide, sender_query};
+    use super::{PersonSide, messages_of_person, sender_query};
+    use crate::db::Thread;
 
     #[test]
     fn the_sender_pill_narrows_the_typed_words() {
@@ -1939,5 +1948,77 @@ mod tests {
             sender_query(Some("a@x.fr"), PersonSide::To, "devis"),
             "to:a@x.fr devis"
         );
+    }
+
+    fn conversation() -> Thread {
+        Thread {
+            id: "t1".to_owned(),
+            account_id: "acc1".to_owned(),
+            subject: Some("Dossier permis".to_owned()),
+            snippet: None,
+            last_message_at: Some(3),
+            message_count: 2,
+            is_read: true,
+            is_starred: false,
+            is_replied: false,
+            is_forwarded: false,
+            is_undelivered: false,
+            is_pinned: false,
+            is_muted: false,
+            is_flag_complete: false,
+            has_attachments: true,
+            label_paints: Vec::new(),
+            from_name: None,
+            from_address: Some("claire@x.fr".to_owned()),
+            to_addresses: Some("me@x.fr".to_owned()),
+            is_local_draft: false,
+            match_kind: None,
+            also_matched: Vec::new(),
+            folder_name: None,
+            message_id: None,
+            match_message_id: None,
+        }
+    }
+
+    #[test]
+    fn each_row_shows_the_paper_clip_and_recipients_of_its_own_message()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let raw = rusqlite::Connection::open_in_memory()?;
+        raw.execute_batch(
+            "CREATE TABLE messages (id TEXT, account_id TEXT, thread_id TEXT, subject TEXT,
+                 snippet TEXT, date INTEGER, from_name TEXT, from_address TEXT,
+                 to_addresses TEXT, cc_addresses TEXT, bcc_addresses TEXT, is_read INTEGER);
+             CREATE TABLE message_folders (account_id TEXT, message_id TEXT, folder_id TEXT);
+             CREATE TABLE folders (account_id TEXT, id TEXT, name TEXT, sort_order INTEGER);
+             CREATE TABLE attachments (account_id TEXT, message_id TEXT, is_inline INTEGER);
+             INSERT INTO messages VALUES
+                 ('m1', 'acc1', 't1', 'Dossier permis', '', 1, 'Me', 'me@x.fr',
+                  'fs@x.fr, claire@x.fr', NULL, NULL, 1),
+                 ('m2', 'acc1', 't1', 'Re: Dossier permis', '', 2, 'Me', 'me@x.fr',
+                  'fs@x.fr', NULL, NULL, 1),
+                 ('m3', 'acc1', 't1', 'Re: Dossier permis', '', 3, 'Claire', 'claire@x.fr',
+                  'me@x.fr', NULL, NULL, 1);
+             INSERT INTO attachments VALUES ('acc1', 'm2', 0), ('acc1', 'm1', 1);",
+        )?;
+        let conn = rtsk::db::ReadConn::from_raw(&raw);
+        let rows = messages_of_person(&conn, vec![conversation()], "fs@x.fr", PersonSide::To)?;
+        let found: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.message_id.as_deref(),
+                    row.has_attachments,
+                    row.to_addresses.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (Some("m2"), true, Some("fs@x.fr")),
+                (Some("m1"), false, Some("fs@x.fr, claire@x.fr")),
+            ]
+        );
+        Ok(())
     }
 }
