@@ -447,10 +447,9 @@ impl ReadyApp {
         self.refresh_search_suggestions()
     }
 
-    /// The scope the title-bar search covers with the sidebar as it is.
+    /// The scope the title-bar search covers.
     pub(crate) fn search_scope_in_effect(&self) -> SearchScopeChoice {
-        self.search_scope
-            .in_effect(&self.sidebar.accounts, &self.sidebar.selection)
+        self.search_scope.in_effect(&self.sidebar.accounts)
     }
 
     /// Which side of the mail the person pill matches: the mail they sent,
@@ -504,13 +503,9 @@ impl ReadyApp {
         }
     }
 
-    /// Store the scope and rerun the search on screen under it. Picked in a
-    /// folder, it holds for that folder and is not stored.
+    /// Store the scope and rerun the search on screen under it.
     pub(crate) fn set_search_scope(&mut self, choice: SearchScopeChoice) -> Task<Message> {
-        let persist = if crate::ui::search_scope::is_folder(&self.sidebar.selection) {
-            self.search_scope.folder_pick = Some((self.sidebar.selection.clone(), choice));
-            Task::none()
-        } else if self.search_scope.choice == choice {
+        let persist = if self.search_scope.choice == choice {
             Task::none()
         } else {
             self.search_scope.choice = choice;

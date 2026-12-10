@@ -1,9 +1,7 @@
 //! Scope pill at the left of the title-bar search field: the active
-//! folder, one added mailbox, or every mailbox. From the inbox and the
-//! views that are not folders, the stored choice applies. From a folder
-//! (Sent, Trash, a folder of one's own) the search looks in that folder,
-//! as Outlook does, unless a scope was picked by hand while in it; that
-//! pick holds for the folder and leaves the stored choice alone.
+//! folder, one added mailbox, or every mailbox. Every mailbox is the
+//! default, and opening a folder leaves the chosen scope alone; switching
+//! to the active folder is always an explicit pick from the menu.
 
 use iced::widget::{Space, button, column, container, row, rule, text};
 use iced::{Alignment, Element, Length};
@@ -20,7 +18,6 @@ use crate::ui::layout::{
 };
 use crate::ui::search_suggest::SearchSuggestMessage;
 use crate::ui::theme;
-use types::SidebarSelection;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -65,35 +62,16 @@ impl SearchScopeChoice {
 
 #[derive(Debug, Default)]
 pub struct SearchScopeState {
-    /// The stored choice, for the inbox and the views that are not folders.
+    /// The stored choice; defaults to every mailbox and only changes on an
+    /// explicit pick from the scope menu.
     pub choice: SearchScopeChoice,
-    /// A scope picked by hand while a folder was open, for that folder only.
-    pub folder_pick: Option<(SidebarSelection, SearchScopeChoice)>,
     pub menu_open: bool,
 }
 
-/// Whether `selection` is a folder the search narrows to by itself.
-pub fn is_folder(selection: &SidebarSelection) -> bool {
-    matches!(
-        selection,
-        SidebarSelection::Folder(_) | SidebarSelection::ProviderFolder(_)
-    )
-}
-
 impl SearchScopeState {
-    /// The scope the search covers with `selection` open in the sidebar.
-    pub fn in_effect(
-        &self,
-        accounts: &[Account],
-        selection: &SidebarSelection,
-    ) -> SearchScopeChoice {
-        if !is_folder(selection) {
-            return self.choice.effective(accounts);
-        }
-        match &self.folder_pick {
-            Some((picked_in, choice)) if picked_in == selection => choice.effective(accounts),
-            _ => SearchScopeChoice::ActiveFolder,
-        }
+    /// The scope the search covers.
+    pub fn in_effect(&self, accounts: &[Account]) -> SearchScopeChoice {
+        self.choice.effective(accounts)
     }
 }
 
@@ -310,37 +288,13 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_narrows_the_search_to_itself() {
-        let state = SearchScopeState::default();
+    fn default_scope_stays_all_mailboxes_until_changed_manually() {
         let accounts = [account("acc1")];
-        let sent = SidebarSelection::Folder(types::SystemFolder::Sent);
-        assert_eq!(
-            state.in_effect(&accounts, &sent),
-            SearchScopeChoice::ActiveFolder
-        );
-        assert_eq!(
-            state.in_effect(&accounts, &SidebarSelection::Inbox),
-            SearchScopeChoice::AllMailboxes
-        );
-    }
+        let mut state = SearchScopeState::default();
+        assert_eq!(state.in_effect(&accounts), SearchScopeChoice::AllMailboxes);
 
-    #[test]
-    fn a_scope_picked_in_a_folder_holds_for_that_folder_only() {
-        let accounts = [account("acc1")];
-        let sent = SidebarSelection::Folder(types::SystemFolder::Sent);
-        let trash = SidebarSelection::Folder(types::SystemFolder::Trash);
-        let state = SearchScopeState {
-            folder_pick: Some((sent.clone(), SearchScopeChoice::AllMailboxes)),
-            ..SearchScopeState::default()
-        };
-        assert_eq!(
-            state.in_effect(&accounts, &sent),
-            SearchScopeChoice::AllMailboxes
-        );
-        assert_eq!(
-            state.in_effect(&accounts, &trash),
-            SearchScopeChoice::ActiveFolder
-        );
+        state.choice = SearchScopeChoice::ActiveFolder;
+        assert_eq!(state.in_effect(&accounts), SearchScopeChoice::ActiveFolder);
     }
 
     #[test]
