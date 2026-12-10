@@ -93,6 +93,22 @@ impl FolderRequest {
 }
 
 impl ReadyApp {
+    /// Mark the open folder read, as the menu bar's Mark All as Read does.
+    /// Nothing happens on a view that is not one folder holding messages.
+    pub(crate) fn mark_open_folder_read(&mut self) -> Task<Message> {
+        let Some(folder) = self
+            .sidebar
+            .selected_folder()
+            .filter(|folder| folder.holds_messages)
+        else {
+            return Task::none();
+        };
+        self.handle_folder_command(FolderCommand::MarkAllRead {
+            account_ids: folder.account_ids,
+            folder_id: folder.folder_id,
+        })
+    }
+
     pub(crate) fn handle_folder_command(&mut self, command: FolderCommand) -> Task<Message> {
         let kind = match command {
             FolderCommand::MarkAllRead {

@@ -16,7 +16,7 @@ env:
   CARGO_TERM_COLOR: always
   TOOLCHAIN: "1.99.0"
   SLUGGRS_REF: b51be5c7044c801182cafd702b831a9f3edf708c
-  ICED_REF: 9b74a21dadb0359f32ee3f9e6143b960530476a3
+  ICED_REF: bdef99fcf6976e19a14a094f4b175daead850dce
 
 jobs:
   build-windows:
