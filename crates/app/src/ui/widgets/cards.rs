@@ -1414,39 +1414,10 @@ pub fn sender_warning_banner<'a, M: Clone + 'a>(
             t!("main.reading_pane.warning_unverified", domain = domain)
         }
     };
-    warning_bar(message.into_owned(), None)
+    warning_bar(message.into_owned())
 }
 
-/// The bar that holds back a link whose text names another site than it
-/// opens: both sites, then Open or Cancel.
-pub fn suspect_link_banner<'a, M: Clone + 'a>(
-    link: &rtsk::phishing::DeceptiveLink,
-    on_open: M,
-    on_cancel: M,
-) -> Element<'a, M> {
-    let message = t!(
-        "main.reading_pane.warning_link",
-        shown = link.shown.as_str(),
-        target = link.target.as_str()
-    );
-    let buttons = row![
-        button(text(t!("main.reading_pane.warning_link_cancel")).size(TEXT_SM))
-            .on_press(on_cancel)
-            .padding(PAD_ICON_BTN)
-            .style(theme::ButtonClass::Secondary.style()),
-        button(text(t!("main.reading_pane.warning_link_open")).size(TEXT_SM))
-            .on_press(on_open)
-            .padding(PAD_ICON_BTN)
-            .style(theme::ButtonClass::Secondary.style()),
-    ]
-    .spacing(SPACE_XS);
-    warning_bar(message.into_owned(), Some(buttons.into()))
-}
-
-fn warning_bar<'a, M: Clone + 'a>(
-    message: String,
-    actions: Option<Element<'a, M>>,
-) -> Element<'a, M> {
+fn warning_bar<'a, M: Clone + 'a>(message: String) -> Element<'a, M> {
     container(
         row![
             container(
@@ -1463,7 +1434,6 @@ fn warning_bar<'a, M: Clone + 'a>(
             )
             .width(Length::Fill)
             .align_y(Alignment::Center),
-            actions,
         ]
         .spacing(SPACE_XS)
         .align_y(Alignment::Center),

@@ -1,5 +1,4 @@
-//! Signs that a message is not from who it says, or that one of its links
-//! does not go where it says.
+//! Signs that a message is not from who it says.
 //!
 //! The rules are deliberately few and strict: a warning shown on honest mail
 //! teaches the reader to ignore warnings. A sender is reported only when
@@ -9,13 +8,9 @@
 //! 2. its display name shows an address of another domain than the one the
 //!    message really comes from, or
 //! 3. the receiving server says the message failed DMARC.
-//!
-//! A link is reported only when its visible text is itself a web address of
-//! another site than the one the link opens.
 
 use regex::Regex;
 use std::sync::LazyLock;
-use url::Url;
 
 /// Why a sender should not be taken at its word.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,15 +31,6 @@ pub struct Sender<'a> {
     pub address: Option<&'a str>,
     /// `Authentication-Results` header text of the receiving server.
     pub auth_results: Option<&'a str>,
-}
-
-/// A link whose visible text names another site than the one it opens.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DeceptiveLink {
-    /// The site the text of the link shows.
-    pub shown: String,
-    /// The site the link opens.
-    pub target: String,
 }
 
 /// The registrable domains the reader's own addresses live on, for the
@@ -89,40 +75,6 @@ pub fn sender_warning(sender: Sender<'_>, own_domains: &[String]) -> Option<Send
     None
 }
 
-/// Every link of `html` whose text shows another site than it opens, with
-/// the address it opens.
-pub fn deceptive_links(html: &str) -> Vec<(Url, DeceptiveLink)> {
-    ANCHOR_RE
-        .captures_iter(html)
-        .filter_map(|caps| {
-            let href = caps.get(1).or_else(|| caps.get(2))?.as_str();
-            let url = Url::parse(&decode_entities(href.trim())).ok()?;
-            if !matches!(url.scheme(), "http" | "https") {
-                return None;
-            }
-            let target = site_of(&url)?;
-            let text = decode_entities(&TAG_RE.replace_all(caps.get(3)?.as_str(), ""));
-            let shown = site_shown_by(text.trim())?;
-            (shown != target).then_some((url, DeceptiveLink { shown, target }))
-        })
-        .collect()
-}
-
-static ANCHOR_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?is)<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>(.*?)</a\s*>"#)
-        .expect("anchor regex should compile")
-});
-
-static TAG_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?s)<[^>]*>").expect("tag regex should compile"));
-
-/// A link text that is nothing but a web address: `www.example.com`,
-/// `https://example.com/login`. Prose that merely contains a dot is not.
-static SHOWN_ADDRESS_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#]\S*)?$")
-        .expect("shown address regex should compile")
-});
-
 static NAME_ADDRESS_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)[a-z0-9._%+-]+@(?:[a-z0-9-]+\.)+[a-z]{2,}")
         .expect("name address regex should compile")
@@ -140,47 +92,6 @@ fn address_domain(address: &str) -> Option<String> {
     let (_, host) = address.trim().rsplit_once('@')?;
     let host = host.trim_end_matches('>').to_ascii_lowercase();
     psl::domain_str(&host).map(str::to_owned)
-}
-
-/// The site a URL opens: its registrable domain, or its host when it has
-/// none (an IP address).
-fn site_of(url: &Url) -> Option<String> {
-    match url.host()? {
-        url::Host::Domain(host) => {
-            let host = host.to_ascii_lowercase();
-            Some(psl::domain_str(&host).map_or(host.clone(), str::to_owned))
-        }
-        address => Some(address.to_string()),
-    }
-}
-
-fn site_shown_by(text: &str) -> Option<String> {
-    if !SHOWN_ADDRESS_RE.is_match(text) {
-        return None;
-    }
-    let lower = text.to_ascii_lowercase();
-    let with_scheme = if lower.starts_with("http://") || lower.starts_with("https://") {
-        lower
-    } else {
-        format!("https://{lower}")
-    };
-    let url = Url::parse(&with_scheme).ok()?;
-    let host = url.host_str()?;
-    // A name whose last label is no public suffix (`report.docx`) is a
-    // file or a phrase, not a site.
-    if !psl::suffix(host.as_bytes())?.is_known() {
-        return None;
-    }
-    site_of(&url)
-}
-
-fn decode_entities(text: &str) -> String {
-    text.replace("&amp;", "&")
-        .replace("&#38;", "&")
-        .replace("&nbsp;", " ")
-        .replace("&#160;", " ")
-        .replace('\u{a0}', " ")
-        .replace('\u{200b}', "")
 }
 
 /// True when the receiving server recorded a DMARC failure and no pass.
@@ -383,42 +294,5 @@ mod tests {
             ),
             None
         );
-    }
-
-    #[test]
-    fn a_link_showing_another_site_is_deceptive() {
-        let html = r#"<p><a href="https://login.example.net/a?x=1&amp;y=2"><b>www.example.org</b></a></p>"#;
-        let links = deceptive_links(html);
-        assert_eq!(links.len(), 1);
-        assert_eq!(links[0].0.as_str(), "https://login.example.net/a?x=1&y=2");
-        assert_eq!(
-            links[0].1,
-            DeceptiveLink {
-                shown: "example.org".into(),
-                target: "example.net".into(),
-            }
-        );
-    }
-
-    #[test]
-    fn a_link_showing_its_own_site_is_honest() {
-        let html = r#"<a href="https://www.example.org/login">https://example.org/login</a>"#;
-        assert!(deceptive_links(html).is_empty());
-    }
-
-    #[test]
-    fn a_link_with_ordinary_words_is_honest() {
-        let html = r#"<a href="https://click.example.net/x">Read the report.</a>
-            <a href='https://click.example.net/y'>See version 2.0 now</a>
-            <a href="https://click.example.net/z">report.docx</a>
-            <a href="mailto:a@example.org">www.example.org</a>"#;
-        assert_eq!(deceptive_links(html), Vec::new());
-    }
-
-    #[test]
-    fn a_link_to_a_bare_ip_is_deceptive() {
-        let html = r#"<a href="http://203.0.113.7/login">example.org</a>"#;
-        let links = deceptive_links(html);
-        assert_eq!(links[0].1.target, "203.0.113.7");
     }
 }

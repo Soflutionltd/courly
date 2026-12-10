@@ -9,8 +9,6 @@ import {
 	withoutUnsafeLinks
 } from './mail-safety';
 
-const label = (target: string) => `opens ${target}`;
-
 describe('unsafe links', () => {
 	it('keeps links to web pages, mail addresses and phone numbers', () => {
 		const html =
@@ -97,30 +95,19 @@ describe('tracking', () => {
 });
 
 describe('links', () => {
-	it('marks a link whose text names another site', () => {
+	it('strips tracking parameters without adding warning markup', () => {
 		const html = '<p><a href="https://login.example.net/a?x=1&amp;utm_source=m"><b>www.example.org</b></a></p>';
-		const result = safeLinks(html, label);
-		expect(result.deceptive).toEqual([{ shown: 'example.org', target: 'example.net' }]);
-		expect(result.html).toContain('href="https://login.example.net/a?x=1"');
-		expect(result.html).toContain('opens example.net');
+		const result = safeLinks(html);
+		expect(result).toBe('<p><a href="https://login.example.net/a?x=1"><b>www.example.org</b></a></p>');
 	});
 
-	it('leaves honest links unmarked', () => {
+	it('leaves ordinary links untouched', () => {
 		const html =
 			'<a href="https://www.example.org/login">https://example.org/login</a>' +
 			'<a href="https://click.example.net/x">Read the report.</a>' +
-			"<a href='https://click.example.net/z'>report.docx</a>" +
+			"<a href='https://click.example.net/z'>Archive.zip</a>" +
 			'<a href="mailto:a@example.org">www.example.org</a>';
-		const result = safeLinks(html, label);
-		expect(result.deceptive).toEqual([]);
-		expect(result.html).not.toContain('opens ');
-		expect(result.html).toContain("href='https://click.example.net/z'");
-	});
-
-	it('escapes the destination it writes', () => {
-		const html = '<a href="https://example.net/?q=%22%3E">example.org</a>';
-		const result = safeLinks(html, (target) => `opens <${target}>`);
-		expect(result.html).toContain('opens &lt;example.net&gt;');
+		expect(safeLinks(html)).toBe(html);
 	});
 });
 

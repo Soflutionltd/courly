@@ -84,10 +84,6 @@ pub enum ReadingPaneMessage {
     BodyLink(usize, super::mail_body::LinkAction),
     /// Copy the one-time code of the message with this id.
     CopyCode(String),
-    /// Open the held-back link after all.
-    OpenSuspectLink,
-    /// Leave the held-back link unopened.
-    DismissSuspectLink,
     /// The text selection in the HTML body of the message at this index.
     BodySelect(usize, super::mail_selection::SelectAction),
     /// The HTML body of the message at this index was laid out at a new width.
@@ -411,17 +407,12 @@ pub struct ReadingPane {
     verification_codes: HashMap<String, String>,
     /// The message whose code was just copied, for the button's feedback.
     copied_code: Option<String>,
-    /// Whether suspect senders and links are reported (the setting).
+    /// Whether suspect senders are reported (the setting).
     pub phishing_detection: bool,
     /// The domains of the reader's own addresses, for the lookalike check.
     pub own_domains: Vec<String>,
     /// Why not to take a sender at its word, by message id.
     sender_warnings: HashMap<String, rtsk::phishing::SenderWarning>,
-    /// The links whose text names another site than they open, one list
-    /// per message.
-    deceptive_links: Vec<Vec<(mail_html::Url, rtsk::phishing::DeceptiveLink)>>,
-    /// A deceptive link the reader clicked, held back until confirmed.
-    suspect_link: Option<SuspectLink>,
     /// Translate a message in another language as soon as it opens,
     /// instead of offering to (the setting).
     pub auto_translate: bool,
@@ -461,15 +452,6 @@ pub struct HeldSendPreview {
     /// Still in its undo delay: it can be taken back. Once the Service
     /// sends it, it cannot.
     pub cancellable: bool,
-}
-
-/// A clicked link waiting for the reader to confirm it.
-#[derive(Debug, Clone)]
-struct SuspectLink {
-    /// Index of the message it is in.
-    index: usize,
-    url: String,
-    link: rtsk::phishing::DeceptiveLink,
 }
 
 /// A one-time code is useless long before this, so older emails get no
@@ -925,20 +907,6 @@ impl ReadingPane {
             .filter(|_| self.phishing_detection)
     }
 
-    /// What makes the link `url` of the message at `index` deceptive, when
-    /// detection is on and its text names another site than it opens.
-    fn deceptive_link(&self, index: usize, url: &str) -> Option<rtsk::phishing::DeceptiveLink> {
-        if !self.phishing_detection {
-            return None;
-        }
-        let url = mail_html::Url::parse(url).ok()?;
-        self.deceptive_links
-            .get(index)?
-            .iter()
-            .find(|(target, _)| *target == url)
-            .map(|(_, link)| link.clone())
-    }
-
     /// Any link action closes the open link menu, whichever message it is in.
     fn handle_body_link(
         &mut self,
@@ -952,10 +920,7 @@ impl ReadingPane {
             .for_each(super::mail_body::HtmlBodyState::close_link_menu);
         match action {
             LinkAction::Open(url) => {
-                match self.deceptive_link(index, &url) {
-                    Some(link) => self.suspect_link = Some(SuspectLink { index, url, link }),
-                    None => open_url_in_browser(&url),
-                }
+                open_url_in_browser(&url);
                 (Task::none(), None)
             }
             LinkAction::ShowMenu { href, at } => {
@@ -1030,8 +995,6 @@ impl ReadingPane {
             phishing_detection: true,
             own_domains: Vec::new(),
             sender_warnings: HashMap::new(),
-            deceptive_links: Vec::new(),
-            suspect_link: None,
             auto_translate: false,
             ai_enabled: false,
             ai_summary: None,
@@ -1079,8 +1042,6 @@ impl ReadingPane {
         self.verification_codes.clear();
         self.copied_code = None;
         self.sender_warnings.clear();
-        self.deceptive_links.clear();
-        self.suspect_link = None;
         self.translations.clear();
         self.translation_tasks.clear();
         self.language_asked.clear();
@@ -1200,15 +1161,6 @@ impl ReadingPane {
                 .map(|warning| (msg.id.clone(), warning))
             })
             .collect();
-        self.deceptive_links = detail
-            .messages
-            .iter()
-            .map(|msg| match msg.body_html.as_deref() {
-                Some(html) if !msg.is_own_message => rtsk::phishing::deceptive_links(html),
-                _ => Vec::new(),
-            })
-            .collect();
-        self.suspect_link = None;
         // Another conversation: the originals of the last one's quotes go.
         if self
             .thread_messages
@@ -1707,16 +1659,6 @@ impl Component for ReadingPane {
                     });
                 self.copied_code = Some(message_id);
                 (task, None)
-            }
-            ReadingPaneMessage::OpenSuspectLink => {
-                if let Some(suspect) = self.suspect_link.take() {
-                    open_url_in_browser(&suspect.url);
-                }
-                (Task::none(), None)
-            }
-            ReadingPaneMessage::DismissSuspectLink => {
-                self.suspect_link = None;
-                (Task::none(), None)
             }
             ReadingPaneMessage::BodySelect(index, action) => {
                 use super::commitment_dialog::Direction;
@@ -2523,17 +2465,10 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
             )
         });
         let mut security = Vec::new();
-        if pane.phishing_detection {
-            if let Some(warning) = pane.sender_warnings.get(&msg.id) {
-                security.push(widgets::sender_warning_banner(warning));
-            }
-            if let Some(suspect) = pane.suspect_link.as_ref().filter(|link| link.index == i) {
-                security.push(widgets::suspect_link_banner(
-                    &suspect.link,
-                    ReadingPaneMessage::OpenSuspectLink,
-                    ReadingPaneMessage::DismissSuspectLink,
-                ));
-            }
+        if pane.phishing_detection
+            && let Some(warning) = pane.sender_warnings.get(&msg.id)
+        {
+            security.push(widgets::sender_warning_banner(warning));
         }
         let translate = pane.translations.get(&msg.id).map(|translation| {
             translate_button(

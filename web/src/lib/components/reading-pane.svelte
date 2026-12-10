@@ -83,7 +83,7 @@
 	const blocked = $derived(
 		!allowImages && body.contentType === 'html' && hasRemoteImages(withoutTrackingPixels(body.content).html)
 	);
-	const srcdoc = $derived(mailDocument(body, allowImages, t.linkOpens));
+	const srcdoc = $derived(mailDocument(body, allowImages));
 
 	const isOwn = $derived(
 		ownAddresses.some((address) => address.toLowerCase() === message?.fromAddress.toLowerCase())

@@ -7,19 +7,6 @@ use crate::pop_out::message_view::{MessageViewMessage, MessageViewState, Renderi
 use crate::pop_out::{PopOutMessage, PopOutWindow};
 use crate::{Message, ReadyApp};
 
-/// What makes the clicked link `url` deceptive, when this window checks
-/// links and the text of that link names another site than it opens.
-fn deceptive_link(state: &MessageViewState, url: &str) -> Option<rtsk::phishing::DeceptiveLink> {
-    if !state.checks_links {
-        return None;
-    }
-    let url = mail_html::Url::parse(url).ok()?;
-    rtsk::phishing::deceptive_links(state.body_html.as_deref()?)
-        .into_iter()
-        .find(|(target, _)| *target == url)
-        .map(|(_, link)| link)
-}
-
 pub(super) fn handle_message_view_update(
     window_id: iced::window::Id,
     state: &mut MessageViewState,
@@ -114,10 +101,7 @@ pub(super) fn handle_message_view_update(
             state.html_body.close_link_menu();
             match action {
                 LinkAction::Open(url) => {
-                    match deceptive_link(state, &url) {
-                        Some(link) => state.suspect_link = Some((url, link)),
-                        None => crate::ui::reading_pane::open_url_in_browser(&url),
-                    }
+                    crate::ui::reading_pane::open_url_in_browser(&url);
                     Task::none()
                 }
                 LinkAction::ShowMenu { href, at } => {
@@ -134,16 +118,6 @@ pub(super) fn handle_message_view_update(
                     Task::none()
                 }
             }
-        }
-        MessageViewMessage::OpenSuspectLink => {
-            if let Some((url, _)) = state.suspect_link.take() {
-                crate::ui::reading_pane::open_url_in_browser(&url);
-            }
-            Task::none()
-        }
-        MessageViewMessage::DismissSuspectLink => {
-            state.suspect_link = None;
-            Task::none()
         }
         MessageViewMessage::CopyCode => {
             state.code_copied = true;

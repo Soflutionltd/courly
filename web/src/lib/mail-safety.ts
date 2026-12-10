@@ -1,11 +1,10 @@
 /**
  * What protects the reader of a mail: tracking pixels taken out, links
- * cleaned of the parameters that tell the sender who clicked, links whose
- * text names another site than they open marked as such, and the signs that
- * a sender is not who it says. The rules are the desktop app's, kept few
- * and strict so a warning stays worth reading.
+ * cleaned of the parameters that tell the sender who clicked, and the signs
+ * that a sender is not who it says. The rules are the desktop app's, kept
+ * few and strict so a warning stays worth reading.
  */
-import { getDomain, parse } from 'tldts';
+import { getDomain } from 'tldts';
 
 const TRACKING_PARAMS = new Set([
 	'utm_source',
@@ -206,65 +205,19 @@ export function withoutTrackingPixels(html: string): { html: string; removed: nu
 }
 
 const ANCHOR = /(<a\b[^>]*?\bhref\s*=\s*)(?:"([^"]*)"|'([^']*)')([^>]*>)([\s\S]*?)(<\/a\s*>)/gi;
-const TAG = /<[^>]*>/g;
-const SHOWN_ADDRESS = /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#]\S*)?$/i;
-
-/** The site an address opens: its registrable domain, or its host. */
-function siteOf(address: string): string | undefined {
-	try {
-		const url = new URL(address);
-		if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
-		return getDomain(url.hostname) ?? url.hostname;
-	} catch {
-		return undefined;
-	}
-}
-
-/** The site a link text shows, when the text is nothing but a web address. */
-function siteShownBy(text: string): string | undefined {
-	const trimmed = text.trim();
-	if (!SHOWN_ADDRESS.test(trimmed)) return undefined;
-	const address = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-	try {
-		// A name whose ending is no public suffix (report.docx) is a file.
-		const parsed = parse(new URL(address).hostname);
-		return parsed.isIcann && parsed.domain ? parsed.domain : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-export type DeceptiveLink = { shown: string; target: string };
 
 /**
- * Cleans every link of its tracking parameters, and writes the real
- * destination after a link whose text names another site. The frame runs no
- * script, so the warning has to be in the markup itself.
- * `label` turns the destination into the words shown to the reader.
+ * Cleans every link of its tracking parameters.
  */
-export function safeLinks(
-	html: string,
-	label: (target: string) => string
-): { html: string; deceptive: DeceptiveLink[] } {
-	const deceptive: DeceptiveLink[] = [];
-	const rewritten = html.replace(
+export function safeLinks(html: string): string {
+	return html.replace(
 		ANCHOR,
 		(_match, open: string, double: string | undefined, single: string | undefined, rest: string, inner: string, close: string) => {
 			const quote = double !== undefined ? '"' : "'";
 			const address = stripTrackingParams(decodeEntities((double ?? single ?? '').trim()));
-			const link = `${open}${quote}${escapeAttribute(address)}${quote}${rest}${inner}${close}`;
-			const target = siteOf(address);
-			const shown = siteShownBy(decodeEntities(inner.replace(TAG, '')));
-			if (!target || !shown || shown === target) return link;
-			deceptive.push({ shown, target });
-			return (
-				link +
-				' <span style="display:inline-block;padding:0 6px;border-radius:4px;background:#fff4ce;' +
-				`color:#7a4a00;font:12px/1.6 system-ui,sans-serif">${escapeAttribute(label(target))}</span>`
-			);
+			return `${open}${quote}${escapeAttribute(address)}${quote}${rest}${inner}${close}`;
 		}
 	);
-	return { html: rewritten, deceptive };
 }
 
 export type SenderWarning =
