@@ -1,0 +1,171 @@
+name: Release Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create or update (default: v<runner Cargo.toml version>)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  TOOLCHAIN: "1.99.0"
+  SLUGGRS_REF: b51be5c7044c801182cafd702b831a9f3edf708c
+  ICED_REF: 9b74a21dadb0359f32ee3f9e6143b960530476a3
+
+jobs:
+  build-windows:
+    name: Build & package Windows x64
+    runs-on: windows-latest
+    steps:
+      - name: Allow long paths
+        run: git config --system core.longpaths true
+
+      - name: Check out Courly
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: courly
+
+      - name: Check out sluggrs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Soflutionltd/sluggrs
+          ref: ${{ env.SLUGGRS_REF }}
+          path: sluggrs
+
+      - name: Check out iced
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Soflutionltd/iced
+          ref: ${{ env.ICED_REF }}
+          path: sluggrs/repos/iced
+
+      - name: Install Rust ${{ env.TOOLCHAIN }}
+        shell: bash
+        run: rustup toolchain install "$TOOLCHAIN" --profile minimal --target x86_64-pc-windows-msvc
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: courly
+
+      - name: Resolve version and release tag
+        id: meta
+        shell: pwsh
+        working-directory: courly
+        run: |
+          $version = $null
+          $inPkg = $false
+          foreach ($line in Get-Content Cargo.toml) {
+            if ($line -match '^\s*\[') { $inPkg = ($line.Trim() -eq '[workspace.package]'); continue }
+            if ($inPkg -and $line -match '^\s*version\s*=\s*"([^"]+)"') { $version = $Matches[1]; break }
+          }
+          if (-not $version) { throw 'Could not read [workspace.package] version from Cargo.toml' }
+          $tag = if ('${{ inputs.tag }}' -ne '') { '${{ inputs.tag }}' } else { "v$version" }
+          $tagVersion = $tag.TrimStart('v')
+          if ($tagVersion -ne $version) {
+            throw "Tag version ($tagVersion) must match Cargo.toml version ($version) so PE ProductVersion matches Lobby Suite checks."
+          }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "tag=$tag"
+
+      - name: Build release binary
+        shell: bash
+        working-directory: courly
+        env:
+          COURLY_REQUIRE_WINRES: "1"
+          COURLY_GOOGLE_CLIENT_ID: ${{ secrets.COURLY_GOOGLE_CLIENT_ID }}
+          COURLY_GOOGLE_CLIENT_SECRET: ${{ secrets.COURLY_GOOGLE_CLIENT_SECRET }}
+        run: |
+          cargo "+$TOOLCHAIN" build --release --locked -p runner --target x86_64-pc-windows-msvc
+
+      - name: Verify PE header and package portable ZIP
+        shell: pwsh
+        working-directory: courly
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $exe = 'target/x86_64-pc-windows-msvc/release/courly.exe'
+          if (-not (Test-Path -LiteralPath $exe)) { throw "Missing $exe" }
+
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $exe).Path)
+          $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+          $machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
+          $subsystem = [BitConverter]::ToUInt16($bytes, $pe + 0x5C)
+          if ($machine -ne 0x8664) { throw "Unexpected PE machine 0x$('{0:X}' -f $machine)" }
+          if ($subsystem -ne 2) { throw "Unexpected PE subsystem $subsystem (expected 2 = Windows GUI)" }
+
+          $info = (Get-Item -LiteralPath $exe).VersionInfo
+          if ($info.ProductVersion.Trim() -ne $env:VERSION) {
+            throw "PE ProductVersion '$($info.ProductVersion)' does not match $env:VERSION"
+          }
+          Write-Output "ok courly.exe: x64, subsystem=$subsystem, ProductVersion=$($info.ProductVersion)"
+
+          $dist = 'dist/release'
+          $stageName = "courly-$env:VERSION-windows-x64-portable"
+          $stage = Join-Path $dist $stageName
+          Remove-Item -Recurse -Force $dist -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -LiteralPath $exe -Destination $stage
+          foreach ($doc in @('LICENSE', 'NOTICE')) {
+            if (Test-Path -LiteralPath $doc) { Copy-Item -LiteralPath $doc -Destination $stage }
+          }
+          $zip = Join-Path $dist "$stageName.zip"
+          Compress-Archive -Path $stage -DestinationPath $zip
+          Get-Item -LiteralPath $zip | Format-Table Name, Length
+
+      - name: Publish Windows portable ZIP and merged SHA256SUMS.txt
+        shell: pwsh
+        working-directory: courly
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $dist = 'dist/release'
+          $zip = Join-Path $dist "courly-$env:VERSION-windows-x64-portable.zip"
+          if (-not (Test-Path -LiteralPath $zip)) { throw "Missing $zip" }
+
+          $sumsByName = [ordered]@{}
+          $releaseExists = $false
+          & gh release view $env:TAG --repo "${{ github.repository }}" 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            $releaseExists = $true
+            $existingDir = Join-Path $dist 'existing-sums'
+            New-Item -ItemType Directory -Force -Path $existingDir | Out-Null
+            & gh release download $env:TAG --repo "${{ github.repository }}" --pattern 'SHA256SUMS.txt' --dir $existingDir --clobber 2>$null
+            $existingSums = Join-Path $existingDir 'SHA256SUMS.txt'
+            if (Test-Path -LiteralPath $existingSums) {
+              foreach ($line in Get-Content -LiteralPath $existingSums) {
+                if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$') {
+                  $sumsByName[$Matches[2]] = $Matches[1].ToLowerInvariant()
+                }
+              }
+            }
+          }
+
+          $zipName = Split-Path -Leaf $zip
+          $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          $sumsByName[$zipName] = $zipHash
+
+          $sumsPath = Join-Path $dist 'SHA256SUMS.txt'
+          $lines = foreach ($entry in $sumsByName.GetEnumerator()) { "$($entry.Value)  $($entry.Key)" }
+          [System.IO.File]::WriteAllText($sumsPath, (($lines -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
+          Get-Content -LiteralPath $sumsPath
+
+          if ($releaseExists) {
+            & gh release upload $env:TAG $zip $sumsPath --repo "${{ github.repository }}" --clobber
+          } else {
+            & gh release create $env:TAG $zip $sumsPath `
+              --repo "${{ github.repository }}" `
+              --target "${{ github.sha }}" `
+              --title "Courly $env:VERSION" `
+              --generate-notes `
+              --latest
+          }
+          if ($LASTEXITCODE -ne 0) { throw "gh release command failed with exit code $LASTEXITCODE" }
