@@ -139,6 +139,22 @@ impl ReadyApp {
             );
         }
 
+        if let Some(deadline) = self.search_scope.reset_deadline {
+            subs.push(
+                iced::time::every(crate::ui::search_scope::RESET_POLL_INTERVAL)
+                    .with(deadline)
+                    .map(|(_, deadline)| {
+                        if iced::time::Instant::now() >= deadline {
+                            Message::SearchScope(
+                                crate::ui::search_scope::SearchScopeMessage::CheckInactivityTimeout,
+                            )
+                        } else {
+                            Message::Noop
+                        }
+                    }),
+            );
+        }
+
         // An update downloaded in the background waits for nobody to be
         // using the computer.
         if matches!(self.updater.phase, updater::Phase::Ready { .. }) {

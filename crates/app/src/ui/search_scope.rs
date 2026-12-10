@@ -1,12 +1,22 @@
 //! Scope pill at the left of the title-bar search field: the active
 //! folder, one added mailbox, or every mailbox. Every mailbox is the
-//! default, and opening a folder leaves the chosen scope alone; switching
-//! to the active folder is always an explicit pick from the menu.
+//! default, opening a folder leaves the chosen scope alone, and a
+//! narrowed scope reverts to every mailbox after five minutes without
+//! search activity or on restart.
+
+use std::time::Duration;
 
 use iced::widget::{Space, button, column, container, row, rule, text};
 use iced::{Alignment, Element, Length};
 use rust_i18n::t;
 use serde::{Deserialize, Serialize};
+
+/// How long a manually narrowed search scope stays active without search
+/// activity before reverting to every mailbox.
+pub const RESET_AFTER_INACTIVITY: Duration = Duration::from_secs(5 * 60);
+
+/// How often the inactivity deadline is checked while a narrowed scope is set.
+pub const RESET_POLL_INTERVAL: Duration = Duration::from_secs(10);
 
 use crate::db::Account;
 use crate::icon;
@@ -62,9 +72,11 @@ impl SearchScopeChoice {
 
 #[derive(Debug, Default)]
 pub struct SearchScopeState {
-    /// The stored choice; defaults to every mailbox and only changes on an
-    /// explicit pick from the scope menu.
+    /// Active scope choice; defaults to every mailbox and reverts to it
+    /// after `RESET_AFTER_INACTIVITY` without search activity or on restart.
     pub choice: SearchScopeChoice,
+    /// When a narrowed choice expires back to every mailbox.
+    pub reset_deadline: Option<iced::time::Instant>,
     pub menu_open: bool,
 }
 
@@ -73,6 +85,39 @@ impl SearchScopeState {
     pub fn in_effect(&self, accounts: &[Account]) -> SearchScopeChoice {
         self.choice.effective(accounts)
     }
+
+    /// Update the scope and arm or clear the inactivity reset deadline.
+    pub fn set_choice(&mut self, choice: SearchScopeChoice, now: iced::time::Instant) {
+        self.choice = choice;
+        self.reset_deadline = if self.choice == SearchScopeChoice::AllMailboxes {
+            None
+        } else {
+            Some(now + RESET_AFTER_INACTIVITY)
+        };
+    }
+
+    /// Postpone the inactivity reset while the user is actively searching.
+    pub fn touch_activity(&mut self, now: iced::time::Instant) {
+        if self.choice != SearchScopeChoice::AllMailboxes {
+            self.reset_deadline = Some(now + RESET_AFTER_INACTIVITY);
+        }
+    }
+
+    /// Revert to every mailbox immediately.
+    pub fn reset(&mut self) {
+        self.choice = SearchScopeChoice::AllMailboxes;
+        self.reset_deadline = None;
+    }
+
+    /// Revert to every mailbox if the inactivity deadline has passed.
+    pub fn reset_if_expired(&mut self, now: iced::time::Instant) -> bool {
+        if self.reset_deadline.is_some_and(|deadline| now >= deadline) {
+            self.reset();
+            true
+        } else {
+            false
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -80,6 +125,7 @@ pub enum SearchScopeMessage {
     ToggleMenu,
     CloseMenu,
     Select(SearchScopeChoice),
+    CheckInactivityTimeout,
 }
 
 pub fn mailbox_label(account: &Account) -> &str {
@@ -290,11 +336,39 @@ mod tests {
     #[test]
     fn default_scope_stays_all_mailboxes_until_changed_manually() {
         let accounts = [account("acc1")];
+        let now = iced::time::Instant::now();
         let mut state = SearchScopeState::default();
         assert_eq!(state.in_effect(&accounts), SearchScopeChoice::AllMailboxes);
+        assert!(state.reset_deadline.is_none());
 
-        state.choice = SearchScopeChoice::ActiveFolder;
+        state.set_choice(SearchScopeChoice::ActiveFolder, now);
         assert_eq!(state.in_effect(&accounts), SearchScopeChoice::ActiveFolder);
+        assert_eq!(state.reset_deadline, Some(now + RESET_AFTER_INACTIVITY));
+
+        state.set_choice(SearchScopeChoice::AllMailboxes, now);
+        assert!(state.reset_deadline.is_none());
+    }
+
+    #[test]
+    fn narrowed_scope_resets_after_inactivity_and_extends_on_activity() {
+        let start = iced::time::Instant::now();
+        let mut state = SearchScopeState::default();
+        state.set_choice(SearchScopeChoice::ActiveFolder, start);
+
+        let before_expiry = start + RESET_AFTER_INACTIVITY - Duration::from_secs(1);
+        assert!(!state.reset_if_expired(before_expiry));
+        assert_eq!(state.choice, SearchScopeChoice::ActiveFolder);
+
+        // Activity pushes the deadline out by another full inactivity window.
+        let activity_at = start + Duration::from_secs(120);
+        state.touch_activity(activity_at);
+        assert!(!state.reset_if_expired(start + RESET_AFTER_INACTIVITY));
+        assert_eq!(state.choice, SearchScopeChoice::ActiveFolder);
+
+        let after_extended_expiry = activity_at + RESET_AFTER_INACTIVITY;
+        assert!(state.reset_if_expired(after_extended_expiry));
+        assert_eq!(state.choice, SearchScopeChoice::AllMailboxes);
+        assert!(state.reset_deadline.is_none());
     }
 
     #[test]

@@ -403,6 +403,7 @@ impl ReadyApp {
     }
 
     pub(crate) fn handle_search_query_changed(&mut self, query: String) -> Task<Message> {
+        self.search_scope.touch_activity(iced::time::Instant::now());
         self.search_query.set_text(query);
         self.thread_list.search_query = self.search_query.text().to_string();
         if self.search_query.text().trim().is_empty() {
@@ -500,49 +501,32 @@ impl ReadyApp {
                 self.search_scope.menu_open = false;
                 self.set_search_scope(choice)
             }
+            SearchScopeMessage::CheckInactivityTimeout => {
+                self.search_scope
+                    .reset_if_expired(iced::time::Instant::now());
+                Task::none()
+            }
         }
     }
 
-    /// Store the scope and rerun the search on screen under it.
+    /// Update the search scope, arm the inactivity timer, and rerun the search
+    /// currently on screen under it. Not persisted so restarts start wide.
     pub(crate) fn set_search_scope(&mut self, choice: SearchScopeChoice) -> Task<Message> {
-        let persist = if self.search_scope.choice == choice {
-            Task::none()
-        } else {
-            self.search_scope.choice = choice;
-            self.persist_search_scope()
-        };
-        let rerun = if self.thread_list.mode == ThreadListMode::Search
+        let changed = self.search_scope.choice != choice;
+        self.search_scope
+            .set_choice(choice, iced::time::Instant::now());
+        if changed
+            && self.thread_list.mode == ThreadListMode::Search
             && !self.effective_search_query().is_empty()
         {
             self.handle_search_execute()
         } else {
             Task::none()
-        };
-        Task::batch([persist, rerun])
-    }
-
-    fn persist_search_scope(&self) -> Task<Message> {
-        let Some(client) = self.service_client.as_ref().cloned() else {
-            log::warn!("settings.set: no ServiceClient yet; search scope not persisted");
-            return Task::none();
-        };
-        let json = self.search_scope.choice.to_json();
-        Task::perform(
-            async move {
-                client
-                    .set_settings(vec![service_api::SettingValue::SearchScope(json)])
-                    .await
-            },
-            |result| {
-                if let Err(e) = result {
-                    log::warn!("settings.set search_scope failed: {e}");
-                }
-                Message::Noop
-            },
-        )
+        }
     }
 
     pub(crate) fn handle_search_execute(&mut self) -> Task<Message> {
+        self.search_scope.touch_activity(iced::time::Instant::now());
         self.search_debounce_deadline = None;
         self.close_search_menus();
         let query = self.effective_search_query();
