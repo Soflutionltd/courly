@@ -43,7 +43,9 @@ pub fn analyze_cursor_context(query: &str, cursor_pos: usize) -> CursorContext {
     for (colon_pos, _) in before.rmatch_indices(':') {
         // Extract the word before the colon (the potential operator name).
         let before_colon = &before[..colon_pos];
-        let op_start = before_colon.rfind(char::is_whitespace).map_or(0, |p| p + 1);
+        let op_start = before_colon
+            .trim_end_matches(|c: char| !c.is_whitespace())
+            .len();
         let candidate = &before_colon[op_start..];
 
         if candidate.is_empty() {

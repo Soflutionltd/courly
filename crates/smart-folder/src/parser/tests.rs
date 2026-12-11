@@ -463,3 +463,18 @@ fn cursor_case_insensitive_operator() {
         }
     );
 }
+
+#[test]
+fn an_operator_after_a_no_break_space_is_read() {
+    // Option+Space types a no-break space on a Mac, two bytes long.
+    let query = "facture\u{a0}from:ali";
+    assert_eq!(
+        analyze_cursor_context(query, query.len()),
+        CursorContext::InsideOperator {
+            operator: "from".to_owned(),
+            partial_value: "ali".to_owned(),
+            value_start: query.len() - 3,
+            value_end: query.len(),
+        }
+    );
+}
