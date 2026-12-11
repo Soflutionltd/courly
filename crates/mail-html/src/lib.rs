@@ -6,6 +6,7 @@
 //! the hit areas of every link and the position of every character, so the
 //! UI layer only has to draw images and can still select text.
 
+mod bare_address;
 mod fonts;
 pub mod quote_audit;
 mod quote_header;
@@ -340,6 +341,7 @@ fn layout_viewport(width: f32, zoom: f32, hidpi: f32, scheme: ColorScheme) -> Vi
 /// way `HtmlDocument::from_html` does: a wrong namespace URL (common in
 /// templates) would leave every element unstyled.
 fn parse_mail(html: &str, config: DocumentConfig) -> BaseDocument {
+    let html = bare_address::escape(html);
     let mut document = BaseDocument::new(config);
     let mut mutator = document.mutate();
     let opts = ParseOpts {
@@ -1500,6 +1502,31 @@ mod tests {
         assert_eq!(header.date.as_deref(), Some("Monday"));
         assert!(mail.text.iter().all(|line| !line.text.contains("Original")));
         assert!(mail.text.iter().all(|line| !line.text.contains("Subject")));
+    }
+
+    #[test]
+    fn addresses_written_as_tags_do_not_hide_the_header() {
+        // The Orange mobile app writes "<ann@example.com>" unescaped, and
+        // Exchange stores the tag it took it for.
+        let mail = render_html(
+            r#"<body style="margin:0">The reply<br><br>----------------<br>
+               De: &quot;Ann Example&quot; <ann example.com="example.com"><br>
+               Envoyé: jeudi, 3 décembre 2026, 14:03<br>
+               À: &quot;bob@example.com&quot; <bob example.com="example.com"><br>
+               Objet: Re: Hello <br><br><br><div><p>The earlier message</p></div></body>"#,
+        );
+        assert_quote_cards(&mail, "The reply", &["The earlier message"]);
+        assert_eq!(
+            mail.quote_headers,
+            [Some(QuoteHeader {
+                name: Some("Ann Example".to_owned()),
+                address: Some("ann@example.com".to_owned()),
+                date: Some("jeudi, 3 décembre 2026, 14:03".to_owned()),
+                to: Some("\"bob@example.com\" <bob@example.com>".to_owned()),
+                cc: None,
+            })]
+        );
+        assert!(mail.text.iter().all(|line| !line.text.contains("Objet")));
     }
 
     #[test]
