@@ -171,8 +171,8 @@ fn is_embedded(text: &str, start: usize, end: usize) -> bool {
     let money_before = previous == Some(' ') && earlier.is_some_and(|c| "€$£".contains(c));
 
     let chunk_start = text[..start]
-        .rfind(char::is_whitespace)
-        .map_or(0, |index| index + 1);
+        .trim_end_matches(|c: char| !c.is_whitespace())
+        .len();
     let chunk_end = text[end..]
         .find(char::is_whitespace)
         .map_or(text.len(), |index| end + index);
@@ -305,6 +305,15 @@ mod tests {
         let text = "Bonjour,\n\nVotre code de vérification est : 482913\n\n\
                     Il expire dans 10 minutes.";
         assert_eq!(find(text).as_deref(), Some("482913"));
+    }
+
+    #[test]
+    fn reads_a_code_after_a_space_of_several_bytes() {
+        // No-break, narrow no-break and ideographic spaces.
+        for space in ['\u{a0}', '\u{202f}', '\u{3000}'] {
+            let text = format!("Votre code de vérification est{space}:{space}482913{space}.");
+            assert_eq!(find(&text).as_deref(), Some("482913"));
+        }
     }
 
     #[test]
