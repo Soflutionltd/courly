@@ -737,6 +737,11 @@ impl ResidentEngine {
         self.attach_account(account_id).await
     }
 
+    /// Whether `shutdown` has begun: no account attaches past this point.
+    pub fn is_shutting_down(&self) -> bool {
+        self.inner.shutting_down.load(Ordering::SeqCst)
+    }
+
     pub async fn shutdown(&self) {
         self.inner.shutting_down.store(true, Ordering::SeqCst);
         let account_ids = self
