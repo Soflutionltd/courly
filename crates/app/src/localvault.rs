@@ -24,7 +24,9 @@ fn trusted_peer(stream: &impl AsRawFd) -> bool {
         return false;
     }
     let mut token = [0u8; 32];
-    let mut len = token.len() as libc::socklen_t;
+    let Ok(mut len) = libc::socklen_t::try_from(token.len()) else {
+        return false;
+    };
     // SAFETY: the descriptor stays live and len bounds the writable buffer.
     let status = unsafe {
         libc::getsockopt(
@@ -204,7 +206,9 @@ mod tests {
         let mut draft = json!({"to":"a@example.invalid","subject":"Invitation","body":"Hello <b>\n& welcome",
             "attachment":{"name":"Invitation.localvault","contents":file}});
         let parse = |value: &serde_json::Value| Draft::parse(value.to_string().as_bytes());
-        let state = parse(&draft).unwrap().populate(ComposeState::new(&[]));
+        let state = parse(&draft)
+            .expect("valid invitation")
+            .populate(ComposeState::new(&[]));
         assert_eq!(state.subject, "Invitation");
         assert!(state.authored_plain_text().contains("<b>"));
         assert_eq!(state.attachments.len(), 1);
@@ -226,15 +230,15 @@ mod tests {
     #[tokio::test]
     async fn a_complete_frame_waits_for_the_window_before_acknowledging() {
         use iced::futures::StreamExt;
-        let (mut client, mut server) = UnixStream::pair().unwrap();
+        let (mut client, mut server) = UnixStream::pair().expect("socket pair");
         let (mut output, mut events) = iced::futures::channel::mpsc::channel(1);
         let frame =
             br#"{"to":"draft@example.invalid","subject":"Test","body":"Hi","attachment":null}"#;
         client
-            .write_u32(u32::try_from(frame.len()).unwrap())
+            .write_u32(u32::try_from(frame.len()).expect("small frame"))
             .await
-            .unwrap();
-        client.write_all(frame).await.unwrap();
+            .expect("send length");
+        client.write_all(frame).await.expect("write frame");
         let receive = receive_verified(&mut server, &mut output);
         let check = async {
             let Some(Message::LocalVaultDraft(request)) = events.next().await else {
@@ -242,26 +246,32 @@ mod tests {
             };
             let mut ack = [0; 4];
             assert_eq!(
-                client.try_read(&mut ack).unwrap_err().kind(),
+                client
+                    .try_read(&mut ack)
+                    .expect_err("no ack before window")
+                    .kind(),
                 std::io::ErrorKind::WouldBlock
             );
-            request.reply.send(()).await.unwrap();
-            client.read_exact(&mut ack).await.unwrap();
+            request.reply.send(()).await.expect("signal opened");
+            client
+                .read_exact(&mut ack)
+                .await
+                .expect("read confirmation");
             assert_eq!(&ack, b"OPEN");
         };
         let (result, ()) = tokio::time::timeout(Duration::from_secs(2), async {
             tokio::join!(receive, check)
         })
         .await
-        .unwrap();
+        .expect("ack timeout");
         assert_eq!(result, Some(()));
     }
 
     #[tokio::test]
     async fn refuses_unsigned_peers_and_oversized_frames() {
-        let (mut client, mut server) = UnixStream::pair().unwrap();
+        let (mut client, mut server) = UnixStream::pair().expect("socket pair");
         assert!(!trusted_peer(&client));
-        client.write_u32(u32::MAX).await.unwrap();
+        client.write_u32(u32::MAX).await.expect("oversize length");
         assert!(read_draft(&mut server).await.is_none());
     }
 }
