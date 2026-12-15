@@ -129,6 +129,8 @@ pub fn run() -> RunResult {
 
 #[allow(clippy::unwrap_in_result)]
 pub fn run_app_blocking() -> RunResult {
+    #[cfg(windows)]
+    updater::wait_for_previous_process();
     env_logger::init();
     log::info!("Courly starting");
     i18n::init();

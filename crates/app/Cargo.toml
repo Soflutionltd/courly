@@ -88,6 +88,9 @@ libc = "0.2"
 # speaks the Wayland data-device protocol itself.
 [target.'cfg(target_os = "windows")'.dependencies]
 drag = "2.1.1"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+tempfile = "3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 wayland-client = "0.31.15"
@@ -110,6 +113,7 @@ objc2-web-kit = "0.3.2"
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 tempfile = "3"
+zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 
 [features]
 default = ["dev-seed"]
