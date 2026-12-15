@@ -9,6 +9,18 @@ use super::state::ComposeState;
 use super::token_handlers::handle_recipient_token_input;
 use super::types::{ComposeTokenDrag, ContextMenuKind, RecipientField, TokenContextMenuState};
 
+fn pasted_addresses(
+    tokens: &[token_input::Token],
+    pasted: &std::collections::HashSet<TokenId>,
+) -> Vec<String> {
+    tokens
+        .iter()
+        .filter(|token| pasted.contains(&token.id))
+        .flat_map(token_input::Token::addresses)
+        .cloned()
+        .collect()
+}
+
 /// Update compose state for a given message.
 ///
 /// NOTE: The caller (`handlers/pop_out.rs`) must check
@@ -146,6 +158,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             state.draft_dirty = true;
         }
         ComposeMessage::FromAccountChanged(account) => {
+            state.draft_dirty = true;
             state.from_account = Some(account);
             state.from_dropdown_open = false;
         }
@@ -153,6 +166,13 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             state.from_dropdown_open = !state.from_dropdown_open;
         }
         ComposeMessage::ShowCc => state.show_cc = true,
+        ComposeMessage::AcceptMissingDraftFiles => {
+            if state.missing_draft_files {
+                state.missing_draft_files = false;
+                state.status = None;
+                state.draft_dirty = true;
+            }
+        }
         ComposeMessage::ToggleReadReceipt => {
             state.request_read_receipt = !state.request_read_receipt;
         }
@@ -246,6 +266,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                     label,
                     is_group: match_entry.is_group,
                     group_id: match_entry.group_id,
+                    group_members: match_entry.group_members,
                     member_count: match_entry.member_count,
                 });
                 target.text.clear();
@@ -253,6 +274,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                 state.autocomplete.highlighted = None;
                 state.autocomplete.forget_offer = None;
                 state.autocomplete.query.clear();
+                state.draft_dirty = true;
             }
         }
         ComposeMessage::AutocompleteNavigate(delta) => {
@@ -386,6 +408,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                         label,
                         is_group: false,
                         group_id: None,
+                        group_members: Vec::new(),
                         member_count: None,
                     });
                 }
@@ -501,6 +524,12 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                     .iter()
                     .position(|t| pasted.contains(&t.id))
                     .unwrap_or(target.tokens.len());
+                let group_members = pasted_addresses(&target.tokens, &pasted);
+                if group_members.len() != pasted.len() || group_members.is_empty() {
+                    state.save_group_dialog_open = false;
+                    state.save_group_in_flight = false;
+                    return;
+                }
                 target.tokens.retain(|t| !pasted.contains(&t.id));
                 let id = target.next_token_id();
                 target.tokens.insert(
@@ -511,6 +540,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                         label: success.name.clone(),
                         is_group: true,
                         group_id: Some(success.group_id),
+                        group_members,
                         member_count: Some(success.member_count),
                     },
                 );
@@ -561,6 +591,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                 .iter()
                 .position(|t| pasted.contains(&t.id))
                 .unwrap_or(target.tokens.len());
+            let group_members = pasted_addresses(&target.tokens, &pasted);
             target.tokens.retain(|t| !pasted.contains(&t.id));
             if !already_present {
                 let id = target.next_token_id();
@@ -572,6 +603,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                         label: matched.name,
                         is_group: true,
                         group_id: Some(matched.id),
+                        group_members,
                         member_count: Some(matched.member_count),
                     },
                 );
@@ -737,6 +769,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             // Handled by the pop-out handler (async file picker)
         }
         ComposeMessage::FilesSelected { files, rejected } => {
+            state.draft_dirty |= !files.is_empty();
             state.attachments.extend(files);
             if rejected.is_some() {
                 state.rejected_file = rejected;
@@ -748,6 +781,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         }
         ComposeMessage::RemoveAttachment(idx) => {
             if idx < state.attachments.len() {
+                state.draft_dirty = true;
                 let removed = state.attachments.remove(idx);
                 if let Some(path) = removed.data.file_path() {
                     crate::pop_out::session::remove_owned_temp_archive(path);
@@ -756,6 +790,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         }
         ComposeMessage::ToggleAttachmentDelivery(idx) => {
             if let Some(attachment) = state.attachments.get_mut(idx) {
+                state.draft_dirty = true;
                 if attachment.is_disk_backed() {
                     // Files exceeding the inline mail limit stay on disk and
                     // always travel as cloud links.
@@ -786,6 +821,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         }
         ComposeMessage::SetAttachmentCloudHost(idx, host) => {
             if let Some(attachment) = state.attachments.get_mut(idx) {
+                state.draft_dirty = true;
                 attachment.cloud_host = host;
             }
             state.open_attachment_host_menu = None;

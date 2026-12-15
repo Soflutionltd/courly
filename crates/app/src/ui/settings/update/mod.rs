@@ -28,6 +28,12 @@ impl Component for Settings {
         message: SettingsMessage,
     ) -> (Task<SettingsMessage>, Option<SettingsEvent>) {
         match message {
+            #[cfg(target_os = "macos")]
+            SettingsMessage::SetDefaultMail => return (self.default_mail.request(), None),
+            #[cfg(target_os = "macos")]
+            SettingsMessage::DefaultMailFinished => {
+                self.default_mail.finish();
+            }
             SettingsMessage::Close => {
                 self.commit_preferences();
                 return (Task::none(), Some(SettingsEvent::Closed));
@@ -148,6 +154,9 @@ impl Component for Settings {
             }
             SettingsMessage::ReauthenticateAccount(id) => {
                 return (Task::none(), Some(SettingsEvent::ReauthenticateAccount(id)));
+            }
+            SettingsMessage::AuthorizeMailboxMoves(id) => {
+                return (Task::none(), Some(SettingsEvent::AuthorizeMailboxMoves(id)));
             }
             SettingsMessage::ResyncAccount(id) => {
                 return (Task::none(), Some(SettingsEvent::ResyncAccount(id)));

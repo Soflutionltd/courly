@@ -10,9 +10,7 @@ pub mod types;
 pub mod webfinger;
 
 use std::net::Ipv4Addr;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::Notify;
 use types::{DiscoveredConfig, ProtocolOption, StageDiagnostic, StageOutcome};
 
 /// Overall timeout for the entire discovery operation.
@@ -24,7 +22,8 @@ pub async fn discover(email: &str) -> Result<DiscoveredConfig, String> {
     log::info!("Starting email provider discovery for {email}");
     let domain = extract_domain(&email)?;
 
-    match tokio::time::timeout(OVERALL_TIMEOUT, run_cascade(&email, &domain)).await {
+    let cascade = run_cascade(&email, &domain, mx::exchanges(&domain));
+    match tokio::time::timeout(OVERALL_TIMEOUT, cascade).await {
         Ok(Ok(config)) => {
             log::info!(
                 "Discovery completed for {email}: {} protocol options found",
@@ -43,11 +42,49 @@ pub async fn discover(email: &str) -> Result<DiscoveredConfig, String> {
     }
 }
 
-async fn run_cascade(email: &str, domain: &str) -> Result<DiscoveredConfig, String> {
-    let imap_found = Arc::new(Notify::new());
+async fn run_cascade(
+    email: &str,
+    domain: &str,
+    exchanges: impl Future<Output = Vec<String>>,
+) -> Result<DiscoveredConfig, String> {
+    // Nothing that can contact the email domain may start before this decision.
+    let start = Instant::now();
+    let registered = registry::lookup(domain);
+    let registry_diag = make_diag("registry", start, &registered);
+    if registered.iter().any(|option| {
+        matches!(
+            option.protocol,
+            types::Protocol::GmailApi | types::Protocol::MicrosoftGraph
+        )
+    }) {
+        return Ok(direct_config(
+            email,
+            domain,
+            registered,
+            None,
+            registry_diag,
+            skipped("mx_lookup"),
+        ));
+    }
 
-    // Run WebFinger + OIDC probe in parallel with stages 1-4. WebFinger lets
-    // the email domain delegate to an IdP at a different host (corp.com →
+    let mx_start = Instant::now();
+    let hosts = exchanges.await;
+    if registered.is_empty()
+        && let Some((options, provider)) = mx::direct_provider(&hosts)
+    {
+        let mx_diag = make_diag("mx_lookup", mx_start, &options);
+        return Ok(direct_config(
+            email,
+            domain,
+            options,
+            Some(provider),
+            registry_diag,
+            mx_diag,
+        ));
+    }
+
+    // Run WebFinger + OIDC in parallel with the fallback stages. WebFinger lets
+    // the email domain delegate to an IdP at a different host (corp.com to
     // auth.corp.com); if it returns an issuer we probe that. Otherwise fall
     // back to the bare-domain `.well-known/openid-configuration` probe.
     let (d_oidc, e_oidc) = (domain.to_string(), email.to_string());
@@ -81,14 +118,15 @@ async fn run_cascade(email: &str, domain: &str) -> Result<DiscoveredConfig, Stri
         (endpoints, wf_diag, oidc_diag)
     });
 
-    let (stages_1_4, resolved_domain) = run_stages(domain, email, &imap_found).await;
-    let stage_5 = run_probe_stage(domain, &imap_found, &stages_1_4).await;
+    let (stages_1_4, resolved_domain) =
+        run_stages(domain, email, (registered, registry_diag), hosts, mx_start).await;
+    let (mut all_results, mut diagnostics) = unpack_stages(stages_1_4);
+    let stage_5 = run_probe_stage(domain, &all_results, start).await;
 
     let (oidc_endpoints, wf_diag, oidc_diag) = oidc_handle
         .await
         .unwrap_or_else(|_| (None, err_diag("webfinger"), err_diag("oidc_discovery")));
 
-    let (mut all_results, mut diagnostics) = unpack_stages(stages_1_4);
     all_results.push(stage_5.0);
     diagnostics.push(stage_5.1);
     diagnostics.push(wf_diag);
@@ -113,6 +151,40 @@ async fn run_cascade(email: &str, domain: &str) -> Result<DiscoveredConfig, Stri
         oidc_endpoints,
         diagnostics,
     })
+}
+
+fn skipped(stage: &'static str) -> StageDiagnostic {
+    StageDiagnostic {
+        stage,
+        duration_ms: 0,
+        outcome: StageOutcome::Skipped,
+    }
+}
+
+fn direct_config(
+    email: &str,
+    domain: &str,
+    options: Vec<ProtocolOption>,
+    resolved_domain: Option<String>,
+    registry_diag: StageDiagnostic,
+    mx_diag: StageDiagnostic,
+) -> DiscoveredConfig {
+    DiscoveredConfig {
+        email: email.to_owned(),
+        domain: domain.to_owned(),
+        options,
+        resolved_domain,
+        oidc_endpoints: None,
+        diagnostics: vec![
+            registry_diag,
+            skipped("autoconfig"),
+            mx_diag,
+            skipped("jmap_wellknown"),
+            skipped("port_probe"),
+            skipped("webfinger"),
+            skipped("oidc_discovery"),
+        ],
+    }
 }
 
 /// Upgrade `AuthMethod::OAuth2Unsupported` to `AuthMethod::OAuth2` using
@@ -411,19 +483,13 @@ type MxResult = (Vec<ProtocolOption>, Option<String>, StageDiagnostic);
 async fn run_stages(
     domain: &str,
     email: &str,
-    imap_found: &Arc<Notify>,
+    r1: StageResult,
+    hosts: Vec<String>,
+    mx_start: Instant,
 ) -> (
     (StageResult, StageResult, MxResult, StageResult),
     Option<String>,
 ) {
-    let d1 = domain.to_string();
-    let s1 = tokio::spawn(async move {
-        let start = Instant::now();
-        let results = registry::lookup(&d1);
-        let diag = make_diag("registry", start, &results);
-        (results, diag)
-    });
-
     let (d2, e2) = (domain.to_string(), email.to_string());
     let s2 = tokio::spawn(async move {
         let start = Instant::now();
@@ -434,9 +500,8 @@ async fn run_stages(
 
     let (d3, e3) = (domain.to_string(), email.to_string());
     let s3 = tokio::spawn(async move {
-        let start = Instant::now();
-        let (results, resolved) = mx::lookup(&d3, &e3).await;
-        let diag = make_diag("mx_lookup", start, &results);
+        let (results, resolved) = mx::fallback(&d3, &e3, &hosts).await;
+        let diag = make_diag("mx_lookup", mx_start, &results);
         (results, resolved, diag)
     });
 
@@ -448,63 +513,51 @@ async fn run_stages(
         (results, diag)
     });
 
-    let (r1, r2, r3, r4) = tokio::join!(s1, s2, s3, s4);
+    let (r2, r3, r4) = tokio::join!(s2, s3, s4);
 
-    let r1 = r1.unwrap_or_else(|_| (Vec::new(), err_diag("registry")));
     let r2 = r2.unwrap_or_else(|_| (Vec::new(), err_diag("autoconfig")));
     let r3 = r3.unwrap_or_else(|_| (Vec::new(), None, err_diag("mx_lookup")));
     let r4 = r4.unwrap_or_else(|_| (Vec::new(), err_diag("jmap_wellknown")));
 
     let resolved_domain = r3.1.clone();
 
-    // Signal port probe if IMAP found
-    let has_imap =
-        r1.0.iter()
-            .chain(r2.0.iter())
-            .chain(r3.0.iter())
-            .any(|opt| matches!(opt.protocol, types::Protocol::Imap { .. }));
-    if has_imap {
-        imap_found.notify_one();
-    }
-
     ((r1, r2, r3, r4), resolved_domain)
 }
 
 async fn run_probe_stage(
     domain: &str,
-    imap_found: &Arc<Notify>,
-    _stages: &(StageResult, StageResult, MxResult, StageResult),
+    stages: &[Vec<ProtocolOption>],
+    discovery_start: Instant,
 ) -> StageResult {
-    let d = domain.to_string();
-    let notify = Arc::clone(imap_found);
-    let handle = tokio::spawn(async move {
-        let start = Instant::now();
-        let cancelled = tokio::select! {
-            () = tokio::time::sleep(Duration::from_secs(3)) => false,
-            () = notify.notified() => true,
-        };
-        let results = probe::probe_ports(&d, cancelled).await;
-        let outcome = if cancelled {
-            StageOutcome::Skipped
-        } else if results.is_empty() {
-            StageOutcome::NotFound
-        } else {
-            StageOutcome::Found {
-                count: results.len(),
-            }
-        };
-        (
-            results,
+    // All IMAP discovery has already completed. Do not spend the remaining
+    // budget waiting for a notification or discard a valid earlier result.
+    let remaining =
+        OVERALL_TIMEOUT.saturating_sub(discovery_start.elapsed() + Duration::from_millis(100));
+    if remaining.is_zero()
+        || stages
+            .iter()
+            .flatten()
+            .any(|option| matches!(option.protocol, types::Protocol::Imap { .. }))
+    {
+        return (Vec::new(), skipped("port_probe"));
+    }
+    let start = Instant::now();
+    match tokio::time::timeout(remaining, probe::probe_ports(domain, false)).await {
+        Ok(options) => {
+            let diag = make_diag("port_probe", start, &options);
+            (options, diag)
+        }
+        Err(_) => (
+            Vec::new(),
             StageDiagnostic {
                 stage: "port_probe",
                 duration_ms: elapsed_ms(start),
-                outcome,
+                outcome: StageOutcome::Error {
+                    message: "probe timed out".to_owned(),
+                },
             },
-        )
-    });
-    handle
-        .await
-        .unwrap_or_else(|_| (Vec::new(), err_diag("port_probe")))
+        ),
+    }
 }
 
 fn unpack_stages(
@@ -529,6 +582,93 @@ fn err_diag(stage: &'static str) -> StageDiagnostic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn assert_no_domain_probes(config: &DiscoveredConfig) {
+        assert!(config.oidc_endpoints.is_none());
+        for stage in [
+            "webfinger",
+            "oidc_discovery",
+            "autoconfig",
+            "jmap_wellknown",
+            "port_probe",
+        ] {
+            assert!(
+                config.diagnostics.iter().any(
+                    |diag| diag.stage == stage && matches!(diag.outcome, StageOutcome::Skipped)
+                ),
+                "{stage}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn hosted_mail_uses_the_registered_oauth_flow_before_any_domain_probe() {
+        use super::types::Protocol::{GmailApi, MicrosoftGraph};
+        for (hosts, expected_protocol) in [
+            (vec!["company.mail.protection.outlook.com"], MicrosoftGraph),
+            (vec!["company.o-v1.mx.microsoft"], MicrosoftGraph),
+            (vec!["smtp.google.com"], GmailApi),
+            (
+                vec!["aspmx.l.google.com", "alt1.aspmx.l.google.com"],
+                GmailApi,
+            ),
+        ] {
+            let (expected_provider, expected_domain) = if expected_protocol == GmailApi {
+                ("google", "gmail.com")
+            } else {
+                ("microsoft_graph", "outlook.com")
+            };
+            let records = hosts.into_iter().map(str::to_owned).collect();
+            let config = run_cascade(
+                "user@company.test",
+                "company.test",
+                std::future::ready(records),
+            )
+            .await
+            .expect("hosted account");
+            assert_no_domain_probes(&config);
+            assert_eq!(config.email, "user@company.test");
+            assert_eq!(config.domain, "company.test");
+            assert_eq!(config.resolved_domain.as_deref(), Some(expected_domain));
+            assert_eq!(config.options.len(), 1);
+            let option = &config.options[0];
+            assert_eq!(option.protocol, expected_protocol);
+            assert!(
+                matches!(&option.auth.method, types::AuthMethod::OAuth2 { provider_id, use_pkce: true, .. } if provider_id == expected_provider)
+            );
+            assert!(matches!(
+                option.source,
+                types::DiscoverySource::MxLookup { .. }
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn personal_outlook_and_gmail_skip_dns_and_keep_registered_options() {
+        for domain in ["outlook.com", "gmail.com"] {
+            let config = run_cascade(&format!("user@{domain}"), domain, async {
+                panic!("unexpected DNS lookup")
+            })
+            .await
+            .expect("registered account");
+            assert_no_domain_probes(&config);
+            assert!(config.resolved_domain.is_none());
+            assert!(
+                config
+                    .options
+                    .iter()
+                    .any(|option| matches!(option.protocol, types::Protocol::Imap { .. }))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn no_optional_probe_when_the_discovery_budget_is_exhausted() {
+        let start = Instant::now() - OVERALL_TIMEOUT;
+        let (options, diag) = run_probe_stage("example.test", &[], start).await;
+        assert!(options.is_empty());
+        assert!(matches!(diag.outcome, StageOutcome::Skipped));
+    }
 
     async fn serve_body_of(len: usize) -> Option<String> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};

@@ -15,6 +15,31 @@ pub struct Token {
     pub group_id: Option<String>,
     /// Member count for group tokens (displayed as suffix).
     pub member_count: Option<i64>,
+    /// Recipients selected with this group, in the same field as the chip.
+    pub group_members: Vec<String>,
+}
+
+impl Token {
+    pub(crate) fn addresses(&self) -> &[String] {
+        if self.is_group {
+            &self.group_members
+        } else {
+            std::slice::from_ref(&self.email)
+        }
+    }
+}
+
+/// A group chip is not an email address. Use the same ordered set for
+/// autosave, send, scheduled send and the outbox preview.
+pub(crate) fn recipient_addresses(tokens: &[Token]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    tokens
+        .iter()
+        .flat_map(Token::addresses)
+        .map(|email| email.trim())
+        .filter(|email| !email.is_empty() && seen.insert(email.to_ascii_lowercase()))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Opaque token identifier. Wraps a u64 counter, monotonically increasing

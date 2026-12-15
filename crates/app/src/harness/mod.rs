@@ -334,7 +334,7 @@ enum HarnessResource {
     /// Held here so kill_on_drop fires on teardown and SIGCHLD reaps the child
     /// through the tokio runtime before the harness process exits. The Child
     /// itself is never read after insertion - it exists for Drop side effects.
-    Helper(#[allow(dead_code)] tokio::process::Child),
+    Helper(#[allow(dead_code)] Box<tokio::process::Child>),
 }
 
 fn lua_data_dir(state: &mut State) -> dellingr::Result<u8> {
@@ -507,7 +507,7 @@ fn lua_spawn_parent_death_helper(state: &mut State) -> dellingr::Result<u8> {
         guard.remember_pid(Some(helper_pid));
         guard.remember_pid(Some(service_pid));
         guard.record_step("spawn_parent_death_helper", "spawn", "ok");
-        let _ = guard.insert(HarnessResource::Helper(child));
+        let _ = guard.insert(HarnessResource::Helper(Box::new(child)));
     }
 
     state.set_top(0)?;

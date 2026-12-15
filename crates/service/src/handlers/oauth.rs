@@ -43,16 +43,21 @@ use service_api::{OauthExchangeCodeAck, OauthExchangeCodeParams, RedactedString,
 
 use crate::boot::BootSharedState;
 
+fn wrong_mailbox(
+    provider_id: &str,
+    expected: Option<&str>,
+    signed_in: &rtsk::oauth::OAuthUserInfo,
+) -> bool {
+    // Graph reports aliases. Google's userinfo only confirms the primary address.
+    matches!(provider_id, "microsoft_graph" | "google")
+        && expected.is_some_and(|address| !signed_in.owns_address(address))
+}
+
 pub(crate) async fn handle_exchange_code(
     boot_state: &Arc<BootSharedState>,
     params: Box<OauthExchangeCodeParams>,
 ) -> Result<Value, ServiceError> {
     let p = *params;
-    // Only Microsoft Graph reports every alias of the mailbox; elsewhere a
-    // mailbox legitimately added under an alias would be refused.
-    let expected_email = p
-        .expected_email
-        .filter(|_| p.provider_id == "microsoft_graph");
 
     // Build the provider config for the token-exchange + userinfo
     // round-trips. The UI shipped the same fields it would have used
@@ -62,7 +67,7 @@ pub(crate) async fn handle_exchange_code(
     // did pre-Phase-6b.
     let provider = rtsk::oauth::GenericOAuthProvider::from_request(
         rtsk::oauth::OAuthProviderAuthorizationRequest {
-            provider_id: p.provider_id,
+            provider_id: p.provider_id.clone(),
             // auth_url is unused on the Service side (we only token-
             // exchange + fetch_user_info); pass a placeholder.
             auth_url: String::new(),
@@ -92,12 +97,14 @@ pub(crate) async fn handle_exchange_code(
         Some(bundle.user_info.name.clone())
     };
 
-    // A browser already signed in to another Microsoft account completes
+    // A browser already signed in to another account can complete
     // the flow as that account: keeping its tokens would sync
     // its mailbox under the address the user typed.
-    if let Some(expected) = expected_email.as_deref()
-        && !bundle.user_info.owns_address(expected)
-    {
+    if wrong_mailbox(
+        &p.provider_id,
+        p.expected_email.as_deref(),
+        &bundle.user_info,
+    ) {
         log::warn!(
             "oauth.exchange_code: signed in as another mailbox than the one being \
              added or reconnected; tokens discarded"
@@ -234,4 +241,27 @@ pub(crate) async fn handle_exchange_code(
         wrong_identity: false,
     })
     .map_err(|e| ServiceError::Internal(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_google_and_graph_mailboxes_before_keeping_tokens() {
+        let mut user = rtsk::oauth::OAuthUserInfo {
+            email: "owner@example.test".into(),
+            name: String::new(),
+            picture: None,
+            aliases: Vec::new(),
+        };
+        let other = Some("other@example.test");
+        assert!(wrong_mailbox("google", other, &user));
+        assert!(!wrong_mailbox("google", Some("Owner@example.test"), &user));
+        assert!(!wrong_mailbox("google", None, &user));
+        assert!(!wrong_mailbox("oidc:example.test", other, &user));
+        assert!(wrong_mailbox("microsoft_graph", other, &user));
+        user.aliases.push("other@example.test".into());
+        assert!(!wrong_mailbox("microsoft_graph", other, &user));
+    }
 }

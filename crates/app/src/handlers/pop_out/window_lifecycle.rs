@@ -126,6 +126,61 @@ impl ReadyApp {
         Task::batch([show, compose, iced::window::gain_focus(self.main_window_id)])
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn open_mailto(&mut self, draft: crate::mailto::Draft) -> Task<Message> {
+        let state = ComposeState::new(&self.sidebar.accounts)
+            .with_from(self.last_new_message_from.as_ref());
+        self.open_external_draft(draft.populate(state), Task::none())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn open_localvault_draft(
+        &mut self,
+        request: crate::localvault::Request,
+    ) -> Task<Message> {
+        if self.sidebar.accounts.is_empty() || request.reply.is_closed() {
+            return Task::none();
+        }
+        let state = ComposeState::new(&self.sidebar.accounts)
+            .with_from(self.last_new_message_from.as_ref());
+        let state = request.draft.populate(state);
+        let ready = Task::perform(
+            async move {
+                let _ = request.reply.send(()).await;
+            },
+            |()| Message::Noop,
+        );
+        self.open_external_draft(state, ready)
+    }
+
+    // Keep the main window as the only editor. Acknowledge LocalVault only
+    // after the new draft actually replaced any previous inline compose.
+    #[cfg(target_os = "macos")]
+    fn open_external_draft(
+        &mut self,
+        mut state: ComposeState,
+        ready: Task<Message>,
+    ) -> Task<Message> {
+        state.draft_dirty = true;
+        let show = self.show_mail_view();
+        let previous = self.inline_compose;
+        let compose = self.insert_inline_compose(state);
+        if self.inline_compose == previous {
+            return show;
+        }
+        // The link takes precedence over restoring the previous session.
+        self.resume_point = None;
+        let main = self.main_window_id;
+        Task::batch([
+            show,
+            compose,
+            iced::window::minimize(main, false)
+                .chain(iced::window::gain_focus(main))
+                .chain(iced::window::size(main).discard())
+                .chain(ready),
+        ])
+    }
+
     /// Start a new message whose subject and body come from a template.
     pub(crate) fn open_compose_from_template(
         &mut self,
@@ -190,11 +245,9 @@ impl ReadyApp {
         let Some(previous) = self.inline_compose else {
             return true;
         };
-        let has_content = matches!(
-            self.pop_out_windows.get(&previous),
-            Some(PopOutWindow::Compose(s)) if s.has_user_content()
-        );
-        if has_content && !self.save_compose_draft_sync(previous) {
+        // A dirty editor may contain only an attachment, or the user may
+        // just have cleared the last field of an existing draft.
+        if !self.save_compose_draft_sync(previous) {
             log::warn!("Inline compose draft save failed, keeping it open");
             return false;
         }
@@ -325,8 +378,8 @@ impl ReadyApp {
         state.set_marked_subject(&marked);
     }
 
-    /// Open a compose window holding `state`.
-    pub(super) fn open_compose_window_for(
+    /// Only the explicit Pop Out command may create a separate compose window.
+    fn open_compose_window_for(
         &mut self,
         mut state: ComposeState,
     ) -> (iced::window::Id, Task<Message>) {
@@ -434,7 +487,11 @@ impl ReadyApp {
     }
 
     /// Leave settings and the calendar so the reading pane is on screen.
-    fn show_mail_view(&mut self) -> Task<Message> {
+    pub(super) fn show_mail_view(&mut self) -> Task<Message> {
+        if self.active_chat.take().is_some() {
+            self.chat_timeline = None;
+            let _ = self.chat_generation.next();
+        }
         if self.show_settings {
             self.close_settings();
         }

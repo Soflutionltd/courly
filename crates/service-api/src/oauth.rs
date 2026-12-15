@@ -57,9 +57,8 @@ pub struct OauthExchangeCodeParams {
     pub code: RedactedString,
     pub code_verifier: Option<String>,
     pub reauth_account_id: Option<String>,
-    /// Address the user is adding or reconnecting. On Microsoft Graph, a
-    /// sign-in with a mailbox that does not receive mail at it is refused
-    /// before any token is kept.
+    /// Address the user is adding or reconnecting. Microsoft Graph and
+    /// Google must confirm the address before any token is kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_email: Option<String>,
 }

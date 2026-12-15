@@ -783,6 +783,10 @@ pub const MESSAGE_VIEW_MIN_WIDTH: f32 = 480.0;
 pub const MESSAGE_VIEW_MIN_HEIGHT: f32 = 320.0;
 
 // ── Compose pop-out window ─────────────────────────────
+/// Keep Send labelled down to the minimum reading pane width.
+pub const COMPOSE_FOOTER_COMPACT: f32 = 400.0;
+pub const COMPOSE_FOOTER_MAIN_LABELS: f32 = 600.0;
+pub const COMPOSE_FOOTER_ALL_LABELS: f32 = 880.0;
 pub const COMPOSE_DEFAULT_WIDTH: f32 = 720.0;
 pub const COMPOSE_DEFAULT_HEIGHT: f32 = 560.0;
 pub const COMPOSE_MIN_WIDTH: f32 = 480.0;

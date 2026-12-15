@@ -49,10 +49,13 @@ mod command_resolver;
 mod component;
 mod contact_photos;
 mod data_dir;
+#[cfg(target_os = "macos")]
+mod default_mail;
 mod db;
 mod desktop_notifications;
 mod display;
 mod domain_expiry;
+mod draft_files;
 mod draft_wal;
 mod favorites;
 mod font;
@@ -65,6 +68,10 @@ mod i18n;
 mod icon;
 mod install_location;
 mod keep_running;
+#[cfg(target_os = "macos")]
+mod localvault;
+#[cfg(target_os = "macos")]
+mod mailto;
 mod main_view;
 mod memory_trim;
 #[cfg(target_os = "macos")]
@@ -91,6 +98,8 @@ mod ui;
 use rtsk::unsubscribe;
 mod update;
 mod updater;
+#[cfg(windows)]
+mod windows_open;
 mod window_state;
 
 pub(crate) use app::PendingChord;
@@ -129,6 +138,8 @@ pub fn run() -> RunResult {
 
 #[allow(clippy::unwrap_in_result)]
 pub fn run_app_blocking() -> RunResult {
+    #[cfg(windows)]
+    updater::wait_for_previous_process();
     env_logger::init();
     log::info!("Courly starting");
     i18n::init();
@@ -196,6 +207,14 @@ pub fn run_app_blocking() -> RunResult {
     };
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     let system_font_family = None;
+    // Windows may report a message font that is unavailable to the renderer.
+    // Keep the user's UI family when present, otherwise load the bundled fallback.
+    #[cfg(windows)]
+    let system_font_family = system_font_family.filter(|family| {
+        iced::advanced::graphics::text::font_system()
+            .read()
+            .is_ok_and(|fonts| fonts.families().any(|name| name == family.as_str()))
+    });
     font::set_system_ui_font(system_font_family);
 
     contact_photos::load_async(&app_data_dir);

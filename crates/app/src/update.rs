@@ -255,6 +255,17 @@ impl ReadyApp {
                 self.handle_open_add_account_wizard()
             }
             Message::Compose => self.open_new_message(),
+            #[cfg(target_os = "macos")]
+            Message::LocalVaultDraft(request) => self.open_localvault_draft(request),
+            #[cfg(target_os = "macos")]
+            Message::Mailto(draft) => {
+                if self.sidebar.accounts.is_empty() {
+                    draft.queue(&mut self.pending_mailto);
+                    Task::none()
+                } else {
+                    self.open_mailto(draft)
+                }
+            }
             Message::Noop => Task::none(),
             Message::BlockSelectedSender => self.block_menu_sender(),
             Message::ForwardAsAttachmentReady(request, result) => {
@@ -1065,21 +1076,8 @@ impl ReadyApp {
             }
             Message::OpenMessageView(message_index) => self.open_message_view_window(message_index),
             Message::ComposeDraftTick => self.auto_save_compose_drafts(),
-            Message::LocalDraftLoaded(Ok(Some(draft))) => {
-                let state = crate::pop_out::compose::ComposeState::from_local_draft(
-                    &self.sidebar.accounts,
-                    &draft,
-                );
-                self.open_local_draft(state)
-            }
-            Message::LocalDraftLoaded(Ok(None)) => {
-                log::warn!("Local draft not found in DB");
-                Task::none()
-            }
-            Message::LocalDraftLoaded(Err(e)) => {
-                log::error!("Failed to load local draft: {e}");
-                Task::none()
-            }
+            Message::LocalDraftLoaded(g, _) if !self.thread_generation.is_current(g) => Task::none(),
+            Message::LocalDraftLoaded(_, result) => self.draft_ready(result),
             Message::DraftsSavedInService(result) => {
                 // The Service announces the change itself; on failure the
                 // next boot replays the WAL.
@@ -1097,21 +1095,6 @@ impl ReadyApp {
                 self.status = t!("main.drafts.delete_failed", error = error).into_owned();
                 self.reload_after_server_change()
             }
-            Message::RestoredComposeLoaded {
-                window_id,
-                width,
-                height,
-                x,
-                y,
-                detail,
-                result,
-            } => self.handle_restored_compose_loaded(
-                window_id,
-                (width, height, x, y),
-                &detail,
-                result,
-            ),
-
             Message::QuotedOriginalLooked(lookup) => self.act_on_quoted_original(*lookup),
 
             // Thread detail via core (replaces separate messages/attachments loads)
@@ -1359,6 +1342,10 @@ impl ReadyApp {
             Message::FileDropped(id, path) => self.handle_file_dropped(id, path),
             Message::WindowFocused(id) => {
                 self.focused_window = id;
+                #[cfg(target_os = "macos")]
+                if self.show_settings && id == self.main_window_id {
+                    self.settings.default_mail.refresh();
+                }
                 if matches!(
                     self.pop_out_windows.get(&id),
                     Some(PopOutWindow::Compose(_))

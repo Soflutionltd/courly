@@ -1,4 +1,4 @@
-//! In-app updates for the installed macOS bundle.
+//! Signed updates for the installed macOS bundle and portable Windows x64 app.
 //!
 //! Same contract as the Tauri updater: a `latest.json` manifest published
 //! on GitHub Releases, a `.app.tar.gz` payload, and a minisign signature
@@ -6,7 +6,9 @@
 //! is swapped in place and relaunched, so the user keeps the same app.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -14,6 +16,15 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rust_i18n::t;
 
 pub const REPOSITORY: &str = "Soflutionltd/courly";
+#[cfg(any(windows, test))]
+mod portable;
+#[cfg(windows)]
+pub(crate) use portable::wait_for_previous_process;
+
+#[cfg(windows)]
+const MANIFEST_URL: &str =
+    "https://github.com/Soflutionltd/courly/releases/download/windows/latest.json";
+#[cfg(not(windows))]
 const MANIFEST_URL: &str =
     "https://github.com/Soflutionltd/courly/releases/latest/download/latest.json";
 /// Public half of `~/.tauri/courly_updater.key` (base64 of the minisign
@@ -22,9 +33,11 @@ const PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6ID
 /// The `latest.json` key for this build. Releases ship one universal app,
 /// listed under both Mac keys; an Intel Mac runs the x86_64 half of it and
 /// reads its own entry.
-#[cfg(target_arch = "aarch64")]
+#[cfg(windows)]
+const PLATFORM: &str = "windows-x86_64";
+#[cfg(all(not(windows), target_arch = "aarch64"))]
 const PLATFORM: &str = "darwin-aarch64";
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(all(not(windows), not(target_arch = "aarch64")))]
 const PLATFORM: &str = "darwin-x86_64";
 /// The archive must come from this repository's own releases. The
 /// signature already guards integrity; this keeps a tampered manifest from
@@ -104,11 +117,11 @@ pub fn time_since_input() -> Option<Duration> {
 /// The archive of an update, downloaded and its signature checked, kept in
 /// memory until it is installed.
 #[derive(Clone)]
-pub struct Archive(Arc<Vec<u8>>);
+pub struct Archive(Arc<Vec<u8>>, String);
 
 impl std::fmt::Debug for Archive {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Archive({} bytes)", self.0.len())
+        write!(f, "Archive(v{}, {} bytes)", self.1, self.0.len())
     }
 }
 
@@ -241,8 +254,25 @@ pub fn current_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
+#[cfg(windows)]
+pub fn installed_bundle() -> Option<PathBuf> {
+    if cfg!(any(
+        debug_assertions,
+        feature = "dev-seed",
+        not(target_arch = "x86_64")
+    )) {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?;
+    let name = exe.file_name()?.to_str()?;
+    (name.eq_ignore_ascii_case("courly.exe")
+        && !exe.components().any(|part| part.as_os_str() == "target"))
+    .then_some(exe)
+}
+
 /// The `.app` bundle the running binary lives in. `None` for `cargo run`
 /// builds, which never update themselves.
+#[cfg(not(windows))]
 pub fn installed_bundle() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
     let macos = exe.parent()?;
@@ -279,7 +309,7 @@ fn client() -> Result<&'static reqwest::Client, String> {
 /// which otherwise serves the previous `latest.json` for minutes after a
 /// release.
 pub async fn check() -> Result<Option<UpdateInfo>, String> {
-    if !cfg!(target_os = "macos") || installed_bundle().is_none() {
+    if !cfg!(any(windows, target_os = "macos")) || installed_bundle().is_none() {
         return Ok(None);
     }
     let stamp = jiff::Timestamp::now().as_millisecond();
@@ -309,6 +339,8 @@ pub async fn check() -> Result<Option<UpdateInfo>, String> {
             "manifest: archive URL outside {RELEASE_DOWNLOAD_PREFIX}"
         ));
     }
+    #[cfg(windows)]
+    portable::validate_url(&manifest.version, &entry.url)?;
     Ok(Some(UpdateInfo {
         version: manifest.version,
         notes: manifest.notes,
@@ -357,6 +389,10 @@ pub async fn apply(archive: Archive) -> Result<(), String> {
 pub fn apply_blocking(archive: &Archive) -> Result<(), String> {
     let bundle =
         installed_bundle().ok_or_else(|| t!("updater.error.not_installed").into_owned())?;
+    #[cfg(windows)]
+    return portable::replace(&bundle, &archive.0, &archive.1)
+        .map_err(|error| t!("updater.error.install", error = error).into_owned());
+    #[cfg(not(windows))]
     replace_bundle(&bundle, &archive.0)
 }
 
@@ -394,7 +430,7 @@ async fn download(
     }
 
     verify_signature(&archive, &info.signature, &info.version)?;
-    Ok(Archive(Arc::new(archive)))
+    Ok(Archive(Arc::new(archive), info.version.clone()))
 }
 
 fn decode_base64_text(value: &str) -> Result<String, String> {
@@ -432,6 +468,7 @@ fn verify_signature(archive: &[u8], signature: &str, version: &str) -> Result<()
 /// Extract next to the current bundle (same volume, so the swap is two
 /// renames) and put the new bundle in place, restoring the old one if the
 /// second rename fails.
+#[cfg(not(windows))]
 fn replace_bundle(bundle: &Path, archive: &[u8]) -> Result<(), String> {
     let parent = bundle
         .parent()
@@ -495,7 +532,10 @@ fn replace_bundle(bundle: &Path, archive: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub use portable::relaunch_after_exit;
+
+#[cfg(not(any(unix, windows)))]
 pub fn relaunch_after_exit() -> Result<(), String> {
     Err("relaunch is only supported on macOS".to_string())
 }
@@ -619,6 +659,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn replace_bundle_swaps_in_the_new_app() {
         let root = tempfile::tempdir().expect("tempdir");
@@ -648,6 +689,7 @@ mod tests {
         assert!(!root.path().join(".Courly.app.previous").exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn replace_bundle_keeps_the_old_app_when_the_archive_is_wrong() {
         let root = tempfile::tempdir().expect("tempdir");

@@ -307,7 +307,10 @@ impl ReadyApp {
                 ));
                 // The destination's Microsoft sign-in asks for IMAP access;
                 // the move picks up again once it completes.
-                Task::batch([finished, self.handle_open_reauth_wizard(target_account_id)])
+                Task::batch([
+                    finished,
+                    self.handle_open_reauth_wizard(target_account_id, true),
+                ])
             }
             Err(error) => {
                 log::warn!("[cross-account move] copy failed: {error}");

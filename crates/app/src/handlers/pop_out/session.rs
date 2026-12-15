@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use iced::{Point, Size, Task};
 
 use crate::pop_out::message_view::MessageViewState;
@@ -7,9 +5,7 @@ use crate::pop_out::session::{
     CalendarSessionEntry, ComposeSessionEntry, MessageViewSessionEntry, SessionState,
 };
 use crate::pop_out::{CalendarPopOutGeometry, PopOutWindow};
-use crate::ui::layout::{
-    COMPOSE_MIN_HEIGHT, COMPOSE_MIN_WIDTH, MESSAGE_VIEW_MIN_HEIGHT, MESSAGE_VIEW_MIN_WIDTH,
-};
+use crate::ui::layout::{MESSAGE_VIEW_MIN_HEIGHT, MESSAGE_VIEW_MIN_WIDTH};
 use crate::{APP_DATA_DIR, Message, ReadyApp};
 
 impl ReadyApp {
@@ -18,7 +14,7 @@ impl ReadyApp {
         let data_dir = APP_DATA_DIR.get().expect("APP_DATA_DIR not set");
 
         let mut message_views = Vec::new();
-        let mut compose_windows = Vec::new();
+        let mut compose_windows = self.legacy_draft_files.clone();
         let mut calendar_window = None;
         for (&id, window) in &self.pop_out_windows {
             if Some(id) == self.inline_compose {
@@ -37,6 +33,7 @@ impl ReadyApp {
                     });
                 }
                 PopOutWindow::Compose(state) => {
+                    compose_windows.retain(|entry| entry.draft_id != state.draft_id);
                     compose_windows.push(ComposeSessionEntry {
                         draft_id: state.draft_id.clone(),
                         detail: crate::handlers::resume::compose_detail(state, data_dir),
@@ -120,49 +117,8 @@ impl ReadyApp {
             ));
         }
 
-        for entry in &session.compose_windows {
-            let settings = iced::window::Settings {
-                size: Size::new(entry.width, entry.height),
-                position: position_for(entry.x, entry.y),
-                min_size: Some(Size::new(COMPOSE_MIN_WIDTH, COMPOSE_MIN_HEIGHT)),
-                exit_on_close_request: false,
-                ..Default::default()
-            };
-
-            let db = Arc::clone(&self.db);
-            let draft_id = entry.draft_id.clone();
-            let width = entry.width;
-            let height = entry.height;
-            let x = entry.x;
-            let y = entry.y;
-            let detail = entry.detail.clone();
-
-            // Open the window now (so the user sees it appear at boot) and
-            // hydrate the compose state from the persisted draft async. The
-            // `RestoredComposeLoaded` arm fills in the state on the
-            // already-open window, or closes it if the draft is gone.
-            let (window_id, open_task) = iced::window::open(settings);
-
-            let load_task = Task::perform(
-                async move {
-                    let core_db = db.read_db_state();
-                    rtsk::db::queries_extra::db_get_local_draft(&core_db, draft_id).await
-                },
-                move |result| Message::RestoredComposeLoaded {
-                    window_id,
-                    width,
-                    height,
-                    x,
-                    y,
-                    detail: detail.clone(),
-                    result,
-                },
-            );
-
-            tasks.push(open_task.discard());
-            tasks.push(load_task);
-        }
-
+        // Compositions always resume in the main editor. Other messages
+        // stay in Drafts until selected, including formerly detached ones.
         if let Some(entry) = &session.calendar_window {
             let settings = iced::window::Settings {
                 size: Size::new(entry.width, entry.height),
@@ -184,48 +140,6 @@ impl ReadyApp {
         }
 
         tasks
-    }
-}
-
-impl ReadyApp {
-    /// Hydrate a session-restored compose pop-out with its draft state, or
-    /// close the window if the draft no longer exists. The window is
-    /// already open at this point - `restore_pop_out_windows` opened it at
-    /// boot so the user sees the window appear before the async DB load
-    /// finishes.
-    pub(crate) fn handle_restored_compose_loaded(
-        &mut self,
-        window_id: iced::window::Id,
-        (width, height, x, y): (f32, f32, Option<f32>, Option<f32>),
-        detail: &crate::pop_out::session::ComposeDetail,
-        result: Result<Option<rtsk::db::types::DbLocalDraft>, String>,
-    ) -> Task<Message> {
-        let draft = match result {
-            Ok(Some(draft)) => draft,
-            Ok(None) => {
-                log::info!("Session-restored compose draft missing; closing window");
-                return iced::window::close(window_id);
-            }
-            Err(e) => {
-                log::error!("Failed to load session-restored compose draft: {e}");
-                return iced::window::close(window_id);
-            }
-        };
-
-        let mut state =
-            crate::pop_out::compose::ComposeState::from_local_draft(&self.sidebar.accounts, &draft);
-        crate::handlers::resume::apply_compose_detail(&mut state, detail);
-        state.width = width;
-        state.height = height;
-        state.x = x;
-        state.y = y;
-        state.show_cc |= self.settings.compose_always_show_cc;
-        state.request_read_receipt = self.settings.compose_request_read_receipt;
-
-        self.pop_out_windows
-            .insert(window_id, PopOutWindow::Compose(Box::new(state)));
-
-        self.resolve_compose_signature(window_id)
     }
 }
 

@@ -9,7 +9,15 @@ use iced::widget::text::LineHeight;
 
 // ── Runtime font family ─────────────────────────────────
 
-/// The detected UI font family name, or "Inter" as the bundled fallback.
+// On Windows the bundled TTF files expose "Inter Variable" as their family.
+// Preserve the current font selection on all other platforms.
+const BUNDLED_UI_FONT: &str = if cfg!(windows) {
+    "Inter Variable"
+} else {
+    "Inter"
+};
+
+/// The detected UI font family name, or the bundled fallback.
 static UI_FONT_FAMILY: OnceLock<&'static str> = OnceLock::new();
 
 /// Set the UI font family detected from the system.
@@ -18,14 +26,14 @@ static UI_FONT_FAMILY: OnceLock<&'static str> = OnceLock::new();
 /// with `None`), the bundled Inter font is used.
 pub fn set_system_ui_font(family: Option<String>) {
     let name: &'static str = match family {
-        Some(f) if f != "Inter" => Box::leak(f.into_boxed_str()),
-        _ => "Inter",
+        Some(f) if f != BUNDLED_UI_FONT => Box::leak(f.into_boxed_str()),
+        _ => BUNDLED_UI_FONT,
     };
     let _ = UI_FONT_FAMILY.set(name);
 }
 
 fn ui_family() -> &'static str {
-    UI_FONT_FAMILY.get().copied().unwrap_or("Inter")
+    UI_FONT_FAMILY.get().copied().unwrap_or(BUNDLED_UI_FONT)
 }
 
 // ── Font constants ───────────────────────────────────────
@@ -105,7 +113,7 @@ pub fn load() -> Vec<Cow<'static, [u8]>> {
     let mut fonts = Vec::with_capacity(3);
     // Only register the bundled Inter variable fonts (~1.75 MiB) when no
     // system UI font was detected and Inter is actually the active UI family.
-    if ui_family() == "Inter" {
+    if ui_family() == BUNDLED_UI_FONT {
         fonts.push(Cow::Borrowed(
             include_bytes!("../fonts/InterVariable.ttf").as_slice(),
         ));
@@ -123,10 +131,28 @@ pub fn load() -> Vec<Cow<'static, [u8]>> {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_bundled_family_matches_both_faces() {
+        use iced::advanced::graphics::text::cosmic_text::fontdb;
+
+        let mut db = fontdb::Database::new();
+        db.load_font_data(include_bytes!("../fonts/InterVariable.ttf").to_vec());
+        db.load_font_data(include_bytes!("../fonts/InterVariable-Italic.ttf").to_vec());
+        assert_eq!(db.faces().count(), 2);
+        for face in db.faces() {
+            assert!(
+                face.families
+                    .iter()
+                    .any(|(name, _)| name == BUNDLED_UI_FONT)
+            );
+        }
+    }
+
     #[test]
     fn bundled_font_count_matches_active_ui_family() {
         let loaded = load();
-        if ui_family() == "Inter" {
+        if ui_family() == BUNDLED_UI_FONT {
             assert_eq!(loaded.len(), 3);
         } else {
             assert_eq!(loaded.len(), 1);

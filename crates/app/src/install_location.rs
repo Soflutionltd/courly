@@ -17,6 +17,7 @@ pub use macos::install_from_download;
 pub fn install_from_download() {}
 
 /// Where a bundle was launched from, as far as moving it is concerned.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, PartialEq, Eq)]
 enum Origin {
     /// Already where applications live, or somewhere chosen on purpose.
@@ -28,6 +29,7 @@ enum Origin {
 }
 
 /// Classify the original (untranslocated) path of the bundle.
+#[cfg(any(target_os = "macos", test))]
 fn origin_of(bundle: &std::path::Path, home: Option<&std::path::Path>) -> Origin {
     use std::path::{Component, Path};
 

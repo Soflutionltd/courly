@@ -119,7 +119,7 @@ impl ReadyApp {
             let is_the_draft_being_written = point
                 .inline_compose
                 .as_ref()
-                .is_some_and(|compose| compose.draft_id == thread_id);
+                .is_some_and(|compose| compose.draft_id == thread_id || self.is_draft_row(index));
             if is_the_draft_being_written {
                 // Selecting a draft opens it: the message being written is
                 // opened below, with its caret and attachments.
@@ -180,6 +180,9 @@ impl ReadyApp {
         detail: &ComposeDetail,
         result: Result<Option<rtsk::db::types::DbLocalDraft>, String>,
     ) -> Task<Message> {
+        if self.inline_compose.is_some() {
+            return Task::none();
+        }
         let draft = match result {
             Ok(Some(draft)) => draft,
             Ok(None) => {
@@ -256,9 +259,13 @@ pub(crate) fn compose_detail(state: &ComposeState, data_dir: &std::path::Path) -
         .filter(|token| !token.is_group && token.label != token.email)
         .map(|token| (token.email.clone(), token.label.clone()))
         .collect();
+    let attachments = crate::pop_out::session::store_attachments(data_dir, &state.attachments);
     ComposeDetail {
         caret,
-        attachments: crate::pop_out::session::store_attachments(data_dir, &state.attachments),
+        files_in_draft: state.saved_draft && !state.draft_dirty && !state.missing_draft_files,
+        missing_draft_files: state.missing_draft_files
+            || attachments.len() != state.attachments.len(),
+        attachments,
         recipient_names,
     }
 }
@@ -268,6 +275,11 @@ pub(crate) fn apply_compose_detail(state: &mut ComposeState, detail: &ComposeDet
     if let Some(data_dir) = crate::APP_DATA_DIR.get() {
         state.attachments =
             crate::pop_out::session::load_attachments(data_dir, &detail.attachments);
+    }
+    state.missing_draft_files |=
+        detail.missing_draft_files || state.attachments.len() != detail.attachments.len();
+    if state.draft_id.starts_with("server-copy-") {
+        state.status = Some(rust_i18n::t!("compose.draft_local_copy").into_owned());
     }
     for token in [&mut state.to, &mut state.cc, &mut state.bcc]
         .into_iter()
@@ -294,5 +306,30 @@ pub(crate) fn apply_compose_detail(state: &mut ComposeState, detail: &ComposeDet
     }
     if caret.focused {
         state.body.perform(rte::Action::Focus);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_attachment_warning_survives_session_restore() {
+        let directory = tempfile::tempdir().expect("temporary profile");
+        let mut original = ComposeState::new(&[]);
+        original.missing_draft_files = true;
+        let detail = compose_detail(&original, directory.path());
+        let serialized = serde_json::to_string(&detail).expect("serialize session");
+        let mut resumed = ComposeState::new(&[]);
+        apply_compose_detail(
+            &mut resumed,
+            &serde_json::from_str(&serialized).expect("restore session"),
+        );
+        assert!(resumed.missing_draft_files);
+        assert!(
+            !serde_json::from_str::<ComposeDetail>("{}")
+                .expect("read old session")
+                .missing_draft_files
+        );
     }
 }

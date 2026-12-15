@@ -199,6 +199,12 @@ pub struct ComposeState {
 
     // Draft auto-save
     pub draft_id: String,
+    /// Never replace an incomplete manifest without an explicit decision.
+    pub(crate) missing_draft_files: bool,
+    /// The account and row from which this synchronized draft was opened.
+    pub(crate) source_draft_thread: Option<(String, String)>,
+    /// The editor was opened from an existing draft or has saved one.
+    pub(crate) saved_draft: bool,
     pub draft_dirty: bool,
 
     // Send in progress - disables Send button, shows "Sending..." status
@@ -290,9 +296,12 @@ impl ComposeState {
             x: None,
             y: None,
             draft_id: uuid::Uuid::new_v4().to_string(),
+            saved_draft: false,
             draft_dirty: false,
             sending: false,
             send_check_warnings: Vec::new(),
+            missing_draft_files: false,
+            source_draft_thread: None,
             send_draft_id: None,
         }
     }
@@ -321,11 +330,18 @@ impl ComposeState {
         draft: &rtsk::db::types::DbLocalDraft,
     ) -> Self {
         let from_accounts = accounts_to_info(accounts);
-        let from_account = draft
-            .from_email
-            .as_ref()
-            .and_then(|email| from_accounts.iter().find(|a| &a.email == email).cloned())
-            .or_else(|| from_accounts.first().cloned());
+        let from_account = from_accounts
+            .iter()
+            .find(|a| a.id == draft.account_id)
+            .or_else(|| {
+                from_accounts.iter().find(|a| {
+                    draft
+                        .from_email
+                        .as_ref()
+                        .is_some_and(|email| a.email.eq_ignore_ascii_case(email))
+                })
+            })
+            .cloned();
 
         let to = csv_to_token_input(draft.to_addresses.as_deref());
         let cc = csv_to_token_input(draft.cc_addresses.as_deref());
@@ -424,11 +440,40 @@ impl ComposeState {
             x: None,
             y: None,
             draft_id: draft.id.clone(),
+            saved_draft: true,
             draft_dirty: false,
             sending: false,
             send_check_warnings: Vec::new(),
+            missing_draft_files: false,
+            source_draft_thread: None,
             send_draft_id: None,
         }
+    }
+
+    pub(crate) fn edits_draft_row(&self, account: &str, row: &str) -> bool {
+        self.draft_id == row
+            || self
+                .source_draft_thread
+                .as_ref()
+                .is_some_and(|(source, thread)| source == account && thread == row)
+    }
+
+    pub(crate) fn has_unresolved_group(&self) -> bool {
+        self.to
+            .tokens
+            .iter()
+            .chain(&self.cc.tokens)
+            .chain(&self.bcc.tokens)
+            .any(|token| {
+                token.is_group
+                    && (token.addresses().is_empty()
+                        || token.addresses().iter().any(|email| {
+                            email.split_once('@').is_none_or(|(user, domain)| {
+                                user.is_empty() || domain.is_empty() || domain.contains('@')
+                            }) || email.contains([',', ';', '<', '>', '"'])
+                                || email.chars().any(|c| c.is_control() || c.is_whitespace())
+                        }))
+            })
     }
 
     pub fn with_recipient(mut self, email: String) -> Self {
@@ -705,7 +750,7 @@ fn reply_recipients(
     (to, cc)
 }
 
-fn push_recipient(input: &mut TokenInputValue, name: Option<String>, email: String) {
+pub(crate) fn push_recipient(input: &mut TokenInputValue, name: Option<String>, email: String) {
     let id = input.next_token_id();
     input.tokens.push(token_input::Token {
         id,
@@ -715,6 +760,7 @@ fn push_recipient(input: &mut TokenInputValue, name: Option<String>, email: Stri
         email,
         is_group: false,
         group_id: None,
+        group_members: Vec::new(),
         member_count: None,
     });
 }
@@ -759,6 +805,18 @@ mod tests {
 
     fn sender(state: &ComposeState) -> Option<&str> {
         state.from_account.as_ref().map(|a| a.email.as_str())
+    }
+
+    #[test]
+    fn a_linked_draft_can_have_a_different_row_from_its_original_conversation() {
+        let mut editor = ComposeState::new(&[]);
+        editor.draft_id = "local-id".into();
+        editor.reply_thread_id = Some("original-thread".into());
+        editor.source_draft_thread = Some(("account".into(), "draft-row".into()));
+        assert!(editor.edits_draft_row("account", "draft-row"));
+        assert!(editor.edits_draft_row("account", "local-id"));
+        assert!(!editor.edits_draft_row("other", "draft-row"));
+        assert!(!editor.edits_draft_row("account", "original-thread"));
     }
 
     #[test]

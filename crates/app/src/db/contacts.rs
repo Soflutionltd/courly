@@ -19,6 +19,7 @@ pub struct ContactMatch {
     pub group_id: Option<String>,
     /// Member count (only set for group results).
     pub member_count: Option<i64>,
+    pub group_members: Vec<String>,
     pub origins: ContactOrigins,
 }
 
@@ -42,6 +43,7 @@ impl Db {
                         is_group: false,
                         group_id: None,
                         member_count: None,
+                        group_members: Vec::new(),
                         origins: row.origins,
                     },
                     ContactSearchKind::Group {
@@ -53,6 +55,7 @@ impl Db {
                         is_group: true,
                         group_id: Some(group_id),
                         member_count: Some(member_count),
+                        group_members: Vec::new(),
                         origins: row.origins,
                     },
                 })

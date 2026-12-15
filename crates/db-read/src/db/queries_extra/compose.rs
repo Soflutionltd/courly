@@ -157,3 +157,120 @@ pub async fn db_get_local_draft(
     })
     .await
 }
+
+/// A draft row in a conversation may be older than a received message.
+/// Select by account and actual message membership, never by subject, sender
+/// or simply the newest message in the thread.
+pub async fn db_draft_in_thread(
+    db: &ReadDbState,
+    account_id: String,
+    thread_id: String,
+) -> Result<Option<(DbLocalDraft, Option<String>)>, String> {
+    db.with_read(move |conn| draft_in_thread(conn, &account_id, &thread_id))
+        .await
+}
+
+fn draft_in_thread(
+    conn: &crate::db::ReadConn<'_>,
+    account_id: &str,
+    thread_id: &str,
+) -> Result<Option<(DbLocalDraft, Option<String>)>, String> {
+    let row = conn.query_row(
+        "SELECT m.id, m.to_addresses, m.cc_addresses, m.bcc_addresses,
+                    m.subject, m.from_address, m.in_reply_to_header, m.date
+               FROM messages m
+               JOIN message_folders mf ON mf.account_id = m.account_id AND mf.message_id = m.id
+              WHERE m.account_id = ?1 AND m.thread_id = ?2 AND mf.folder_id = 'DRAFT'
+              ORDER BY m.date DESC, m.id DESC LIMIT 1",
+        params![account_id, thread_id],
+        |row| {
+            Ok(DbLocalDraft {
+                id: row.get(0)?,
+                account_id: account_id.to_owned(),
+                to_addresses: row.get(1)?,
+                cc_addresses: row.get(2)?,
+                bcc_addresses: row.get(3)?,
+                subject: row.get(4)?,
+                from_email: row.get(5)?,
+                reply_to_message_id: row.get(6)?,
+                created_at: row.get(7)?,
+                updated_at: row.get(7)?,
+                thread_id: Some(thread_id.to_owned()),
+                body_html: None,
+                signature_id: None,
+                remote_draft_id: None,
+                attachments: None,
+                signature_separator_index: None,
+                sync_status: "synced".into(),
+            })
+        },
+    );
+    let message = match row {
+        Ok(row) => row,
+        Err(crate::db::ReadError::Sql(rusqlite::Error::QueryReturnedNoRows)) => {
+            return Ok(None);
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    // Reuse Courly's original identity, including its attachment manifest.
+    // A provider message id alone is not necessarily a draft handle.
+    if let Some(local) = query_one::<DbLocalDraft>(
+        conn,
+        "SELECT * FROM local_drafts WHERE account_id = ?1 AND remote_draft_id = ?2
+             ORDER BY updated_at DESC LIMIT 1",
+        &[&account_id, &message.id],
+    )? {
+        return Ok(Some((local, None)));
+    }
+    let message_id = message.id.clone();
+    Ok(Some((message, Some(message_id))))
+}
+
+#[cfg(test)]
+mod draft_tests {
+    use super::*;
+
+    #[test]
+    fn editor_uses_the_draft_in_this_account_not_the_latest_reply() {
+        let db = rusqlite::Connection::open_in_memory().expect("memory db");
+        db.execute_batch("
+            CREATE TABLE messages (account_id TEXT, thread_id TEXT, id TEXT, subject TEXT, date INTEGER,
+               from_address TEXT, to_addresses TEXT, cc_addresses TEXT, bcc_addresses TEXT, in_reply_to_header TEXT);
+            CREATE TABLE message_folders (account_id TEXT, message_id TEXT, folder_id TEXT);
+            CREATE TABLE local_drafts (id TEXT, account_id TEXT, remote_draft_id TEXT, updated_at INTEGER,
+               to_addresses TEXT, cc_addresses TEXT, bcc_addresses TEXT, subject TEXT, body_html TEXT,
+               reply_to_message_id TEXT, thread_id TEXT, from_email TEXT, signature_id TEXT,
+               attachments TEXT, signature_separator_index INTEGER, created_at INTEGER, sync_status TEXT);
+            INSERT INTO messages(account_id, thread_id, id, subject, date, bcc_addresses) VALUES
+                ('a','t','draft','Edit me',1,'private@example.invalid'),
+                ('a','t','received','Never edit this',2,NULL),
+                ('b','t','draft','Wrong account',3,NULL);
+            INSERT INTO message_folders VALUES ('a','draft','DRAFT'),('a','received','INBOX'),('b','draft','DRAFT');
+        ").expect("fixtures");
+        let read = crate::db::ReadConn::from_raw(&db);
+        let (draft, source) = draft_in_thread(&read, "a", "t")
+            .expect("read")
+            .expect("draft");
+        assert_eq!(source.as_deref(), Some("draft"));
+        assert_eq!(draft.subject.as_deref(), Some("Edit me"));
+        assert_eq!(
+            draft.bcc_addresses.as_deref(),
+            Some("private@example.invalid")
+        );
+        assert!(
+            draft_in_thread(&read, "c", "t")
+                .expect("other account")
+                .is_none()
+        );
+        db.execute_batch("
+            INSERT INTO local_drafts(id,account_id,remote_draft_id,updated_at,created_at,sync_status,body_html)
+            VALUES('saved','a','draft',4,4,'synced','<p>Complete</p>');
+        ").expect("linked draft");
+        let (draft, source) = draft_in_thread(&read, "a", "t")
+            .expect("read")
+            .expect("local");
+        assert_eq!(draft.id, "saved");
+        assert!(source.is_none());
+        assert_eq!(draft.body_html.as_deref(), Some("<p>Complete</p>"));
+    }
+}

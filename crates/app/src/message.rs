@@ -102,7 +102,7 @@
 // Pop-out windows: dropped (the pop-out dispatch path needs ReadyApp
 // state). The session restorer fires its own pop-out tasks after Ready.
 //   PopOut | OpenMessageView | ComposeDraftTick | LocalDraftLoaded
-//   RestoredComposeLoaded | InlineComposeResumed | MainCloseMeasured
+//   InlineComposeResumed | MainCloseMeasured
 //   ViewMeasured
 //
 // Calendar: dropped (calendar state is loaded after Ready):
@@ -175,6 +175,10 @@ pub enum Message {
 
     // Existing UI
     Compose,
+    #[cfg(target_os = "macos")]
+    LocalVaultDraft(crate::localvault::Request),
+    #[cfg(target_os = "macos")]
+    Mailto(crate::mailto::Draft),
     Noop,
     /// The original source of a message to forward as an attachment was
     /// fetched, or why it could not be.
@@ -527,25 +531,15 @@ pub enum Message {
     PopOut(iced::window::Id, PopOutMessage),
     OpenMessageView(usize),
     ComposeDraftTick,
-    /// A local draft was loaded from DB - open it in a compose window.
-    LocalDraftLoaded(Result<Option<rtsk::db::types::DbLocalDraft>, String>),
+    /// The selected draft is ready for the inline editor.
+    LocalDraftLoaded(
+        GenerationToken<ThreadDetail>,
+        Result<crate::handlers::pop_out::draft_editor::LoadedDraft, String>,
+    ),
     /// The Service finished deleting a saved draft.
     DraftDeleted(Result<(), String>),
     /// The Service finished saving the drafts handed to it.
     DraftsSavedInService(Result<(), String>),
-    /// Session-restore draft load completed for an already-open compose
-    /// pop-out. The window opened at boot with default geometry; this
-    /// fills the `ComposeState` in place (or closes the window if the
-    /// draft was deleted between sessions).
-    RestoredComposeLoaded {
-        window_id: iced::window::Id,
-        width: f32,
-        height: f32,
-        x: Option<f32>,
-        y: Option<f32>,
-        detail: crate::pop_out::session::ComposeDetail,
-        result: Result<Option<rtsk::db::types::DbLocalDraft>, String>,
-    },
     /// The draft of the message that was being written in the main window
     /// when the app last closed, read back to put it there again.
     InlineComposeResumed {

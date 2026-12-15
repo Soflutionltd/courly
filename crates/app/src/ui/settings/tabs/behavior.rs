@@ -8,11 +8,46 @@ use crate::ui::settings::types::*;
 use crate::ui::theme;
 use crate::ui::undoable_text_input::undoable_text_input;
 
+#[cfg(target_os = "macos")]
+fn default_mail_section(status: crate::default_mail::Status) -> Element<'static, SettingsMessage> {
+    use crate::default_mail::Status;
+    let item = match status {
+        Status::Selected | Status::Waiting => {
+            let label = if status == Status::Selected {
+                t!("settings.behavior.default_mail_selected")
+            } else {
+                t!("settings.behavior.default_mail_waiting")
+            };
+            static_row(
+                container(text(label).size(TEXT_LG))
+                    .padding(PAD_SETTINGS_ROW)
+                    .width(Length::Fill),
+            )
+        }
+        Status::Available | Status::Unchanged => action_row(
+            tr(t!("settings.behavior.default_mail_action")),
+            Some(tr(if status == Status::Unchanged {
+                t!("settings.behavior.default_mail_unchanged")
+            } else {
+                t!("settings.behavior.default_mail_description")
+            })),
+            None,
+            ActionKind::InApp,
+            SettingsMessage::SetDefaultMail,
+        ),
+    };
+    section(tr(t!("settings.behavior.default_mail")), vec![item])
+}
+
 pub(super) fn composing_tab(state: &Settings) -> Element<'_, SettingsMessage> {
     let mut col = column![]
         .spacing(SPACE_LG)
         .width(Length::Fill.max(SETTINGS_CONTENT_MAX_WIDTH));
 
+    #[cfg(target_os = "macos")]
+    {
+        col = col.push(default_mail_section(state.default_mail));
+    }
     col = col.push(section(
         tr(t!("settings.behavior.writing")),
         vec![

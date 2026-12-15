@@ -313,6 +313,10 @@ impl ReadyApp {
             );
         }
 
+        #[cfg(target_os = "macos")]
+        if !self.sidebar.accounts.is_empty() {
+            subs.push(crate::localvault::subscription());
+        }
         iced::Subscription::batch(subs)
     }
 }

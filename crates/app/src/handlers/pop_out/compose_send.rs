@@ -45,7 +45,8 @@ fn held_send_row(
         .iter()
         .chain(&compose.cc.tokens)
         .chain(&compose.bcc.tokens)
-        .map(|token| token.email.as_str())
+        .flat_map(crate::ui::token_input::Token::addresses)
+        .map(String::as_str)
         .collect();
     let (_, body_text) = compose.outgoing_body();
     Some(crate::db::Thread {
@@ -183,7 +184,8 @@ impl ReadyApp {
             .iter()
             .chain(&compose.cc.tokens)
             .chain(&compose.bcc.tokens)
-            .map(|token| token.email.as_str())
+            .flat_map(crate::ui::token_input::Token::addresses)
+            .map(String::as_str)
             .collect();
         let (_, body) = compose.outgoing_body();
         Some(crate::ui::reading_pane::HeldSendPreview {
@@ -463,7 +465,7 @@ impl ReadyApp {
             .collect()
     }
 
-    /// Put a compose back where it was, inline or in its own window.
+    /// An undo or failed send always comes back to the main window.
     ///
     /// The message it holds was sent, then taken back or refused: it has
     /// not reached the server and may be newer than any saved draft. It is
@@ -480,15 +482,27 @@ impl ReadyApp {
         if let Some(account) = compose.from_account.as_ref() {
             self.show_local_draft_again(&account.id, &compose.draft_id);
         }
-        if compose.inline && self.release_inline_compose() {
+        compose.inline = true;
+        self.waiting_composes.push_back(compose);
+        if self.release_inline_compose() {
+            self.resume_waiting_compose();
+        } else {
+            // Keep the other editor and its unsaved text on screen.
+            self.save_waiting_composes();
+        }
+        self.show_mail_view()
+    }
+
+    pub(crate) fn resume_waiting_compose(&mut self) {
+        if self.inline_compose.is_none()
+            && self.main_close == crate::app::MainClose::NotAsked
+            && let Some(compose) = self.waiting_composes.pop_front()
+        {
             let id = iced::window::Id::unique();
             self.pop_out_windows
                 .insert(id, PopOutWindow::Compose(compose));
             self.inline_compose = Some(id);
-            return Task::none();
         }
-        compose.inline = false;
-        self.open_compose_window_for(*compose).1
     }
 
     /// Report a send that could not be handed to the Service.
@@ -649,7 +663,7 @@ impl ReadyApp {
     /// while it was being written. The send travels under its own id, so
     /// the Service only clears that one, and the saved copy would otherwise
     /// stay in Drafts.
-    fn delete_sent_draft(&self, compose: &ComposeState) -> Task<Message> {
+    fn delete_sent_draft(&mut self, compose: &ComposeState) -> Task<Message> {
         match compose.from_account.as_ref() {
             Some(account) => self.delete_draft(account.id.clone(), compose.draft_id.clone()),
             None => Task::none(),
@@ -887,9 +901,17 @@ fn prepare_compose_send(
         return Err(ComposeSendBlock::AlreadySending);
     }
 
-    let has_recipients =
-        !state.to.tokens.is_empty() || !state.cc.tokens.is_empty() || !state.bcc.tokens.is_empty();
-    if !has_recipients {
+    if state.missing_draft_files {
+        return Err(ComposeSendBlock::ValidationFailed);
+    }
+    if state.has_unresolved_group() {
+        state.status = Some(t!("compose.unresolved_group").into_owned());
+        return Err(ComposeSendBlock::ValidationFailed);
+    }
+    let to = crate::ui::token_input::recipient_addresses(&state.to.tokens);
+    let cc = crate::ui::token_input::recipient_addresses(&state.cc.tokens);
+    let bcc = crate::ui::token_input::recipient_addresses(&state.bcc.tokens);
+    if to.is_empty() && cc.is_empty() && bcc.is_empty() {
         state.status = Some(t!("compose.add_recipient_status").into_owned());
         return Err(ComposeSendBlock::ValidationFailed);
     }
@@ -917,10 +939,6 @@ fn prepare_compose_send(
     } else {
         account_info.email.clone()
     };
-
-    let to: Vec<String> = state.to.tokens.iter().map(|t| t.email.clone()).collect();
-    let cc: Vec<String> = state.cc.tokens.iter().map(|t| t.email.clone()).collect();
-    let bcc: Vec<String> = state.bcc.tokens.iter().map(|t| t.email.clone()).collect();
 
     let subject = Some(state.full_subject()).filter(|subject| !subject.is_empty());
 
@@ -1023,6 +1041,61 @@ mod tests {
         state.subject = subject.to_string();
         state.body = rte::EditorState::from_html(body_html);
         state
+    }
+
+    #[test]
+    fn a_newly_saved_group_keeps_all_members_in_the_original_field() {
+        use crate::pop_out::compose::{BulkPasteBanner, GroupSaveSuccess, RecipientField};
+        let mut state = sample_compose("Test", "<p>Message</p>")
+            .with_recipient("second@example.invalid".into());
+        state.bcc = std::mem::take(&mut state.to);
+        state.bulk_paste_banner = Some(BulkPasteBanner {
+            field: RecipientField::Bcc,
+            count: 2,
+            token_ids: state.bcc.tokens.iter().map(|t| t.id).collect(),
+        });
+        update_compose(
+            &mut state,
+            ComposeMessage::GroupSaveResult(Ok(GroupSaveSuccess {
+                group_id: "group".into(),
+                name: "Team".into(),
+                member_count: 2,
+            })),
+        );
+        assert_eq!(state.bcc.tokens.len(), 1);
+        assert!(state.bcc.tokens[0].is_group);
+        let saved = super::super::compose_draft::draft_params_from_compose(&state);
+        assert_eq!(
+            saved.bcc_addresses.as_deref(),
+            Some("alice@example.com,second@example.invalid")
+        );
+        let request = prepare_compose_send(&mut state, false, false).expect("two valid recipients");
+        assert!(request.to.is_empty() && request.cc.is_empty());
+        assert_eq!(request.bcc, ["alice@example.com", "second@example.invalid"]);
+    }
+
+    #[test]
+    fn missing_files_need_explicit_acceptance_before_a_draft_can_be_sent() {
+        let mut state = sample_compose("Test", "<p>Message</p>");
+        state.missing_draft_files = true;
+        assert_eq!(
+            prepare_compose_send(&mut state, false, true).err(),
+            Some(ComposeSendBlock::ValidationFailed)
+        );
+        update_compose(&mut state, ComposeMessage::AcceptMissingDraftFiles);
+        assert!(prepare_compose_send(&mut state, false, true).is_ok());
+    }
+
+    #[test]
+    fn an_unresolved_group_blocks_the_whole_send_even_when_confirmed() {
+        let mut state = sample_compose("Test", "<p>Message</p>").with_recipient(String::new());
+        state.to.tokens[1].is_group = true;
+        assert_eq!(
+            prepare_compose_send(&mut state, false, true).err(),
+            Some(ComposeSendBlock::ValidationFailed)
+        );
+        assert!(state.status.is_some());
+        assert!(!state.sending);
     }
 
     #[test]
