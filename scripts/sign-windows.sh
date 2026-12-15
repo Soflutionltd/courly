@@ -26,7 +26,7 @@ if 'version:' + version not in comment.split('\t'):
     raise ValueError('Signed version mismatch')
 manifest = {
     'version': version,
-    'notes': 'Fix Microsoft sign-in on Windows. The browser now receives the full sign-in link. Moving mail between accounts requests additional permission only when needed.',
+    'notes': 'Courly now checks mail routing first for Microsoft 365 and Google Workspace. When the provider is clear, sign-in skips website discovery. Includes mailbox identity checks and improvements to search, composing, and reconnecting accounts.',
     'pub_date': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
     'platforms': {'windows-x86_64': {
         'signature': signature,
