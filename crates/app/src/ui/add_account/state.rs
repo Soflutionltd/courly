@@ -253,7 +253,7 @@ pub struct AdminConsentTarget {
 }
 
 /// Successful OAuth result carrying the tokens and user info.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct OAuthSuccess {
     pub access_token: String,
     pub refresh_token: Option<String>,
@@ -262,11 +262,16 @@ pub struct OAuthSuccess {
     pub user_name: String,
     pub oauth_provider: String,
     pub oauth_client_id: String,
-    /// Optional client secret carried when RFC 7591 dynamic registration
-    /// returned a confidential client, or when the user supplied one
-    /// manually for the `CustomOidc*` provider variants. Always `None`
-    /// for the built-in providers (Gmail / Microsoft 365).
+    /// Optional desktop or registered client secret for later token refresh.
     pub oauth_client_secret: Option<String>,
+}
+
+impl std::fmt::Debug for OAuthSuccess {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OAuthSuccess")
+            .field("oauth_provider", &self.oauth_provider)
+            .finish_non_exhaustive()
+    }
 }
 
 // Messages
@@ -855,6 +860,12 @@ impl AddAccountWizard {
     ) -> (Task<AddAccountMessage>, Option<AddAccountEvent>) {
         // Set the provider string for account creation
         self.resolved_provider = super::discovery::protocol_to_db_provider(&option.protocol);
+
+        // Always use the built-in Google endpoints for the desktop client.
+        if matches!(option.protocol, rtsk::discovery::types::Protocol::GmailApi) {
+            self.resolved_auth_method = "oauth2".to_owned();
+            return (self.start_reauth_oauth(Some("google"), None, None), None);
+        }
 
         match &option.auth.method {
             AuthMethod::OAuth2 {

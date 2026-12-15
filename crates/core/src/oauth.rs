@@ -12,7 +12,7 @@ use tokio::net::TcpListener;
 pub const OAUTH_CALLBACK_PORT: u16 = 17248;
 const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
-const GOOGLE_USERINFO_URL: &str = "https://www.googleapis.com/oauth2/v2/userinfo";
+pub const GOOGLE_USERINFO_URL: &str = "https://www.googleapis.com/oauth2/v2/userinfo";
 const GOOGLE_SCOPES: &str = concat!(
     "https://www.googleapis.com/auth/gmail.readonly ",
     "https://www.googleapis.com/auth/gmail.modify ",

@@ -37,10 +37,24 @@ impl AddAccountWizard {
         oauth_extra_scopes: Option<&str>,
     ) -> Task<AddAccountMessage> {
         let provider_id = oauth_provider.unwrap_or("").to_string();
-        let client_id = if oauth_client_id.is_some_and(|c| !c.is_empty()) {
-            oauth_client_id.expect("checked").to_string()
+        let (client_id, desktop_secret) = if provider_id == "google" {
+            let configured_id = option_env!("COURLY_GOOGLE_CLIENT_ID")
+                .map(str::to_owned)
+                .or_else(|| std::env::var("COURLY_GOOGLE_CLIENT_ID").ok());
+            let configured_secret = option_env!("COURLY_GOOGLE_CLIENT_SECRET")
+                .map(str::to_owned)
+                .or_else(|| std::env::var("COURLY_GOOGLE_CLIENT_SECRET").ok());
+            google_desktop_client(
+                oauth_client_id,
+                configured_id.as_deref(),
+                configured_secret.as_deref(),
+            )
         } else {
-            resolve_client_id(&provider_id)
+            let id = oauth_client_id
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| resolve_client_id(&provider_id));
+            (id, None)
         };
         let extras = parse_extra_scopes(oauth_extra_scopes);
 
@@ -181,7 +195,7 @@ impl AddAccountWizard {
                         );
                     }
                 } else {
-                    (initial_client_id, None)
+                    (initial_client_id, desktop_secret)
                 };
 
                 let merged_scopes = merge_scopes(&scopes, &extras);
@@ -195,7 +209,8 @@ impl AddAccountWizard {
                         auth_url,
                         token_url,
                         scopes: merged_scopes,
-                        user_info_url: None,
+                        user_info_url: (provider_id_for_success == "google")
+                            .then(|| rtsk::oauth::GOOGLE_USERINFO_URL.to_owned()),
                         use_pkce,
                         client_id: resolved_client_id,
                         client_secret: resolved_client_secret,
@@ -592,11 +607,26 @@ pub(super) async fn resolve_or_register_client(
     rtsk::discovery::dyn_registration::register(endpoint, &request).await
 }
 
+fn google_desktop_client(
+    saved_id: Option<&str>,
+    configured_id: Option<&str>,
+    configured_secret: Option<&str>,
+) -> (String, Option<String>) {
+    let configured = configured_id.unwrap_or_default().trim();
+    let id = saved_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .unwrap_or(configured);
+    let secret = configured_secret
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !id.is_empty() && id == configured)
+        .map(str::to_owned);
+    (id.to_owned(), secret)
+}
+
 pub(super) fn resolve_client_id(provider_id: &str) -> String {
     match provider_id {
         "microsoft" | "microsoft_graph" => rtsk::oauth::MICROSOFT_DEFAULT_CLIENT_ID.to_string(),
-        // For Google, the client_id is typically embedded in the app.
-        // If not available, the OAuth flow will use the discovery registry value.
         _ => String::new(),
     }
 }
@@ -677,10 +707,16 @@ pub(super) async fn run_capture_then_exchange(
         auth_request.scopes = consent_scopes(&auth_request.scopes, config.mailbox_access);
     }
     let expected_email = Some(config.expected_email.trim().to_string()).filter(|e| !e.is_empty());
-    if config.provider_id == "microsoft_graph"
-        && let Some(expected) = &expected_email
-    {
-        hint_microsoft_account(&mut auth_request.extra_auth_params, expected);
+    if let Some(expected) = &expected_email {
+        match config.provider_id.as_str() {
+            "microsoft_graph" => {
+                hint_microsoft_account(&mut auth_request.extra_auth_params, expected)
+            }
+            "google" => auth_request
+                .extra_auth_params
+                .push(("login_hint".to_owned(), expected.clone())),
+            _ => {}
+        }
     }
     let auth = rtsk::oauth::run_oauth_authorization_flow(auth_request, &open_url).await?;
 
@@ -749,6 +785,21 @@ mod tests {
 
     fn v(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn google_desktop_credentials_are_bound_to_the_configured_client() {
+        let configured = Some("desktop");
+        let secret = Some("fixture");
+        for saved in [None, Some("desktop")] {
+            let (id, value) = google_desktop_client(saved, configured, secret);
+            assert_eq!(id, "desktop");
+            assert_eq!(value.as_deref(), secret);
+        }
+        let (id, value) = google_desktop_client(Some("custom"), configured, secret);
+        assert_eq!(id, "custom");
+        assert!(value.is_none());
+        assert!(google_desktop_client(None, None, secret).1.is_none());
     }
 
     #[test]
