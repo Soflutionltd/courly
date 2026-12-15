@@ -351,7 +351,7 @@ fn migration_section<'a>(
             Some(tr(t!("settings.migration.grant_access_description"))),
             None,
             ActionKind::InApp,
-            SettingsMessage::ReauthenticateAccount(account_id),
+            SettingsMessage::AuthorizeMailboxMoves(account_id),
         ));
     }
 

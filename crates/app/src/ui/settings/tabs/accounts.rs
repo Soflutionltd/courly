@@ -327,16 +327,14 @@ pub(super) fn account_editor_sheet(state: &Settings) -> Element<'_, SettingsMess
         ActionKind::InApp,
         SettingsMessage::ReauthenticateAccount(editor.account_id.clone()),
     )];
-    // A Microsoft sign-in asks for IMAP access too, which filing a message
-    // moved in from another account needs; mailboxes added before that ask
-    // for it here.
+    // Only the explicit move action requests the additional IMAP permission.
     if provider == Some("graph") {
         authentication.push(action_row(
             tr(t!("settings.accounts.mailbox_access")),
             Some(tr(t!("settings.accounts.mailbox_access_description"))),
             None,
             ActionKind::InApp,
-            SettingsMessage::ReauthenticateAccount(editor.account_id.clone()),
+            SettingsMessage::AuthorizeMailboxMoves(editor.account_id.clone()),
         ));
     }
     col = col.push(section(

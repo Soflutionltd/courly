@@ -1171,7 +1171,7 @@ impl ReadyApp {
     pub(crate) fn handle_status_bar_event(&mut self, event: StatusBarEvent) -> Task<Message> {
         match event {
             StatusBarEvent::RequestReauth { account_id } => {
-                self.handle_open_reauth_wizard(account_id)
+                self.handle_open_reauth_wizard(account_id, false)
             }
             StatusBarEvent::UndoSend => self.undo_delayed_send(),
         }
@@ -1411,7 +1411,10 @@ impl ReadyApp {
             } => self.handle_import_contacts(prepared, account_id, update_existing),
             SettingsEvent::ReorderAccounts(orders) => self.handle_reorder_accounts(orders),
             SettingsEvent::ReauthenticateAccount(account_id) => {
-                self.handle_open_reauth_wizard(account_id)
+                self.handle_open_reauth_wizard(account_id, false)
+            }
+            SettingsEvent::AuthorizeMailboxMoves(account_id) => {
+                self.handle_open_reauth_wizard(account_id, true)
             }
             SettingsEvent::ResyncAccount(account_id) => self.handle_resync_account(account_id),
             SettingsEvent::LoadMigrations => {

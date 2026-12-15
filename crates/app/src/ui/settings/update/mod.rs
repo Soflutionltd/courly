@@ -149,6 +149,9 @@ impl Component for Settings {
             SettingsMessage::ReauthenticateAccount(id) => {
                 return (Task::none(), Some(SettingsEvent::ReauthenticateAccount(id)));
             }
+            SettingsMessage::AuthorizeMailboxMoves(id) => {
+                return (Task::none(), Some(SettingsEvent::AuthorizeMailboxMoves(id)));
+            }
             SettingsMessage::ResyncAccount(id) => {
                 return (Task::none(), Some(SettingsEvent::ResyncAccount(id)));
             }

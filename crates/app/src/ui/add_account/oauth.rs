@@ -91,6 +91,7 @@ impl AddAccountWizard {
             )
         });
         self.admin_consent_running = false;
+        self.show_microsoft_help = false;
         let generation = self.generation.next();
         let provider_id_clone = provider_id.clone();
         let initial_client_id = client_id.clone();
@@ -357,6 +358,9 @@ impl AddAccountWizard {
     pub(super) fn handle_request_admin_consent(
         &mut self,
     ) -> (Task<AddAccountMessage>, Option<AddAccountEvent>) {
+        if !self.show_microsoft_help || self.admin_consent_running {
+            return (Task::none(), None);
+        }
         let Some(target) = self.admin_consent.clone() else {
             return (Task::none(), None);
         };
@@ -445,16 +449,23 @@ impl AddAccountWizard {
         }
         if self.admin_consent.is_some() && !self.admin_consent_running {
             col = col.push(Space::new().height(SPACE_MD));
-            col = col.push(
-                text(t!("account_setup.admin_consent_hint"))
-                    .size(TEXT_SM)
-                    .style(text::secondary)
-                    .align_x(Alignment::Center),
-            );
-            col = col.push(ghost_button(
-                t!("account_setup.admin_consent_request"),
-                AddAccountMessage::RequestAdminConsent,
-            ));
+            if self.show_microsoft_help {
+                col = col.push(
+                    text(t!("account_setup.admin_consent_hint"))
+                        .size(TEXT_SM)
+                        .style(text::secondary)
+                        .align_x(Alignment::Center),
+                );
+                col = col.push(ghost_button(
+                    t!("account_setup.admin_consent_request"),
+                    AddAccountMessage::RequestAdminConsent,
+                ));
+            } else {
+                col = col.push(ghost_button(
+                    t!("account_setup.microsoft_help"),
+                    AddAccountMessage::ShowMicrosoftHelp,
+                ));
+            }
         }
 
         if let Some(ref err) = self.error {
@@ -745,6 +756,16 @@ mod tests {
                 ("login_hint".to_string(), "jo@example.org".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn only_mailbox_moves_add_exchange_imap_to_the_graph_grant() {
+        let graph = v(&["Mail.ReadWrite", "Mail.Send", "offline_access"]);
+        let imap = rtsk::oauth::MICROSOFT_MAILBOX_IMAP_SCOPE;
+        assert_eq!(consent_scopes(&graph, false), graph);
+        let moves = consent_scopes(&graph, true);
+        assert_eq!(moves.last().map(String::as_str), Some(imap));
+        assert_eq!(consent_scopes(&moves, true), moves);
     }
 
     #[test]

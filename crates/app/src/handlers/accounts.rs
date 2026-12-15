@@ -65,10 +65,15 @@ impl ReadyApp {
     }
 
     /// Open a re-auth wizard for an existing account.
-    pub(crate) fn handle_open_reauth_wizard(&mut self, account_id: String) -> Task<Message> {
+    pub(crate) fn handle_open_reauth_wizard(
+        &mut self,
+        account_id: String,
+        mailbox_access: bool,
+    ) -> Task<Message> {
         let email = self.email_for_account(&account_id);
         match AddAccountWizard::new_reauth(
             account_id,
+            mailbox_access,
             email.clone(),
             Arc::clone(&self.db),
             self.service_client.clone(),

@@ -311,6 +311,8 @@ pub enum AddAccountMessage {
     ),
     CancelOAuth,
     RetryOAuth,
+    /// Reveal help without interrupting the original browser flow.
+    ShowMicrosoftHelp,
     /// Have an administrator approve Courly for the organisation instead.
     RequestAdminConsent,
     AdminConsentDone(
@@ -330,7 +332,6 @@ pub enum AddAccountMessage {
     SmtpPasswordChanged(String),
     ToggleSeparateSmtpCredentials(bool),
     ToggleAcceptInvalidCerts(bool),
-    ToggleMailboxAccess(bool),
     AuthImapHostChanged(String),
     AuthImapPortChanged(String),
     AuthImapSecurityChanged(SecurityOption),
@@ -416,6 +417,7 @@ pub struct AddAccountWizard {
     /// The browser sign-in in flight; dropping it stops it.
     oauth_task: Option<iced::task::Handle>,
     pub(super) admin_consent: Option<AdminConsentTarget>,
+    pub(super) show_microsoft_help: bool,
     /// The browser shows the administrator's approval page.
     pub(super) admin_consent_running: bool,
     /// Ask a Microsoft mailbox for IMAP access too at sign-in, so messages
@@ -504,6 +506,7 @@ impl AddAccountWizard {
     /// auth step (OAuth or password).
     pub fn new_reauth(
         account_id: String,
+        mailbox_access: bool,
         email: String,
         db: Arc<Db>,
         service_client: Option<Arc<crate::service_client::ServiceClient>>,
@@ -513,6 +516,7 @@ impl AddAccountWizard {
         let mut wizard = Self::new(false, Vec::new(), db, service_client);
         wizard.email = email;
         wizard.reauth_account_id = Some(account_id);
+        wizard.mailbox_access = mailbox_access;
         wizard.resolved_provider = auth_info.provider;
         wizard.resolved_auth_method = auth_info.auth_method.clone();
 
@@ -601,8 +605,9 @@ impl AddAccountWizard {
             reauth_account_id: None,
             oauth_task: None,
             admin_consent: None,
+            show_microsoft_help: false,
             admin_consent_running: false,
-            mailbox_access: true,
+            mailbox_access: false,
         }
     }
 
@@ -756,6 +761,12 @@ impl Component for AddAccountWizard {
                 (Task::none(), None)
             }
             AddAccountMessage::RetryOAuth => self.handle_retry_oauth(),
+            AddAccountMessage::ShowMicrosoftHelp => {
+                if self.admin_consent.is_some() && !self.admin_consent_running {
+                    self.show_microsoft_help = true;
+                }
+                (Task::none(), None)
+            }
             AddAccountMessage::RequestAdminConsent => self.handle_request_admin_consent(),
             AddAccountMessage::AdminConsentDone(g, _) if !self.generation.is_current(g) => {
                 (Task::none(), None)
@@ -867,6 +878,7 @@ impl AddAccountWizard {
                     &super::oauth::consent_scopes(scopes, self.mailbox_access),
                 );
                 self.admin_consent_running = false;
+                self.show_microsoft_help = false;
                 let auth_url_clone = auth_url.clone();
                 let token_url_clone = token_url.clone();
                 let scopes_clone = scopes.clone();
@@ -993,9 +1005,6 @@ impl AddAccountWizard {
             }
             AddAccountMessage::ToggleAcceptInvalidCerts(v) => {
                 self.auth_state.accept_invalid_certs = v;
-            }
-            AddAccountMessage::ToggleMailboxAccess(v) => {
-                self.mailbox_access = v;
             }
             AddAccountMessage::AuthImapHostChanged(v) => {
                 self.auth_state.imap_host = v;

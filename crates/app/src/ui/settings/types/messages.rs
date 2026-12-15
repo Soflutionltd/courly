@@ -161,6 +161,7 @@ pub enum SettingsMessage {
     CaldavUsernameChanged(String),
     CaldavPasswordChanged(String),
     ReauthenticateAccount(String),
+    AuthorizeMailboxMoves(String),
     ResyncAccount(String),
     DeleteAccountRequested(String),
     DeleteAccountConfirmed(String),
@@ -471,6 +472,7 @@ pub enum SettingsEvent {
     DeleteLabelGroup(i64),
     /// Request the App to open the re-auth wizard for an account.
     ReauthenticateAccount(String),
+    AuthorizeMailboxMoves(String),
     /// Request the App to walk every folder of an account again.
     ResyncAccount(String),
     /// Read every mailbox migration's state from the Service.
