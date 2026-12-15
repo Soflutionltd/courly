@@ -710,7 +710,7 @@ pub(super) async fn run_capture_then_exchange(
     if let Some(expected) = &expected_email {
         match config.provider_id.as_str() {
             "microsoft_graph" => {
-                hint_microsoft_account(&mut auth_request.extra_auth_params, expected)
+                hint_microsoft_account(&mut auth_request.extra_auth_params, expected);
             }
             "google" => auth_request
                 .extra_auth_params
