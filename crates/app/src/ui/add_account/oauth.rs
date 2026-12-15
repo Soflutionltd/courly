@@ -340,6 +340,15 @@ impl AddAccountWizard {
             }
         }
 
+        // An explicitly selected Microsoft account may have no discovery
+        // result. Retry the same Graph flow, including after approval.
+        if self.resolved_provider == "graph"
+            && self.manual_config.selected_provider
+                == Some(super::state::ManualProvider::Microsoft365)
+        {
+            return self.handle_submit_manual_config();
+        }
+
         // Re-run the OAuth flow using the stored discovery config
         let config = match &self.discovery {
             Some(c) => c.clone(),

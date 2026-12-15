@@ -82,13 +82,15 @@ impl AddAccountWizard {
         self.error = None;
 
         match provider {
-            ManualProvider::Gmail | ManualProvider::Microsoft365 => {
-                // OAuth providers - look up OAuth config from the registry
-                let provider_id = match provider {
-                    ManualProvider::Gmail => "google",
-                    ManualProvider::Microsoft365 => "microsoft",
-                    _ => unreachable!(),
-                };
+            ManualProvider::Microsoft365 => {
+                // Use the same Graph grant as automatic Outlook discovery.
+                // The "microsoft" registry entry is for IMAP and SMTP only.
+                self.resolved_auth_method = "oauth2".to_string();
+                let task = self.start_reauth_oauth(Some("microsoft_graph"), None, None);
+                (task, None)
+            }
+            ManualProvider::Gmail => {
+                let provider_id = "google";
                 match self.manual_config.auth_method {
                     ManualAuthMethod::OAuth => {
                         self.resolved_auth_method = "oauth2".to_string();
@@ -387,7 +389,8 @@ impl AddAccountWizard {
                     .spacing(SPACE_XXXS),
                 );
             }
-            Some(ManualProvider::Gmail) | Some(ManualProvider::Microsoft365) => {
+            Some(ManualProvider::Microsoft365) => {}
+            Some(ManualProvider::Gmail) => {
                 col = col.push(Space::new().height(SPACE_XS));
                 // Auth method selector
                 col = col.push(
