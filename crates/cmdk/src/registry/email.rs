@@ -43,13 +43,13 @@ pub(super) fn register_email(out: &mut Vec<CommandDescriptor>) {
         undoable(toggle(
             CommandId::EmailSpam,
             "Spam",
-            "Not Spam",
+            "Not Junk",
             "Email",
             Some(KeyBinding::key('!')),
             |ctx| ctx.has_selection() && ctx.allows_remove_items(),
             |ctx| ctx.thread_in_spam == Some(true),
         )),
-        "Report Spam / Not Spam",
+        "Report Spam / Not Junk",
         "Mark the thread as spam, or remove the spam flag if already marked. Can be undone.",
     ));
     out.push(with_docs(
