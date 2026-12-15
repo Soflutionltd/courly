@@ -31,9 +31,9 @@
 - **Yes, if** you use a Mac, your mail is on Microsoft 365 or Outlook.com (or on an IMAP or JMAP server, and you are ready to report what breaks), and you accept software that changes every week.
 - **Probably not, if** your main mailbox is a Google account. The public source contains no Google OAuth client ID, so the Google sign-in of the add-account screen has nothing to sign in with ([details](#accounts-and-protocols)).
 - **Probably not, if** you need Exchange on your own servers (EWS or ActiveSync), CalDAV calendars, PGP or S/MIME, or a client that has been through a security audit.
-- **Not on Windows or Linux.** No build is published for them. A workflow that compiles the code there exists, but it only runs when started by hand, and nothing is tested there, and notifications, printing, updates, translation and the system address book only exist on macOS.
+- **Windows x64 preview.** Download the [portable ZIP](https://github.com/Soflutionltd/courly/releases/tag/windows), extract it to a writable local folder and start `courly.exe`. Install 0.2.27 manually once to migrate. Further updates require a signed archive with the matching version. There is no Authenticode signature. Keep your existing mail client during evaluation.
 
-Systems: macOS 13 or later, Apple silicon or Intel. Interface in English and French.
+Systems include macOS 13 or later for Apple silicon or Intel, and an experimental Windows x64 build. Interface in English and French.
 
 ## Performance
 
@@ -48,7 +48,7 @@ Measured on 2026-12-06 on the same Apple Silicon Mac using macOS `/usr/bin/footp
 
 - **License.** Source-available, not open source: [PolyForm Shield 1.0.0](LICENSE). You may read, build, use and modify the code, including inside a company. You may not use it to provide a product that competes with Courly. See [License and attribution](#license-and-attribution).
 - **Origin of the code.** According to [NOTICE](NOTICE), Courly was forked from Ratatoskr on 29 October 2026; the public history cannot confirm that date. Its protocol engine (`crates/conduit`) comes from [bifrost](https://github.com/folknor/bifrost) by the same author, which itself descends from `jmap-client` (Stalwart Labs), `lettre` and `daaki-imap`. The rendering uses a fork of [iced](https://github.com/iced-rs/iced) and of [sluggrs](https://github.com/folknor/sluggrs). How much of the code was written after the fork has not been measured. The public git history of this repository starts on 20 November 2026 with one commit that holds the whole tree.
-- **Signed binary.** Releases are built by `scripts/release-macos.sh`. It signs the app with the Developer ID certificate of Soflution (team `TB8CC687M3`), submits it to Apple for notarization, and stops if Gatekeeper does not accept the result. To check a download yourself: `spctl --assess --type open --context context:primary-signature -v Courly.dmg`.
+- **Signed macOS binary.** Releases are built by `scripts/release-macos.sh`. It signs the app with the Developer ID certificate of Soflution (team `TB8CC687M3`), submits it to Apple for notarization, and stops if Gatekeeper does not accept the result. To check a download yourself: `spctl --assess --type open --context context:primary-signature -v Courly.dmg`.
 - **Updates.** While it runs, Courly asks GitHub for `latest.json` every 3 minutes. A new version is downloaded from this repository's releases only, and its minisign signature is checked against a public key built into the app. Courly asks before installing. "Install updates automatically" is off by default.
 - **What keeps running.** Closing the window hides Courly and it keeps receiving mail; Quit stops it. This is a setting ("Receive mail with the window closed", on by default). Courly installs no login item and no background service of its own. It starts one child process (the sync service) and, for translation, a helper. Both end with the app.
 - **Permissions.** macOS asks for access to Contacts, so that the people of your address book appear in search and suggestions.
@@ -214,7 +214,7 @@ The repository also holds an experimental browser client for Microsoft mailboxes
 - **Drafts stay on this Mac.**
 - **Printing loads remote content** (images, style sheets, fonts) even when remote images are blocked in the reading pane.
 - **Tests.** CI runs clippy and the unit tests on macOS for each change. The end-to-end sync scenarios need a mock server that is not in this repository and do not run in CI. Nothing is tested automatically against live Microsoft, Google, IMAP or JMAP servers.
-- **Windows and Linux**: a build workflow exists and is started by hand (`workflow_dispatch`). It does not run on each change, and no test runs on those systems.
+- **Windows x64.** The portable package is cross-compiled on the Soflution VPS with `scripts/portable-windows.sh` and signed separately using `scripts/sign-windows.sh`. Update checks target the dedicated `windows` release. Smoke tests under Wine do not cover a native Windows installation or a real mailbox. There is no distributed Linux build.
 - **How this page was checked.** Its statements were compared with the source at version 0.2.21, mostly by reading the code, not by running each feature. If the code and this page disagree, please open an issue.
 
 ## Build from source

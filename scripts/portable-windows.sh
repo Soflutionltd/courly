@@ -5,10 +5,18 @@ target=x86_64-pc-windows-gnu
 out="${CARGO_TARGET_DIR:-target}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
-linker="$out/link-windows"
+linker="$out/link-windows-static"
+# Rust can pass -Bdynamic after driver flags. Give the import search path
+# static archives only for the MinGW runtimes, before the system defaults.
+mkdir -p "$out/static-runtime"
+for lib in stdc++ winpthread pthread gcc_eh gcc; do
+    archive="$(x86_64-w64-mingw32-g++ -print-file-name=lib$lib.a)"
+    test -f "$archive"
+    ln -sf "$archive" "$out/static-runtime/lib$lib.a"
+done
 cat > "$linker" <<'LINKER'
 #!/usr/bin/env bash
-exec x86_64-w64-mingw32-gcc -static "$@"
+exec x86_64-w64-mingw32-gcc -L"$(dirname "$0")/static-runtime" -static "$@" -lstdc++ -lwinpthread -lgcc_eh -lgcc
 LINKER
 chmod +x "$linker"
 export COURLY_REQUIRE_WINRES=1
