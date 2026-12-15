@@ -274,6 +274,8 @@ pub struct ReadyApp {
     pub(crate) editing_pinned_search: Option<i64>,
 
     pub(crate) no_accounts: bool,
+    #[cfg(target_os = "macos")]
+    pub(crate) pending_mailto: Vec<crate::mailto::Draft>,
     pub(crate) add_account_wizard: Option<AddAccountWizard>,
 
     /// Currently held keyboard modifiers (for Ctrl+click, Shift+click).
@@ -634,6 +636,8 @@ impl ReadyApp {
             pinned_searches: Vec::new(),
             editing_pinned_search: None,
             no_accounts: false,
+            #[cfg(target_os = "macos")]
+            pending_mailto: Vec::new(),
             add_account_wizard: None,
             current_modifiers: iced::keyboard::Modifiers::empty(),
             active_chat: None,
@@ -912,6 +916,8 @@ impl SplashState {
 /// non-default state we care about during Booting) carry over via the
 /// stashed `appearance_mode`.
 pub struct BootingApp {
+    #[cfg(target_os = "macos")]
+    pending_mailto: Vec<crate::mailto::Draft>,
     pub(crate) main_window_id: iced::window::Id,
     pub(crate) splash: SplashState,
     pub(crate) service_client: Option<Arc<ServiceClient>>,
@@ -938,6 +944,11 @@ impl BootingApp {
                 self.service_notifications = Some(client.notifications());
                 self.service_client = Some(client);
                 self.splash.message = Some(t!("main.splash.service_connected").into_owned());
+                BootingUpdate::Stay(Task::none())
+            }
+            #[cfg(target_os = "macos")]
+            Message::Mailto(draft) => {
+                draft.queue(&mut self.pending_mailto);
                 BootingUpdate::Stay(Task::none())
             }
             Message::ServiceBootReady(response) => {
@@ -1157,6 +1168,8 @@ impl App {
             service_client: None,
             service_notifications: None,
             appearance_mode: None,
+            #[cfg(target_os = "macos")]
+            pending_mailto: Vec::new(),
         };
 
         // Two-phase Service spawn. The receiver emits ChildSpawned ->
@@ -1181,7 +1194,10 @@ impl App {
                         ready.mode = mode;
                     }
                     #[cfg(target_os = "macos")]
-                    ready.install_menu_bar();
+                    {
+                        ready.pending_mailto = std::mem::take(&mut booting.pending_mailto);
+                        ready.install_menu_bar();
+                    }
                     *self = App::Ready(ready);
                     task
                 }
@@ -1260,10 +1276,19 @@ impl App {
     }
 
     pub(crate) fn subscription(&self) -> iced::Subscription<Message> {
-        match self {
+        let subscriptions = match self {
             App::Booting(b) => b.subscription(),
             App::Ready(r) => r.subscription(),
-        }
+        };
+        // Subscribe throughout startup, before the service has loaded accounts.
+        #[cfg(target_os = "macos")]
+        let subscriptions = iced::Subscription::batch([
+            subscriptions,
+            iced::event::listen_url().map(|url| {
+                crate::mailto::Draft::parse(&url).map_or(Message::Noop, Message::Mailto)
+            }),
+        ]);
+        subscriptions
     }
 }
 
@@ -1279,6 +1304,8 @@ mod booting_update_tests {
             service_client: None,
             service_notifications: None,
             appearance_mode: None,
+            #[cfg(target_os = "macos")]
+            pending_mailto: Vec::new(),
         }
     }
 

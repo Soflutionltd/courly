@@ -15,6 +15,10 @@ use crate::db::DateDisplay;
 pub enum SettingsMessage {
     Close,
     SelectTab(Tab),
+    #[cfg(target_os = "macos")]
+    SetDefaultMail,
+    #[cfg(target_os = "macos")]
+    DefaultMailFinished,
     // General
     ScaleDragged(f32),
     ScaleReleased,

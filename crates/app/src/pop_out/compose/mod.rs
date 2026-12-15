@@ -18,6 +18,8 @@ pub use quote::HtmlBlock;
 #[cfg(target_os = "macos")]
 pub(crate) use quote::text_to_html;
 pub use quote::{ComposePreview, ReplySource, embeddable_body};
+#[cfg(target_os = "macos")]
+pub(crate) use state::push_recipient;
 pub use state::{ComposeState, PendingTranslation};
 #[cfg(test)]
 pub use types::AccountInfo;

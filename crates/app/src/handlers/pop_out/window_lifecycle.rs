@@ -127,6 +127,13 @@ impl ReadyApp {
     }
 
     #[cfg(target_os = "macos")]
+    pub(crate) fn open_mailto(&mut self, draft: crate::mailto::Draft) -> Task<Message> {
+        let state = ComposeState::new(&self.sidebar.accounts)
+            .with_from(self.last_new_message_from.as_ref());
+        self.open_external_draft(draft.populate(state), Task::none())
+    }
+
+    #[cfg(target_os = "macos")]
     pub(crate) fn open_localvault_draft(
         &mut self,
         request: crate::localvault::Request,
@@ -137,16 +144,33 @@ impl ReadyApp {
         let state = ComposeState::new(&self.sidebar.accounts)
             .with_from(self.last_new_message_from.as_ref());
         let state = request.draft.populate(state);
-        let (id, open) = self.open_compose_window_for(state);
         let ready = Task::perform(
             async move {
                 let _ = request.reply.send(()).await;
             },
             |()| Message::Noop,
         );
+        self.open_external_draft(state, ready)
+    }
+
+    // Keep the main window as the only editor. Acknowledge LocalVault only
+    // after the new draft actually replaced any previous inline compose.
+    #[cfg(target_os = "macos")]
+    fn open_external_draft(&mut self, state: ComposeState, ready: Task<Message>) -> Task<Message> {
+        let show = self.show_mail_view();
+        let previous = self.inline_compose;
+        let compose = self.insert_inline_compose(state);
+        if self.inline_compose == previous {
+            return show;
+        }
+        let main = self.main_window_id;
         Task::batch([
-            open.chain(iced::window::gain_focus(id)).chain(ready),
-            self.resolve_compose_signature(id),
+            show,
+            compose,
+            iced::window::minimize(main, false)
+                .chain(iced::window::gain_focus(main))
+                .chain(iced::window::size(main).discard())
+                .chain(ready),
         ])
     }
 

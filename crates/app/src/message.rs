@@ -177,6 +177,8 @@ pub enum Message {
     Compose,
     #[cfg(target_os = "macos")]
     LocalVaultDraft(crate::localvault::Request),
+    #[cfg(target_os = "macos")]
+    Mailto(crate::mailto::Draft),
     Noop,
     /// The original source of a message to forward as an attachment was
     /// fetched, or why it could not be.

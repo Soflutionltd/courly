@@ -382,6 +382,8 @@ pub struct Subscription {
 
 pub struct Settings {
     pub active_tab: Tab,
+    #[cfg(target_os = "macos")]
+    pub(crate) default_mail: crate::default_mail::Status,
     pub open_select: Option<SelectField>,
     // General - preferences shadow pattern
     /// The committed (persisted) preferences. Updated only on explicit save.
@@ -910,6 +912,8 @@ impl Default for Settings {
         };
         Self {
             active_tab: Tab::Accounts,
+            #[cfg(target_os = "macos")]
+            default_mail: crate::default_mail::Status::default(),
             open_select: None,
             committed_preferences: initial_preferences,
             editing_preferences: None,

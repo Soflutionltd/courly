@@ -705,7 +705,7 @@ fn reply_recipients(
     (to, cc)
 }
 
-fn push_recipient(input: &mut TokenInputValue, name: Option<String>, email: String) {
+pub(crate) fn push_recipient(input: &mut TokenInputValue, name: Option<String>, email: String) {
     let id = input.next_token_id();
     input.tokens.push(token_input::Token {
         id,

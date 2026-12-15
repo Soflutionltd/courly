@@ -257,6 +257,15 @@ impl ReadyApp {
             Message::Compose => self.open_new_message(),
             #[cfg(target_os = "macos")]
             Message::LocalVaultDraft(request) => self.open_localvault_draft(request),
+            #[cfg(target_os = "macos")]
+            Message::Mailto(draft) => {
+                if self.sidebar.accounts.is_empty() {
+                    draft.queue(&mut self.pending_mailto);
+                    Task::none()
+                } else {
+                    self.open_mailto(draft)
+                }
+            }
             Message::Noop => Task::none(),
             Message::BlockSelectedSender => self.block_menu_sender(),
             Message::ForwardAsAttachmentReady(request, result) => {
@@ -1361,6 +1370,10 @@ impl ReadyApp {
             Message::FileDropped(id, path) => self.handle_file_dropped(id, path),
             Message::WindowFocused(id) => {
                 self.focused_window = id;
+                #[cfg(target_os = "macos")]
+                if self.show_settings && id == self.main_window_id {
+                    self.settings.default_mail.refresh();
+                }
                 if matches!(
                     self.pop_out_windows.get(&id),
                     Some(PopOutWindow::Compose(_))

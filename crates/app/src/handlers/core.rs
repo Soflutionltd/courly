@@ -715,6 +715,8 @@ impl ReadyApp {
             .sheet_anim
             .go_mut(false, iced::time::Instant::now());
         self.settings.active_tab = tab;
+        #[cfg(target_os = "macos")]
+        self.settings.default_mail.refresh();
         self.settings.begin_editing();
         Task::batch([
             self.refresh_managed_accounts(),
@@ -2328,7 +2330,15 @@ impl ReadyApp {
         // again rather than at the next daily check.
         self.domains_checked_at = None;
         let domains_task = self.check_domains_when_due();
+        #[cfg(target_os = "macos")]
+        let mailto = Task::batch(
+            std::mem::take(&mut self.pending_mailto)
+                .into_iter()
+                .map(|draft| self.open_mailto(draft)),
+        );
         Task::batch([
+            #[cfg(target_os = "macos")]
+            mailto,
             self.load_navigation_and_threads(),
             sig_task,
             labels_task,

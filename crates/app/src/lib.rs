@@ -49,6 +49,8 @@ mod command_resolver;
 mod component;
 mod contact_photos;
 mod data_dir;
+#[cfg(target_os = "macos")]
+mod default_mail;
 mod db;
 mod desktop_notifications;
 mod display;
@@ -65,6 +67,10 @@ mod i18n;
 mod icon;
 mod install_location;
 mod keep_running;
+#[cfg(target_os = "macos")]
+mod localvault;
+#[cfg(target_os = "macos")]
+mod mailto;
 mod main_view;
 mod memory_trim;
 #[cfg(target_os = "macos")]
@@ -83,8 +89,6 @@ mod service_subscription;
 mod sidebar_sections;
 mod signature_html;
 mod subject;
-#[cfg(target_os = "macos")]
-mod localvault;
 mod subscription;
 mod translate;
 mod translation_cache;
