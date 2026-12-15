@@ -260,17 +260,7 @@ fn compose_header<'a>(
             .push(widgets::divider());
     }
 
-    let subject_input = text_input(t!("compose.subject"), &state.subject)
-        .on_input(move |s| {
-            Message::PopOut(
-                window_id,
-                PopOutMessage::Compose(ComposeMessage::SubjectChanged(s)),
-            )
-        })
-        .size(TEXT_LG)
-        .padding(PAD_INPUT)
-        .style(theme::TextInputClass::Inline.style());
-
+    let subject_input = super::subject::field(window_id, state);
     let subject_row = row![
         container(
             text(t!("compose.subject"))

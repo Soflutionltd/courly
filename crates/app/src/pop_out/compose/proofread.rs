@@ -19,7 +19,7 @@ pub const CHECK_DELAY: std::time::Duration = std::time::Duration::from_millis(40
 
 /// Underline of a misspelled word and of a grammar mistake. A mistake fixed
 /// by itself is not marked: it is gone.
-const SPELLING_COLOR: Color = Color::from_rgb(0.90, 0.22, 0.21);
+pub(super) const SPELLING_COLOR: Color = Color::from_rgb(0.90, 0.22, 0.21);
 const GRAMMAR_COLOR: Color = Color::from_rgb(0.15, 0.47, 0.93);
 
 /// The characters after which the word just typed is fixed by itself.
@@ -167,6 +167,7 @@ pub struct ProofreadState {
     ignored: HashSet<String>,
     /// The underlines drawn in the editor.
     pub marks: Vec<Mark>,
+    pub subject_marks: Vec<Range<usize>>,
     /// The caret right after the last typing: a mistake is fixed by itself
     /// only there, so that moving the caret, or undoing a fix, sets none off.
     pub typed_at: Option<DocPosition>,
@@ -187,17 +188,19 @@ impl ProofreadState {
     pub fn reset(&mut self) {
         self.found.clear();
         self.marks.clear();
+        self.subject_marks.clear();
         self.checker = None;
         self.language = None;
         self.last_fixed.clear();
     }
 
     /// The paragraphs of `body` not checked yet, each once.
-    pub fn unchecked(&self, body: &EditorState) -> Vec<String> {
+    pub fn unchecked(&self, body: &EditorState, subject: &str) -> Vec<String> {
         let mut seen = HashSet::new();
         paragraphs(body)
             .into_iter()
             .map(|(_, text)| text)
+            .chain(std::iter::once(subject.to_owned()))
             .filter(|text| !text.trim().is_empty() && !self.found.contains_key(text))
             .filter(|text| seen.insert(text.clone()))
             .collect()
@@ -205,7 +208,7 @@ impl ProofreadState {
 
     /// Keeps what `result` found, unless it was checked in a language no
     /// longer the one checked.
-    pub fn take_result(&mut self, result: CheckResult, body: &EditorState) {
+    pub fn take_result(&mut self, result: CheckResult, body: &EditorState, subject: &str) {
         if self.language != Some(result.language) {
             return;
         }
@@ -215,7 +218,8 @@ impl ProofreadState {
         self.found.extend(result.paragraphs);
         // Only the paragraphs still in the message are worth keeping.
         let current: HashSet<String> = paragraphs(body).into_iter().map(|(_, text)| text).collect();
-        self.found.retain(|text, _| current.contains(text));
+        self.found
+            .retain(|text, _| text == subject || current.contains(text));
     }
 
     fn is_shown(&self, issue: &Issue, text: &str, known: &HashSet<String>) -> bool {
@@ -225,7 +229,7 @@ impl ProofreadState {
     }
 
     /// Redraws the underlines from what was found for the text as it is.
-    pub fn refresh_marks(&mut self, body: &EditorState, known: &HashSet<String>) {
+    pub fn refresh_marks(&mut self, body: &EditorState, subject: &str, known: &HashSet<String>) {
         let mut marks = Vec::new();
         for (block_index, text) in paragraphs(body) {
             let Some(issues) = self.found.get(&text) else {
@@ -246,6 +250,18 @@ impl ProofreadState {
             }
         }
         self.marks = marks;
+        // A subject is a fragment. Do not flag sentence grammar or automatically
+        // change it. Match by exact text to discard stale asynchronous results.
+        self.subject_marks = self
+            .found
+            .get(subject)
+            .into_iter()
+            .flatten()
+            .filter(|issue| {
+                issue.kind == IssueKind::Spelling && self.is_shown(issue, subject, known)
+            })
+            .map(|issue| issue.range.clone())
+            .collect();
     }
 
     /// The marked mistake under the caret, when it is a caret in the
@@ -410,6 +426,52 @@ mod tests {
     }
 
     #[test]
+    fn french_subject_flags_a_misspelled_first_word() {
+        let subject = "Intert pour une œuvre d'art";
+        let checker = checker_for(Language::French).expect("French dictionary");
+        let issues = checker.0.check(subject, &HashSet::new());
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.kind == IssueKind::Spelling && issue.range == (0..6)),
+            "{issues:?}"
+        );
+    }
+
+    #[test]
+    fn subject_uses_spelling_only_and_ignores_outdated_results() {
+        let body = body("Hello");
+        let subject = "Été intert";
+        let mut state = ProofreadState {
+            language: Some(Language::French),
+            ..Default::default()
+        };
+        assert_eq!(state.unchecked(&body, subject), vec!["Hello", subject]);
+        state.take_result(
+            CheckResult {
+                language: Language::French,
+                checker: Err(String::new()),
+                paragraphs: vec![(
+                    subject.into(),
+                    vec![
+                        issue(0..3, IssueKind::Grammar),
+                        issue(4..10, IssueKind::Spelling),
+                    ],
+                )],
+            },
+            &body,
+            subject,
+        );
+        state.refresh_marks(&body, subject, &HashSet::new());
+        assert_eq!(state.subject_marks, [4..10]);
+        assert!(state.marks.is_empty());
+        state.refresh_marks(&body, subject, &["intert".to_owned()].into());
+        assert!(state.subject_marks.is_empty());
+        state.refresh_marks(&body, "Été intérêt", &HashSet::new());
+        assert!(state.subject_marks.is_empty());
+    }
+
+    #[test]
     fn marks_follow_the_paragraph_text_and_skip_known_and_ignored_words() {
         let body = body("il est tres content");
         let mut state = ProofreadState {
@@ -426,19 +488,20 @@ mod tests {
                 )],
             },
             &body,
+            "",
         );
-        assert!(state.unchecked(&body).is_empty());
+        assert!(state.unchecked(&body, "").is_empty());
 
-        state.refresh_marks(&body, &HashSet::new());
+        state.refresh_marks(&body, "", &HashSet::new());
         assert_eq!(state.marks.len(), 1);
         assert_eq!(state.marks[0].range, 7..11);
 
         let known: HashSet<String> = ["tres".to_owned()].into();
-        state.refresh_marks(&body, &known);
+        state.refresh_marks(&body, "", &known);
         assert!(state.marks.is_empty());
 
         state.ignore("tres".to_owned());
-        state.refresh_marks(&body, &HashSet::new());
+        state.refresh_marks(&body, "", &HashSet::new());
         assert!(state.marks.is_empty());
     }
 
@@ -461,6 +524,7 @@ mod tests {
                 paragraphs: vec![(text.to_owned(), issues)],
             },
             &body,
+            "",
         );
         (body, state)
     }
@@ -520,8 +584,9 @@ mod tests {
                 paragraphs: vec![("hello".to_owned(), Vec::new())],
             },
             &body,
+            "",
         );
-        assert_eq!(state.unchecked(&body), vec!["hello".to_owned()]);
+        assert_eq!(state.unchecked(&body, ""), vec!["hello".to_owned()]);
     }
 
     #[test]

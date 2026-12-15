@@ -38,6 +38,7 @@ pub(super) fn text_change(state: &ComposeState, msg: &ComposeMessage) -> TextCha
         ComposeMessage::BodyChanged(RteAction::Focus) if state.proofread.generation == 0 => {
             TextChange::FirstFocus
         }
+        ComposeMessage::SubjectChanged(_) => TextChange::Changed,
         ComposeMessage::BodyChanged(RteAction::Undo) => TextChange::Undone,
         ComposeMessage::BodyChanged(RteAction::Redo)
         | ComposeMessage::EmojiPickerSelected(_)
@@ -102,7 +103,7 @@ impl ReadyApp {
         if autocorrect && word_ended && proofread.fix_word_just_typed(&mut state.body, known) {
             state.draft_dirty = true;
         }
-        proofread.refresh_marks(&state.body, known);
+        proofread.refresh_marks(&state.body, &state.subject, known);
         // A word just ended is checked at once, for its verb or agreement to
         // be fixed before the next one is typed.
         let delay = if change == TextChange::FirstFocus || word_ended {
@@ -137,8 +138,12 @@ impl ReadyApp {
                     state.proofread.reset();
                     return Task::none();
                 }
-                state.proofread.take_result(result, &state.body);
-                state.proofread.refresh_marks(&state.body, known);
+                state
+                    .proofread
+                    .take_result(result, &state.body, &state.subject);
+                state
+                    .proofread
+                    .refresh_marks(&state.body, &state.subject, known);
                 let fixed = generation == state.proofread.generation
                     && autocorrect
                     && state.proofread.autocorrect(&mut state.body);
@@ -148,7 +153,9 @@ impl ReadyApp {
                 state.draft_dirty = true;
                 // The fixed paragraph is new text: it is checked in turn.
                 state.proofread.generation += 1;
-                state.proofread.refresh_marks(&state.body, known);
+                state
+                    .proofread
+                    .refresh_marks(&state.body, &state.subject, known);
                 self.start_check(window_id, generation + 1)
             }
             ComposeMessage::BodyRightPress(offset) => {
@@ -192,7 +199,9 @@ impl ReadyApp {
                 };
                 if let Some(marked) = state.proofread.menu.take().and_then(|menu| menu.issue) {
                     state.proofread.ignore(marked.word);
-                    state.proofread.refresh_marks(&state.body, known);
+                    state
+                        .proofread
+                        .refresh_marks(&state.body, &state.subject, known);
                 }
                 Task::none()
             }
@@ -265,9 +274,9 @@ impl ReadyApp {
             proofread.reset();
             proofread.language = Some(language);
         }
-        let unchecked = proofread.unchecked(&state.body);
+        let unchecked = proofread.unchecked(&state.body, &state.subject);
         if unchecked.is_empty() {
-            proofread.refresh_marks(&state.body, &settings.proofread_dictionary);
+            proofread.refresh_marks(&state.body, &state.subject, &settings.proofread_dictionary);
             return Task::none();
         }
         Task::perform(
@@ -296,7 +305,9 @@ impl ReadyApp {
         let known = &self.settings.proofread_dictionary;
         for window in self.pop_out_windows.values_mut() {
             if let PopOutWindow::Compose(state) = window {
-                state.proofread.refresh_marks(&state.body, known);
+                state
+                    .proofread
+                    .refresh_marks(&state.body, &state.subject, known);
             }
         }
         let mut words: Vec<&str> = known.iter().map(String::as_str).collect();
