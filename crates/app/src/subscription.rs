@@ -30,9 +30,13 @@ impl ReadyApp {
                 iced::Event::Window(iced::window::Event::FileHovered(_)) => {
                     Some(Message::FilesHovering(id, true))
                 }
-                iced::Event::Window(iced::window::Event::FilesHoveredLeft) => {
-                    Some(Message::FilesHovering(id, false))
-                }
+                iced::Event::Window(
+                    iced::window::Event::FilesHoveredLeft | iced::window::Event::Unfocused,
+                )
+                | iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+                    ..
+                }) => Some(Message::FilesHovering(id, false)),
                 iced::Event::Window(iced::window::Event::FileDropped(path)) => {
                     Some(Message::FileDropped(id, path))
                 }

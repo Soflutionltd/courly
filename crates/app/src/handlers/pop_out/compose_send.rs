@@ -901,7 +901,7 @@ fn prepare_compose_send(
         return Err(ComposeSendBlock::AlreadySending);
     }
 
-    if state.missing_draft_files {
+    if !state.attachments_ready() {
         return Err(ComposeSendBlock::ValidationFailed);
     }
     if state.has_unresolved_group() {
@@ -1072,6 +1072,37 @@ mod tests {
         let request = prepare_compose_send(&mut state, false, false).expect("two valid recipients");
         assert!(request.to.is_empty() && request.cc.is_empty());
         assert_eq!(request.bcc, ["alice@example.com", "second@example.invalid"]);
+    }
+
+    #[test]
+    fn dropping_ends_hover_before_io_and_blocks_sending_until_every_read_finishes() {
+        let mut state = sample_compose("Test", "<p>Message</p>");
+        let first = std::time::Instant::now();
+        let second = first + std::time::Duration::from_millis(1);
+        update_compose(&mut state, ComposeMessage::FileHover(Some(first)));
+        state.begin_drop();
+        assert!(state.file_hover.is_none());
+        state.begin_drop();
+        let failed = || ComposeMessage::FileDropped {
+            file: crate::pop_out::compose::DroppedFile::Unreadable {
+                name: "test".into(),
+                error: "offline".into(),
+            },
+            limit: 500,
+        };
+        update_compose(&mut state, ComposeMessage::FileHover(Some(second)));
+        update_compose(&mut state, failed());
+        update_compose(&mut state, ComposeMessage::HoverExpired(first));
+        assert_eq!(state.file_hover, Some(second));
+        assert_eq!(
+            prepare_compose_send(&mut state, false, true).err(),
+            Some(ComposeSendBlock::ValidationFailed)
+        );
+        update_compose(&mut state, ComposeMessage::HoverExpired(second));
+        assert!(state.file_hover.is_none());
+        update_compose(&mut state, failed());
+        assert!(state.rejected_file.is_some());
+        assert!(state.attachments_ready());
     }
 
     #[test]

@@ -856,16 +856,17 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         ComposeMessage::FileHover(hovering) => {
             state.file_hover = hovering;
         }
-        ComposeMessage::FileDropped {
-            file,
-            limit,
-            was_folder,
-        } => {
-            state.file_hover = false;
-            if was_folder {
-                state.pending_folder_archives = state.pending_folder_archives.saturating_sub(1);
+        ComposeMessage::HoverExpired(started) => {
+            if state.file_hover == Some(started) {
+                state.file_hover = None;
             }
-            state.rejected_file = accept_dropped_file(&mut state.attachments, file, limit);
+        }
+        ComposeMessage::FileDropped { file, limit } => {
+            // An earlier read must never hide a newer drag.
+            state.pending_drops = state.pending_drops.saturating_sub(1);
+            if let Some(reason) = accept_dropped_file(&mut state.attachments, file, limit) {
+                state.rejected_file = Some(reason);
+            }
             super::types::link_oversized_attachments(&mut state.attachments);
             if state.shrink_photos {
                 state.populate_shrunk_photos();

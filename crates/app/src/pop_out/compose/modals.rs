@@ -415,10 +415,10 @@ pub(super) fn attachment_list<'a>(
 ) -> Element<'a, Message> {
     let mut items = column![].spacing(SPACE_XXS);
 
-    if state.pending_folder_archives > 0 {
+    if state.pending_drops > 0 {
         let preparing = row![
-            icon::folder().size(ICON_SM).style(text::secondary),
-            text(t!("compose.archiving_folder"))
+            icon::paperclip().size(ICON_SM).style(text::secondary),
+            text(t!("compose.preparing_attachments"))
                 .size(TEXT_SM)
                 .style(text::secondary),
         ]

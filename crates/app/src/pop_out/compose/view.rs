@@ -68,7 +68,7 @@ pub fn view_compose_window<'a>(
         .push(crate::ui::widgets::divider())
         .push(body);
 
-    if !state.attachments.is_empty() || state.pending_folder_archives > 0 {
+    if !state.attachments.is_empty() || state.pending_drops > 0 {
         content = content.push(crate::ui::widgets::divider());
         content = content.push(attachment_list(window_id, state));
     }
@@ -107,10 +107,12 @@ pub fn view_compose_window<'a>(
 
     // Files dragged over the message cover it with the drop target, as in
     // Outlook: dropped anywhere on it, they are attached.
-    let with_context_menu: Element<'a, Message> = if state.file_hover {
-        iced::widget::stack![with_context_menu, file_drop_target()].into()
+    // Keep the editor at the same widget-tree path throughout the drag.
+    let layers = iced::widget::stack![with_context_menu];
+    let with_context_menu: Element<'a, Message> = if state.file_hover.is_some() {
+        layers.push(file_drop_target()).into()
     } else {
-        with_context_menu
+        layers.into()
     };
 
     if let Some(reason) = state.rejected_file.as_deref() {
@@ -1052,7 +1054,11 @@ fn footer_actions<'a>(
         .align_y(Alignment::Center),
     )
     .style(theme::ButtonClass::Primary.style())
-    .on_press_maybe((!state.missing_draft_files).then(|| message(ComposeMessage::Send)))
+    .on_press_maybe(
+        state
+            .attachments_ready()
+            .then(|| message(ComposeMessage::Send)),
+    )
     .padding(if narrow { PAD_ICON_BTN } else { PAD_BUTTON });
     container(
         actions

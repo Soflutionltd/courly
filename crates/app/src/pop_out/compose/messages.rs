@@ -166,14 +166,15 @@ pub enum ComposeMessage {
     ToggleAiMenu,
     RunAiTransform(service_api::AiTransformKind),
     /// Files are dragged over the message (`true`), or left it.
-    FileHover(bool),
+    FileHover(Option<std::time::Instant>),
+    /// Fallback for a cancelled drag without a platform leave event.
+    HoverExpired(std::time::Instant),
     /// A file (or archived folder) dropped on the message was prepared.
     /// `limit` is what the sending account's provider takes in one message,
     /// in bytes once encoded.
     FileDropped {
         file: DroppedFile,
         limit: usize,
-        was_folder: bool,
     },
     /// The OK of the message saying a dropped file was not attached.
     DismissRejectedFile,

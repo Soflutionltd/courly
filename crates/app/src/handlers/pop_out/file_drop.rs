@@ -45,13 +45,29 @@ impl ReadyApp {
         window: iced::window::Id,
         hovering: bool,
     ) -> Task<Message> {
-        match self.compose_in_window(window) {
-            Some(compose) => self.update(Message::PopOut(
-                compose,
-                PopOutMessage::Compose(ComposeMessage::FileHover(hovering)),
-            )),
-            None => Task::none(),
-        }
+        let Some(compose) = self.compose_in_window(window) else {
+            return Task::none();
+        };
+        let started = hovering.then(std::time::Instant::now);
+        let update = self.update(Message::PopOut(
+            compose,
+            PopOutMessage::Compose(ComposeMessage::FileHover(started)),
+        ));
+        let Some(started) = started else {
+            return update;
+        };
+        let expire = Task::perform(
+            async {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            },
+            move |_| {
+                Message::PopOut(
+                    compose,
+                    PopOutMessage::Compose(ComposeMessage::HoverExpired(started)),
+                )
+            },
+        );
+        Task::batch([update, expire])
     }
 
     /// A file or folder was dropped on `window`: files are attached directly
@@ -65,12 +81,10 @@ impl ReadyApp {
         let Some(compose) = self.compose_in_window(window) else {
             return Task::none();
         };
-        let was_folder = std::fs::metadata(&path).is_ok_and(|meta| meta.is_dir());
         let provider = match self.pop_out_windows.get_mut(&compose) {
             Some(PopOutWindow::Compose(state)) => {
-                if was_folder {
-                    state.pending_folder_archives = state.pending_folder_archives.saturating_add(1);
-                }
+                // End hover before any I/O, including metadata on network volumes.
+                state.begin_drop();
                 state.from_account.as_ref().and_then(|from| {
                     self.sidebar
                         .accounts
@@ -88,11 +102,7 @@ impl ReadyApp {
         Task::perform(read_dropped_file(path, limit, archive_dir), move |file| {
             Message::PopOut(
                 compose,
-                PopOutMessage::Compose(ComposeMessage::FileDropped {
-                    file,
-                    limit,
-                    was_folder,
-                }),
+                PopOutMessage::Compose(ComposeMessage::FileDropped { file, limit }),
             )
         })
     }

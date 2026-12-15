@@ -131,9 +131,9 @@ pub struct ComposeState {
     pub shrunk_photos: std::collections::HashMap<[u8; 32], std::sync::Arc<Vec<u8>>>,
     /// Files are dragged over the message: it is covered by the drop
     /// target that attaches them.
-    pub file_hover: bool,
-    /// Number of dropped folders currently being zipped in the background.
-    pub pending_folder_archives: usize,
+    pub file_hover: Option<std::time::Instant>,
+    /// Drops still being inspected, read or archived in the background.
+    pub pending_drops: usize,
     /// Why a dropped file was not attached, shown until dismissed.
     pub rejected_file: Option<String>,
 
@@ -220,6 +220,15 @@ pub struct ComposeState {
 }
 
 impl ComposeState {
+    pub(crate) fn begin_drop(&mut self) {
+        self.file_hover = None;
+        self.pending_drops += 1;
+    }
+
+    pub(crate) fn attachments_ready(&self) -> bool {
+        !self.missing_draft_files && self.pending_drops == 0
+    }
+
     pub fn new(accounts: &[db::Account]) -> Self {
         let from_accounts = accounts_to_info(accounts);
         let from_account = from_accounts.first().cloned();
@@ -260,8 +269,8 @@ impl ComposeState {
             ai_busy: false,
             ai_error: None,
             autocomplete: AutocompleteState::new(),
-            file_hover: false,
-            pending_folder_archives: 0,
+            file_hover: None,
+            pending_drops: 0,
             rejected_file: None,
             context_menu: None,
             drag: None,
@@ -409,8 +418,8 @@ impl ComposeState {
             ai_busy: false,
             ai_error: None,
             autocomplete: AutocompleteState::new(),
-            file_hover: false,
-            pending_folder_archives: 0,
+            file_hover: None,
+            pending_drops: 0,
             rejected_file: None,
             context_menu: None,
             drag: None,
