@@ -463,7 +463,8 @@ mod tests {
             subject,
         );
         state.refresh_marks(&body, subject, &HashSet::new());
-        assert_eq!(state.subject_marks, [4..10]);
+        assert_eq!(state.subject_marks.len(), 1);
+        assert_eq!(state.subject_marks[0], 4..10);
         assert!(state.marks.is_empty());
         state.refresh_marks(&body, subject, &["intert".to_owned()].into());
         assert!(state.subject_marks.is_empty());
