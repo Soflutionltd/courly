@@ -78,6 +78,11 @@ pub struct SelectionRect {
 pub struct CursorState {
     /// Whether the editor has focus.
     focused: bool,
+    /// How many times the editor has been asked to take the keyboard. The
+    /// widget compares it with the last count it saw, so that it takes the
+    /// keyboard when asked and not merely because the state still reads as
+    /// focused while a blur is on its way.
+    focus_requests: u64,
     /// Saved x-coordinate for vertical cursor movement.
     /// When moving up/down, we want to maintain the same x position
     /// rather than snapping to wherever the character boundary falls.
@@ -95,6 +100,7 @@ impl CursorState {
     pub fn new() -> Self {
         Self {
             focused: false,
+            focus_requests: 0,
             target_x: None,
             target_column: None,
         }
@@ -112,7 +118,13 @@ impl CursorState {
     /// Mark the editor as focused. Resets the blink cycle.
     pub fn focus(&mut self) {
         self.focused = true;
+        self.focus_requests = self.focus_requests.wrapping_add(1);
         self.reset_blink();
+    }
+
+    /// How many times the editor has been asked to take the keyboard.
+    pub fn focus_requests(&self) -> u64 {
+        self.focus_requests
     }
 
     /// Mark the editor as unfocused.
@@ -408,6 +420,20 @@ mod tests {
 
         cursor.unfocus();
         assert!(!cursor.is_focused());
+    }
+
+    #[test]
+    fn only_a_request_to_focus_counts_as_one() {
+        let mut cursor = CursorState::new();
+        assert_eq!(cursor.focus_requests(), 0);
+
+        cursor.focus();
+        cursor.focus();
+        assert_eq!(cursor.focus_requests(), 2);
+
+        // Giving the keyboard up is not a request to take it.
+        cursor.unfocus();
+        assert_eq!(cursor.focus_requests(), 2);
     }
 
     #[test]

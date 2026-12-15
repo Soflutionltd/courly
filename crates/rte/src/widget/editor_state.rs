@@ -584,6 +584,12 @@ impl EditorState {
         self.cursor.is_focused()
     }
 
+    /// How many times the editor has been asked to take the keyboard, by an
+    /// edit, a move or a focus action.
+    pub fn focus_requests(&self) -> u64 {
+        self.cursor.focus_requests()
+    }
+
     /// Perform an action (called by the app in its `update` method).
     pub fn perform(&mut self, action: Action) {
         match action {
