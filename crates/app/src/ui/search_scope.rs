@@ -23,7 +23,7 @@ use crate::icon;
 use crate::message::Message;
 use crate::ui::anchored_overlay::anchored_overlay;
 use crate::ui::layout::{
-    ICON_MD, ICON_SM, PAD_DROPDOWN, PAD_ICON_BTN, PAD_NAV_ITEM, PAD_SEARCH_SCOPE_PILL,
+    ICON_MD, ICON_SM, ICON_XS, PAD_DROPDOWN, PAD_ICON_BTN, PAD_NAV_ITEM, PAD_SEARCH_SCOPE_PILL,
     SEARCH_SCOPE_MENU_WIDTH, SPACE_XS, SPACE_XXS, SPACE_XXXS, TEXT_MD, TEXT_SM,
 };
 use crate::ui::search_suggest::SearchSuggestMessage;
@@ -217,23 +217,28 @@ pub fn search_field<'a>(
     .into()
 }
 
-/// The picked address: pressing it writes to that person, the cross beside
-/// it takes it out of the search.
+/// The picked address, in one pill: pressing the address writes to that
+/// person, and the small cross at the end of the pill takes it out of the
+/// search.
 fn sender_chip<'a>(email: &'a str) -> Element<'a, Message> {
     let write = button(text(email).size(TEXT_SM))
         .on_press(Message::SearchSuggest(
             SearchSuggestMessage::ComposeToSender,
         ))
-        .padding(PAD_SEARCH_SCOPE_PILL)
-        .style(theme::ButtonClass::Chip { active: true }.style());
-    let remove = button(icon::x().size(ICON_SM))
+        .padding(0)
+        .style(theme::ButtonClass::BareTransparent.style());
+    let remove = button(icon::x().size(ICON_XS))
         .on_press(Message::SearchSuggest(SearchSuggestMessage::ClearSender))
-        .padding(PAD_SEARCH_SCOPE_PILL)
-        .style(theme::ButtonClass::Chip { active: true }.style());
-    row![write, remove]
-        .spacing(SPACE_XXXS)
-        .align_y(Alignment::Center)
-        .into()
+        .padding(0)
+        .style(theme::ButtonClass::BareTransparent.style());
+    container(
+        row![write, remove]
+            .spacing(SPACE_XXS)
+            .align_y(Alignment::Center),
+    )
+    .padding(PAD_SEARCH_SCOPE_PILL)
+    .style(theme::ContainerClass::SearchChip.style())
+    .into()
 }
 
 /// The mailboxes, then below a rule the two choices that stay put however

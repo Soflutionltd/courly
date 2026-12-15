@@ -41,6 +41,9 @@ pub enum ContainerClass {
     /// Attachment chip under a message header: no fill of its own, a thin
     /// edge in every theme so it reads on a white message card.
     AttachmentChip,
+    /// The picked address of the title-bar search: one pill that holds the
+    /// address and its cross.
+    SearchChip,
     /// Rich text field outside a message card: the email body sheet with
     /// a visible edge, since the panel around it can be white too.
     EditorField,
@@ -136,6 +139,7 @@ impl ContainerClass {
             Self::EmailBodyOriginal => style_email_body_original_container,
             Self::AttachmentCard => style_attachment_card_container,
             Self::AttachmentChip => style_attachment_chip_container,
+            Self::SearchChip => style_search_chip_container,
             Self::EditorField => style_editor_field_container,
             Self::ActionBar => style_action_bar_container,
             Self::Floating => style_floating_container,
@@ -432,6 +436,19 @@ fn style_email_body_original_container(_theme: &Theme) -> container::Style {
             color: Color::BLACK.scale_alpha(0.08),
             width: 1.0,
             radius: RADIUS_MD.into(),
+        },
+        ..Default::default()
+    }
+}
+
+fn style_search_chip_container(theme: &Theme) -> container::Style {
+    let p = theme.palette();
+    container::Style {
+        background: Some(p.primary.base.color.scale_alpha(0.15).into()),
+        border: iced::Border {
+            color: p.primary.base.color.scale_alpha(0.3),
+            width: 1.0,
+            radius: RADIUS_LG.into(),
         },
         ..Default::default()
     }
