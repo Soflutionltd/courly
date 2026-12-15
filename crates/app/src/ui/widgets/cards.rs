@@ -667,6 +667,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     body_tone: Option<(bool, M)>,
     translate: Option<TranslateButton<M>>,
     on_link: impl Fn(String) -> M + 'a,
+    on_write: impl Fn(String) -> M,
     on_pop_out: impl Fn(usize) -> M,
     on_reply: impl Fn(usize) -> M,
     on_reply_all: impl Fn(usize) -> M,
@@ -797,9 +798,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
             ]
             .align_y(Alignment::Center)
             .spacing(SPACE_XS),
-            text(sender_email_str)
-                .size(TEXT_SM)
-                .style(theme::TextClass::Tertiary.style()),
+            sender_address(sender_email_str, &on_write),
         ]
         .spacing(SPACE_XXXS)
         .width(Length::Fill),
@@ -811,6 +810,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
         msg.to_addresses.as_deref(),
         msg.cc_addresses.as_deref(),
         Some(on_recipients(index, None)),
+        &on_write,
     );
 
     let header = column![avatar_rows, to_row].spacing(SPACE_XXS);
@@ -895,6 +895,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
             quoted_message.body,
             body_class,
             Some(on_recipients(index, Some(position))),
+            &on_write,
             actions,
         ));
     }
@@ -916,15 +917,34 @@ fn quotes_shown(senders: &[Option<QuotedSender>], quotes: usize) -> usize {
         .unwrap_or(quotes)
 }
 
+/// The address under a sender's name: a press writes to it.
+pub fn sender_address<'a, M: Clone + 'a>(
+    address: &str,
+    on_write: &dyn Fn(String) -> M,
+) -> Element<'a, M> {
+    let label = text(address.to_owned())
+        .size(TEXT_SM)
+        .style(theme::TextClass::Tertiary.style());
+    if address.is_empty() {
+        return label.into();
+    }
+    button(label)
+        .on_press(on_write(address.to_owned()))
+        .padding(0)
+        .style(theme::ButtonClass::BareTransparent.style())
+        .into()
+}
+
 /// The "To" line under a card's sender: the first recipients and a count
-/// of the others, opening the full list through `on_open`. Nothing for a
-/// message without a recipient.
+/// of the others, opening the full list through `on_open`. A press on a
+/// recipient writes to them. Nothing for a message without a recipient.
 fn recipients_row<'a, M: Clone + 'a>(
     to: Option<&str>,
     cc: Option<&str>,
     on_open: Option<M>,
+    on_write: &dyn Fn(String) -> M,
 ) -> Option<Element<'a, M>> {
-    let line = crate::ui::recipients::line(to, cc, on_open)?;
+    let line = crate::ui::recipients::line(to, cc, on_open, on_write)?;
     Some(
         row![
             container(
@@ -958,7 +978,8 @@ pub fn message_card_frame<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> 
 
 /// The card of a quoted message: its header when it is known, then its
 /// body on the page colour `body_class` paints. With `on_recipients` the
-/// line naming its recipients opens their full list. `attachments` are the
+/// count of the recipients not named opens their full list, and a press on
+/// an address writes to it through `on_write`. `attachments` are the
 /// files that message carried, shown under its header as on a message.
 /// With `actions` its header carries, next to the date, the same buttons as
 /// a message of the conversation.
@@ -968,12 +989,13 @@ pub fn quoted_message_card<'a, M: Clone + 'a>(
     body: Element<'a, M>,
     body_class: theme::ContainerClass,
     on_recipients: Option<M>,
+    on_write: &dyn Fn(String) -> M,
     actions: Option<QuoteActions<M>>,
 ) -> Element<'a, M> {
     let body = container(container(body).padding(PAD_HTML_BODY))
         .width(Length::Fill)
         .style(body_class.style());
-    let header = sender.map(|sender| quoted_header(sender, on_recipients, actions));
+    let header = sender.map(|sender| quoted_header(sender, on_recipients, on_write, actions));
     message_card_frame(column![header, attachments, body].spacing(SPACE_XS).into())
 }
 
@@ -1186,6 +1208,7 @@ fn same_name(left: &str, right: &str) -> bool {
 fn quoted_header<'a, M: Clone + 'a>(
     sender: QuotedSender,
     on_recipients: Option<M>,
+    on_write: &dyn Fn(String) -> M,
     actions: Option<QuoteActions<M>>,
 ) -> Element<'a, M> {
     let actions = actions.map(|actions| {
@@ -1216,11 +1239,7 @@ fn quoted_header<'a, M: Clone + 'a>(
     let address = sender
         .address
         .filter(|address| *address != sender.name)
-        .map(|address| {
-            text(address)
-                .size(TEXT_SM)
-                .style(theme::TextClass::Tertiary.style())
-        });
+        .map(|address| sender_address(&address, on_write));
     let identity = row![
         avatar,
         column![
@@ -1247,6 +1266,7 @@ fn quoted_header<'a, M: Clone + 'a>(
         sender.recipients.as_deref(),
         sender.copies.as_deref(),
         on_recipients,
+        on_write,
     );
 
     column![identity, recipients].spacing(SPACE_XXS).into()

@@ -186,18 +186,9 @@ pub fn search_field<'a>(
     // The slot is always present so the field keeps its place in the
     // widget tree, and with it the keyboard focus.
     let sender: Element<'a, Message> = match sender {
-        Some(email) => container(
-            button(
-                row![text(email).size(TEXT_SM), icon::x().size(ICON_SM)]
-                    .spacing(SPACE_XXS)
-                    .align_y(Alignment::Center),
-            )
-            .on_press(Message::SearchSuggest(SearchSuggestMessage::ClearSender))
-            .padding(PAD_SEARCH_SCOPE_PILL)
-            .style(theme::ButtonClass::Chip { active: true }.style()),
-        )
-        .padding(iced::Padding::from([0.0, SPACE_XXS]))
-        .into(),
+        Some(email) => container(sender_chip(email))
+            .padding(iced::Padding::from([0.0, SPACE_XXS]))
+            .into(),
         None => Space::new().width(SPACE_XXS).into(),
     };
 
@@ -224,6 +215,25 @@ pub fn search_field<'a>(
     .align_y(Alignment::Center)
     .style(theme::ContainerClass::TitleSearchField.style())
     .into()
+}
+
+/// The picked address: pressing it writes to that person, the cross beside
+/// it takes it out of the search.
+fn sender_chip<'a>(email: &'a str) -> Element<'a, Message> {
+    let write = button(text(email).size(TEXT_SM))
+        .on_press(Message::SearchSuggest(
+            SearchSuggestMessage::ComposeToSender,
+        ))
+        .padding(PAD_SEARCH_SCOPE_PILL)
+        .style(theme::ButtonClass::Chip { active: true }.style());
+    let remove = button(icon::x().size(ICON_SM))
+        .on_press(Message::SearchSuggest(SearchSuggestMessage::ClearSender))
+        .padding(PAD_SEARCH_SCOPE_PILL)
+        .style(theme::ButtonClass::Chip { active: true }.style());
+    row![write, remove]
+        .spacing(SPACE_XXXS)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 /// The mailboxes, then below a rule the two choices that stay put however

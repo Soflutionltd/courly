@@ -847,12 +847,18 @@ fn quote_cards<'a>(
         move |action| compose(ComposeMessage::PreviewSelect(action)),
         compose(ComposeMessage::PreviewShowRemote(which)),
     );
+    let write = move |address| {
+        compose(ComposeMessage::PreviewLink(
+            crate::ui::mail_body::LinkAction::Compose(address),
+        ))
+    };
     cards = cards.push(widgets::quoted_message_card(
         quoted.message_header.map(QuotedSender::from_header),
         answered_attachments,
         quoted.message,
         page,
         None,
+        &write,
         None,
     ));
     for earlier in quoted.quoted {
@@ -862,6 +868,7 @@ fn quote_cards<'a>(
             earlier.body,
             page,
             None,
+            &write,
             None,
         ));
     }

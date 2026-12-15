@@ -3,8 +3,9 @@
 //!
 //! A message to a mailing list of thousands would otherwise open with
 //! screens of addresses before its first word. The card names the first
-//! recipients and counts the rest; a click on the line opens the full list,
-//! To then Cc, with a field to find someone in it.
+//! recipients and counts the rest. A click on a recipient writes to them; a
+//! click on the count opens the full list, To then Cc, with a field to find
+//! someone in it.
 
 use iced::widget::{Space, button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Length};
@@ -30,6 +31,16 @@ pub struct Person {
     pub name: String,
     /// The address, when the header gave a name as well.
     pub address: Option<String>,
+}
+
+impl Person {
+    /// The address a new message to this person goes to, when the header
+    /// gave one.
+    pub fn write_address(&self) -> Option<&str> {
+        self.address
+            .as_deref()
+            .or_else(|| Some(self.name.as_str()).filter(|name| name.contains('@')))
+    }
 }
 
 /// The entries of an address header: "Ann <a@b>, c@d", or the
@@ -91,8 +102,8 @@ pub fn people(raw: Option<&str>) -> Vec<Person> {
 /// The recipients a card names, and how many more it does not.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Summary {
-    pub to: String,
-    pub cc: String,
+    pub to: Vec<Person>,
+    pub cc: Vec<Person>,
     pub hidden: usize,
 }
 
@@ -114,18 +125,15 @@ pub fn summary(to: Option<&str>, cc: Option<&str>) -> Summary {
                 summary.hidden += 1;
                 continue;
             }
-            let name = person(entry).name;
-            let cost = name.chars().count() + 2;
+            let person = person(entry);
+            let cost = person.name.chars().count() + 2;
             if spent > 0 && spent + cost > LINE_BUDGET {
                 full = true;
                 summary.hidden += 1;
                 continue;
             }
             spent += cost;
-            if !shown.is_empty() {
-                shown.push_str(", ");
-            }
-            shown.push_str(&name);
+            shown.push(person);
         }
     }
     summary
@@ -140,20 +148,44 @@ fn more_label(hidden: usize) -> String {
     .into_owned()
 }
 
-/// The recipients of a message on one line. With `on_open` the line is a
-/// button that opens the full list; nothing when there is no recipient.
+/// A recipient's name on a card's line, pressable when it has an address.
+fn name_on_line<'a, M: Clone + 'a>(
+    person: &Person,
+    last: bool,
+    on_write: &dyn Fn(String) -> M,
+) -> Element<'a, M> {
+    let name = text(person.name.clone()).size(TEXT_SM).style(text::base);
+    let name: Element<'a, M> = match person.write_address() {
+        Some(address) => button(name)
+            .on_press(on_write(address.to_owned()))
+            .padding(0)
+            .style(theme::ButtonClass::BareTransparent.style())
+            .into(),
+        None => name.into(),
+    };
+    if last {
+        return name;
+    }
+    row![name, text(",").size(TEXT_SM).style(text::base)].into()
+}
+
+/// The recipients of a message on one line. A press on a recipient writes to
+/// them through `on_write`; with `on_open` the count of the others opens the
+/// full list. Nothing when there is no recipient.
 pub fn line<'a, M: Clone + 'a>(
     to: Option<&str>,
     cc: Option<&str>,
     on_open: Option<M>,
+    on_write: &dyn Fn(String) -> M,
 ) -> Option<Element<'a, M>> {
     let summary = summary(to, cc);
     if summary.is_empty() {
         return None;
     }
     let mut parts = row![].spacing(SPACE_XXS).align_y(Alignment::Center);
-    if !summary.to.is_empty() {
-        parts = parts.push(text(summary.to).size(TEXT_SM).style(text::base));
+    for (place, person) in summary.to.iter().enumerate() {
+        let last = place + 1 == summary.to.len();
+        parts = parts.push(name_on_line(person, last, on_write));
     }
     if !summary.cc.is_empty() {
         parts = parts.push(
@@ -161,23 +193,26 @@ pub fn line<'a, M: Clone + 'a>(
                 .size(TEXT_SM)
                 .style(theme::TextClass::Tertiary.style()),
         );
-        parts = parts.push(text(summary.cc).size(TEXT_SM).style(text::base));
+        for (place, person) in summary.cc.iter().enumerate() {
+            let last = place + 1 == summary.cc.len();
+            parts = parts.push(name_on_line(person, last, on_write));
+        }
     }
     if summary.hidden > 0 {
-        parts = parts.push(
-            text(more_label(summary.hidden))
-                .size(TEXT_SM)
-                .style(theme::TextClass::Accent.style()),
-        );
+        let more = text(more_label(summary.hidden))
+            .size(TEXT_SM)
+            .style(theme::TextClass::Accent.style());
+        parts = parts.push(match on_open {
+            Some(on_open) => Element::from(
+                button(more)
+                    .on_press(on_open)
+                    .padding(0)
+                    .style(theme::ButtonClass::BareTransparent.style()),
+            ),
+            None => more.into(),
+        });
     }
-    Some(match on_open {
-        Some(on_open) => button(parts)
-            .on_press(on_open)
-            .padding(0)
-            .style(theme::ButtonClass::BareTransparent.style())
-            .into(),
-        None => parts.into(),
-    })
+    Some(parts.wrap().into())
 }
 
 /// The dialog listing everyone a message was sent to.
@@ -191,6 +226,8 @@ pub struct RecipientsDialog {
 #[derive(Debug, Clone)]
 pub enum RecipientsMessage {
     Query(String),
+    /// A new message to the recipient pressed in the list.
+    Write(String),
     Close,
 }
 
@@ -293,12 +330,15 @@ impl RecipientsDialog {
 }
 
 fn person_row(person: &Person) -> Element<'_, RecipientsMessage> {
+    let write = person
+        .write_address()
+        .map(|address| RecipientsMessage::Write(address.to_owned()));
     let address = person.address.as_deref().map(|address| {
         text(address)
             .size(TEXT_SM)
             .style(theme::TextClass::Tertiary.style())
     });
-    container(
+    let content = container(
         row![
             text(person.name.as_str()).size(TEXT_MD).style(text::base),
             Space::new().width(Length::Fill),
@@ -309,8 +349,13 @@ fn person_row(person: &Person) -> Element<'_, RecipientsMessage> {
     )
     .height(DROPDOWN_ITEM_HEIGHT)
     .align_y(Alignment::Center)
-    .width(Length::Fill)
-    .into()
+    .width(Length::Fill);
+    button(content)
+        .on_press_maybe(write)
+        .padding(0)
+        .width(Length::Fill)
+        .style(theme::ButtonClass::BareTransparent.style())
+        .into()
 }
 
 #[cfg(test)]
@@ -322,6 +367,27 @@ mod tests {
             name: name.to_owned(),
             address: address.map(str::to_owned),
         }
+    }
+
+    fn names(people: &[Person]) -> String {
+        people
+            .iter()
+            .map(|person| person.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    #[test]
+    fn a_recipient_is_written_to_at_the_address_the_header_gave() {
+        assert_eq!(
+            named("Ann", Some("ann@example.com")).write_address(),
+            Some("ann@example.com")
+        );
+        assert_eq!(
+            named("bob@example.com", None).write_address(),
+            Some("bob@example.com")
+        );
+        assert_eq!(named("Example, Ann", None).write_address(), None);
     }
 
     #[test]
@@ -368,8 +434,8 @@ mod tests {
             Some("Ann Example <ann@example.com>, bob@example.com"),
             Some("Carl <carl@example.com>"),
         );
-        assert_eq!(shown.to, "Ann Example, bob@example.com");
-        assert_eq!(shown.cc, "Carl");
+        assert_eq!(names(&shown.to), "Ann Example, bob@example.com");
+        assert_eq!(names(&shown.cc), "Carl");
         assert_eq!(shown.hidden, 0);
     }
 
@@ -381,10 +447,10 @@ mod tests {
             .join(", ");
         let shown = summary(Some(&to), Some("Carl <carl@example.com>"));
         assert_eq!(
-            shown.to,
+            names(&shown.to),
             "Person Number 0, Person Number 1, Person Number 2"
         );
-        assert_eq!(shown.cc, "");
+        assert_eq!(names(&shown.cc), "");
         // The 2 997 others and the one in copy.
         assert_eq!(shown.hidden, 2998);
     }
@@ -393,7 +459,7 @@ mod tests {
     fn the_first_name_is_shown_however_long() {
         let long = "A".repeat(200);
         let shown = summary(Some(&format!("{long}, bob@example.com")), None);
-        assert_eq!(shown.to, long);
+        assert_eq!(names(&shown.to), long);
         assert_eq!(shown.hidden, 1);
     }
 

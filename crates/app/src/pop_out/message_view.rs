@@ -382,6 +382,14 @@ fn message_view_header<'a>(
         .or(state.from_address.as_deref())
         .map_or_else(|| t!("compose.unknown_sender"), Cow::Borrowed);
     let sender_email = state.from_address.as_deref().unwrap_or("");
+    let write = move |address| {
+        Message::PopOut(
+            window_id,
+            PopOutMessage::MessageView(MessageViewMessage::BodyLink(
+                crate::ui::mail_body::LinkAction::Compose(address),
+            )),
+        )
+    };
 
     // Action buttons + overflow menu (right-aligned on sender name row)
     let actions = action_buttons_with_overflow(window_id, state);
@@ -400,9 +408,7 @@ fn message_view_header<'a>(
                 .size(TEXT_LG)
                 .font(font::text_semibold())
                 .style(text::base),
-            text(sender_email)
-                .size(TEXT_SM)
-                .style(theme::TextClass::Tertiary.style()),
+            widgets::sender_address(sender_email, &write),
         ]
         .spacing(SPACE_XXXS)
         .width(Length::Fill),
@@ -417,6 +423,7 @@ fn message_view_header<'a>(
         state.to_addresses.as_deref(),
         state.cc_addresses.as_deref(),
         None,
+        &write,
     ) {
         header_fields = header_fields.push(
             row![

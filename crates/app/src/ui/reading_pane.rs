@@ -2507,6 +2507,9 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
                 .map(|original| (original, ReadingPaneMessage::ToggleOriginalTone(i))),
             translate,
             ReadingPaneMessage::LinkClicked,
+            move |address| {
+                ReadingPaneMessage::BodyLink(i, super::mail_body::LinkAction::Compose(address))
+            },
             ReadingPaneMessage::PopOut,
             ReadingPaneMessage::Reply,
             ReadingPaneMessage::ReplyAll,
