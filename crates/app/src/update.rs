@@ -255,6 +255,8 @@ impl ReadyApp {
                 self.handle_open_add_account_wizard()
             }
             Message::Compose => self.open_new_message(),
+            #[cfg(target_os = "macos")]
+            Message::LocalVaultDraft(request) => self.open_localvault_draft(request),
             Message::Noop => Task::none(),
             Message::BlockSelectedSender => self.block_menu_sender(),
             Message::ForwardAsAttachmentReady(request, result) => {

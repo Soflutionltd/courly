@@ -175,6 +175,8 @@ pub enum Message {
 
     // Existing UI
     Compose,
+    #[cfg(target_os = "macos")]
+    LocalVaultDraft(crate::localvault::Request),
     Noop,
     /// The original source of a message to forward as an attachment was
     /// fetched, or why it could not be.

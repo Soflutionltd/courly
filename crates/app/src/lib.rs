@@ -83,6 +83,8 @@ mod service_subscription;
 mod sidebar_sections;
 mod signature_html;
 mod subject;
+#[cfg(target_os = "macos")]
+mod localvault;
 mod subscription;
 mod translate;
 mod translation_cache;

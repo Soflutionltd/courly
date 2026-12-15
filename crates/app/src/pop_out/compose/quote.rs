@@ -283,7 +283,7 @@ fn html_to_text(html: &str) -> String {
     rte::html_parse::from_html(html).flattened_text()
 }
 
-fn text_to_html(text: &str) -> String {
+pub(crate) fn text_to_html(text: &str) -> String {
     text.lines()
         .map(|line| {
             if line.trim().is_empty() {

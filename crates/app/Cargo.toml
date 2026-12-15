@@ -100,6 +100,8 @@ wayland-client = "0.31.15"
 wayland-backend = { version = "0.3.17", features = ["client_system", "dlopen"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+security-framework = "3.7"
 muda = { version = "0.21", default-features = false }
 block2 = "0.6.2"
 dispatch2 = "0.3.1"

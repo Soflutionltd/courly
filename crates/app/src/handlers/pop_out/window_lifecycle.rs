@@ -126,6 +126,30 @@ impl ReadyApp {
         Task::batch([show, compose, iced::window::gain_focus(self.main_window_id)])
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn open_localvault_draft(
+        &mut self,
+        request: crate::localvault::Request,
+    ) -> Task<Message> {
+        if self.sidebar.accounts.is_empty() || request.reply.is_closed() {
+            return Task::none();
+        }
+        let state = ComposeState::new(&self.sidebar.accounts)
+            .with_from(self.last_new_message_from.as_ref());
+        let state = request.draft.populate(state);
+        let (id, open) = self.open_compose_window_for(state);
+        let ready = Task::perform(
+            async move {
+                let _ = request.reply.send(()).await;
+            },
+            |()| Message::Noop,
+        );
+        Task::batch([
+            open.chain(iced::window::gain_focus(id)).chain(ready),
+            self.resolve_compose_signature(id),
+        ])
+    }
+
     /// Start a new message whose subject and body come from a template.
     pub(crate) fn open_compose_from_template(
         &mut self,
