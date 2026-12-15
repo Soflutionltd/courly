@@ -80,6 +80,24 @@ struct File {
     contents: String,
 }
 
+// Keep the socket payload plain text. Only the official download address can
+// become a link, never markup or a destination supplied by an account name.
+const DOWNLOAD_PAGE: &str = "https://lobby.antoinep-templates.workers.dev/apps/localvault";
+
+fn invitation_html(body: &str) -> String {
+    let link = format!(r#"<a href="{DOWNLOAD_PAGE}">{DOWNLOAD_PAGE}</a>"#);
+    // Older versions put the URL at the end of the first instruction.
+    text_to_html(body)
+        .replace(
+            &format!("<div>{DOWNLOAD_PAGE}</div>"),
+            &format!("<div>{link}</div>"),
+        )
+        .replace(
+            &format!(" {DOWNLOAD_PAGE}</div>"),
+            &format!(" {link}</div>"),
+        )
+}
+
 impl Draft {
     fn parse(bytes: &[u8]) -> Option<Self> {
         let draft: Self = serde_json::from_slice(bytes).ok()?;
@@ -125,7 +143,7 @@ impl Draft {
     pub(crate) fn populate(self, state: ComposeState) -> ComposeState {
         let mut state = state.with_recipient(self.to);
         state.subject = self.subject;
-        state.body = rte::EditorState::from_html(&text_to_html(&self.body));
+        state.body = rte::EditorState::from_html(&invitation_html(&self.body));
         if let Some(file) = self.attachment {
             state.attachments.push(ComposeAttachment {
                 name: file.name,
@@ -199,6 +217,39 @@ pub(crate) fn subscription() -> iced::Subscription<Message> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn download_link_survives_the_editor_and_the_plain_text_version() {
+        for prefix in ["", "1. Download LocalVault at "] {
+            let body = format!("Hello\n\n{prefix}{DOWNLOAD_PAGE}\n2. Open the attachment.");
+            let mut state = Draft {
+                to: "team@example.invalid".into(),
+                subject: "Invitation".into(),
+                body,
+                attachment: None,
+            }
+            .populate(ComposeState::new(&[]));
+            state.signature =
+                crate::pop_out::compose::HtmlBlock::signature("<p>Test signature</p>");
+            let (html, text) = state.outgoing_body();
+            for version in [state.body.to_html(), state.draft_html(), html] {
+                assert!(version.contains(&format!(r#"href="{DOWNLOAD_PAGE}""#)));
+                assert_eq!(version.matches("<a ").count(), 1);
+            }
+            assert_eq!(text.matches("Test signature").count(), 1);
+            assert_eq!(text.matches(DOWNLOAD_PAGE).count(), 1);
+            assert!(text.contains("2. Open the attachment."));
+        }
+    }
+
+    #[test]
+    fn invitation_text_cannot_supply_html_or_an_alternate_target() {
+        let body = format!(
+            "<a href=\"https://example.invalid\">Download</a>\n{DOWNLOAD_PAGE}.invalid\nhttps://example.invalid/{DOWNLOAD_PAGE}"
+        );
+        let editor = rte::EditorState::from_html(&invitation_html(&body));
+        assert!(!editor.to_html().contains("<a "));
+    }
 
     #[test]
     fn only_a_matching_invitation_can_be_attached() {
