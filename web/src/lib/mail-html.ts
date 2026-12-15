@@ -37,23 +37,25 @@ export function escapeHtml(text: string): string {
 /**
  * The markup of an HTML mail made safe to show: links that would run code
  * are disarmed, tracking pixels are gone even when images are allowed,
- * and links have lost their tracking parameters.
+ * links have lost their tracking parameters, and a link whose text names
+ * another site says where it really goes (`linkLabel` writes those words).
  */
-function safeHtml(html: string, allowRemoteImages: boolean): string {
+function safeHtml(html: string, allowRemoteImages: boolean, linkLabel: (target: string) => string): string {
 	const untracked = withoutTrackingPixels(withoutUnsafeLinks(html)).html;
-	const linked = safeLinks(untracked);
+	const linked = safeLinks(untracked, linkLabel).html;
 	return allowRemoteImages ? linked : withoutRemoteImages(linked);
 }
 
 export function mailDocument(
 	body: { contentType: 'html' | 'text'; content: string },
-	allowRemoteImages: boolean
+	allowRemoteImages: boolean,
+	linkLabel: (target: string) => string = (target) => target
 ): string {
 	const images = allowRemoteImages ? 'data: https: http:' : 'data:';
 	const policy = `default-src 'none'; img-src ${images}; style-src 'unsafe-inline'; font-src data:`;
 	const content =
 		body.contentType === 'html'
-			? safeHtml(body.content, allowRemoteImages)
+			? safeHtml(body.content, allowRemoteImages, linkLabel)
 			:`<pre style="white-space:pre-wrap;font:inherit;margin:0">${escapeHtml(body.content)}</pre>`;
 	return (
 		'<!doctype html><html><head><meta charset="utf-8">' +
