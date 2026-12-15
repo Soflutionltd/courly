@@ -326,7 +326,9 @@ impl ReadyApp {
 
     /// Move the inline compose into its own window.
     pub(crate) fn pop_out_inline_compose(&mut self, id: iced::window::Id) -> Task<Message> {
-        if self.inline_compose != Some(id) {
+        if self.inline_compose != Some(id)
+            || matches!(self.pop_out_windows.get(&id), Some(PopOutWindow::Compose(s)) if s.pending_drops > 0)
+        {
             return Task::none();
         }
         self.inline_compose = None;

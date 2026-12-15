@@ -866,6 +866,8 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             state.pending_drops = state.pending_drops.saturating_sub(1);
             if let Some(reason) = accept_dropped_file(&mut state.attachments, file, limit) {
                 state.rejected_file = Some(reason);
+            } else {
+                state.draft_dirty = true;
             }
             super::types::link_oversized_attachments(&mut state.attachments);
             if state.shrink_photos {
@@ -1016,6 +1018,25 @@ mod tests {
             delivery: service_api::AttachmentDelivery::Attached,
             cloud_host: service_api::CloudAttachmentHost::Auto,
         })
+    }
+
+    #[test]
+    fn a_drop_marks_a_saved_draft_dirty_only_after_a_successful_read() {
+        let mut state = super::ComposeState::new(&[]);
+        state.saved_draft = true;
+        state.draft_dirty = false;
+        state.begin_drop();
+        assert!(!state.draft_dirty);
+        super::update_compose(
+            &mut state,
+            super::ComposeMessage::FileDropped {
+                file: file("one.pdf", 1024),
+                limit: MB,
+            },
+        );
+        assert!(state.draft_dirty);
+        assert_eq!(state.pending_drops, 0);
+        assert_eq!(state.attachments.len(), 1);
     }
 
     #[test]

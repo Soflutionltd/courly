@@ -84,13 +84,13 @@ impl ReadyApp {
     pub(crate) fn has_dirty_compose_drafts(&self) -> bool {
         self.pop_out_windows
             .values()
-            .any(|w| matches!(w, PopOutWindow::Compose(s) if s.draft_dirty))
+            .any(|w| matches!(w, PopOutWindow::Compose(s) if s.draft_dirty || s.pending_drops > 0))
     }
 
     /// Keep the main window visible and its editors alive on any failed save.
     pub(crate) fn save_changed_composes(&mut self) -> bool {
         let ids: Vec<_> = self.pop_out_windows.iter().filter_map(|(&id, window)| {
-            matches!(window, PopOutWindow::Compose(state) if state.draft_dirty && !state.sending)
+            matches!(window, PopOutWindow::Compose(state) if (state.draft_dirty || state.pending_drops > 0) && !state.sending)
                 .then_some(id)
         }).collect();
         ids.into_iter().all(|id| self.save_compose_draft_sync(id)) && self.save_waiting_composes()
@@ -168,6 +168,10 @@ impl ReadyApp {
         let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id) else {
             return true;
         };
+        // The asynchronous result still targets this composer. Keep it alive.
+        if state.pending_drops > 0 {
+            return false;
+        }
         if !state.draft_dirty || state.from_account.is_none() {
             return true;
         }
