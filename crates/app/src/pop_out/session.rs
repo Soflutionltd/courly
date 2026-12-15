@@ -85,6 +85,12 @@ pub struct ComposeDetail {
     pub caret: Option<CaretEntry>,
     #[serde(default)]
     pub attachments: Vec<AttachmentEntry>,
+    /// Retain the warning even when only the readable files could be saved.
+    #[serde(default)]
+    pub missing_draft_files: bool,
+    /// Earlier versions stored attachment bytes only in the session.
+    #[serde(default)]
+    pub files_in_draft: bool,
     /// The name each recipient was shown with, by address: a draft keeps
     /// the addresses alone.
     #[serde(default)]
@@ -158,6 +164,19 @@ pub struct CalendarSessionEntry {
 }
 
 impl SessionState {
+    /// Keep old attachment references until the draft is saved again.
+    /// No detached compose window needs to open to preserve these files.
+    pub(crate) fn legacy_draft_files(&self) -> Vec<ComposeSessionEntry> {
+        self.compose_windows
+            .iter()
+            .filter(|entry| {
+                !entry.detail.files_in_draft
+                    && (!entry.detail.attachments.is_empty() || entry.detail.missing_draft_files)
+            })
+            .cloned()
+            .collect()
+    }
+
     /// Load from disk. Falls back gracefully:
     /// 1. Try `session.json`.
     /// 2. Fall back to `window.json` (migrating from old format).
@@ -419,6 +438,32 @@ mod tests {
         let still: std::collections::HashSet<String> = [kept[0].file.clone()].into();
         prune_attachments(dir.path(), &still);
         assert_eq!(load_attachments(dir.path(), &kept).len(), 1);
+    }
+
+    #[test]
+    fn old_detached_files_remain_available_until_the_draft_owns_them() {
+        let dir = tempfile::tempdir().expect("profile");
+        let files = store_attachments(dir.path(), &[attachment("resume.txt", b"example")]);
+        let mut session = SessionState::default();
+        session.compose_windows.push(ComposeSessionEntry {
+            draft_id: "old-draft".into(),
+            detail: ComposeDetail {
+                attachments: files,
+                ..ComposeDetail::default()
+            },
+            width: 720.0,
+            height: 600.0,
+            x: None,
+            y: None,
+        });
+        let saved = session.legacy_draft_files();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(
+            load_attachments(dir.path(), &saved[0].detail.attachments).len(),
+            1
+        );
+        session.compose_windows[0].detail.files_in_draft = true;
+        assert!(session.legacy_draft_files().is_empty());
     }
 
     #[test]

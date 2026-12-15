@@ -8,22 +8,22 @@ If you're touching anything that lists, counts, opens, sends, or syncs a draft, 
 
 ### Local draft
 
-A composition the user has started but has not yet sent or synced to the provider. Stored in `local_drafts` (`crates/db/src/db/schema/04_compose.sql`).
+A composition the user has started but has not yet sent. It may have a synchronized provider copy. Stored in `local_drafts` (`crates/db/src/db/schema/04_compose.sql`).
 
 Key fields: `id` (primary key, TEXT, app-generated UUID), `account_id`, `to_addresses` / `cc_addresses` / `bcc_addresses`, `subject`, `body_html`, `reply_to_message_id`, `thread_id`, `from_email`, `signature_id`, `signature_separator_index`, `remote_draft_id`, `attachments`, `created_at`, `updated_at`, `sync_status`.
 
 `sync_status` is the state machine. The live transitions (`crates/db/src/db/queries_extra/draft_lifecycle.rs`) are `pending → sending → (row deleted on success)`, with `failed` reachable from any state:
 
-- `pending` (default) - saved locally, no remote submission attempted. Set by `persist_draft_pending_sync` and `SAVE_LOCAL_DRAFT_SQL`.
+- `pending` (default) - saved locally, awaiting provider draft synchronization. Set by `persist_draft_pending_sync` and `SAVE_LOCAL_DRAFT_SQL`.
 - `sending` - currently being submitted to the provider. Set by `mark_draft_sending_sync` at the start of `send_email` (`crates/service/src/actions/send.rs`).
 - `failed` - submission rejected. Set on send error (`mark_draft_failed_sync`), and on boot if a `'sending'` row is found stranded from a crashed send (`crates/db/src/db/queries_extra/account_sync_writes.rs`, also `pending_ops.rs`).
 
 On a successful send the row is deleted via `delete_draft_sync` (`draft_lifecycle.rs`) - the sent message returns through provider sync as a regular thread in the Sent folder, so the local row has no further purpose. Same `delete_draft_sync` underlies the `delete_draft` action in `crates/service/src/actions/send.rs`.
 
-Two additional values exist in the schema as forward-looking outbox/auto-save scaffolding but are not reached by current call sites:
+Two more states matter for the Drafts list.
 
-- `queued` - reserved for a future explicit-queue send pass. Today no caller writes it; boot sweeps any `'queued'` rows to `'failed'` (`db_mark_queued_drafts_failed_sync`, run via `BootPhase::SweepingQueuedDrafts` in `crates/service/src/boot.rs`).
-- `synced` - reserved for a future "draft persisted to the provider as a remote draft, not yet sent" flow. `db_mark_draft_synced` and `db_get_unsynced_drafts` (`crates/db/src/db/queries_extra/compose.rs`) are defined but currently uncalled; `get_local_draft_summaries` already filters `sync_status != 'synced'` in anticipation.
+- `queued` is reserved for queued submissions. The boot sweep marks stranded queued rows as failed.
+- `synced` means the provider accepted this version of the draft. The local summary is hidden to avoid showing the same draft twice.
 
 ### Server-synced draft
 
@@ -63,16 +63,16 @@ These defaults are the local-draft constructor contract. Any new field on `Threa
 
 ## Click semantics
 
-Clicking a row in the Drafts list diverges on `is_local_draft`:
+A click opens the inline composer in the main window. The selection handler in `crates/app/src/handlers/core.rs` delegates to `handlers/pop_out/draft_editor.rs`. Clicking the same draft again preserves unsaved edits. A late load cannot replace a different selection.
 
-- **Local draft** (`crates/app/src/handlers/core.rs`) - intercepted before reading-pane routing. Loads the full `DbLocalDraft` via `db_get_local_draft` and opens a compose pop-out for editing.
-- **Server-synced draft** - routes to the reading pane like any other thread.
+- **Local draft** loads the full row with `db_get_local_draft`. Restore saved attachments and block sending or saving an incomplete set until the user explicitly accepts the missing files.
+- **Server-synced draft** uses `db_draft_in_thread` to find the newest message with DRAFT membership in this account and thread, even if a newer reply exists. Reuse an exact local match. Otherwise, load the full message and visible attachments into an explicitly marked copy keyed by account and message. Never edit a snippet or overwrite the unlinked original.
 
 The visual cue is a "Draft" pill rendered in the thread card (`crates/app/src/ui/widgets/cards.rs`), shown only when `is_local_draft = true`. Synced drafts get no pill - they look like ordinary threads with the DRAFT folder membership reflected in the sidebar selection state.
 
 ## Lifecycle
 
-Today there is no "save as remote draft" path - a local draft stays in `local_drafts` until the user sends it. The synced-as-remote-draft scaffolding (`db_get_unsynced_drafts`, `db_mark_draft_synced` in `crates/db/src/db/queries_extra/compose.rs`) is in place but uncalled, awaiting an outbox/auto-save flow. Deletion goes through `delete_draft_sync` on the send path (see § Lifecycle § Send below); there is no separate remote-draft delete helper.
+`crates/service/src/draft_sync.rs` pushes pending drafts to supported providers. Successful synchronization records the remote ID and marks the row synced only if it has not changed during the upload.
 
 **Save**: the compose flow writes via `SAVE_LOCAL_DRAFT_SQL` (`crates/db/src/db/queries_extra/compose.rs`) with `sync_status = 'pending'`. Subsequent edits upsert the same `id` and reset `sync_status` back to `'pending'`.
 
@@ -85,9 +85,7 @@ Today there is no "save as remote draft" path - a local draft stays in `local_dr
 
 If the send was a reply/forward, a parallel `mark_send_intent` writeback runs against the source message (replied/forwarded flag), both provider-side and local. Failure of that side-effect is logged but does not fail the send.
 
-Server-synced drafts (the other half of the Drafts list) arrive through the normal sync pipeline as threads with `DRAFT` folder membership. They have no relationship to the `local_drafts` table - they're regular threads that happen to live in the DRAFT folder.
-
-`get_local_draft_summaries` filters `sync_status != 'synced'`, which is currently a no-op because nothing writes `'synced'`. The filter is in place for the future outbox flow.
+Server drafts arrive through the normal sync pipeline as threads with DRAFT membership. A matching `remote_draft_id` can link them to local state. The list excludes local summaries with `sync_status = 'synced'`.
 
 ## Count semantics
 

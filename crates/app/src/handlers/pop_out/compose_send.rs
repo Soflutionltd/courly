@@ -465,7 +465,7 @@ impl ReadyApp {
             .collect()
     }
 
-    /// Put a compose back where it was, inline or in its own window.
+    /// An undo or failed send always comes back to the main window.
     ///
     /// The message it holds was sent, then taken back or refused: it has
     /// not reached the server and may be newer than any saved draft. It is
@@ -482,15 +482,27 @@ impl ReadyApp {
         if let Some(account) = compose.from_account.as_ref() {
             self.show_local_draft_again(&account.id, &compose.draft_id);
         }
-        if compose.inline && self.release_inline_compose() {
+        compose.inline = true;
+        self.waiting_composes.push_back(compose);
+        if self.release_inline_compose() {
+            self.resume_waiting_compose();
+        } else {
+            // Keep the other editor and its unsaved text on screen.
+            self.save_waiting_composes();
+        }
+        self.show_mail_view()
+    }
+
+    pub(crate) fn resume_waiting_compose(&mut self) {
+        if self.inline_compose.is_none()
+            && self.main_close == crate::app::MainClose::NotAsked
+            && let Some(compose) = self.waiting_composes.pop_front()
+        {
             let id = iced::window::Id::unique();
             self.pop_out_windows
                 .insert(id, PopOutWindow::Compose(compose));
             self.inline_compose = Some(id);
-            return Task::none();
         }
-        compose.inline = false;
-        self.open_compose_window_for(*compose).1
     }
 
     /// Report a send that could not be handed to the Service.
@@ -651,7 +663,7 @@ impl ReadyApp {
     /// while it was being written. The send travels under its own id, so
     /// the Service only clears that one, and the saved copy would otherwise
     /// stay in Drafts.
-    fn delete_sent_draft(&self, compose: &ComposeState) -> Task<Message> {
+    fn delete_sent_draft(&mut self, compose: &ComposeState) -> Task<Message> {
         match compose.from_account.as_ref() {
             Some(account) => self.delete_draft(account.id.clone(), compose.draft_id.clone()),
             None => Task::none(),
@@ -889,20 +901,10 @@ fn prepare_compose_send(
         return Err(ComposeSendBlock::AlreadySending);
     }
 
-    if state
-        .to
-        .tokens
-        .iter()
-        .chain(&state.cc.tokens)
-        .chain(&state.bcc.tokens)
-        .any(|token| {
-            token.is_group
-                && (token.addresses().is_empty()
-                    || token.addresses().iter().any(|email| {
-                        !email.contains('@') || email.contains([',', ';', '\r', '\n'])
-                    }))
-        })
-    {
+    if state.missing_draft_files {
+        return Err(ComposeSendBlock::ValidationFailed);
+    }
+    if state.has_unresolved_group() {
         state.status = Some(t!("compose.unresolved_group").into_owned());
         return Err(ComposeSendBlock::ValidationFailed);
     }
@@ -1046,10 +1048,7 @@ mod tests {
         use crate::pop_out::compose::{BulkPasteBanner, GroupSaveSuccess, RecipientField};
         let mut state = sample_compose("Test", "<p>Message</p>")
             .with_recipient("second@example.invalid".into());
-        state.bcc = std::mem::replace(
-            &mut state.to,
-            crate::ui::token_input::TokenInputValue::new(),
-        );
+        state.bcc = std::mem::take(&mut state.to);
         state.bulk_paste_banner = Some(BulkPasteBanner {
             field: RecipientField::Bcc,
             count: 2,
@@ -1073,6 +1072,18 @@ mod tests {
         let request = prepare_compose_send(&mut state, false, false).expect("two valid recipients");
         assert!(request.to.is_empty() && request.cc.is_empty());
         assert_eq!(request.bcc, ["alice@example.com", "second@example.invalid"]);
+    }
+
+    #[test]
+    fn missing_files_need_explicit_acceptance_before_a_draft_can_be_sent() {
+        let mut state = sample_compose("Test", "<p>Message</p>");
+        state.missing_draft_files = true;
+        assert_eq!(
+            prepare_compose_send(&mut state, false, true).err(),
+            Some(ComposeSendBlock::ValidationFailed)
+        );
+        update_compose(&mut state, ComposeMessage::AcceptMissingDraftFiles);
+        assert!(prepare_compose_send(&mut state, false, true).is_ok());
     }
 
     #[test]

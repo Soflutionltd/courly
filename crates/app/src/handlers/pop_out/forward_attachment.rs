@@ -85,6 +85,7 @@ impl ReadyApp {
         };
         let mut state = ComposeState::new_reply(&self.sidebar.accounts, &mode, &source);
         state.attachments.push(attachment);
+        state.draft_dirty = true;
         self.open_inline_compose(state, mode)
     }
 }

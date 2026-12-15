@@ -55,6 +55,7 @@ mod db;
 mod desktop_notifications;
 mod display;
 mod domain_expiry;
+mod draft_files;
 mod draft_wal;
 mod favorites;
 mod font;

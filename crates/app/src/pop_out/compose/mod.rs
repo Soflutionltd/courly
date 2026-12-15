@@ -15,7 +15,6 @@ pub use helpers::mime_from_extension;
 pub use messages::{ComposeMessage, ComposeMode};
 #[cfg(test)]
 pub use quote::HtmlBlock;
-#[cfg(target_os = "macos")]
 pub(crate) use quote::text_to_html;
 pub use quote::{ComposePreview, ReplySource, embeddable_body};
 #[cfg(target_os = "macos")]

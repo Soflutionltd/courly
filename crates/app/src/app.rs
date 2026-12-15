@@ -139,6 +139,10 @@ pub struct ReadyApp {
     /// Drafts written to the draft WAL and not yet handed to the Service,
     /// which saves them into `local_drafts` for the Drafts folder to show.
     pub(crate) drafts_to_save: Vec<rtsk::db::queries_extra::SaveLocalDraftParams>,
+    pub(crate) legacy_draft_files: Vec<crate::pop_out::session::ComposeSessionEntry>,
+    /// An undo or failed send whose editor is blocked by a failed save.
+    pub(crate) waiting_composes:
+        std::collections::VecDeque<Box<crate::pop_out::compose::ComposeState>>,
     /// Dialog opened from the sidebar folder menu.
     pub(crate) folder_dialog: Option<crate::ui::folder_dialog::FolderDialog>,
     /// Dialog writing a commitment down from the open mail.
@@ -587,6 +591,8 @@ impl ReadyApp {
             pending_chord: None,
             pending_permanent_delete: None,
             drafts_to_save: Vec::new(),
+            legacy_draft_files: session.legacy_draft_files(),
+            waiting_composes: Default::default(),
             folder_dialog: None,
             commitment_dialog: None,
             commitment_list: None,
@@ -1204,6 +1210,7 @@ impl App {
             },
             App::Ready(ready) => {
                 let task = ready.update(message);
+                ready.resume_waiting_compose();
                 ready.thread_list.date_groups = ready.settings.thread_date_groups;
                 ready.thread_list.oldest_first = ready.settings.list_oldest_first;
                 ready.sidebar.text_size =

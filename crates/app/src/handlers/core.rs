@@ -239,6 +239,9 @@ impl ReadyApp {
                 self.thread_list.clear_multi_select();
                 Task::batch([self.handle_select_thread(idx), self.schedule_window_save()])
             }
+            ThreadListEvent::SelectedRowClicked(idx) if self.is_draft_row(idx) => {
+                self.edit_draft_row(idx)
+            }
             ThreadListEvent::SelectedRowClicked(idx) => {
                 // Clicking the conversation being answered goes back to
                 // reading it; the reply waits in Drafts.
@@ -1878,25 +1881,12 @@ impl ReadyApp {
             // being written is saved first, since quitting from there ends
             // the process without another close request.
             if self.settings.keep_running && self.main_close == crate::app::MainClose::NotAsked {
+                if !self.save_changed_composes() {
+                    return Task::none();
+                }
                 match crate::keep_running::hide_app() {
                     Ok(()) => {
                         self.persist_window_state();
-                        // Only what changed since its last save is written.
-                        // The compose windows stay open: forcing a draft
-                        // for a reply nobody typed in, as a real close
-                        // does to restore it at the next launch, would
-                        // leave that draft behind once its window closes.
-                        let composes: Vec<_> = self
-                            .pop_out_windows
-                            .iter()
-                            .filter_map(|(&window_id, window)| {
-                                matches!(window, PopOutWindow::Compose(compose) if compose.draft_dirty)
-                                    .then_some(window_id)
-                            })
-                            .collect();
-                        for window_id in composes {
-                            self.save_compose_draft_sync(window_id);
-                        }
                         return self.schedule_background_trim();
                     }
                     Err(error) => log::info!("Closing the main window quits: {error}"),
@@ -1958,32 +1948,26 @@ impl ReadyApp {
         }
         self.main_close = crate::app::MainClose::Closing;
         self.note_view_offsets(place);
-        self.install_ready_update_on_quit();
         let id = self.main_window_id;
         {
             log::info!("Main window closing, saving state");
-            // A message being written is found again at the next launch
-            // from its draft: one with content, or a reply, gets one even
-            // when nothing changed since it was opened.
+            // A new reply needs a draft for session restore even without
+            // edits. Do not rewrite an untouched synchronized draft or an
+            // incomplete manifest just because the user is quitting.
             for window in self.pop_out_windows.values_mut() {
                 if let PopOutWindow::Compose(compose) = window
+                    && !compose.saved_draft
                     && (compose.has_user_content() || compose.reply_thread_id.is_some())
                 {
                     compose.draft_dirty = true;
                 }
             }
-            self.persist_window_state();
-            // Save dirty compose drafts synchronously before destroying windows
-            let compose_ids: Vec<_> = self
-                .pop_out_windows
-                .iter()
-                .filter_map(|(&win_id, w)| {
-                    matches!(w, PopOutWindow::Compose(s) if s.draft_dirty).then_some(win_id)
-                })
-                .collect();
-            for win_id in compose_ids {
-                self.save_compose_draft_sync(win_id);
+            if !self.save_changed_composes() {
+                self.main_close = crate::app::MainClose::NotAsked;
+                return Task::none();
             }
+            self.persist_window_state();
+            self.install_ready_update_on_quit();
             let inline = self.inline_compose.take();
             let mut tasks: Vec<Task<Message>> = self
                 .pop_out_windows
@@ -2019,6 +2003,9 @@ impl ReadyApp {
         // Another conversation starts at its top.
         self.view_offsets.1 = 0.0;
         self.reading_anchor = None;
+        if self.is_draft_row(idx) {
+            return self.edit_draft_row(idx);
+        }
         let selected_id = self.thread_list.threads.get(idx).map(|t| t.id.clone());
         self.leave_inline_compose(selected_id.as_deref());
         let thread = self.thread_list.threads.get(idx);
@@ -2033,21 +2020,6 @@ impl ReadyApp {
             return task;
         }
         let thread = self.thread_list.threads.get(idx);
-
-        // Local drafts reopen in the compose instead of the message view.
-        if let Some(t) = thread
-            && t.is_local_draft
-        {
-            let draft_id = t.id.clone();
-            let db = Arc::clone(&self.db);
-            return Task::perform(
-                async move {
-                    let core_db = db.read_db_state();
-                    rtsk::db::queries_extra::db_get_local_draft(&core_db, draft_id).await
-                },
-                Message::LocalDraftLoaded,
-            );
-        }
 
         self.reading_pane.set_thread(thread);
 

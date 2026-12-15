@@ -271,6 +271,25 @@ fn compose_header<'a>(
     // The rule under the header closes the subject row.
     fields = fields.push(field_row(subject_row.into()));
 
+    if state.missing_draft_files {
+        let acknowledge = Message::PopOut(
+            window_id,
+            PopOutMessage::Compose(ComposeMessage::AcceptMissingDraftFiles),
+        );
+        fields = fields.push(widgets::divider()).push(
+            column![
+                text(t!("compose.draft_files_missing"))
+                    .size(TEXT_LG)
+                    .style(text::danger),
+                button(text(t!("compose.continue_without_files")).size(TEXT_LG))
+                    .style(theme::ButtonClass::Action.style())
+                    .padding(PAD_ICON_BTN)
+                    .on_press(acknowledge),
+            ]
+            .padding(PAD_INPUT)
+            .spacing(SPACE_XXS),
+        );
+    }
     if let Some(ref status) = state.status {
         fields = fields.push(widgets::divider()).push(
             container(
@@ -879,28 +898,134 @@ fn compose_footer<'a>(
     window_id: iced::window::Id,
     state: &'a ComposeState,
 ) -> Element<'a, Message> {
-    let discard_msg = if state.has_user_content() {
-        ComposeMessage::ToggleDiscardConfirm
-    } else {
-        ComposeMessage::Discard
+    iced::widget::responsive(move |size| footer_actions(window_id, state, size.width))
+        .height(Length::Shrink)
+        .into()
+}
+
+fn footer_actions<'a>(
+    window_id: iced::window::Id,
+    state: &'a ComposeState,
+    width: f32,
+) -> Element<'a, Message> {
+    use iced::widget::tooltip;
+    let full = width >= COMPOSE_FOOTER_ALL_LABELS;
+    let regular = width >= COMPOSE_FOOTER_MAIN_LABELS;
+    let narrow = width < COMPOSE_FOOTER_COMPACT;
+    let message = |action| Message::PopOut(window_id, PopOutMessage::Compose(action));
+    let tool = |glyph: iced::widget::Text<'a>,
+                label: std::borrow::Cow<'static, str>,
+                visible: bool,
+                active: bool,
+                action: ComposeMessage|
+     -> Element<'a, Message> {
+        let style = if active {
+            theme::ButtonClass::Chip { active: true }
+        } else {
+            theme::ButtonClass::Action
+        };
+        let icon = glyph.size(ICON_LG);
+        if visible {
+            button(
+                row![icon, text(label).size(TEXT_LG)]
+                    .spacing(SPACE_XXS)
+                    .align_y(Alignment::Center),
+            )
+            .style(style.style())
+            .on_press(message(action))
+            .padding(iced::Padding {
+                left: PAD_ICON_BTN.left,
+                right: PAD_ICON_BTN.right,
+                ..PAD_BUTTON
+            })
+            .into()
+        } else {
+            let padding = if narrow {
+                iced::Padding::from(SPACE_XXS)
+            } else {
+                PAD_ICON_BTN
+            };
+            tooltip(
+                button(icon)
+                    .style(style.style())
+                    .on_press(message(action))
+                    .padding(padding),
+                container(
+                    text(label)
+                        .size(TEXT_SM)
+                        .style(theme::TextClass::OnPrimary.style()),
+                )
+                .padding(PAD_BADGE)
+                .style(theme::ContainerClass::Floating.style()),
+                tooltip::Position::Top,
+            )
+            .into()
+        }
     };
-
-    let discard_btn = button(
-        row![
-            icon::trash().size(ICON_LG),
-            text(t!("compose.discard")).size(TEXT_LG),
-        ]
-        .spacing(SPACE_XXS)
-        .align_y(Alignment::Center),
-    )
-    .style(theme::ButtonClass::Action.style())
-    .on_press(Message::PopOut(
-        window_id,
-        PopOutMessage::Compose(discard_msg),
-    ))
-    .padding(PAD_BUTTON);
-
-    let send_btn = button(
+    let discard =
+        if state.has_user_content() || !state.attachments.is_empty() || !state.subject.is_empty() {
+            ComposeMessage::ToggleDiscardConfirm
+        } else {
+            ComposeMessage::Discard
+        };
+    let mut actions = row![
+        tool(
+            icon::trash(),
+            t!("compose.discard"),
+            regular,
+            false,
+            discard
+        ),
+        tool(
+            icon::paperclip(),
+            t!("compose.attach"),
+            regular,
+            false,
+            ComposeMessage::AttachFiles
+        ),
+        tool(
+            icon::download(),
+            t!("compose.save"),
+            regular,
+            false,
+            ComposeMessage::SaveDraftNow
+        ),
+        tool(
+            icon::eye(),
+            t!("compose.read_receipt"),
+            full,
+            state.request_read_receipt,
+            ComposeMessage::ToggleReadReceipt
+        ),
+    ]
+    .align_y(Alignment::Center);
+    if state.inline {
+        actions = actions.push(tool(
+            icon::external_link(),
+            t!("compose.pop_out"),
+            full,
+            false,
+            ComposeMessage::PopOut,
+        ));
+    }
+    actions = actions.push(Space::new().width(Length::Fill));
+    if state.ai_enabled {
+        actions = actions.push(tool(
+            icon::sparkles(),
+            t!("compose.ai.button"),
+            full,
+            state.ai_menu_open,
+            ComposeMessage::ToggleAiMenu,
+        ));
+    }
+    let schedule = tool(
+        icon::clock(),
+        t!("compose.schedule.button"),
+        regular,
+        state.schedule_menu_open,
+        ComposeMessage::ToggleScheduleMenu,
+    );
+    let send = button(
         row![
             icon::send().size(ICON_LG).color(theme::ON_AVATAR),
             text(t!("compose.send"))
@@ -911,137 +1036,22 @@ fn compose_footer<'a>(
         .align_y(Alignment::Center),
     )
     .style(theme::ButtonClass::Primary.style())
-    .on_press(Message::PopOut(
-        window_id,
-        PopOutMessage::Compose(ComposeMessage::Send),
-    ))
-    .padding(PAD_BUTTON);
-
-    let attach_btn = button(
-        row![
-            icon::paperclip().size(ICON_LG),
-            text(t!("compose.attach")).size(TEXT_LG),
-        ]
-        .spacing(SPACE_XXS)
-        .align_y(Alignment::Center),
+    .on_press_maybe((!state.missing_draft_files).then(|| message(ComposeMessage::Send)))
+    .padding(if narrow { PAD_ICON_BTN } else { PAD_BUTTON });
+    container(
+        actions
+            .push(schedule)
+            .push(Space::new().width(SPACE_XS))
+            .push(send),
     )
-    .style(theme::ButtonClass::Action.style())
-    .on_press(Message::PopOut(
-        window_id,
-        PopOutMessage::Compose(ComposeMessage::AttachFiles),
-    ))
-    .padding(PAD_BUTTON);
-
-    let save_btn = button(
-        row![
-            icon::download().size(ICON_LG),
-            text(t!("compose.save")).size(TEXT_LG),
-        ]
-        .spacing(SPACE_XXS)
-        .align_y(Alignment::Center),
-    )
-    .style(theme::ButtonClass::Action.style())
-    .on_press(Message::PopOut(
-        window_id,
-        PopOutMessage::Compose(ComposeMessage::SaveDraftNow),
-    ))
-    .padding(PAD_BUTTON);
-
-    let receipt_btn = button(
-        row![
-            icon::eye().size(ICON_LG),
-            text(t!("compose.read_receipt")).size(TEXT_LG),
-        ]
-        .spacing(SPACE_XXS)
-        .align_y(Alignment::Center),
-    )
-    // Off, it looks like its neighbours; only a requested receipt is tinted.
-    .style(if state.request_read_receipt {
-        theme::ButtonClass::Chip { active: true }.style()
-    } else {
-        theme::ButtonClass::Action.style()
+    .padding(iced::Padding {
+        top: PAD_CONTENT.top,
+        right: if narrow { SPACE_XS } else { PAD_CONTENT.right },
+        bottom: PAD_CONTENT.bottom,
+        left: PAD_CONTENT.left - PAD_BUTTON.left,
     })
-    .on_press(Message::PopOut(
-        window_id,
-        PopOutMessage::Compose(ComposeMessage::ToggleReadReceipt),
-    ))
-    .padding(PAD_BUTTON);
-
-    let mut footer_row =
-        row![discard_btn, attach_btn, save_btn, receipt_btn].align_y(Alignment::Center);
-    if state.inline {
-        footer_row = footer_row.push(
-            button(
-                row![
-                    icon::external_link().size(ICON_LG),
-                    text(t!("compose.pop_out")).size(TEXT_LG)
-                ]
-                .spacing(SPACE_XXS)
-                .align_y(Alignment::Center),
-            )
-            .style(theme::ButtonClass::Action.style())
-            .on_press(Message::PopOut(
-                window_id,
-                PopOutMessage::Compose(ComposeMessage::PopOut),
-            ))
-            .padding(PAD_BUTTON),
-        );
-    }
-    let schedule_btn = button(
-        row![
-            icon::clock().size(ICON_LG),
-            text(t!("compose.schedule.button")).size(TEXT_LG),
-        ]
-        .spacing(SPACE_XXS)
-        .align_y(Alignment::Center),
-    )
-    .style(if state.schedule_menu_open {
-        theme::ButtonClass::Chip { active: true }.style()
-    } else {
-        theme::ButtonClass::Action.style()
-    })
-    .on_press(Message::PopOut(
-        window_id,
-        PopOutMessage::Compose(ComposeMessage::ToggleScheduleMenu),
-    ))
-    .padding(PAD_BUTTON);
-
-    let mut footer_row = footer_row.push(Space::new().width(Length::Fill));
-    if state.ai_enabled {
-        let ai_btn = button(
-            row![
-                icon::sparkles().size(ICON_LG),
-                text(t!("compose.ai.button")).size(TEXT_LG),
-            ]
-            .spacing(SPACE_XXS)
-            .align_y(Alignment::Center),
-        )
-        .style(if state.ai_menu_open {
-            theme::ButtonClass::Chip { active: true }.style()
-        } else {
-            theme::ButtonClass::Action.style()
-        })
-        .on_press(Message::PopOut(
-            window_id,
-            PopOutMessage::Compose(ComposeMessage::ToggleAiMenu),
-        ))
-        .padding(PAD_BUTTON);
-        footer_row = footer_row.push(ai_btn).push(Space::new().width(SPACE_XS));
-    }
-    let footer_row = footer_row
-        .push(schedule_btn)
-        .push(Space::new().width(SPACE_XS))
-        .push(send_btn);
-
-    container(footer_row)
-        .padding(iced::Padding {
-            top: PAD_CONTENT.top,
-            right: PAD_CONTENT.right,
-            bottom: PAD_CONTENT.bottom,
-            left: PAD_CONTENT.left - PAD_BUTTON.left,
-        })
-        .width(Length::Fill)
-        .into()
+    .width(Length::Fill)
+    .into()
 }
 
 fn ai_rewrite_bar<'a>(

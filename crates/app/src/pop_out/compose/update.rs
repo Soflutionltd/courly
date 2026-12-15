@@ -158,6 +158,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             state.draft_dirty = true;
         }
         ComposeMessage::FromAccountChanged(account) => {
+            state.draft_dirty = true;
             state.from_account = Some(account);
             state.from_dropdown_open = false;
         }
@@ -165,6 +166,13 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             state.from_dropdown_open = !state.from_dropdown_open;
         }
         ComposeMessage::ShowCc => state.show_cc = true,
+        ComposeMessage::AcceptMissingDraftFiles => {
+            if state.missing_draft_files {
+                state.missing_draft_files = false;
+                state.status = None;
+                state.draft_dirty = true;
+            }
+        }
         ComposeMessage::ToggleReadReceipt => {
             state.request_read_receipt = !state.request_read_receipt;
         }
@@ -761,6 +769,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             // Handled by the pop-out handler (async file picker)
         }
         ComposeMessage::FilesSelected { files, rejected } => {
+            state.draft_dirty |= !files.is_empty();
             state.attachments.extend(files);
             if rejected.is_some() {
                 state.rejected_file = rejected;
@@ -772,6 +781,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         }
         ComposeMessage::RemoveAttachment(idx) => {
             if idx < state.attachments.len() {
+                state.draft_dirty = true;
                 let removed = state.attachments.remove(idx);
                 if let Some(path) = removed.data.file_path() {
                     crate::pop_out::session::remove_owned_temp_archive(path);
@@ -780,6 +790,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         }
         ComposeMessage::ToggleAttachmentDelivery(idx) => {
             if let Some(attachment) = state.attachments.get_mut(idx) {
+                state.draft_dirty = true;
                 if attachment.is_disk_backed() {
                     // Files exceeding the inline mail limit stay on disk and
                     // always travel as cloud links.
@@ -810,6 +821,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         }
         ComposeMessage::SetAttachmentCloudHost(idx, host) => {
             if let Some(attachment) = state.attachments.get_mut(idx) {
+                state.draft_dirty = true;
                 attachment.cloud_host = host;
             }
             state.open_attachment_host_menu = None;

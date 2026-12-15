@@ -459,6 +459,7 @@ pub fn dispatch_autocomplete_search(
                     }
                 }
             }
+            results.retain(|entry| !entry.is_group || !entry.group_members.is_empty());
             Ok(results)
         },
         move |results| {

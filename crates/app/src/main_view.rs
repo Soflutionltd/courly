@@ -479,7 +479,12 @@ impl ReadyApp {
         else {
             return Some((id, &**state));
         };
-        (selected.id == reply_thread_id || selected.id == state.draft_id).then_some((id, &**state))
+        // The source draft may belong to a different thread from the
+        // reply. A failed save must also leave the editor within reach.
+        (state.draft_dirty
+            || selected.id == reply_thread_id
+            || state.edits_draft_row(&selected.account_id, &selected.id))
+        .then_some((id, &**state))
     }
 
     pub(crate) fn handle_divider_drag(&mut self, point: Point) -> Task<Message> {
