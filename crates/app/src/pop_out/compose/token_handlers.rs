@@ -57,6 +57,7 @@ pub(super) fn handle_recipient_token_input(
                     label,
                     is_group,
                     group_id: match_entry.group_id,
+                    group_members: match_entry.group_members,
                     member_count: match_entry.member_count,
                 });
                 target.text.clear();
@@ -360,6 +361,7 @@ fn push_parsed_recipients(
             label,
             is_group: false,
             group_id: None,
+            group_members: Vec::new(),
             member_count: None,
         });
         added += 1;

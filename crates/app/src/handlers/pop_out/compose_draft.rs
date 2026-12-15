@@ -8,19 +8,11 @@ use rtsk::db::queries_extra::SaveLocalDraftParams;
 
 /// Convert token input tokens into a comma-separated string of email addresses.
 fn tokens_to_csv(tokens: &[crate::ui::token_input::Token]) -> Option<String> {
-    if tokens.is_empty() {
-        return None;
-    }
-    Some(
-        tokens
-            .iter()
-            .map(|t| t.email.as_str())
-            .collect::<Vec<_>>()
-            .join(","),
-    )
+    let emails = crate::ui::token_input::recipient_addresses(tokens);
+    (!emails.is_empty()).then(|| emails.join(","))
 }
 
-fn draft_params_from_compose(
+pub(super) fn draft_params_from_compose(
     state: &crate::pop_out::compose::ComposeState,
 ) -> SaveLocalDraftParams {
     let account_id = state

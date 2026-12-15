@@ -30,6 +30,7 @@ pub(super) fn csv_to_token_input(csv: Option<&str>) -> TokenInputValue {
             label: addr.to_string(),
             is_group: false,
             group_id: None,
+            group_members: Vec::new(),
             member_count: None,
         });
     }

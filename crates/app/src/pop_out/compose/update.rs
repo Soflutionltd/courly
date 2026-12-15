@@ -9,6 +9,18 @@ use super::state::ComposeState;
 use super::token_handlers::handle_recipient_token_input;
 use super::types::{ComposeTokenDrag, ContextMenuKind, RecipientField, TokenContextMenuState};
 
+fn pasted_addresses(
+    tokens: &[token_input::Token],
+    pasted: &std::collections::HashSet<TokenId>,
+) -> Vec<String> {
+    tokens
+        .iter()
+        .filter(|token| pasted.contains(&token.id))
+        .flat_map(token_input::Token::addresses)
+        .cloned()
+        .collect()
+}
+
 /// Update compose state for a given message.
 ///
 /// NOTE: The caller (`handlers/pop_out.rs`) must check
@@ -246,6 +258,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                     label,
                     is_group: match_entry.is_group,
                     group_id: match_entry.group_id,
+                    group_members: match_entry.group_members,
                     member_count: match_entry.member_count,
                 });
                 target.text.clear();
@@ -253,6 +266,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                 state.autocomplete.highlighted = None;
                 state.autocomplete.forget_offer = None;
                 state.autocomplete.query.clear();
+                state.draft_dirty = true;
             }
         }
         ComposeMessage::AutocompleteNavigate(delta) => {
@@ -386,6 +400,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                         label,
                         is_group: false,
                         group_id: None,
+                        group_members: Vec::new(),
                         member_count: None,
                     });
                 }
@@ -501,6 +516,12 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                     .iter()
                     .position(|t| pasted.contains(&t.id))
                     .unwrap_or(target.tokens.len());
+                let group_members = pasted_addresses(&target.tokens, &pasted);
+                if group_members.len() != pasted.len() || group_members.is_empty() {
+                    state.save_group_dialog_open = false;
+                    state.save_group_in_flight = false;
+                    return;
+                }
                 target.tokens.retain(|t| !pasted.contains(&t.id));
                 let id = target.next_token_id();
                 target.tokens.insert(
@@ -511,6 +532,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                         label: success.name.clone(),
                         is_group: true,
                         group_id: Some(success.group_id),
+                        group_members,
                         member_count: Some(success.member_count),
                     },
                 );
@@ -561,6 +583,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                 .iter()
                 .position(|t| pasted.contains(&t.id))
                 .unwrap_or(target.tokens.len());
+            let group_members = pasted_addresses(&target.tokens, &pasted);
             target.tokens.retain(|t| !pasted.contains(&t.id));
             if !already_present {
                 let id = target.next_token_id();
@@ -572,6 +595,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
                         label: matched.name,
                         is_group: true,
                         group_id: Some(matched.id),
+                        group_members,
                         member_count: Some(matched.member_count),
                     },
                 );

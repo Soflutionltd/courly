@@ -715,6 +715,7 @@ pub(crate) fn push_recipient(input: &mut TokenInputValue, name: Option<String>, 
         email,
         is_group: false,
         group_id: None,
+        group_members: Vec::new(),
         member_count: None,
     });
 }

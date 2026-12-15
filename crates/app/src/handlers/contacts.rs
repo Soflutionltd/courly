@@ -446,6 +446,19 @@ pub fn dispatch_autocomplete_search(
             let mut results = db.search_autocomplete(query, limit).await?;
             results.retain(|contact| contact.is_group || !hidden.hides(&contact.email));
             results.truncate(AUTOCOMPLETE_RESULTS);
+            // Resolve only the visible suggestions, off the UI thread, so
+            // even an immediate save after selection has all the recipients.
+            for result in &mut results {
+                if let Some(id) = &result.group_id {
+                    match db.expand_contact_group(id.clone()).await {
+                        Ok(members) => {
+                            result.group_members =
+                                members.into_iter().map(|(email, _)| email).collect();
+                        }
+                        Err(_) => log::warn!("Could not resolve a contact group"),
+                    }
+                }
+            }
             Ok(results)
         },
         move |results| {

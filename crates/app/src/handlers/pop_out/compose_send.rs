@@ -45,7 +45,8 @@ fn held_send_row(
         .iter()
         .chain(&compose.cc.tokens)
         .chain(&compose.bcc.tokens)
-        .map(|token| token.email.as_str())
+        .flat_map(crate::ui::token_input::Token::addresses)
+        .map(String::as_str)
         .collect();
     let (_, body_text) = compose.outgoing_body();
     Some(crate::db::Thread {
@@ -183,7 +184,8 @@ impl ReadyApp {
             .iter()
             .chain(&compose.cc.tokens)
             .chain(&compose.bcc.tokens)
-            .map(|token| token.email.as_str())
+            .flat_map(crate::ui::token_input::Token::addresses)
+            .map(String::as_str)
             .collect();
         let (_, body) = compose.outgoing_body();
         Some(crate::ui::reading_pane::HeldSendPreview {
@@ -887,9 +889,27 @@ fn prepare_compose_send(
         return Err(ComposeSendBlock::AlreadySending);
     }
 
-    let has_recipients =
-        !state.to.tokens.is_empty() || !state.cc.tokens.is_empty() || !state.bcc.tokens.is_empty();
-    if !has_recipients {
+    if state
+        .to
+        .tokens
+        .iter()
+        .chain(&state.cc.tokens)
+        .chain(&state.bcc.tokens)
+        .any(|token| {
+            token.is_group
+                && (token.addresses().is_empty()
+                    || token.addresses().iter().any(|email| {
+                        !email.contains('@') || email.contains([',', ';', '\r', '\n'])
+                    }))
+        })
+    {
+        state.status = Some(t!("compose.unresolved_group").into_owned());
+        return Err(ComposeSendBlock::ValidationFailed);
+    }
+    let to = crate::ui::token_input::recipient_addresses(&state.to.tokens);
+    let cc = crate::ui::token_input::recipient_addresses(&state.cc.tokens);
+    let bcc = crate::ui::token_input::recipient_addresses(&state.bcc.tokens);
+    if to.is_empty() && cc.is_empty() && bcc.is_empty() {
         state.status = Some(t!("compose.add_recipient_status").into_owned());
         return Err(ComposeSendBlock::ValidationFailed);
     }
@@ -917,10 +937,6 @@ fn prepare_compose_send(
     } else {
         account_info.email.clone()
     };
-
-    let to: Vec<String> = state.to.tokens.iter().map(|t| t.email.clone()).collect();
-    let cc: Vec<String> = state.cc.tokens.iter().map(|t| t.email.clone()).collect();
-    let bcc: Vec<String> = state.bcc.tokens.iter().map(|t| t.email.clone()).collect();
 
     let subject = Some(state.full_subject()).filter(|subject| !subject.is_empty());
 
@@ -1023,6 +1039,52 @@ mod tests {
         state.subject = subject.to_string();
         state.body = rte::EditorState::from_html(body_html);
         state
+    }
+
+    #[test]
+    fn a_newly_saved_group_keeps_all_members_in_the_original_field() {
+        use crate::pop_out::compose::{BulkPasteBanner, GroupSaveSuccess, RecipientField};
+        let mut state = sample_compose("Test", "<p>Message</p>")
+            .with_recipient("second@example.invalid".into());
+        state.bcc = std::mem::replace(
+            &mut state.to,
+            crate::ui::token_input::TokenInputValue::new(),
+        );
+        state.bulk_paste_banner = Some(BulkPasteBanner {
+            field: RecipientField::Bcc,
+            count: 2,
+            token_ids: state.bcc.tokens.iter().map(|t| t.id).collect(),
+        });
+        update_compose(
+            &mut state,
+            ComposeMessage::GroupSaveResult(Ok(GroupSaveSuccess {
+                group_id: "group".into(),
+                name: "Team".into(),
+                member_count: 2,
+            })),
+        );
+        assert_eq!(state.bcc.tokens.len(), 1);
+        assert!(state.bcc.tokens[0].is_group);
+        let saved = super::super::compose_draft::draft_params_from_compose(&state);
+        assert_eq!(
+            saved.bcc_addresses.as_deref(),
+            Some("alice@example.com,second@example.invalid")
+        );
+        let request = prepare_compose_send(&mut state, false, false).expect("two valid recipients");
+        assert!(request.to.is_empty() && request.cc.is_empty());
+        assert_eq!(request.bcc, ["alice@example.com", "second@example.invalid"]);
+    }
+
+    #[test]
+    fn an_unresolved_group_blocks_the_whole_send_even_when_confirmed() {
+        let mut state = sample_compose("Test", "<p>Message</p>").with_recipient(String::new());
+        state.to.tokens[1].is_group = true;
+        assert_eq!(
+            prepare_compose_send(&mut state, false, true).err(),
+            Some(ComposeSendBlock::ValidationFailed)
+        );
+        assert!(state.status.is_some());
+        assert!(!state.sending);
     }
 
     #[test]
