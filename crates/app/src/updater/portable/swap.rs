@@ -7,10 +7,7 @@ pub(super) fn activate(current: &Path, next: &Path) -> io::Result<()> {
     fs::rename(current, &previous)?;
     if let Err(error) = fs::rename(next, current) {
         fs::rename(&previous, current).map_err(|restore| {
-            io::Error::other(format!(
-                "{error}. Restore {}: {restore}",
-                previous.display()
-            ))
+            io::Error::other(format!("{error} ({}: {restore})", previous.display()))
         })?;
         return Err(error);
     }
