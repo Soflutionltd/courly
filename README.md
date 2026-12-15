@@ -31,7 +31,7 @@
 - **Yes, if** you use a Mac, your mail is on Microsoft 365 or Outlook.com (or on an IMAP or JMAP server, and you are ready to report what breaks), and you accept software that changes every week.
 - **Probably not, if** your main mailbox is a Google account. The public source contains no Google OAuth client ID, so the Google sign-in of the add-account screen has nothing to sign in with ([details](#accounts-and-protocols)).
 - **Probably not, if** you need Exchange on your own servers (EWS or ActiveSync), CalDAV calendars, PGP or S/MIME, or a client that has been through a security audit.
-- **Windows x64 preview.** Download the [portable ZIP](https://github.com/Soflutionltd/courly/releases/tag/windows), extract it to a writable local folder and start `courly.exe`. Install 0.2.27 manually once to migrate. Further updates require a signed archive with the matching version. There is no Authenticode signature. Keep your existing mail client during evaluation.
+- **Windows x64 preview.** Download the [portable ZIP](https://github.com/Soflutionltd/courly/releases/tag/windows), extract it to a writable local folder and start `courly.exe`. For versions before 0.2.27, install the current ZIP manually once to migrate. Further updates require a signed archive with the matching version. There is no Authenticode signature. Keep your existing mail client during evaluation.
 
 Systems include macOS 13 or later for Apple silicon or Intel, and an experimental Windows x64 build. Interface in English and French.
 

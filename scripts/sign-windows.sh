@@ -26,7 +26,7 @@ if 'version:' + version not in comment.split('\t'):
     raise ValueError('Signed version mismatch')
 manifest = {
     'version': version,
-    'notes': 'Windows x64 portable release with verified updates and a fallback for unavailable system fonts.',
+    'notes': 'Fix Microsoft sign-in on Windows. The browser now receives the full sign-in link. Moving mail between accounts requests additional permission only when needed.',
     'pub_date': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
     'platforms': {'windows-x86_64': {
         'signature': signature,
