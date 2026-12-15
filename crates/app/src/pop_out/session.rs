@@ -184,6 +184,41 @@ impl SessionState {
 }
 
 const ATTACHMENTS_DIR: &str = "compose-attachments";
+const FOLDER_ARCHIVE_PREFIX: &str = "folder-";
+
+/// Directory under `data_dir` where compose attachment copies and temporary
+/// folder archives live (pruned automatically on session save).
+pub fn folder_archive_dir(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join(ATTACHMENTS_DIR)
+}
+
+/// True when `path` is a temporary folder `.zip` created by Courly inside
+/// `compose-attachments/`.
+pub fn is_owned_temp_archive(path: &std::path::Path) -> bool {
+    let parent_ok = path
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        == Some(ATTACHMENTS_DIR);
+    let name_ok = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with(FOLDER_ARCHIVE_PREFIX) && n.ends_with(".zip"));
+    parent_ok && name_ok
+}
+
+/// Remove a temporary folder archive created by Courly; ignores external user files.
+pub fn remove_owned_temp_archive(path: &std::path::Path) {
+    if is_owned_temp_archive(path)
+        && let Err(error) = std::fs::remove_file(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!(
+            "session: cannot remove temp archive {}: {error}",
+            path.display()
+        );
+    }
+}
 
 /// Keep the bytes of `attachments` on disk, one file per distinct content,
 /// and return what the session records to find them again. A file that
@@ -204,13 +239,23 @@ pub fn store_attachments(
     attachments
         .iter()
         .filter_map(|attachment| match &attachment.data {
-            crate::pop_out::compose::AttachmentData::File { path, .. } => Some(AttachmentEntry {
-                name: attachment.name.clone(),
-                mime_type: attachment.mime_type.clone(),
-                file: String::new(),
-                delivery: attachment.delivery,
-                source_path: Some(path.clone()),
-            }),
+            crate::pop_out::compose::AttachmentData::File { path, .. } => {
+                let file = if is_owned_temp_archive(path) {
+                    path.file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or_default()
+                        .to_string()
+                } else {
+                    String::new()
+                };
+                Some(AttachmentEntry {
+                    name: attachment.name.clone(),
+                    mime_type: attachment.mime_type.clone(),
+                    file,
+                    delivery: attachment.delivery,
+                    source_path: Some(path.clone()),
+                })
+            }
             crate::pop_out::compose::AttachmentData::Memory(bytes) => {
                 let file = blake3::hash(bytes).to_hex().to_string();
                 let path = dir.join(&file);

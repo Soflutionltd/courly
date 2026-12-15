@@ -78,6 +78,10 @@ pub enum SettingValue {
     /// Seconds between two checks for new mail on accounts without push
     /// (Outlook, and Gmail or JMAP when push is unavailable).
     MailCheckInterval(String),
+    /// Account id hosting personal cross-account app data (templates, custom
+    /// smart folders, extensions): "" = auto (first active Microsoft account),
+    /// "none" = local only, or an active Microsoft account id.
+    SyncVaultAccountId(String),
     /// Email body background mode, as its settings label ("Auto").
     EmailBodyBackground(String),
     /// Message date format in the reading pane ("Relative Offset", "Absolute").
@@ -172,6 +176,7 @@ impl SettingValue {
             Self::ToolbarLayout(_) => "toolbar_layout",
             Self::SearchScope(_) => "search_scope",
             Self::MailCheckInterval(_) => "mail_check_interval",
+            Self::SyncVaultAccountId(_) => "sync_vault_account_id",
             Self::EmailBodyBackground(_) => "email_body_background",
             Self::DateDisplay(_) => "date_display",
             Self::MarkAsReadBehavior(_) => "mark_as_read_behavior",
@@ -247,6 +252,7 @@ impl SettingValue {
             | Self::ToolbarLayout(s)
             | Self::SearchScope(s)
             | Self::MailCheckInterval(s)
+            | Self::SyncVaultAccountId(s)
             | Self::EmailBodyBackground(s)
             | Self::DateDisplay(s)
             | Self::MarkAsReadBehavior(s)
@@ -327,6 +333,7 @@ mod tests {
             SettingValue::EmailDensity("Compact".to_string()),
             SettingValue::ReadingPanePosition("right".to_string()),
             SettingValue::MailCheckInterval("2".to_string()),
+            SettingValue::SyncVaultAccountId(String::new()),
             SettingValue::EmailBodyBackground("Auto".to_string()),
             SettingValue::ThreadDateGroups(true),
             SettingValue::ComposeAlwaysShowCc(true),

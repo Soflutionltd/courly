@@ -595,6 +595,14 @@ impl SyncEngine {
             .await?)
     }
 
+    /// Forwards to the account's batch application document read.
+    pub async fn app_data_list(
+        &self,
+        account_id: &AccountId,
+    ) -> Result<std::collections::BTreeMap<String, String>, Error> {
+        Ok(self.live_account(account_id)?.app_data_list().await?)
+    }
+
     /// Forwards to the account's provider reaction-read surface.
     pub async fn message_reactions(
         &self,

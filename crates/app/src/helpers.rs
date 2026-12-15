@@ -218,15 +218,16 @@ impl ReadyApp {
     /// sidebar counts reload under them.
     pub(crate) fn reload_after_server_change(&mut self) -> Task<Message> {
         let token = self.nav_generation.next();
+        let templates = self.reload_templates();
         if self.active_chat.is_some()
             || matches!(
                 self.thread_list.mode,
                 crate::ui::thread_list::ThreadListMode::Search
             )
         {
-            return self.fire_navigation_load(token);
+            return Task::batch([self.fire_navigation_load(token), templates]);
         }
-        self.threads_then_navigation(token)
+        Task::batch([self.threads_then_navigation(token), templates])
     }
 }
 

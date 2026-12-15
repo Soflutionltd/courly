@@ -13,6 +13,7 @@ use crate::{Message, ReadyApp};
 use rtsk::contacts::search::ContactOrigins;
 use rtsk::db::types::AccountScope;
 use rtsk::scope::ViewScope;
+use types::{SidebarSelection, SystemFolder};
 
 /// Pause after which the list and the suggestions refresh when the search
 /// does not run on the key itself: an operator value being typed, undo and
@@ -349,10 +350,12 @@ impl ReadyApp {
                 let resolved = resolved.clone();
                 // Only the search the pill itself runs lists one message per
                 // row; a saved search that happens to name a sender does not.
+                let side = self.person_side();
                 let sender = self
                     .search_sender
                     .clone()
-                    .filter(|sender| query.starts_with(&sender_query(Some(sender), "")));
+                    .filter(|sender| query.starts_with(&sender_query(Some(sender), side, "")))
+                    .map(|sender| (sender, side));
 
                 Task::perform(
                     async move {
@@ -392,10 +395,15 @@ impl ReadyApp {
 
     /// What the search runs: the typed text, narrowed to the sender pill.
     pub(crate) fn effective_search_query(&self) -> String {
-        sender_query(self.search_sender.as_deref(), self.search_query.text())
+        sender_query(
+            self.search_sender.as_deref(),
+            self.person_side(),
+            self.search_query.text(),
+        )
     }
 
     pub(crate) fn handle_search_query_changed(&mut self, query: String) -> Task<Message> {
+        self.search_scope.touch_activity(iced::time::Instant::now());
         self.search_query.set_text(query);
         self.thread_list.search_query = self.search_query.text().to_string();
         if self.search_query.text().trim().is_empty() {
@@ -440,10 +448,30 @@ impl ReadyApp {
         self.refresh_search_suggestions()
     }
 
+    /// The scope the title-bar search covers.
+    pub(crate) fn search_scope_in_effect(&self) -> SearchScopeChoice {
+        self.search_scope.in_effect(&self.sidebar.accounts)
+    }
+
+    /// Which side of the mail the person pill matches: the mail they sent,
+    /// or, when the search covers the Sent or Drafts folder alone, the mail
+    /// written to them.
+    fn person_side(&self) -> PersonSide {
+        let writes_to_them = matches!(
+            self.sidebar.selection,
+            SidebarSelection::Folder(SystemFolder::Sent | SystemFolder::Draft)
+        );
+        if writes_to_them && self.search_scope_in_effect() == SearchScopeChoice::ActiveFolder {
+            PersonSide::To
+        } else {
+            PersonSide::From
+        }
+    }
+
     /// Accounts and exact folder the title-bar search covers, from the
     /// scope pill rather than from the sidebar account.
     fn search_target(&self) -> (ViewScope, Option<String>) {
-        match self.search_scope.choice.effective(&self.sidebar.accounts) {
+        match self.search_scope_in_effect() {
             SearchScopeChoice::AllMailboxes => (ViewScope::AllAccounts, None),
             SearchScopeChoice::Mailbox { account_id } => (ViewScope::Account(account_id), None),
             SearchScopeChoice::ActiveFolder => {
@@ -473,49 +501,32 @@ impl ReadyApp {
                 self.search_scope.menu_open = false;
                 self.set_search_scope(choice)
             }
+            SearchScopeMessage::CheckInactivityTimeout => {
+                self.search_scope
+                    .reset_if_expired(iced::time::Instant::now());
+                Task::none()
+            }
         }
     }
 
-    /// Store the scope and rerun the search on screen under it.
+    /// Update the search scope, arm the inactivity timer, and rerun the search
+    /// currently on screen under it. Not persisted so restarts start wide.
     pub(crate) fn set_search_scope(&mut self, choice: SearchScopeChoice) -> Task<Message> {
-        let persist = if self.search_scope.choice == choice {
-            Task::none()
-        } else {
-            self.search_scope.choice = choice;
-            self.persist_search_scope()
-        };
-        let rerun = if self.thread_list.mode == ThreadListMode::Search
+        let changed = self.search_scope.choice != choice;
+        self.search_scope
+            .set_choice(choice, iced::time::Instant::now());
+        if changed
+            && self.thread_list.mode == ThreadListMode::Search
             && !self.effective_search_query().is_empty()
         {
             self.handle_search_execute()
         } else {
             Task::none()
-        };
-        Task::batch([persist, rerun])
-    }
-
-    fn persist_search_scope(&self) -> Task<Message> {
-        let Some(client) = self.service_client.as_ref().cloned() else {
-            log::warn!("settings.set: no ServiceClient yet; search scope not persisted");
-            return Task::none();
-        };
-        let json = self.search_scope.choice.to_json();
-        Task::perform(
-            async move {
-                client
-                    .set_settings(vec![service_api::SettingValue::SearchScope(json)])
-                    .await
-            },
-            |result| {
-                if let Err(e) = result {
-                    log::warn!("settings.set search_scope failed: {e}");
-                }
-                Message::Noop
-            },
-        )
+        }
     }
 
     pub(crate) fn handle_search_execute(&mut self) -> Task<Message> {
+        self.search_scope.touch_activity(iced::time::Instant::now());
         self.search_debounce_deadline = None;
         self.close_search_menus();
         let query = self.effective_search_query();
@@ -1617,7 +1628,7 @@ pub(crate) async fn execute_search(
     query: String,
     scope: rtsk::db::types::AccountScope,
     folder_id: Option<String>,
-    sender: Option<String>,
+    sender: Option<(String, PersonSide)>,
 ) -> Result<Vec<Thread>, String> {
     let queued = std::time::Instant::now();
     db.with_read(move |conn| {
@@ -1654,8 +1665,8 @@ pub(crate) async fn execute_search(
         let decorations_started = std::time::Instant::now();
         crate::helpers::apply_thread_decorations(conn, &mut threads)?;
         crate::helpers::apply_thread_folder_names(conn, &mut threads)?;
-        if let Some(sender) = sender.as_deref() {
-            threads = messages_sent_by(conn, threads, sender)?;
+        if let Some((sender, side)) = sender.as_ref() {
+            threads = messages_of_person(conn, threads, sender, *side)?;
         }
         log::info!(
             "Search timing app: waited {waited_ms} ms for a read connection, pipeline {pipeline_ms} ms, decorations {} ms, {} threads",
@@ -1667,28 +1678,52 @@ pub(crate) async fn execute_search(
     .await
 }
 
-/// The mail a person sent, narrowed to the typed words.
-fn sender_query(sender: Option<&str>, text: &str) -> String {
+/// The side of the mail the person pill matches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PersonSide {
+    /// The mail the person sent.
+    From,
+    /// The mail written to the person, in To, Cc or Bcc.
+    To,
+}
+
+/// The mail a person sent, or the mail written to them, narrowed to the
+/// typed words.
+fn sender_query(sender: Option<&str>, side: PersonSide, text: &str) -> String {
     let text = text.trim();
+    let operator = match side {
+        PersonSide::From => "from",
+        PersonSide::To => "to",
+    };
     match sender {
-        Some(email) if text.is_empty() => format!("from:{email}"),
-        Some(email) => format!("from:{email} {text}"),
+        Some(email) if text.is_empty() => format!("{operator}:{email}"),
+        Some(email) => format!("{operator}:{email} {text}"),
         None => text.to_string(),
     }
 }
 
-/// Turn the conversations a person wrote in into the messages they sent, one
-/// row each, newest first: a row shows that message's subject, date, preview
-/// and folder, and opens its conversation. A conversation found through the
-/// person's contact card alone, with no message carrying the searched name
-/// or address, keeps its own row.
-fn messages_sent_by(
+/// Turn the conversations found for a person into their messages on `side`,
+/// one row each, newest first: a row shows that message's subject, date,
+/// preview and folder, and opens its conversation. A conversation found
+/// through the person's contact card alone, with no message carrying the
+/// searched name or address, keeps its own row.
+fn messages_of_person(
     conn: &rtsk::db::ReadConn<'_>,
     conversations: Vec<Thread>,
-    sender: &str,
+    person: &str,
+    side: PersonSide,
 ) -> Result<Vec<Thread>, String> {
+    let matches_person = match side {
+        PersonSide::From => {
+            "(m.from_address LIKE '%' || ?3 || '%' OR m.from_name LIKE '%' || ?3 || '%')"
+        }
+        PersonSide::To => {
+            "(m.to_addresses LIKE '%' || ?3 || '%' OR m.cc_addresses LIKE '%' || ?3 || '%'
+              OR m.bcc_addresses LIKE '%' || ?3 || '%')"
+        }
+    };
     let mut statement = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT m.subject, m.snippet, m.date, m.from_name, m.from_address, m.is_read,
                     (SELECT f.name
                      FROM message_folders mf
@@ -1697,18 +1732,22 @@ fn messages_sent_by(
                      WHERE mf.account_id = m.account_id AND mf.message_id = m.id
                      ORDER BY f.sort_order
                      LIMIT 1),
-                    m.id
+                    m.id,
+                    m.to_addresses,
+                    EXISTS (SELECT 1 FROM attachments a
+                            WHERE a.account_id = m.account_id AND a.message_id = m.id
+                              AND a.is_inline = 0)
              FROM messages m
              WHERE m.account_id = ?1 AND m.thread_id = ?2
-               AND (m.from_address LIKE '%' || ?3 || '%' OR m.from_name LIKE '%' || ?3 || '%')
-             ORDER BY m.date DESC",
-        )
+               AND {matches_person}
+             ORDER BY m.date DESC"
+        ))
         .map_err(|e| format!("prepare messages sent by: {e}"))?;
     let mut messages = Vec::with_capacity(conversations.len());
     for conversation in conversations {
         let before = messages.len();
         let mut rows = statement
-            .query([&conversation.account_id, &conversation.id, sender])
+            .query([&conversation.account_id, &conversation.id, person])
             .map_err(|e| format!("query messages sent by: {e}"))?;
         while let Some(row) = rows
             .next()
@@ -1724,6 +1763,10 @@ fn messages_sent_by(
                 is_read: row.get(5).map_err(read)?,
                 folder_name: row.get(6).map_err(read)?,
                 message_id: Some(row.get(7).map_err(read)?),
+                // The recipients and paper clip of this message, not of its
+                // conversation.
+                to_addresses: row.get(8).map_err(read)?,
+                has_attachments: row.get(9).map_err(read)?,
                 message_count: 1,
                 ..conversation.clone()
             });
@@ -1858,12 +1901,103 @@ impl ReadyApp {
 
 #[cfg(test)]
 mod tests {
-    use super::sender_query;
+    use super::{PersonSide, messages_of_person, sender_query};
+    use crate::db::Thread;
 
     #[test]
     fn the_sender_pill_narrows_the_typed_words() {
-        assert_eq!(sender_query(None, "  colis "), "colis");
-        assert_eq!(sender_query(Some("a@x.fr"), " "), "from:a@x.fr");
-        assert_eq!(sender_query(Some("a@x.fr"), "colis"), "from:a@x.fr colis");
+        assert_eq!(sender_query(None, PersonSide::From, "  colis "), "colis");
+        assert_eq!(
+            sender_query(Some("a@x.fr"), PersonSide::From, " "),
+            "from:a@x.fr"
+        );
+        assert_eq!(
+            sender_query(Some("a@x.fr"), PersonSide::From, "colis"),
+            "from:a@x.fr colis"
+        );
+    }
+
+    #[test]
+    fn in_sent_mail_the_pill_finds_the_mail_written_to_the_person() {
+        assert_eq!(
+            sender_query(Some("a@x.fr"), PersonSide::To, ""),
+            "to:a@x.fr"
+        );
+        assert_eq!(
+            sender_query(Some("a@x.fr"), PersonSide::To, "devis"),
+            "to:a@x.fr devis"
+        );
+    }
+
+    fn conversation() -> Thread {
+        Thread {
+            id: "t1".to_owned(),
+            account_id: "acc1".to_owned(),
+            subject: Some("Dossier permis".to_owned()),
+            snippet: None,
+            last_message_at: Some(3),
+            message_count: 2,
+            is_read: true,
+            is_starred: false,
+            is_replied: false,
+            is_forwarded: false,
+            is_undelivered: false,
+            is_pinned: false,
+            is_muted: false,
+            is_flag_complete: false,
+            has_attachments: true,
+            label_paints: Vec::new(),
+            from_name: None,
+            from_address: Some("claire@x.fr".to_owned()),
+            to_addresses: Some("me@x.fr".to_owned()),
+            is_local_draft: false,
+            match_kind: None,
+            also_matched: Vec::new(),
+            folder_name: None,
+            message_id: None,
+            match_message_id: None,
+        }
+    }
+
+    #[test]
+    fn each_row_shows_the_paper_clip_and_recipients_of_its_own_message()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let raw = rusqlite::Connection::open_in_memory()?;
+        raw.execute_batch(
+            "CREATE TABLE messages (id TEXT, account_id TEXT, thread_id TEXT, subject TEXT,
+                 snippet TEXT, date INTEGER, from_name TEXT, from_address TEXT,
+                 to_addresses TEXT, cc_addresses TEXT, bcc_addresses TEXT, is_read INTEGER);
+             CREATE TABLE message_folders (account_id TEXT, message_id TEXT, folder_id TEXT);
+             CREATE TABLE folders (account_id TEXT, id TEXT, name TEXT, sort_order INTEGER);
+             CREATE TABLE attachments (account_id TEXT, message_id TEXT, is_inline INTEGER);
+             INSERT INTO messages VALUES
+                 ('m1', 'acc1', 't1', 'Dossier permis', '', 1, 'Me', 'me@x.fr',
+                  'fs@x.fr, claire@x.fr', NULL, NULL, 1),
+                 ('m2', 'acc1', 't1', 'Re: Dossier permis', '', 2, 'Me', 'me@x.fr',
+                  'fs@x.fr', NULL, NULL, 1),
+                 ('m3', 'acc1', 't1', 'Re: Dossier permis', '', 3, 'Claire', 'claire@x.fr',
+                  'me@x.fr', NULL, NULL, 1);
+             INSERT INTO attachments VALUES ('acc1', 'm2', 0), ('acc1', 'm1', 1);",
+        )?;
+        let conn = rtsk::db::ReadConn::from_raw(&raw);
+        let rows = messages_of_person(&conn, vec![conversation()], "fs@x.fr", PersonSide::To)?;
+        let found: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.message_id.as_deref(),
+                    row.has_attachments,
+                    row.to_addresses.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (Some("m2"), true, Some("fs@x.fr")),
+                (Some("m1"), false, Some("fs@x.fr, claire@x.fr")),
+            ]
+        );
+        Ok(())
     }
 }

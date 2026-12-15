@@ -206,6 +206,7 @@ pub enum AccountOperation {
     Expunge,
     AppDataGet,
     AppDataSet,
+    AppDataList,
     /// File a complete RFC 5322 message, as received elsewhere, into a
     /// container of this account, keeping its original received date.
     ImportMessage,

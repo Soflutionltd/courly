@@ -166,11 +166,13 @@ pub enum ComposeMessage {
     RunAiTransform(service_api::AiTransformKind),
     /// Files are dragged over the message (`true`), or left it.
     FileHover(bool),
-    /// A file dropped on the message was read. `limit` is what the sending
-    /// account's provider takes in one message, in bytes once encoded.
+    /// A file (or archived folder) dropped on the message was prepared.
+    /// `limit` is what the sending account's provider takes in one message,
+    /// in bytes once encoded.
     FileDropped {
         file: DroppedFile,
         limit: usize,
+        was_folder: bool,
     },
     /// The OK of the message saying a dropped file was not attached.
     DismissRejectedFile,

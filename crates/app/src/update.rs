@@ -744,6 +744,10 @@ impl ReadyApp {
                             dialog.set_query(query);
                         }
                     }
+                    RecipientsMessage::Write(address) => {
+                        self.recipients_dialog = None;
+                        return self.open_new_message_to(address);
+                    }
                     RecipientsMessage::Close => self.recipients_dialog = None,
                 }
                 Task::none()

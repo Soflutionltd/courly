@@ -217,15 +217,31 @@ pub(crate) struct SignatureSyncOutcome {
     pub(crate) local_changed: bool,
 }
 
-/// Merge the account's signatures with the mailbox document. With
-/// `only_if_pending`, the mailbox is left alone unless the table holds a
-/// change it has not been told about.
-pub(crate) async fn sync_mailbox_signatures(
+/// Whether the account has unsynced signature edits or deletions pending.
+pub(crate) async fn signatures_have_pending(
+    account_id: &str,
+    read_db: &ReadDbState,
+) -> Result<bool, String> {
+    let aid = account_id.to_owned();
+    let (local, tombstones) = read_db
+        .with_read(move |conn| {
+            Ok((
+                mailbox_signature_rows_sync(conn, &aid)?,
+                signature_tombstones_sync(conn, &aid)?,
+            ))
+        })
+        .await?;
+    Ok(local_changes_pending(&local, &tombstones))
+}
+
+/// Merge the account's signatures using a pre-fetched mailbox document
+/// (from a batched `app_data_list` pass).
+pub(crate) async fn sync_mailbox_signatures_with_stored(
     engine: &SyncEngine,
     account_id: &str,
     read_db: &ReadDbState,
     write_db: &WriteDbState,
-    only_if_pending: bool,
+    stored: Option<&str>,
 ) -> Result<SignatureSyncOutcome, String> {
     let aid = account_id.to_owned();
     let (local, tombstones) = read_db
@@ -236,19 +252,8 @@ pub(crate) async fn sync_mailbox_signatures(
             ))
         })
         .await?;
-    if only_if_pending && !local_changes_pending(&local, &tombstones) {
-        return Ok(SignatureSyncOutcome {
-            local_changed: false,
-        });
-    }
-
     let account = AccountId(account_id.to_owned());
-    let stored = engine
-        .app_data_get(&account, DOCUMENT_KEY.to_owned())
-        .await
-        .map_err(|e| format!("read the signatures document: {e}"))?;
     let remote = stored
-        .as_deref()
         .map(serde_json::from_str::<Document>)
         .transpose()
         .map_err(|e| format!("the signatures document does not parse: {e}"))?;
@@ -284,6 +289,9 @@ pub(crate) async fn sync_mailbox_signatures(
     }
     Ok(SignatureSyncOutcome { local_changed })
 }
+
+/// Key under which signatures are stored in the mailbox app-data folder.
+pub(crate) const SIGNATURES_DOCUMENT_KEY: &str = DOCUMENT_KEY;
 
 #[cfg(test)]
 mod tests {

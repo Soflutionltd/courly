@@ -11,18 +11,20 @@ use service_api::{
     CalendarStartAck, CalendarSyncResult, ContactDeleteAck, ContactDeleteParams,
     ContactGroupDeleteAck, ContactGroupDeleteParams, ContactGroupSaveAck, ContactGroupSaveParams,
     ContactSaveAck, ContactSaveParams, ContactSaveWithWritebackAck, DecryptForStorageAck,
-    DecryptForStorageParams, EncryptForStorageAck, EncryptForStorageParams, FolderContentsAck,
-    FolderContentsParams, FolderCreateParams, FolderDeleteParams, FolderDoneAck, FolderMoveParams,
-    FolderRenameParams, FolderWriteAck, HealthPingResponse, JsonRpcErrorObject, JsonRpcRequest,
-    LabelDeleteAck, LabelDeleteParams, LabelGroupDeleteAck, LabelGroupDeleteParams,
-    LabelGroupReorderAck, LabelGroupReorderParams, LabelGroupSaveAck, LabelGroupSaveParams,
-    LabelSaveAck, LabelSaveParams, Notification, OauthExchangeCodeAck, OauthExchangeCodeParams,
-    PROTOCOL_VERSION, ParsedServiceMessage, PinnedSearchCreateOrUpdateAck,
-    PinnedSearchCreateOrUpdateParams, PinnedSearchDeleteAck, PinnedSearchDeleteAllAck,
-    PinnedSearchDeleteAllParams, PinnedSearchDeleteParams, PinnedSearchUpdateAck,
-    PinnedSearchUpdateParams, ReadBootstrapSnapshotsAck, ReadBootstrapSnapshotsParams,
-    RedactedString, RequestParams, RequestTimeoutKind, ServiceError, ServiceResponse, SettingValue,
-    SettingsSetAck, SettingsSetParams, ShutdownResponse, SignatureCreateAck, SignatureCreateParams,
+    DecryptForStorageParams, EncryptForStorageAck, EncryptForStorageParams, ExtensionDataDeleteAck,
+    ExtensionDataDeleteParams, ExtensionDataEntry, ExtensionDataListAck, ExtensionDataListParams,
+    ExtensionDataSetAck, ExtensionDataSetParams, FolderContentsAck, FolderContentsParams,
+    FolderCreateParams, FolderDeleteParams, FolderDoneAck, FolderMoveParams, FolderRenameParams,
+    FolderWriteAck, HealthPingResponse, JsonRpcErrorObject, JsonRpcRequest, LabelDeleteAck,
+    LabelDeleteParams, LabelGroupDeleteAck, LabelGroupDeleteParams, LabelGroupReorderAck,
+    LabelGroupReorderParams, LabelGroupSaveAck, LabelGroupSaveParams, LabelSaveAck,
+    LabelSaveParams, Notification, OauthExchangeCodeAck, OauthExchangeCodeParams, PROTOCOL_VERSION,
+    ParsedServiceMessage, PinnedSearchCreateOrUpdateAck, PinnedSearchCreateOrUpdateParams,
+    PinnedSearchDeleteAck, PinnedSearchDeleteAllAck, PinnedSearchDeleteAllParams,
+    PinnedSearchDeleteParams, PinnedSearchUpdateAck, PinnedSearchUpdateParams,
+    ReadBootstrapSnapshotsAck, ReadBootstrapSnapshotsParams, RedactedString, RequestParams,
+    RequestTimeoutKind, ServiceError, ServiceResponse, SettingValue, SettingsSetAck,
+    SettingsSetParams, ShutdownResponse, SignatureCreateAck, SignatureCreateParams,
     SignatureDeleteAck, SignatureDeleteParams, SignatureReorderAck, SignatureReorderParams,
     SignatureUpdateAck, SignatureUpdateParams, SmartFolderCreateAck, SmartFolderCreateParams,
     SyncCancelAccountParams, SyncCancelAck, SyncCompleted, SyncResult, SyncResumeAccountParams,
@@ -1509,6 +1511,46 @@ impl ServiceClient {
     pub async fn save_template(&self, params: TemplateSaveParams) -> Result<String, ClientError> {
         let ack: TemplateSaveAck = self.request(RequestParams::TemplateSave { params }).await?;
         Ok(ack.id)
+    }
+
+    /// List synchronized extension data entries, optionally filtered by
+    /// `namespace` and/or `scope_id`.
+    pub async fn extension_data_list(
+        &self,
+        namespace: Option<String>,
+        scope_id: Option<String>,
+    ) -> Result<Vec<ExtensionDataEntry>, ClientError> {
+        let ack: ExtensionDataListAck = self
+            .request(RequestParams::ExtensionDataList {
+                params: ExtensionDataListParams {
+                    namespace,
+                    scope_id,
+                },
+            })
+            .await?;
+        Ok(ack.entries)
+    }
+
+    /// Upsert a synchronized extension data entry.
+    pub async fn extension_data_set(
+        &self,
+        params: ExtensionDataSetParams,
+    ) -> Result<(), ClientError> {
+        let _ack: ExtensionDataSetAck = self
+            .request(RequestParams::ExtensionDataSet { params })
+            .await?;
+        Ok(())
+    }
+
+    /// Delete a synchronized extension data entry (idempotent).
+    pub async fn extension_data_delete(
+        &self,
+        params: ExtensionDataDeleteParams,
+    ) -> Result<(), ClientError> {
+        let _ack: ExtensionDataDeleteAck = self
+            .request(RequestParams::ExtensionDataDelete { params })
+            .await?;
+        Ok(())
     }
 
     /// Delete a saved draft via `action.delete_draft`: the local copy, then

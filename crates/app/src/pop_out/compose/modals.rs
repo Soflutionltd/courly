@@ -415,6 +415,18 @@ pub(super) fn attachment_list<'a>(
 ) -> Element<'a, Message> {
     let mut items = column![].spacing(SPACE_XXS);
 
+    if state.pending_folder_archives > 0 {
+        let preparing = row![
+            icon::folder().size(ICON_SM).style(text::secondary),
+            text(t!("compose.archiving_folder"))
+                .size(TEXT_SM)
+                .style(text::secondary),
+        ]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center);
+        items = items.push(preparing);
+    }
+
     let (photo_count, orig_bytes, shrunk_bytes) = state.shrinkable_photo_summary();
     if photo_count > 0 {
         let orig_label = super::photo_shrink::format_size_short(orig_bytes);

@@ -134,7 +134,7 @@ impl ReadyApp {
     }
 
     /// Loads the templates when their list is on screen; nothing otherwise.
-    fn reload_templates(&self) -> Task<Message> {
+    pub(crate) fn reload_templates(&self) -> Task<Message> {
         if !self.side_panel.shows_templates() {
             return Task::none();
         }
@@ -145,7 +145,9 @@ impl ReadyApp {
                     rtsk::db::queries_extra::db_get_all_templates(&db.read_db_state()).await?;
                 Ok(rows
                     .into_iter()
-                    .map(|row| Template::new(row.id, row.name, row.subject, row.body_html))
+                    .map(|row| {
+                        Template::new(row.id, row.account_id, row.name, row.subject, row.body_html)
+                    })
                     .collect())
             },
             |result| templates_message(TemplatesMessage::Loaded(result)),
@@ -170,7 +172,11 @@ impl ReadyApp {
                 Task::none()
             }
             TemplatesMessage::New => {
-                templates.start_new();
+                let default_account_id = match &self.sidebar.selected_scope {
+                    rtsk::scope::ViewScope::Account(id) => Some(id.clone()),
+                    _ => None,
+                };
+                self.side_panel.templates.start_new(default_account_id);
                 Task::none()
             }
             TemplatesMessage::Edit(id) => {
@@ -180,6 +186,19 @@ impl ReadyApp {
             TemplatesMessage::Name(name) => {
                 if let Some(editor) = templates.editor.as_mut() {
                     editor.name = name;
+                }
+                Task::none()
+            }
+            TemplatesMessage::ToggleScopeMenu => {
+                if let Some(editor) = templates.editor.as_mut() {
+                    editor.scope_open = !editor.scope_open;
+                }
+                Task::none()
+            }
+            TemplatesMessage::AccountScope(account_id) => {
+                if let Some(editor) = templates.editor.as_mut() {
+                    editor.account_id = account_id;
+                    editor.scope_open = false;
                 }
                 Task::none()
             }
@@ -280,6 +299,7 @@ impl ReadyApp {
         editor.saving = true;
         let params = service_api::TemplateSaveParams {
             id: editor.id.clone(),
+            account_id: editor.account_id.clone(),
             name: editor.name.clone(),
             subject: Some(editor.subject.clone()),
             body_html: editor.body.to_html(),

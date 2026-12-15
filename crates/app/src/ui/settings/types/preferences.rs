@@ -46,6 +46,12 @@ pub const ACTUAL_SIZE_EMAIL_ZOOM: &str = "100%";
 pub const MAIL_CHECK_INTERVALS: &[&str] = &["2", "15", "60"];
 pub const DEFAULT_MAIL_CHECK_INTERVAL: &str = "2";
 
+/// Default value for `sync_vault_account_id`: automatic (first active Microsoft
+/// 365 account).
+pub const DEFAULT_SYNC_VAULT_ACCOUNT_ID: &str = "";
+/// Stored value for `sync_vault_account_id` when personal app-data sync is off.
+pub const SYNC_VAULT_DISABLED: &str = "none";
+
 /// A keyboard zoom request (Cmd +, Cmd -, Cmd 0).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmailZoomStep {
@@ -180,6 +186,9 @@ pub struct PreferencesState {
     pub undo_delay: String,
     /// Seconds between new-mail checks, one of `MAIL_CHECK_INTERVALS`.
     pub mail_check_interval: String,
+    /// Account id hosting personal cross-account app data (`""` auto,
+    /// `"none"` disabled, or an active Microsoft 365 account id).
+    pub sync_vault_account_id: String,
     pub notifications_enabled: bool,
     pub smart_notifications: bool,
     /// Codes of verification emails go to the clipboard as they arrive.

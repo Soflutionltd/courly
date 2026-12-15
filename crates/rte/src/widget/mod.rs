@@ -106,6 +106,9 @@ struct WidgetState {
     resizing: Option<ImageResize>,
     /// The modifier keys held, as last reported.
     modifiers: keyboard::Modifiers,
+    /// The count of focus requests of the editor state the widget has
+    /// already answered.
+    focus_requests_seen: u64,
     /// Where the last move up or down left the caret, and the horizontal
     /// position it aims for: a run of such moves keeps its column through
     /// shorter lines. Stale as soon as the caret is anywhere else.
@@ -1727,6 +1730,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for RichTextEditor<'_
             images: HashMap::new(),
             resizing: None,
             modifiers: keyboard::Modifiers::default(),
+            focus_requests_seen: self.state.focus_requests(),
             vertical_x: None,
         })
     }
@@ -1838,9 +1842,18 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for RichTextEditor<'_
 
         // The editor state asked for the keyboard back (an edit from the
         // toolbar, which took the focus with its click): the widget takes it.
-        if widget_state.focus.is_none() && self.state.is_focused() {
+        // Only a new request counts. A click on another field blurs the
+        // widget at once, but the state hears of it later, and until then it
+        // still reads as focused: the widget must not take the keyboard back
+        // for that, or both it and the field clicked would be typed in.
+        let focus_requests = self.state.focus_requests();
+        if widget_state.focus.is_none()
+            && self.state.is_focused()
+            && focus_requests != widget_state.focus_requests_seen
+        {
             widget_state.focus = Some(FocusState::now());
         }
+        widget_state.focus_requests_seen = focus_requests;
 
         Self::handle_window_events(widget_state, event, shell);
         self.handle_keyboard(widget_state, event, on_action, shell);

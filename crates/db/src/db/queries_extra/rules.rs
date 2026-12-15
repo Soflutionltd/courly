@@ -108,6 +108,12 @@ pub fn save_rule(conn: &WriteConn<'_>, rule: &RuleWrite) -> Result<String, Strin
             let sort_order = if current.account_id == rule.account_id {
                 current.sort_order
             } else {
+                super::app_data_sync::record_sync_tombstone_if_synced(
+                    conn,
+                    &current.account_id,
+                    super::app_data_sync::NS_FILTER_RULES,
+                    &current.id,
+                )?;
                 next_order(&rule.account_id)?
             };
             conn.execute(
@@ -162,6 +168,14 @@ pub fn set_rule_enabled(conn: &WriteConn<'_>, rule_id: &str, enabled: bool) -> R
 }
 
 pub fn delete_rule(conn: &WriteConn<'_>, rule_id: &str) -> Result<(), String> {
+    if let Some(existing) = get_rule(conn, rule_id)? {
+        super::app_data_sync::record_sync_tombstone_if_synced(
+            conn,
+            &existing.account_id,
+            super::app_data_sync::NS_FILTER_RULES,
+            rule_id,
+        )?;
+    }
     conn.execute("DELETE FROM filter_rules WHERE id = ?1", params![rule_id])
         .map_err(|e| format!("delete rule: {e}"))?;
     Ok(())

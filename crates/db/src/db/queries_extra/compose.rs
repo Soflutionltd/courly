@@ -3,7 +3,7 @@ use super::super::types::{DbLocalDraft, DbScheduledEmail, DbSendAsAlias, DbSigna
 use super::dynamic_update;
 use crate::db::from_row::FromRow;
 use crate::db::{WriteTarget, WriteTransactionTarget, query_as, query_one};
-use rusqlite::params;
+use rusqlite::{OptionalExtension as _, params};
 
 // ── Signature column list ────────────────────────────────
 //
@@ -1107,9 +1107,13 @@ mod sync_signature_tests {
 // ── Templates ────────────────────────────────────────────
 
 /// A template to store. `id` set updates that template, unset creates one.
+/// `account_id: Some(id)` scopes the template to that mailbox (shared by
+/// every Courly connected to it); `None` marks a personal cross-account
+/// template synced via the user's vault account.
 #[derive(Debug, Clone)]
 pub struct SaveTemplateParams {
     pub id: Option<String>,
+    pub account_id: Option<String>,
     pub name: String,
     pub subject: Option<String>,
     pub body_html: String,
@@ -1130,25 +1134,47 @@ pub fn db_save_template_sync(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
+    let account_id = p
+        .account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     match &p.id {
         Some(id) => {
-            let changed = conn
-                .execute(
-                    "UPDATE templates SET name = ?2, subject = ?3, body_html = ?4, \
-                     updated_at = unixepoch() WHERE id = ?1",
-                    params![id, name, subject, p.body_html],
+            let previous_account: Option<Option<String>> = conn
+                .query_row(
+                    "SELECT account_id FROM templates WHERE id = ?1",
+                    params![id],
+                    |row| row.get(0),
                 )
+                .optional()
                 .map_err(|e| e.to_string())?;
-            if changed == 0 {
+            let Some(prev_account) = previous_account else {
                 return Err(format!("template {id} no longer exists"));
+            };
+            if prev_account.as_deref() != account_id {
+                let old_scope = super::app_data_sync::scope_id_of(prev_account.as_deref());
+                super::app_data_sync::record_sync_tombstone_if_synced(
+                    conn,
+                    old_scope,
+                    super::app_data_sync::NS_TEMPLATES,
+                    id,
+                )?;
             }
+            conn.execute(
+                "UPDATE templates SET account_id = ?2, name = ?3, subject = ?4, body_html = ?5, \
+                 updated_at = unixepoch() WHERE id = ?1",
+                params![id, account_id, name, subject, p.body_html],
+            )
+            .map_err(|e| e.to_string())?;
             Ok(id.clone())
         }
         None => {
             let id = uuid::Uuid::new_v4().to_string();
             conn.execute(
-                "INSERT INTO templates (id, name, subject, body_html) VALUES (?1, ?2, ?3, ?4)",
-                params![id, name, subject, p.body_html],
+                "INSERT INTO templates (id, account_id, name, subject, body_html) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, account_id, name, subject, p.body_html],
             )
             .map_err(|e| e.to_string())?;
             Ok(id)
@@ -1158,6 +1184,23 @@ pub fn db_save_template_sync(
 
 /// Delete a template by id. Idempotent, like signature deletion.
 pub fn db_delete_template_sync(conn: &impl WriteTarget, id: &str) -> Result<(), String> {
+    let existing_account: Option<Option<String>> = conn
+        .query_row(
+            "SELECT account_id FROM templates WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if let Some(account_id) = existing_account {
+        let scope = super::app_data_sync::scope_id_of(account_id.as_deref());
+        super::app_data_sync::record_sync_tombstone_if_synced(
+            conn,
+            scope,
+            super::app_data_sync::NS_TEMPLATES,
+            id,
+        )?;
+    }
     conn.execute("DELETE FROM templates WHERE id = ?1", params![id])
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -1187,6 +1230,7 @@ mod template_tests {
     fn params(id: Option<String>, name: &str, subject: Option<&str>) -> SaveTemplateParams {
         SaveTemplateParams {
             id,
+            account_id: None,
             name: name.to_string(),
             subject: subject.map(str::to_string),
             body_html: "<p>Bonjour,</p>".to_string(),

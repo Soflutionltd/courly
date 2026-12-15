@@ -791,6 +791,7 @@ impl ReadyApp {
             SettingValue::AutoCapitalize(prefs.auto_capitalize),
             SettingValue::ProofreadLanguage(prefs.proofread_language.clone()),
             SettingValue::MailCheckInterval(prefs.mail_check_interval.clone()),
+            SettingValue::SyncVaultAccountId(prefs.sync_vault_account_id.clone()),
             SettingValue::EmailBodyBackground(prefs.email_body_background.label().into()),
             SettingValue::DateDisplay(
                 crate::ui::settings::types::date_display_setting(prefs.date_display).into(),
@@ -2237,8 +2238,9 @@ impl ReadyApp {
             crate::ui::sidebar::order::SidebarLayouts::parse(ui_snap.sidebar_layout.as_deref());
         self.toolbar.layout =
             crate::ui::toolbar::ToolbarLayout::parse(ui_snap.toolbar_layout.as_deref());
-        self.search_scope.choice =
-            crate::ui::search_scope::SearchScopeChoice::parse(ui_snap.search_scope.as_deref());
+        // Search scope always starts on every mailbox after a restart so a
+        // narrowed pick from an earlier session never hides results silently.
+        self.search_scope.reset();
         self.compose_translate_language = ui_snap
             .compose_translate_language
             .clone()

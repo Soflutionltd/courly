@@ -16,6 +16,7 @@ mod calendar;
 mod cloud_storage;
 mod commitment;
 mod contacts;
+mod extension_data;
 pub(crate) mod extract;
 mod folder;
 mod gal;
@@ -167,6 +168,15 @@ pub(crate) async fn dispatch(
         RequestParams::TemplateSave { params } => template::handle_save(&boot_state, params).await,
         RequestParams::TemplateDelete { params } => {
             template::handle_delete(&boot_state, params).await
+        }
+        RequestParams::ExtensionDataList { params } => {
+            extension_data::handle_list(&boot_state, params).await
+        }
+        RequestParams::ExtensionDataSet { params } => {
+            extension_data::handle_set(&boot_state, params).await
+        }
+        RequestParams::ExtensionDataDelete { params } => {
+            extension_data::handle_delete(&boot_state, params).await
         }
         RequestParams::CommitmentSave { params } => {
             commitment::handle_save(&boot_state, params).await

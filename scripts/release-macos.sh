@@ -204,7 +204,13 @@ with open(path, "w") as handle:
 PY
 
 echo "==> Publishing ${TAG}"
-gh release create "$TAG" "$DMG" "$ARCHIVE" "${ARCHIVE}.sig" "$MANIFEST" \
+# The suite hub installs from this name and checks SHA256SUMS.txt.
+LAUNCHER_DMG="${OUT}/courly-${VERSION}-macos-universal.dmg"
+cp "$DMG" "$LAUNCHER_DMG"
+SUMS="${OUT}/SHA256SUMS.txt"
+HASH="$(shasum -a 256 "$LAUNCHER_DMG" | awk '{print $1}')"
+printf '%s  courly-%s-macos-universal.dmg\n' "$HASH" "$VERSION" >"$SUMS"
+gh release create "$TAG" "$DMG" "$LAUNCHER_DMG" "$SUMS" "$ARCHIVE" "${ARCHIVE}.sig" "$MANIFEST" \
   --repo "$REPO" --target "$COMMIT" --title "${APP_NAME} ${VERSION}" --notes "$NOTES" --latest
 
 echo "==> Checking the published manifest"

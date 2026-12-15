@@ -1,11 +1,22 @@
 //! Scope pill at the left of the title-bar search field: the active
-//! folder, one added mailbox, or every mailbox. The choice is persisted
-//! and never follows sidebar navigation.
+//! folder, one added mailbox, or every mailbox. Every mailbox is the
+//! default, opening a folder leaves the chosen scope alone, and a
+//! narrowed scope reverts to every mailbox after five minutes without
+//! search activity or on restart.
+
+use std::time::Duration;
 
 use iced::widget::{Space, button, column, container, row, rule, text};
 use iced::{Alignment, Element, Length};
 use rust_i18n::t;
 use serde::{Deserialize, Serialize};
+
+/// How long a manually narrowed search scope stays active without search
+/// activity before reverting to every mailbox.
+pub const RESET_AFTER_INACTIVITY: Duration = Duration::from_secs(5 * 60);
+
+/// How often the inactivity deadline is checked while a narrowed scope is set.
+pub const RESET_POLL_INTERVAL: Duration = Duration::from_secs(10);
 
 use crate::db::Account;
 use crate::icon;
@@ -61,8 +72,52 @@ impl SearchScopeChoice {
 
 #[derive(Debug, Default)]
 pub struct SearchScopeState {
+    /// Active scope choice; defaults to every mailbox and reverts to it
+    /// after `RESET_AFTER_INACTIVITY` without search activity or on restart.
     pub choice: SearchScopeChoice,
+    /// When a narrowed choice expires back to every mailbox.
+    pub reset_deadline: Option<iced::time::Instant>,
     pub menu_open: bool,
+}
+
+impl SearchScopeState {
+    /// The scope the search covers.
+    pub fn in_effect(&self, accounts: &[Account]) -> SearchScopeChoice {
+        self.choice.effective(accounts)
+    }
+
+    /// Update the scope and arm or clear the inactivity reset deadline.
+    pub fn set_choice(&mut self, choice: SearchScopeChoice, now: iced::time::Instant) {
+        self.choice = choice;
+        self.reset_deadline = if self.choice == SearchScopeChoice::AllMailboxes {
+            None
+        } else {
+            Some(now + RESET_AFTER_INACTIVITY)
+        };
+    }
+
+    /// Postpone the inactivity reset while the user is actively searching.
+    pub fn touch_activity(&mut self, now: iced::time::Instant) {
+        if self.choice != SearchScopeChoice::AllMailboxes {
+            self.reset_deadline = Some(now + RESET_AFTER_INACTIVITY);
+        }
+    }
+
+    /// Revert to every mailbox immediately.
+    pub fn reset(&mut self) {
+        self.choice = SearchScopeChoice::AllMailboxes;
+        self.reset_deadline = None;
+    }
+
+    /// Revert to every mailbox if the inactivity deadline has passed.
+    pub fn reset_if_expired(&mut self, now: iced::time::Instant) -> bool {
+        if self.reset_deadline.is_some_and(|deadline| now >= deadline) {
+            self.reset();
+            true
+        } else {
+            false
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -70,6 +125,7 @@ pub enum SearchScopeMessage {
     ToggleMenu,
     CloseMenu,
     Select(SearchScopeChoice),
+    CheckInactivityTimeout,
 }
 
 pub fn mailbox_label(account: &Account) -> &str {
@@ -95,19 +151,19 @@ fn choice_label(choice: &SearchScopeChoice, accounts: &[Account]) -> String {
     }
 }
 
-/// The search box: scope pill, the picked sender if any, `input`, then a
-/// cross that empties the search when there is one.
+/// The search box: scope pill showing `current`, the picked sender if any,
+/// `input`, then a cross that empties the search when there is one.
 pub fn search_field<'a>(
     state: &SearchScopeState,
+    current: &SearchScopeChoice,
     accounts: &'a [Account],
     sender: Option<&'a str>,
     input: Element<'a, Message>,
     clearable: bool,
 ) -> Element<'a, Message> {
-    let current = state.choice.effective(accounts);
     let pill = button(
         row![
-            text(choice_label(&current, accounts)).size(TEXT_SM),
+            text(choice_label(current, accounts)).size(TEXT_SM),
             icon::chevron_down().size(ICON_SM),
         ]
         .spacing(SPACE_XXS)
@@ -119,7 +175,7 @@ pub fn search_field<'a>(
 
     let pill: Element<'a, Message> = if state.menu_open {
         anchored_overlay(pill)
-            .popup(menu(&current, accounts))
+            .popup(menu(current, accounts))
             .popup_width(SEARCH_SCOPE_MENU_WIDTH)
             .on_dismiss(Message::SearchScope(SearchScopeMessage::CloseMenu))
             .into()
@@ -130,18 +186,9 @@ pub fn search_field<'a>(
     // The slot is always present so the field keeps its place in the
     // widget tree, and with it the keyboard focus.
     let sender: Element<'a, Message> = match sender {
-        Some(email) => container(
-            button(
-                row![text(email).size(TEXT_SM), icon::x().size(ICON_SM)]
-                    .spacing(SPACE_XXS)
-                    .align_y(Alignment::Center),
-            )
-            .on_press(Message::SearchSuggest(SearchSuggestMessage::ClearSender))
-            .padding(PAD_SEARCH_SCOPE_PILL)
-            .style(theme::ButtonClass::Chip { active: true }.style()),
-        )
-        .padding(iced::Padding::from([0.0, SPACE_XXS]))
-        .into(),
+        Some(email) => container(sender_chip(email))
+            .padding(iced::Padding::from([0.0, SPACE_XXS]))
+            .into(),
         None => Space::new().width(SPACE_XXS).into(),
     };
 
@@ -168,6 +215,25 @@ pub fn search_field<'a>(
     .align_y(Alignment::Center)
     .style(theme::ContainerClass::TitleSearchField.style())
     .into()
+}
+
+/// The picked address: pressing it writes to that person, the cross beside
+/// it takes it out of the search.
+fn sender_chip<'a>(email: &'a str) -> Element<'a, Message> {
+    let write = button(text(email).size(TEXT_SM))
+        .on_press(Message::SearchSuggest(
+            SearchSuggestMessage::ComposeToSender,
+        ))
+        .padding(PAD_SEARCH_SCOPE_PILL)
+        .style(theme::ButtonClass::Chip { active: true }.style());
+    let remove = button(icon::x().size(ICON_SM))
+        .on_press(Message::SearchSuggest(SearchSuggestMessage::ClearSender))
+        .padding(PAD_SEARCH_SCOPE_PILL)
+        .style(theme::ButtonClass::Chip { active: true }.style());
+    row![write, remove]
+        .spacing(SPACE_XXXS)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 /// The mailboxes, then below a rule the two choices that stay put however
@@ -275,6 +341,44 @@ mod tests {
         ] {
             assert_eq!(SearchScopeChoice::parse(Some(&choice.to_json())), choice);
         }
+    }
+
+    #[test]
+    fn default_scope_stays_all_mailboxes_until_changed_manually() {
+        let accounts = [account("acc1")];
+        let now = iced::time::Instant::now();
+        let mut state = SearchScopeState::default();
+        assert_eq!(state.in_effect(&accounts), SearchScopeChoice::AllMailboxes);
+        assert!(state.reset_deadline.is_none());
+
+        state.set_choice(SearchScopeChoice::ActiveFolder, now);
+        assert_eq!(state.in_effect(&accounts), SearchScopeChoice::ActiveFolder);
+        assert_eq!(state.reset_deadline, Some(now + RESET_AFTER_INACTIVITY));
+
+        state.set_choice(SearchScopeChoice::AllMailboxes, now);
+        assert!(state.reset_deadline.is_none());
+    }
+
+    #[test]
+    fn narrowed_scope_resets_after_inactivity_and_extends_on_activity() {
+        let start = iced::time::Instant::now();
+        let mut state = SearchScopeState::default();
+        state.set_choice(SearchScopeChoice::ActiveFolder, start);
+
+        let before_expiry = start + RESET_AFTER_INACTIVITY - Duration::from_secs(1);
+        assert!(!state.reset_if_expired(before_expiry));
+        assert_eq!(state.choice, SearchScopeChoice::ActiveFolder);
+
+        // Activity pushes the deadline out by another full inactivity window.
+        let activity_at = start + Duration::from_secs(120);
+        state.touch_activity(activity_at);
+        assert!(!state.reset_if_expired(start + RESET_AFTER_INACTIVITY));
+        assert_eq!(state.choice, SearchScopeChoice::ActiveFolder);
+
+        let after_extended_expiry = activity_at + RESET_AFTER_INACTIVITY;
+        assert!(state.reset_if_expired(after_extended_expiry));
+        assert_eq!(state.choice, SearchScopeChoice::AllMailboxes);
+        assert!(state.reset_deadline.is_none());
     }
 
     #[test]

@@ -19,6 +19,7 @@ pub(crate) async fn handle_save(
         .with_write(move |conn| {
             let p = db::db::queries_extra::SaveTemplateParams {
                 id: params.id,
+                account_id: params.account_id,
                 name: params.name,
                 subject: params.subject,
                 body_html: params.body_html,

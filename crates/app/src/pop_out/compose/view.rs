@@ -52,7 +52,7 @@ pub fn view_compose_window<'a>(
         .push(crate::ui::widgets::divider())
         .push(body);
 
-    if !state.attachments.is_empty() {
+    if !state.attachments.is_empty() || state.pending_folder_archives > 0 {
         content = content.push(crate::ui::widgets::divider());
         content = content.push(attachment_list(window_id, state));
     }
@@ -847,12 +847,18 @@ fn quote_cards<'a>(
         move |action| compose(ComposeMessage::PreviewSelect(action)),
         compose(ComposeMessage::PreviewShowRemote(which)),
     );
+    let write = move |address| {
+        compose(ComposeMessage::PreviewLink(
+            crate::ui::mail_body::LinkAction::Compose(address),
+        ))
+    };
     cards = cards.push(widgets::quoted_message_card(
         quoted.message_header.map(QuotedSender::from_header),
         answered_attachments,
         quoted.message,
         page,
         None,
+        &write,
         None,
     ));
     for earlier in quoted.quoted {
@@ -862,6 +868,7 @@ fn quote_cards<'a>(
             earlier.body,
             page,
             None,
+            &write,
             None,
         ));
     }

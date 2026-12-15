@@ -14,6 +14,7 @@ mod commitment;
 mod contacts;
 mod draft_wal;
 mod error;
+mod extension_data;
 mod extract;
 mod folder;
 mod framing;
@@ -93,6 +94,10 @@ pub use draft_wal::{
     DRAFT_WAL_GOLDEN_FIXTURE_EPOCH_MS, DRAFT_WAL_GOLDEN_FIXTURE_JSON, WAL_FILENAME,
 };
 pub use error::{JsonRpcErrorObject, ServiceError};
+pub use extension_data::{
+    ExtensionDataDeleteAck, ExtensionDataDeleteParams, ExtensionDataEntry, ExtensionDataListAck,
+    ExtensionDataListParams, ExtensionDataSetAck, ExtensionDataSetParams,
+};
 pub use extract::{
     ExtractCompleted, ExtractProgress, ExtractStatusAck, ExtractStatusParams, IndexRebuildAck,
     IndexRebuildCompleted, IndexRebuildParams, IndexRebuildProgress, PrefetchCompleted,

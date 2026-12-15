@@ -469,6 +469,7 @@ pub struct Settings {
     /// Keep the searches one ran and offer them in the empty search field.
     pub search_history: bool,
     pub mail_check_interval: String,
+    pub sync_vault_account_id: String,
     // Composing
     pub compose_always_show_cc: bool,
     pub compose_request_read_receipt: bool,
@@ -693,6 +694,9 @@ impl Settings {
         {
             self.mail_check_interval = seconds.into();
         }
+        if let Some(vault) = ui.sync_vault_account_id.as_deref() {
+            self.sync_vault_account_id = vault.into();
+        }
         if let Some(label) = ui.email_body_background.as_deref() {
             self.email_body_background = EmailBodyBackground::from_label(label);
         }
@@ -807,6 +811,7 @@ impl Settings {
             mark_as_read: self.mark_as_read.clone(),
             undo_delay: self.undo_delay.clone(),
             mail_check_interval: self.mail_check_interval.clone(),
+            sync_vault_account_id: self.sync_vault_account_id.clone(),
             notifications_enabled: self.notifications_enabled,
             smart_notifications: self.smart_notifications,
             auto_copy_codes: self.auto_copy_codes,
@@ -851,6 +856,7 @@ impl Settings {
         self.mark_as_read = prefs.mark_as_read.clone();
         self.undo_delay = prefs.undo_delay.clone();
         self.mail_check_interval = prefs.mail_check_interval.clone();
+        self.sync_vault_account_id = prefs.sync_vault_account_id.clone();
         self.notifications_enabled = prefs.notifications_enabled;
         self.smart_notifications = prefs.smart_notifications;
         self.auto_copy_codes = prefs.auto_copy_codes;
@@ -895,6 +901,7 @@ impl Default for Settings {
             mark_as_read: "After 2 Seconds".into(),
             undo_delay: "5".into(),
             mail_check_interval: DEFAULT_MAIL_CHECK_INTERVAL.into(),
+            sync_vault_account_id: DEFAULT_SYNC_VAULT_ACCOUNT_ID.into(),
             notifications_enabled: true,
             smart_notifications: true,
             auto_copy_codes: false,
@@ -957,6 +964,7 @@ impl Default for Settings {
             auto_translate: false,
             search_history: true,
             mail_check_interval: DEFAULT_MAIL_CHECK_INTERVAL.into(),
+            sync_vault_account_id: DEFAULT_SYNC_VAULT_ACCOUNT_ID.into(),
             compose_always_show_cc: false,
             compose_request_read_receipt: false,
             compose_send_check: true,
@@ -1145,6 +1153,7 @@ mod tests {
             toolbar_layout: None,
             search_scope: None,
             mail_check_interval: None,
+            sync_vault_account_id: None,
             email_body_background: None,
             date_display: None,
             favorite_contacts: None,

@@ -79,6 +79,18 @@ pub(crate) async fn handle_set(
             for value in &params.values {
                 let key = value.key();
                 let storage_value = value.render_for_storage();
+                if matches!(value, SettingValue::SyncVaultAccountId(_)) {
+                    let previous = db::db::queries::get_setting(&tx, key)
+                        .map_err(|e| format!("settings.set read {key}: {e}"))?
+                        .unwrap_or_default();
+                    if previous != storage_value {
+                        db::db::queries_extra::clear_sync_entry_state_for_scope_sync(
+                            &tx,
+                            db::db::queries_extra::GLOBAL_SCOPE,
+                        )
+                        .map_err(|e| format!("settings.set reset global sync state: {e}"))?;
+                    }
+                }
                 db::db::queries::set_setting(&tx, key, &storage_value)
                     .map_err(|e| format!("settings.set {key}: {e}"))?;
             }

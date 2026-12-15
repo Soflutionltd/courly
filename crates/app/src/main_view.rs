@@ -231,6 +231,7 @@ impl ReadyApp {
     pub(crate) fn view_main_layout(&self) -> Element<'_, Message> {
         let search = ui::search_scope::search_field(
             &self.search_scope,
+            &self.search_scope_in_effect(),
             &self.sidebar.accounts,
             self.search_sender.as_deref(),
             self.thread_list.search_bar().map(Message::ThreadList),
@@ -305,6 +306,7 @@ impl ReadyApp {
             &self.registry,
             &ctx,
             self.side_panel.open,
+            &self.sidebar.selection,
             self.move_menu.as_ref(),
             self.category_menu.as_ref(),
         );
@@ -393,6 +395,7 @@ impl ReadyApp {
                     &self.side_panel,
                     self.calendar.week_start,
                     ui::side_panel::my_day::by_account(&self.calendar.calendars, &accounts),
+                    &accounts,
                 ))
                 .width(SIDE_PANEL_WIDTH)
                 .height(Length::Fill),

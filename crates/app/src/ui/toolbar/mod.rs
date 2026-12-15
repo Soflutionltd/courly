@@ -10,7 +10,15 @@ use cmdk::CommandId;
 use iced::{Point, Vector};
 use serde::{Deserialize, Serialize};
 
+use types::SidebarSelection;
+
 use crate::icon;
+
+/// Whether the bar leads with "Not Junk": only in the Junk folder, and not
+/// while the user rearranges their own buttons.
+fn shows_not_junk(selection: &SidebarSelection, customizing: bool) -> bool {
+    selection.is_spam() && !customizing
+}
 
 /// A button the toolbar can hold. Stored by name in `toolbar_layout`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -762,5 +770,18 @@ mod tests {
                 "{item:?} has no label"
             );
         }
+    }
+
+    #[test]
+    fn not_junk_leads_the_bar_in_the_junk_folder_only() {
+        use types::SystemFolder;
+        let junk = SidebarSelection::Folder(SystemFolder::Spam);
+        assert!(shows_not_junk(&junk, false));
+        assert!(!shows_not_junk(&junk, true));
+        assert!(!shows_not_junk(&SidebarSelection::Inbox, false));
+        assert!(!shows_not_junk(
+            &SidebarSelection::Folder(SystemFolder::Trash),
+            false
+        ));
     }
 }

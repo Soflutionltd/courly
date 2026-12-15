@@ -132,6 +132,8 @@ pub struct ComposeState {
     /// Files are dragged over the message: it is covered by the drop
     /// target that attaches them.
     pub file_hover: bool,
+    /// Number of dropped folders currently being zipped in the background.
+    pub pending_folder_archives: usize,
     /// Why a dropped file was not attached, shown until dismissed.
     pub rejected_file: Option<String>,
 
@@ -253,6 +255,7 @@ impl ComposeState {
             ai_error: None,
             autocomplete: AutocompleteState::new(),
             file_hover: false,
+            pending_folder_archives: 0,
             rejected_file: None,
             context_menu: None,
             drag: None,
@@ -386,6 +389,7 @@ impl ComposeState {
             ai_error: None,
             autocomplete: AutocompleteState::new(),
             file_hover: false,
+            pending_folder_archives: 0,
             rejected_file: None,
             context_menu: None,
             drag: None,

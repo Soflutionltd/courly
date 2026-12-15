@@ -1,7 +1,8 @@
 //! Desktop notifications through the macOS notification center.
 //!
-//! macOS shows them only while Courly is not the frontmost app, and only once
-//! the user allowed notifications for it. A click reaches the app as the
+//! macOS shows them only while Courly is not the frontmost app, except the
+//! banners of verification codes, and only once the user allowed
+//! notifications for it. A click reaches the app as the
 //! notification's identifier on the [`clicks`] subscription.
 
 use iced::futures::SinkExt;
@@ -44,10 +45,10 @@ mod platform {
     use objc2::{AnyThread, define_class, msg_send};
     use objc2_foundation::{NSArray, NSBundle, NSError, NSSet, NSString};
     use objc2_user_notifications::{
-        UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationAction,
+        UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction,
         UNNotificationActionOptions, UNNotificationCategory, UNNotificationCategoryOptions,
-        UNNotificationRequest, UNNotificationResponse, UNNotificationSound,
-        UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+        UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
+        UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
     };
 
     use super::{COPY_CODE_PREFIX, DesktopNotification};
@@ -93,6 +94,29 @@ mod platform {
         unsafe impl NSObjectProtocol for ClickDelegate {}
 
         unsafe impl UNUserNotificationCenterDelegate for ClickDelegate {
+            // macOS hides a notification of the frontmost app unless the
+            // delegate asks otherwise. A verification code is awaited in
+            // another window, often while Courly is in front: its banner
+            // and sound say the code is now in the clipboard. Other mail
+            // stays quiet while the reader is already looking at Courly.
+            #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+            fn will_present(
+                &self,
+                _center: &UNUserNotificationCenter,
+                notification: &UNNotification,
+                completion_handler: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
+            ) {
+                let category = notification.request().content().categoryIdentifier();
+                let options = if category.to_string() == CODE_CATEGORY {
+                    UNNotificationPresentationOptions::Banner
+                        | UNNotificationPresentationOptions::List
+                        | UNNotificationPresentationOptions::Sound
+                } else {
+                    UNNotificationPresentationOptions::empty()
+                };
+                completion_handler.call((options,));
+            }
+
             #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
             fn did_receive(
                 &self,

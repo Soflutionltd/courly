@@ -189,6 +189,22 @@ pub async fn db_update_smart_folder(
 
 pub async fn db_delete_smart_folder(db: &WriterPool, id: String) -> Result<(), String> {
     db.with_write(move |conn| {
+        let existing_account: Option<Option<String>> = conn
+            .query_row(
+                "SELECT account_id FROM smart_folders WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .ok();
+        if let Some(account_id) = existing_account {
+            let scope = super::app_data_sync::scope_id_of(account_id.as_deref());
+            super::app_data_sync::record_sync_tombstone_if_synced(
+                conn,
+                scope,
+                super::app_data_sync::NS_SMART_FOLDERS,
+                &id,
+            )?;
+        }
         conn.execute("DELETE FROM smart_folders WHERE id = ?1", params![id])
             .map_err(|e| e.to_string())?;
         Ok(())

@@ -37,6 +37,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
+use bytes::Bytes;
 use conduit_types::{
     Account, AccountCapabilities, AccountError, AccountFactory, AccountFuture, AccountStream,
     AddressBook, AddressBookId, BlobHandle, ByteRange, Calendar, CalendarEvent, Change,
@@ -51,7 +52,6 @@ use conduit_types::{
     ServerFilterId, ServerFilterPatch, SkippedScope, SubscriptionHandle, SyncEvent, SyncStrategy,
     ThreadHydration, ThreadId, VacationConfig, WatchEvent,
 };
-use bytes::Bytes;
 use futures::{StreamExt, stream};
 use tokio::sync::{RwLock, broadcast, watch};
 use tokio_util::sync::CancellationToken;
@@ -1223,6 +1223,13 @@ impl Account for GraphAccount {
     ) -> AccountFuture<Result<(), AccountError>> {
         let account = self.clone();
         Box::pin(async move { app_data::app_data_set(account, key, value).await })
+    }
+
+    fn app_data_list(
+        &self,
+    ) -> AccountFuture<Result<std::collections::BTreeMap<String, String>, AccountError>> {
+        let account = self.clone();
+        Box::pin(async move { app_data::app_data_list(account).await })
     }
 
     fn category_definitions_list(

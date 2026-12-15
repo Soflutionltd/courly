@@ -76,18 +76,83 @@ pub(crate) fn spawn_post_ready_push_startup(
         );
         for account_id in account_ids {
             let sync_runtime = Arc::clone(&sync_runtime);
+            let db_state = db_state.clone();
             tokio::spawn(async move {
-                if let Err(e) = sync_runtime
-                    .inner()
-                    .resident_engine
-                    .attach_account(&account_id)
-                    .await
-                {
-                    log::warn!("post-ready resident startup: attach {account_id} failed: {e}");
-                }
+                attach_until_live(&sync_runtime, &db_state, &account_id).await;
             });
         }
     })
+}
+
+/// First wait before attaching again an account whose attach failed.
+const ATTACH_RETRY_FIRST: std::time::Duration = std::time::Duration::from_secs(2);
+/// Longest wait between two attach attempts.
+const ATTACH_RETRY_CAP: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Attach `account_id`, and when that fails (no network yet after a wake,
+/// a token refresh that timed out) try again on a doubling delay instead
+/// of leaving the account without live mail until the app's next periodic
+/// kick, minutes later. Stops once attached, at shutdown, or when the
+/// account is gone or being deleted.
+async fn attach_until_live(
+    sync_runtime: &crate::sync::SyncRuntime,
+    db_state: &service_state::WriteDbState,
+    account_id: &str,
+) {
+    let resident = &sync_runtime.inner().resident_engine;
+    let mut wait = ATTACH_RETRY_FIRST;
+    let mut failures: u32 = 0;
+    loop {
+        match resident.attach_account(account_id).await {
+            Ok(()) => {
+                if failures > 0 {
+                    log::info!(
+                        "post-ready resident startup: attach {account_id} succeeded after {failures} failed attempt(s)"
+                    );
+                }
+                return;
+            }
+            Err(e) => {
+                failures += 1;
+                if failures == 1 {
+                    log::warn!(
+                        "post-ready resident startup: attach {account_id} failed, retrying in {wait:?}: {e}"
+                    );
+                } else {
+                    log::debug!(
+                        "post-ready resident startup: attach {account_id} retry failed: {e}"
+                    );
+                }
+            }
+        }
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(ATTACH_RETRY_CAP);
+        if resident.is_shutting_down() || !account_still_wanted(db_state, account_id).await {
+            return;
+        }
+    }
+}
+
+/// Whether `account_id` still exists and is not being deleted.
+async fn account_still_wanted(db_state: &service_state::WriteDbState, account_id: &str) -> bool {
+    let id = account_id.to_string();
+    db_state
+        .with_write(move |conn| {
+            conn.query_row(
+                "SELECT COALESCE(is_deleting, 0) = 0 FROM accounts WHERE id = ?1",
+                rusqlite::params![id],
+                |row| row.get::<_, bool>(0),
+            )
+            .or_else(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => Ok(false),
+                other => Err(format!("read account {id}: {other}")),
+            })
+        })
+        .await
+        .unwrap_or_else(|error| {
+            log::warn!("post-ready resident startup: {error}; retrying the attach anyway");
+            true
+        })
 }
 
 /// Post-ready: start the local MCP server when the user left it switched on.

@@ -1,0 +1,960 @@
+//! Generic mailbox app-data synchronization engine.
+//!
+//! Synchronizes signatures, email templates, mail rules, custom smart
+//! folders and generic `extension_data` entries through the account's
+//! hidden mailbox app-data store (`app_data_list` / `app_data_set`).
+//!
+//! One batched `app_data_list` read fetches every document in the hidden
+//! folder at once, keeping Microsoft Graph quota usage flat regardless of
+//! how many namespaces or extensions are enabled. When the account is the
+//! user's chosen vault account (`is_vault_account_sync`), personal
+//! cross-account documents (`global.*`) sync in the same pass.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{Read as _, Write as _};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use conduit_sync::SyncEngine;
+use conduit_types::AccountId;
+use db::db::ReadDbState;
+use db::db::queries_extra::{
+    ExtensionDataRow, GLOBAL_SCOPE, NS_EXTENSIONS, NS_FILTER_RULES, NS_SMART_FOLDERS, NS_TEMPLATES,
+    SyncExtensionDataWrite, SyncRuleRow, SyncRuleWrite, SyncSmartFolderRow, SyncSmartFolderWrite,
+    SyncTemplateRow, SyncTemplateWrite, apply_extension_data_sync_sync, apply_rule_sync_sync,
+    apply_smart_folder_sync_sync, apply_template_sync_sync, extension_sync_key,
+    is_vault_account_sync, sync_extension_data_for_scope_sync, sync_rules_for_account_sync,
+    sync_smart_folders_for_scope_sync, sync_templates_for_scope_sync, sync_tombstones_sync,
+};
+use flate2::Compression;
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use service_state::WriteDbState;
+use sha2::{Digest, Sha256};
+
+use super::mailbox_signatures::{
+    SIGNATURES_DOCUMENT_KEY, signatures_have_pending, sync_mailbox_signatures_with_stored,
+};
+
+const DOCUMENT_VERSION: u32 = 1;
+
+/// Plain JSON payloads above this byte threshold are gzip-compressed and
+/// base64-encoded with a `gz:` prefix so rich HTML templates and extension
+/// stores stay far below Exchange's 2 MiB document limit.
+const GZIP_THRESHOLD_BYTES: usize = 32 * 1024;
+const GZIP_PREFIX: &str = "gz:";
+
+const KEY_TEMPLATES: &str = "templates";
+const KEY_GLOBAL_TEMPLATES: &str = "global.templates";
+const KEY_FILTER_RULES: &str = "filter_rules";
+const KEY_SMART_FOLDERS: &str = "smart_folders";
+const KEY_GLOBAL_SMART_FOLDERS: &str = "global.smart_folders";
+const KEY_EXTENSIONS: &str = "extensions";
+const KEY_GLOBAL_EXTENSIONS: &str = "global.extensions";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct DocumentEnvelope<T> {
+    version: u32,
+    entries: Vec<T>,
+}
+
+/// Entry-level contract for generic 3-way merge across namespaces.
+trait SyncEntry: Clone + PartialEq + Serialize + DeserializeOwned {
+    fn sync_id(&self) -> String;
+    fn content_hash(&self) -> String;
+}
+
+/// Local row + previously agreed hash for generic 3-way merge.
+struct LocalItem<T> {
+    entry: T,
+    synced_hash: Option<String>,
+}
+
+struct GenericMerge<T> {
+    document: Option<DocumentEnvelope<T>>,
+    pulled: Vec<(T, String)>,
+    marked: Vec<(String, String)>,
+    deleted: Vec<String>,
+    cleared_tombstones: Vec<String>,
+}
+
+impl<T> GenericMerge<T> {
+    fn local_changed(&self) -> bool {
+        !self.pulled.is_empty() || !self.deleted.is_empty()
+    }
+
+    fn has_db_writes(&self) -> bool {
+        !self.pulled.is_empty()
+            || !self.marked.is_empty()
+            || !self.deleted.is_empty()
+            || !self.cleared_tombstones.is_empty()
+    }
+}
+
+fn has_local_pending<T: SyncEntry>(local: &[LocalItem<T>], tombstones: &[String]) -> bool {
+    !tombstones.is_empty()
+        || local
+            .iter()
+            .any(|item| item.synced_hash.as_deref() != Some(item.entry.content_hash().as_str()))
+}
+
+fn merge_entries<T: SyncEntry>(
+    remote: Option<&DocumentEnvelope<T>>,
+    local: &[LocalItem<T>],
+    tombstones: &[String],
+) -> GenericMerge<T> {
+    let deleted_here: HashSet<&str> = tombstones.iter().map(String::as_str).collect();
+    let local_by_id: HashMap<String, &LocalItem<T>> = local
+        .iter()
+        .map(|item| (item.entry.sync_id(), item))
+        .collect();
+    let remote_entries: &[T] = remote.map_or(&[], |doc| &doc.entries);
+    let remote_ids: HashSet<String> = remote_entries.iter().map(SyncEntry::sync_id).collect();
+
+    let mut entries: Vec<T> = Vec::new();
+    for remote_entry in remote_entries {
+        let id = remote_entry.sync_id();
+        if deleted_here.contains(id.as_str()) {
+            continue;
+        }
+        let remote_hash = remote_entry.content_hash();
+        let kept = match local_by_id.get(&id) {
+            // Edited locally since both sides last agreed, untouched remotely.
+            Some(local_item)
+                if local_item.synced_hash.as_deref() == Some(remote_hash.as_str())
+                    && local_item.entry != *remote_entry =>
+            {
+                local_item.entry.clone()
+            }
+            _ => remote_entry.clone(),
+        };
+        entries.push(kept);
+    }
+
+    let mut deleted = Vec::new();
+    for local_item in local {
+        let id = local_item.entry.sync_id();
+        if remote_ids.contains(&id) {
+            continue;
+        }
+        // A row that previously synced and vanished from an existing remote
+        // document was deleted on another workstation. When no remote document
+        // exists at all (emptied store), local rows repopulate it instead.
+        if remote.is_some() && local_item.synced_hash.is_some() {
+            deleted.push(id);
+        } else {
+            entries.push(local_item.entry.clone());
+        }
+    }
+
+    entries.sort_by_key(SyncEntry::sync_id);
+
+    let mut pulled = Vec::new();
+    let mut marked = Vec::new();
+    for entry in &entries {
+        let id = entry.sync_id();
+        let hash = entry.content_hash();
+        match local_by_id.get(&id) {
+            Some(local_item) if local_item.entry == *entry => {
+                if local_item.synced_hash.as_deref() != Some(hash.as_str()) {
+                    marked.push((id, hash));
+                }
+            }
+            _ => pulled.push((entry.clone(), hash)),
+        }
+    }
+
+    let document = DocumentEnvelope {
+        version: DOCUMENT_VERSION,
+        entries,
+    };
+    let unchanged = match remote {
+        Some(existing) => *existing == document,
+        None => document.entries.is_empty(),
+    };
+    GenericMerge {
+        document: (!unchanged).then_some(document),
+        pulled,
+        marked,
+        deleted,
+        cleared_tombstones: tombstones.to_vec(),
+    }
+}
+
+fn encode_document<T: Serialize>(doc: &DocumentEnvelope<T>) -> Result<String, String> {
+    let json = serde_json::to_string(doc).map_err(|e| format!("encode document: {e}"))?;
+    if json.len() <= GZIP_THRESHOLD_BYTES {
+        return Ok(json);
+    }
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder
+        .write_all(json.as_bytes())
+        .map_err(|e| format!("compress document: {e}"))?;
+    let compressed = encoder
+        .finish()
+        .map_err(|e| format!("finish compressed document: {e}"))?;
+    Ok(format!("{GZIP_PREFIX}{}", BASE64.encode(compressed)))
+}
+
+fn decode_document<T: DeserializeOwned>(raw: &str) -> Result<DocumentEnvelope<T>, String> {
+    let json = if let Some(encoded) = raw.strip_prefix(GZIP_PREFIX) {
+        let compressed = BASE64
+            .decode(encoded.trim())
+            .map_err(|e| format!("decode compressed document base64: {e}"))?;
+        let mut decoder = GzDecoder::new(compressed.as_slice());
+        let mut out = String::new();
+        decoder
+            .read_to_string(&mut out)
+            .map_err(|e| format!("decompress document: {e}"))?;
+        out
+    } else {
+        raw.to_owned()
+    };
+    let doc: DocumentEnvelope<T> =
+        serde_json::from_str(&json).map_err(|e| format!("parse document: {e}"))?;
+    if doc.version != DOCUMENT_VERSION {
+        return Err(format!(
+            "document layout {} is newer than this build's {DOCUMENT_VERSION}",
+            doc.version
+        ));
+    }
+    Ok(doc)
+}
+
+fn hash_bytes(parts: &[&[u8]]) -> String {
+    let mut hasher = Sha256::new();
+    for part in parts {
+        hasher.update(u64::try_from(part.len()).unwrap_or(u64::MAX).to_le_bytes());
+        hasher.update(part);
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+// ── Concrete entry representations ─────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct TemplateEntry {
+    id: String,
+    name: String,
+    subject: Option<String>,
+    body_html: String,
+}
+
+impl SyncEntry for TemplateEntry {
+    fn sync_id(&self) -> String {
+        self.id.clone()
+    }
+
+    fn content_hash(&self) -> String {
+        let subject_flag: &[u8] = if self.subject.is_some() { &[1] } else { &[0] };
+        let subject_bytes = self.subject.as_deref().unwrap_or_default().as_bytes();
+        hash_bytes(&[
+            self.id.as_bytes(),
+            self.name.as_bytes(),
+            subject_flag,
+            subject_bytes,
+            self.body_html.as_bytes(),
+        ])
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct RuleEntry {
+    id: String,
+    name: String,
+    is_enabled: bool,
+    criteria_json: String,
+    actions_json: String,
+    sort_order: i64,
+}
+
+impl SyncEntry for RuleEntry {
+    fn sync_id(&self) -> String {
+        self.id.clone()
+    }
+
+    fn content_hash(&self) -> String {
+        let enabled = [u8::from(self.is_enabled)];
+        let order = self.sort_order.to_le_bytes();
+        hash_bytes(&[
+            self.id.as_bytes(),
+            self.name.as_bytes(),
+            &enabled,
+            self.criteria_json.as_bytes(),
+            self.actions_json.as_bytes(),
+            &order,
+        ])
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct SmartFolderEntry {
+    id: String,
+    name: String,
+    query: String,
+    icon: String,
+    color: Option<String>,
+    sort_order: i64,
+}
+
+impl SyncEntry for SmartFolderEntry {
+    fn sync_id(&self) -> String {
+        self.id.clone()
+    }
+
+    fn content_hash(&self) -> String {
+        let color_flag: &[u8] = if self.color.is_some() { &[1] } else { &[0] };
+        let color_bytes = self.color.as_deref().unwrap_or_default().as_bytes();
+        let order = self.sort_order.to_le_bytes();
+        hash_bytes(&[
+            self.id.as_bytes(),
+            self.name.as_bytes(),
+            self.query.as_bytes(),
+            self.icon.as_bytes(),
+            color_flag,
+            color_bytes,
+            &order,
+        ])
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct ExtensionEntry {
+    namespace: String,
+    entry_id: String,
+    payload_json: String,
+}
+
+impl SyncEntry for ExtensionEntry {
+    fn sync_id(&self) -> String {
+        extension_sync_key(&self.namespace, &self.entry_id)
+    }
+
+    fn content_hash(&self) -> String {
+        hash_bytes(&[
+            self.namespace.as_bytes(),
+            self.entry_id.as_bytes(),
+            self.payload_json.as_bytes(),
+        ])
+    }
+}
+
+// ── Account-level orchestrator ─────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct AppDataSyncOutcome {
+    pub(crate) local_changed: bool,
+}
+
+struct AccountSnapshot {
+    is_vault: bool,
+    acct_templates: (Vec<LocalItem<TemplateEntry>>, Vec<String>),
+    acct_rules: (Vec<LocalItem<RuleEntry>>, Vec<String>),
+    acct_smart_folders: (Vec<LocalItem<SmartFolderEntry>>, Vec<String>),
+    acct_extensions: (Vec<LocalItem<ExtensionEntry>>, Vec<String>),
+    global_templates: Option<(Vec<LocalItem<TemplateEntry>>, Vec<String>)>,
+    global_smart_folders: Option<(Vec<LocalItem<SmartFolderEntry>>, Vec<String>)>,
+    global_extensions: Option<(Vec<LocalItem<ExtensionEntry>>, Vec<String>)>,
+}
+
+impl AccountSnapshot {
+    fn has_pending(&self) -> bool {
+        has_local_pending(&self.acct_templates.0, &self.acct_templates.1)
+            || has_local_pending(&self.acct_rules.0, &self.acct_rules.1)
+            || has_local_pending(&self.acct_smart_folders.0, &self.acct_smart_folders.1)
+            || has_local_pending(&self.acct_extensions.0, &self.acct_extensions.1)
+            || self
+                .global_templates
+                .as_ref()
+                .is_some_and(|(l, t)| has_local_pending(l, t))
+            || self
+                .global_smart_folders
+                .as_ref()
+                .is_some_and(|(l, t)| has_local_pending(l, t))
+            || self
+                .global_extensions
+                .as_ref()
+                .is_some_and(|(l, t)| has_local_pending(l, t))
+    }
+}
+
+async fn read_snapshot(account_id: &str, read_db: &ReadDbState) -> Result<AccountSnapshot, String> {
+    let aid = account_id.to_owned();
+    read_db
+        .with_read(move |conn| {
+            let is_vault = is_vault_account_sync(conn, &aid)?;
+
+            let acct_templates = (
+                sync_templates_for_scope_sync(conn, Some(&aid))?
+                    .into_iter()
+                    .map(|row| LocalItem {
+                        entry: TemplateEntry {
+                            id: row.id,
+                            name: row.name,
+                            subject: row.subject,
+                            body_html: row.body_html,
+                        },
+                        synced_hash: row.synced_hash,
+                    })
+                    .collect(),
+                sync_tombstones_sync(conn, &aid, NS_TEMPLATES)?,
+            );
+            let acct_rules = (
+                sync_rules_for_account_sync(conn, &aid)?
+                    .into_iter()
+                    .map(|row| LocalItem {
+                        entry: RuleEntry {
+                            id: row.id,
+                            name: row.name,
+                            is_enabled: row.is_enabled,
+                            criteria_json: row.criteria_json,
+                            actions_json: row.actions_json,
+                            sort_order: row.sort_order,
+                        },
+                        synced_hash: row.synced_hash,
+                    })
+                    .collect(),
+                sync_tombstones_sync(conn, &aid, NS_FILTER_RULES)?,
+            );
+            let acct_smart_folders = (
+                sync_smart_folders_for_scope_sync(conn, Some(&aid))?
+                    .into_iter()
+                    .map(|row| LocalItem {
+                        entry: SmartFolderEntry {
+                            id: row.id,
+                            name: row.name,
+                            query: row.query,
+                            icon: row.icon,
+                            color: row.color,
+                            sort_order: row.sort_order,
+                        },
+                        synced_hash: row.synced_hash,
+                    })
+                    .collect(),
+                sync_tombstones_sync(conn, &aid, NS_SMART_FOLDERS)?,
+            );
+            let acct_extensions = (
+                sync_extension_data_for_scope_sync(conn, &aid)?
+                    .into_iter()
+                    .map(|row| LocalItem {
+                        entry: ExtensionEntry {
+                            namespace: row.namespace,
+                            entry_id: row.entry_id,
+                            payload_json: row.payload_json,
+                        },
+                        synced_hash: row.synced_hash,
+                    })
+                    .collect(),
+                sync_tombstones_sync(conn, &aid, NS_EXTENSIONS)?,
+            );
+
+            let (global_templates, global_smart_folders, global_extensions) = if is_vault {
+                let g_tpl = (
+                    sync_templates_for_scope_sync(conn, None)?
+                        .into_iter()
+                        .map(|row| LocalItem {
+                            entry: TemplateEntry {
+                                id: row.id,
+                                name: row.name,
+                                subject: row.subject,
+                                body_html: row.body_html,
+                            },
+                            synced_hash: row.synced_hash,
+                        })
+                        .collect(),
+                    sync_tombstones_sync(conn, GLOBAL_SCOPE, NS_TEMPLATES)?,
+                );
+                let g_sf = (
+                    sync_smart_folders_for_scope_sync(conn, None)?
+                        .into_iter()
+                        .map(|row| LocalItem {
+                            entry: SmartFolderEntry {
+                                id: row.id,
+                                name: row.name,
+                                query: row.query,
+                                icon: row.icon,
+                                color: row.color,
+                                sort_order: row.sort_order,
+                            },
+                            synced_hash: row.synced_hash,
+                        })
+                        .collect(),
+                    sync_tombstones_sync(conn, GLOBAL_SCOPE, NS_SMART_FOLDERS)?,
+                );
+                let g_ext = (
+                    sync_extension_data_for_scope_sync(conn, GLOBAL_SCOPE)?
+                        .into_iter()
+                        .map(|row| LocalItem {
+                            entry: ExtensionEntry {
+                                namespace: row.namespace,
+                                entry_id: row.entry_id,
+                                payload_json: row.payload_json,
+                            },
+                            synced_hash: row.synced_hash,
+                        })
+                        .collect(),
+                    sync_tombstones_sync(conn, GLOBAL_SCOPE, NS_EXTENSIONS)?,
+                );
+                (Some(g_tpl), Some(g_sf), Some(g_ext))
+            } else {
+                (None, None, None)
+            };
+
+            Ok(AccountSnapshot {
+                is_vault,
+                acct_templates,
+                acct_rules,
+                acct_smart_folders,
+                acct_extensions,
+                global_templates,
+                global_smart_folders,
+                global_extensions,
+            })
+        })
+        .await
+}
+
+struct SyncContext<'a> {
+    engine: &'a SyncEngine,
+    account: &'a AccountId,
+    write_db: &'a WriteDbState,
+}
+
+/// Synchronize every app-data namespace for `account_id` in one batched read.
+///
+/// With `only_if_pending == true`, touches neither network nor remote store
+/// unless at least one local table (signatures, templates, rules, smart
+/// folders, extensions, or personal vault scopes when this account is the
+/// vault) has unsynced edits or tombstones.
+pub(crate) async fn sync_account_app_data(
+    engine: &SyncEngine,
+    account_id: &str,
+    read_db: &ReadDbState,
+    write_db: &WriteDbState,
+    only_if_pending: bool,
+) -> Result<AppDataSyncOutcome, String> {
+    let snapshot = read_snapshot(account_id, read_db).await?;
+    if only_if_pending
+        && !snapshot.has_pending()
+        && !signatures_have_pending(account_id, read_db).await?
+    {
+        return Ok(AppDataSyncOutcome::default());
+    }
+
+    let account = AccountId(account_id.to_owned());
+    let ctx = SyncContext {
+        engine,
+        account: &account,
+        write_db,
+    };
+    let remote_docs: BTreeMap<String, String> = engine
+        .app_data_list(&account)
+        .await
+        .map_err(|e| format!("list mailbox app-data documents: {e}"))?;
+
+    let mut local_changed = false;
+
+    // 1. Signatures (preserves exact v1 wire compatibility with older builds).
+    let sig_outcome = sync_mailbox_signatures_with_stored(
+        engine,
+        account_id,
+        read_db,
+        write_db,
+        remote_docs.get(SIGNATURES_DOCUMENT_KEY).map(String::as_str),
+    )
+    .await?;
+    local_changed |= sig_outcome.local_changed;
+
+    // 2. Mailbox-scoped templates.
+    local_changed |= sync_templates_scope(
+        &ctx,
+        Some(account_id),
+        KEY_TEMPLATES,
+        remote_docs.get(KEY_TEMPLATES).map(String::as_str),
+        &snapshot.acct_templates.0,
+        &snapshot.acct_templates.1,
+    )
+    .await?;
+
+    // 3. Mailbox-scoped mail rules.
+    local_changed |= sync_rules_scope(
+        &ctx,
+        account_id,
+        remote_docs.get(KEY_FILTER_RULES).map(String::as_str),
+        &snapshot.acct_rules.0,
+        &snapshot.acct_rules.1,
+    )
+    .await?;
+
+    // 4. Mailbox-scoped custom smart folders.
+    local_changed |= sync_smart_folders_scope(
+        &ctx,
+        Some(account_id),
+        KEY_SMART_FOLDERS,
+        remote_docs.get(KEY_SMART_FOLDERS).map(String::as_str),
+        &snapshot.acct_smart_folders.0,
+        &snapshot.acct_smart_folders.1,
+    )
+    .await?;
+
+    // 5. Mailbox-scoped extension data.
+    local_changed |= sync_extensions_scope(
+        &ctx,
+        account_id,
+        KEY_EXTENSIONS,
+        remote_docs.get(KEY_EXTENSIONS).map(String::as_str),
+        &snapshot.acct_extensions.0,
+        &snapshot.acct_extensions.1,
+    )
+    .await?;
+
+    // 6. Personal cross-account scopes (only when this account is the vault).
+    if snapshot.is_vault {
+        if let Some((local, tombstones)) = &snapshot.global_templates {
+            local_changed |= sync_templates_scope(
+                &ctx,
+                None,
+                KEY_GLOBAL_TEMPLATES,
+                remote_docs.get(KEY_GLOBAL_TEMPLATES).map(String::as_str),
+                local,
+                tombstones,
+            )
+            .await?;
+        }
+        if let Some((local, tombstones)) = &snapshot.global_smart_folders {
+            local_changed |= sync_smart_folders_scope(
+                &ctx,
+                None,
+                KEY_GLOBAL_SMART_FOLDERS,
+                remote_docs
+                    .get(KEY_GLOBAL_SMART_FOLDERS)
+                    .map(String::as_str),
+                local,
+                tombstones,
+            )
+            .await?;
+        }
+        if let Some((local, tombstones)) = &snapshot.global_extensions {
+            local_changed |= sync_extensions_scope(
+                &ctx,
+                GLOBAL_SCOPE,
+                KEY_GLOBAL_EXTENSIONS,
+                remote_docs.get(KEY_GLOBAL_EXTENSIONS).map(String::as_str),
+                local,
+                tombstones,
+            )
+            .await?;
+        }
+    }
+
+    Ok(AppDataSyncOutcome { local_changed })
+}
+
+async fn sync_templates_scope(
+    ctx: &SyncContext<'_>,
+    account_id: Option<&str>,
+    document_key: &str,
+    stored: Option<&str>,
+    local: &[LocalItem<TemplateEntry>],
+    tombstones: &[String],
+) -> Result<bool, String> {
+    let remote = stored.map(decode_document::<TemplateEntry>).transpose()?;
+    let merged = merge_entries(remote.as_ref(), local, tombstones);
+    if let Some(doc) = &merged.document {
+        let encoded = encode_document(doc)?;
+        ctx.engine
+            .app_data_set(ctx.account, document_key.to_owned(), Some(encoded))
+            .await
+            .map_err(|e| format!("write {document_key}: {e}"))?;
+    }
+    let changed = merged.local_changed();
+    if merged.has_db_writes() {
+        let scope_owned = account_id.map(str::to_owned);
+        let write = SyncTemplateWrite {
+            pulled: merged
+                .pulled
+                .into_iter()
+                .map(|(entry, hash)| SyncTemplateRow {
+                    id: entry.id,
+                    account_id: scope_owned.clone(),
+                    name: entry.name,
+                    subject: entry.subject,
+                    body_html: entry.body_html,
+                    synced_hash: Some(hash),
+                })
+                .collect(),
+            marked: merged.marked,
+            deleted: merged.deleted,
+            cleared_tombstones: merged.cleared_tombstones,
+        };
+        let now = jiff::Timestamp::now().as_second();
+        ctx.write_db
+            .with_write(move |conn| {
+                apply_template_sync_sync(conn, scope_owned.as_deref(), &write, now)
+            })
+            .await?;
+    }
+    Ok(changed)
+}
+
+async fn sync_rules_scope(
+    ctx: &SyncContext<'_>,
+    account_id: &str,
+    stored: Option<&str>,
+    local: &[LocalItem<RuleEntry>],
+    tombstones: &[String],
+) -> Result<bool, String> {
+    let remote = stored.map(decode_document::<RuleEntry>).transpose()?;
+    let merged = merge_entries(remote.as_ref(), local, tombstones);
+    if let Some(doc) = &merged.document {
+        let encoded = encode_document(doc)?;
+        ctx.engine
+            .app_data_set(ctx.account, KEY_FILTER_RULES.to_owned(), Some(encoded))
+            .await
+            .map_err(|e| format!("write {KEY_FILTER_RULES}: {e}"))?;
+    }
+    let changed = merged.local_changed();
+    if merged.has_db_writes() {
+        let aid = account_id.to_owned();
+        let write = SyncRuleWrite {
+            pulled: merged
+                .pulled
+                .into_iter()
+                .map(|(entry, hash)| SyncRuleRow {
+                    id: entry.id,
+                    name: entry.name,
+                    is_enabled: entry.is_enabled,
+                    criteria_json: entry.criteria_json,
+                    actions_json: entry.actions_json,
+                    sort_order: entry.sort_order,
+                    synced_hash: Some(hash),
+                })
+                .collect(),
+            marked: merged.marked,
+            deleted: merged.deleted,
+            cleared_tombstones: merged.cleared_tombstones,
+        };
+        let now = jiff::Timestamp::now().as_second();
+        ctx.write_db
+            .with_write(move |conn| apply_rule_sync_sync(conn, &aid, &write, now))
+            .await?;
+    }
+    Ok(changed)
+}
+
+async fn sync_smart_folders_scope(
+    ctx: &SyncContext<'_>,
+    account_id: Option<&str>,
+    document_key: &str,
+    stored: Option<&str>,
+    local: &[LocalItem<SmartFolderEntry>],
+    tombstones: &[String],
+) -> Result<bool, String> {
+    let remote = stored
+        .map(decode_document::<SmartFolderEntry>)
+        .transpose()?;
+    let merged = merge_entries(remote.as_ref(), local, tombstones);
+    if let Some(doc) = &merged.document {
+        let encoded = encode_document(doc)?;
+        ctx.engine
+            .app_data_set(ctx.account, document_key.to_owned(), Some(encoded))
+            .await
+            .map_err(|e| format!("write {document_key}: {e}"))?;
+    }
+    let changed = merged.local_changed();
+    if merged.has_db_writes() {
+        let scope_owned = account_id.map(str::to_owned);
+        let write = SyncSmartFolderWrite {
+            pulled: merged
+                .pulled
+                .into_iter()
+                .map(|(entry, hash)| SyncSmartFolderRow {
+                    id: entry.id,
+                    name: entry.name,
+                    query: entry.query,
+                    icon: entry.icon,
+                    color: entry.color,
+                    sort_order: entry.sort_order,
+                    synced_hash: Some(hash),
+                })
+                .collect(),
+            marked: merged.marked,
+            deleted: merged.deleted,
+            cleared_tombstones: merged.cleared_tombstones,
+        };
+        let now = jiff::Timestamp::now().as_second();
+        ctx.write_db
+            .with_write(move |conn| {
+                apply_smart_folder_sync_sync(conn, scope_owned.as_deref(), &write, now)
+            })
+            .await?;
+    }
+    Ok(changed)
+}
+
+async fn sync_extensions_scope(
+    ctx: &SyncContext<'_>,
+    scope_id: &str,
+    document_key: &str,
+    stored: Option<&str>,
+    local: &[LocalItem<ExtensionEntry>],
+    tombstones: &[String],
+) -> Result<bool, String> {
+    let remote = stored.map(decode_document::<ExtensionEntry>).transpose()?;
+    let merged = merge_entries(remote.as_ref(), local, tombstones);
+    if let Some(doc) = &merged.document {
+        let encoded = encode_document(doc)?;
+        ctx.engine
+            .app_data_set(ctx.account, document_key.to_owned(), Some(encoded))
+            .await
+            .map_err(|e| format!("write {document_key}: {e}"))?;
+    }
+    let changed = merged.local_changed();
+    if merged.has_db_writes() {
+        let scope_owned = scope_id.to_owned();
+        let now = jiff::Timestamp::now().as_second();
+        let write = SyncExtensionDataWrite {
+            pulled: merged
+                .pulled
+                .into_iter()
+                .map(|(entry, hash)| ExtensionDataRow {
+                    namespace: entry.namespace,
+                    scope_id: scope_owned.clone(),
+                    entry_id: entry.entry_id,
+                    payload_json: entry.payload_json,
+                    updated_at: now,
+                    synced_hash: Some(hash),
+                })
+                .collect(),
+            marked: merged.marked,
+            deleted: merged.deleted,
+            cleared_tombstones: merged.cleared_tombstones,
+        };
+        ctx.write_db
+            .with_write(move |conn| apply_extension_data_sync_sync(conn, &scope_owned, &write, now))
+            .await?;
+    }
+    Ok(changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tpl(id: &str, name: &str, body: &str) -> TemplateEntry {
+        TemplateEntry {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            subject: None,
+            body_html: body.to_owned(),
+        }
+    }
+
+    fn synced_item<T: SyncEntry>(entry: T) -> LocalItem<T> {
+        let hash = entry.content_hash();
+        LocalItem {
+            entry,
+            synced_hash: Some(hash),
+        }
+    }
+
+    fn unsynced_item<T: SyncEntry>(entry: T) -> LocalItem<T> {
+        LocalItem {
+            entry,
+            synced_hash: None,
+        }
+    }
+
+    #[test]
+    fn merge_pushes_local_templates_then_pulls_on_second_machine() {
+        let local_a = [unsynced_item(tpl("t1", "Relance", "<p>Bonjour</p>"))];
+        let merge_a = merge_entries(None, &local_a, &[]);
+        let remote = merge_a.document.expect("first push creates remote doc");
+        assert_eq!(remote.entries.len(), 1);
+        assert_eq!(merge_a.marked.len(), 1);
+
+        let merge_b = merge_entries(Some(&remote), &[], &[]);
+        assert!(merge_b.document.is_none());
+        assert_eq!(merge_b.pulled.len(), 1);
+        assert_eq!(merge_b.pulled[0].0.name, "Relance");
+    }
+
+    #[test]
+    fn merge_respects_local_edit_remote_edit_conflict_and_tombstone() {
+        let base_a = tpl("a", "A", "<p>v1</p>");
+        let base_b = tpl("b", "B", "<p>v1</p>");
+        let base_c = tpl("c", "C", "<p>v1</p>");
+
+        // Remote edited B, left A untouched, deleted nothing; local edited A,
+        // edited B differently (conflict -> remote wins), and deleted C.
+        let remote_b = tpl("b", "B", "<p>remote</p>");
+        let remote_doc = DocumentEnvelope {
+            version: DOCUMENT_VERSION,
+            entries: vec![base_a.clone(), remote_b.clone(), base_c.clone()],
+        };
+
+        let mut local_a = synced_item(base_a);
+        local_a.entry.body_html = "<p>local</p>".to_owned();
+        let mut local_b = synced_item(base_b);
+        local_b.entry.body_html = "<p>local-conflict</p>".to_owned();
+
+        let merged = merge_entries(Some(&remote_doc), &[local_a, local_b], &["c".to_owned()]);
+        let next_doc = merged.document.expect("remote doc updated");
+        assert_eq!(next_doc.entries.len(), 2);
+        assert_eq!(next_doc.entries[0].body_html, "<p>local</p>");
+        assert_eq!(next_doc.entries[1].body_html, "<p>remote</p>");
+        assert_eq!(merged.pulled.len(), 1);
+        assert_eq!(merged.pulled[0].0.id, "b");
+        assert_eq!(merged.cleared_tombstones, vec!["c".to_owned()]);
+    }
+
+    #[test]
+    fn gzip_codec_stays_plain_when_small_and_compresses_large_documents() {
+        let small = DocumentEnvelope {
+            version: DOCUMENT_VERSION,
+            entries: vec![tpl("t1", "Court", "<p>Salut</p>")],
+        };
+        let small_encoded = encode_document(&small).expect("encode small");
+        assert!(!small_encoded.starts_with(GZIP_PREFIX));
+        assert_eq!(
+            decode_document::<TemplateEntry>(&small_encoded).expect("decode"),
+            small
+        );
+
+        let large_body = "<p>Bonjour client, voici les informations demandees. </p>".repeat(900);
+        let large = DocumentEnvelope {
+            version: DOCUMENT_VERSION,
+            entries: vec![tpl("t2", "Long", &large_body)],
+        };
+        let large_encoded = encode_document(&large).expect("encode large");
+        assert!(large_encoded.starts_with(GZIP_PREFIX));
+        assert!(large_encoded.len() < large_body.len() / 5);
+        assert_eq!(
+            decode_document::<TemplateEntry>(&large_encoded).expect("decode"),
+            large
+        );
+    }
+
+    #[test]
+    fn extension_entries_from_multiple_namespaces_merge_without_collision() {
+        let e1 = ExtensionEntry {
+            namespace: "ext.crm".to_owned(),
+            entry_id: "item-1".to_owned(),
+            payload_json: r#"{"stage":"won"}"#.to_owned(),
+        };
+        let e2 = ExtensionEntry {
+            namespace: "ext.notes".to_owned(),
+            entry_id: "item-1".to_owned(),
+            payload_json: r#"{"note":"VIP"}"#.to_owned(),
+        };
+        let merged = merge_entries(None, &[unsynced_item(e1), unsynced_item(e2)], &[]);
+        let doc = merged.document.expect("pushed");
+        assert_eq!(doc.entries.len(), 2);
+    }
+}
