@@ -1,5 +1,6 @@
 //! The card above the mail a person sent: who they are, a star that keeps
-//! them in the favourites of the folder column, and a new message to them.
+//! them in the favourites of the folder column, and a new message to them,
+//! which the envelope and the name both open.
 
 use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Element, Length};
@@ -55,6 +56,14 @@ pub fn card<'a>(person: SearchPerson) -> Element<'a, Message> {
     ]
     .spacing(SPACE_XXXS)
     .width(Length::Fill);
+    // The name and address write to the person, like the envelope.
+    let identity = button(identity)
+        .on_press(Message::SearchSuggest(
+            SearchSuggestMessage::ComposeToSender,
+        ))
+        .padding(0)
+        .width(Length::Fill)
+        .style(theme::ButtonClass::BareTransparent.style());
 
     container(
         row![
