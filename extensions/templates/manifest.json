@@ -1,0 +1,10 @@
+{
+  "id": "org.soflution.templates",
+  "api": 1,
+  "publisher": "Soflution",
+  "version": "1.0.0",
+  "license": "MIT",
+  "surfaces": ["panel", "workspace", "compose"],
+  "permissions": ["templates", "active-draft"],
+  "optional": ["assistants"]
+}

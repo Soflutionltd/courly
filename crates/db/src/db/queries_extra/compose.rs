@@ -1121,6 +1121,32 @@ pub struct SaveTemplateParams {
 
 /// Create or update a template and return its id. Updating a template
 /// that no longer exists is an error rather than a silent re-create.
+/// Account-scoped writes must never move a personal or foreign template.
+pub fn db_save_agent_template_sync(
+    conn: &impl WriteTarget,
+    p: &SaveTemplateParams,
+) -> Result<String, String> {
+    let Some(account) = p
+        .account_id
+        .as_deref()
+        .filter(|id| !id.is_empty() && id.trim() == *id)
+    else {
+        return Err("Missing template account".into());
+    };
+    if let Some(id) = &p.id {
+        let owned: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM templates WHERE id=?1 AND account_id=?2)",
+                params![id, account],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !owned {
+            return Err("Template not available in this account".into());
+        }
+    }
+    db_save_template_sync(conn, p)
+}
 pub fn db_save_template_sync(
     conn: &impl WriteTarget,
     p: &SaveTemplateParams,
@@ -1253,6 +1279,18 @@ mod template_tests {
                 .expect("update");
         assert_eq!(again, id);
         assert_eq!(stored(&conn, &id).1.as_deref(), Some("Devis"));
+    }
+
+    #[test]
+    fn assistant_cannot_take_a_personal_template() {
+        let conn = setup_db();
+        let write = crate::db::WriteConn::from_raw(&conn);
+        let id = db_save_template_sync(&write, &params(None, "Personal", None))
+            .expect("save personal template");
+        let mut proposed = params(Some(id.clone()), "Changed", None);
+        proposed.account_id = Some("other".to_string());
+        assert!(db_save_agent_template_sync(&write, &proposed).is_err());
+        assert_eq!(stored(&conn, &id).0, "Personal");
     }
 
     #[test]

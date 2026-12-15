@@ -131,6 +131,8 @@ impl Templates {
 pub enum TemplatesMessage {
     Loaded(Result<Vec<Template>, String>),
     Query(String),
+    Favorite(String),
+    Studio(crate::studio::Event),
     New,
     Edit(String),
     Name(String),
@@ -159,10 +161,11 @@ pub enum TemplatesMessage {
 pub fn view<'a>(
     state: &'a Templates,
     accounts: &[(&'a str, &'a str)],
+    registry: &'a super::extensions::Registry,
 ) -> Element<'a, TemplatesMessage> {
     let content = match &state.editor {
         Some(editor) => editor_view(editor, accounts),
-        None => list_view(state, accounts),
+        None => list_view(state, registry, accounts),
     };
     container(content).padding(PAD_SIDE_PANEL).into()
 }
@@ -183,6 +186,7 @@ fn scope_label<'a>(
 
 fn list_view<'a>(
     state: &'a Templates,
+    registry: &'a super::extensions::Registry,
     accounts: &[(&'a str, &'a str)],
 ) -> Element<'a, TemplatesMessage> {
     let search = text_input(t!("main.side_panel.templates.search"), &state.query)
@@ -196,7 +200,18 @@ fn list_view<'a>(
     .spacing(SPACE_XS)
     .align_y(Alignment::Center);
 
-    let mut list = column![header].spacing(SPACE_XS);
+    let manage = button(
+        row![
+            text(t!("ext.manage")).size(TEXT_MD),
+            Space::new().width(Length::Fill),
+            icon::external_link()
+        ]
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .style(theme::ButtonClass::Action.style())
+    .on_press(TemplatesMessage::Studio(crate::studio::Event::Library));
+    let mut list = column![manage, header].spacing(SPACE_XS);
     if state.templates.is_empty() {
         return list
             .push(hint(t!("main.side_panel.templates.empty")))
@@ -211,17 +226,32 @@ fn list_view<'a>(
     list = list.push(hint(t!("main.side_panel.templates.insert_hint")));
 
     let mut shown = 0_usize;
-    for template in state
+    let mut sorted: Vec<_> = state
         .templates
         .iter()
         .filter(|template| template.matches(&state.query))
-    {
+        .collect();
+    sorted.sort_by_key(|m| {
+        (
+            !registry.favorites.contains(&m.id),
+            registry
+                .recent
+                .iter()
+                .position(|v| v == &m.id)
+                .unwrap_or(usize::MAX),
+        )
+    });
+    for template in sorted {
         shown += 1;
         list = list.push(
             if state.confirm_delete.as_deref() == Some(template.id.as_str()) {
                 confirm_row(template)
             } else {
-                template_row(template, accounts)
+                template_row(
+                    template,
+                    accounts,
+                    registry.favorites.contains(&template.id),
+                )
             },
         );
     }
@@ -244,6 +274,7 @@ fn hint<'a>(message: std::borrow::Cow<'a, str>) -> Element<'a, TemplatesMessage>
 fn template_row<'a>(
     template: &'a Template,
     accounts: &[(&'a str, &'a str)],
+    favorite: bool,
 ) -> Element<'a, TemplatesMessage> {
     let detail = template
         .subject
@@ -274,6 +305,11 @@ fn template_row<'a>(
         .width(Length::Fill);
     row![
         insert,
+        widgets::nav_icon_button(
+            icon::star(),
+            favorite,
+            TemplatesMessage::Favorite(template.id.clone())
+        ),
         widgets::nav_icon_button(
             icon::pencil(),
             false,

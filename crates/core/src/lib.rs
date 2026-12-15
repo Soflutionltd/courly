@@ -44,6 +44,7 @@ pub mod verification_code;
 
 // Re-exports for app-layer convenience - avoids direct common dependency.
 pub use common::crypto::load_encryption_key;
+pub use common::html_sanitizer::supported_template;
 pub use common::public_http;
 pub use common::tracking_pixels;
 pub use common::unsubscribe;

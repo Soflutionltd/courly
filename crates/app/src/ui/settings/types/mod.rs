@@ -38,6 +38,7 @@ pub enum LanguageWork {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
+    Extensions,
     Accounts,
     Appearance,
     Notifications,
@@ -68,6 +69,7 @@ impl Tab {
                 Tab::Notifications,
                 Tab::Ai,
                 Tab::Assistants,
+                Tab::Extensions,
                 Tab::Translator,
                 Tab::Shortcuts,
             ],
@@ -95,6 +97,7 @@ impl Tab {
             Tab::Appearance => t!("settings.tabs.appearance"),
             Tab::Notifications => t!("settings.tabs.notifications"),
             Tab::Ai => t!("settings.tabs.ai"),
+            Tab::Extensions => t!("ext.title"),
             Tab::Assistants => t!("settings.tabs.assistants"),
             Tab::Translator => t!("settings.tabs.translator"),
             Tab::Shortcuts => t!("settings.tabs.shortcuts"),
@@ -118,6 +121,7 @@ impl Tab {
             Tab::Appearance => icon::palette(),
             Tab::Notifications => icon::bell(),
             Tab::Ai => icon::sparkles(),
+            Tab::Extensions => icon::layout_template(),
             Tab::Assistants => icon::shield(),
             Tab::Translator => icon::globe(),
             Tab::Shortcuts => icon::zap(),
@@ -381,6 +385,8 @@ pub struct Subscription {
 }
 
 pub struct Settings {
+    pub extension_save_failed: bool,
+    pub extensions: crate::ui::side_panel::extensions::Registry,
     pub active_tab: Tab,
     #[cfg(target_os = "macos")]
     pub(crate) default_mail: crate::default_mail::Status,
@@ -911,6 +917,8 @@ impl Default for Settings {
             vip_senders: Vec::new(),
         };
         Self {
+            extension_save_failed: false,
+            extensions: Default::default(),
             active_tab: Tab::Accounts,
             #[cfg(target_os = "macos")]
             default_mail: crate::default_mail::Status::default(),

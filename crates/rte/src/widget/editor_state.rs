@@ -98,6 +98,7 @@ struct InternalClipboard {
 /// `update()` via [`EditorState::perform`].
 #[derive(Debug, Clone)]
 pub struct EditorState {
+    source: Option<preserve::Source>,
     /// The document being edited.
     pub document: Document,
     /// Current cursor / selection.
@@ -127,6 +128,8 @@ pub struct EditorState {
     sentence_capitals: Option<bool>,
 }
 
+#[path = "preserve.rs"]
+mod preserve;
 impl EditorState {
     /// Create a new editor state with an empty document.
     pub fn new() -> Self {
@@ -136,6 +139,7 @@ impl EditorState {
     /// Create an editor state from an existing document.
     pub fn from_document(doc: Document) -> Self {
         Self {
+            source: None,
             document: doc,
             selection: DocSelection::caret(DocPosition::zero()),
             undo_stack: UndoStack::default(),
@@ -353,7 +357,8 @@ impl EditorState {
 
     /// Serialize the document to HTML.
     pub fn to_html(&self) -> String {
-        to_html(&self.document)
+        let projected = to_html(&self.document);
+        self.restore_source(&projected).unwrap_or(projected)
     }
 
     /// The text a translation takes, as HTML: the selection when there is

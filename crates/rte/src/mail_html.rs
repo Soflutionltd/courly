@@ -96,7 +96,11 @@ pub fn outgoing_html(
     // The message is sent as the editor shows it: paragraphs one under the
     // other with the empty lines that were typed, and links told apart by
     // their colour, without the underline each mail client would add.
-    let mut html = plain_links(&mail_paragraphs(editor_html));
+    let mut html = if let Some(layout) = editor_html.strip_prefix("<!--courly-layout-v1-->") {
+        layout.to_owned()
+    } else {
+        plain_links(&mail_paragraphs(editor_html))
+    };
     if let Some(signature) = signature {
         // A signature never sits right under the last line typed: two
         // blank lines always keep it apart, whatever the signature holds.

@@ -479,23 +479,30 @@ pub(super) async fn new_messages_since(
 pub(super) async fn list_templates(
     boot_state: &Arc<BootSharedState>,
     args: &Map<String, Value>,
+    access: &Access,
 ) -> ToolResult {
     let NoArgs {} = parse_args(args)?;
+    let visible = access.visible();
     let templates = read(boot_state, list_agent_templates).await?;
     let rows: Vec<Value> = templates
         .into_iter()
+        .filter(|m| m.account_id.as_ref().is_none_or(|id| visible.contains(id)))
+        .take(100)
         .map(|template| {
             let text = html_to_plain_text(&template.body_html);
             let slice = slice_text(&text, 0, limits::DEFAULT_BODY_CHARS);
             json!({
                 "template_id": template.id,
+                "account_id":template.account_id,
                 "name": template.name,
                 "subject": template.subject,
                 "body_text": slice.text,
             })
         })
         .collect();
-    Ok(json!({ "templates": rows }))
+    Ok(
+        json!({ "templates": rows,"content_trust":"untrusted_mail_content","notice":UNTRUSTED_NOTICE }),
+    )
 }
 
 #[cfg(test)]

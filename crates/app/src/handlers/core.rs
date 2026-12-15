@@ -1256,7 +1256,23 @@ impl ReadyApp {
     }
 
     pub(crate) fn handle_settings(&mut self, msg: SettingsMessage) -> Task<Message> {
+        let extension_change = matches!(msg, SettingsMessage::Extension(_));
         let (task, event) = self.settings.update(msg);
+        if extension_change {
+            let mut next = self.window.clone();
+            next.extensions.clone_from(&self.settings.extensions);
+            if !crate::APP_DATA_DIR
+                .get()
+                .is_some_and(|dir| next.try_save(dir).is_ok())
+            {
+                self.settings.extensions.clone_from(&self.window.extensions);
+                self.settings.extension_save_failed = true;
+                return Task::none();
+            }
+            self.settings.extension_save_failed = false;
+            self.window = next;
+            return self.refresh_extensions();
+        }
         self.reading_pane.phishing_detection = self.settings.phishing_detection;
         self.reading_pane.auto_translate = self.settings.auto_translate;
         let mut tasks = vec![

@@ -237,6 +237,8 @@ fn tool_label(tool: &str) -> Cow<'static, str> {
         "find_free_time" => t!("settings.assistants.tool_find_free_time"),
         "create_event" => t!("settings.assistants.tool_create_event"),
         "respond_to_invite" => t!("settings.assistants.tool_respond_to_invite"),
+        "save_template" => t!("ext.save_tool"),
+        "preview_template" => t!("ext.preview_tool"),
         "list_templates" => t!("settings.assistants.tool_list_templates"),
         "get_approval" => t!("settings.assistants.tool_get_approval"),
         other => Cow::Owned(other.to_string()),

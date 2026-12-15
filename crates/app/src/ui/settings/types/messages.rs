@@ -13,6 +13,7 @@ use crate::db::DateDisplay;
 
 #[derive(Debug, Clone)]
 pub enum SettingsMessage {
+    Extension(crate::ui::side_panel::extensions::Change),
     Close,
     SelectTab(Tab),
     #[cfg(target_os = "macos")]

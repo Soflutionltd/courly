@@ -90,6 +90,7 @@ mod service_subscription;
 mod sidebar_sections;
 mod signature_html;
 mod subject;
+mod studio;
 mod subscription;
 mod translate;
 mod translation_cache;

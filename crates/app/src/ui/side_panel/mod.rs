@@ -1,10 +1,11 @@
 //! The panel right of the mail view. It shows one module at a time and
 //! opens or closes only when the user asks: no window size folds it.
 
+pub mod extensions;
 pub mod my_day;
 pub mod templates;
 
-use iced::widget::{Space, column, container, row, scrollable};
+use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length};
 use jiff::civil::Weekday;
 use serde::{Deserialize, Serialize};
@@ -35,6 +36,8 @@ impl Module {
 }
 
 pub struct SidePanel {
+    pub dragging: Option<Module>,
+    pub studio: crate::studio::Studio,
     pub open: bool,
     pub module: Module,
     pub my_day: my_day::MyDay,
@@ -44,6 +47,8 @@ pub struct SidePanel {
 impl SidePanel {
     pub fn new(open: bool, module: Module) -> Self {
         Self {
+            dragging: None,
+            studio: Default::default(),
             open,
             module,
             my_day: my_day::MyDay::new(jiff::Zoned::now().date()),
@@ -64,6 +69,10 @@ impl SidePanel {
 
 #[derive(Debug, Clone)]
 pub enum SidePanelMessage {
+    Manage,
+    Drag(Option<Module>),
+    Move(Module),
+    Studio(crate::studio::Event),
     Toggle,
     Close,
     Show(Module),
@@ -76,22 +85,35 @@ fn panel_message(message: SidePanelMessage) -> Message {
 }
 
 pub fn view<'a>(
+    registry: &'a extensions::Registry,
     panel: &'a SidePanel,
+    compose_visible: bool,
     week_start: Weekday,
     calendars: Vec<my_day::AccountCalendars<'a>>,
     accounts: &[(&'a str, &'a str)],
 ) -> Element<'a, Message> {
     let mut tabs = row![].spacing(SPACE_XXS).align_y(Alignment::Center);
-    for module in Module::ALL {
-        tabs = tabs.push(widgets::nav_icon_button(
-            module.icon(),
-            module == panel.module,
-            panel_message(SidePanelMessage::Show(module)),
-        ));
+    for module in registry.tabs() {
+        let active = module == panel.module;
+        let cell = iced::widget::container(module.icon().size(ICON_XL).style(if active {
+            crate::ui::theme::TextClass::Accent.style()
+        } else {
+            text::secondary
+        }))
+        .padding(PAD_ICON_BTN);
+        tabs = tabs.push(
+            iced::widget::mouse_area(cell)
+                .interaction(iced::mouse::Interaction::Pointer)
+                .on_press(panel_message(SidePanelMessage::Drag(Some(module))))
+                .on_enter(panel_message(SidePanelMessage::Move(module)))
+                .on_release(panel_message(SidePanelMessage::Show(module))),
+        );
     }
+    let manage = panel_message(SidePanelMessage::Manage);
     let header = container(
         row![
             tabs,
+            widgets::nav_icon_button(icon::plus(), false, manage.clone()),
             Space::new().width(Length::Fill),
             widgets::nav_icon_button(
                 icon::panel_right_close(),
@@ -103,18 +125,40 @@ pub fn view<'a>(
     )
     .padding(PAD_SIDE_PANEL);
 
-    let body = match panel.module {
-        Module::MyDay => my_day::view(&panel.my_day, week_start, calendars)
-            .map(|message| panel_message(SidePanelMessage::MyDay(message))),
-        Module::Templates => templates::view(&panel.templates, accounts)
-            .map(|message| panel_message(SidePanelMessage::Templates(message))),
+    let body = if registry.tabs().next().is_none()
+        && !(panel.module == Module::Templates && registry.enabled() && registry.compose)
+    {
+        button(text(rust_i18n::t!("ext.title")))
+            .on_press(manage)
+            .into()
+    } else {
+        match panel.module {
+            Module::MyDay => my_day::view(&panel.my_day, week_start, calendars)
+                .map(|message| panel_message(SidePanelMessage::MyDay(message))),
+            Module::Templates => templates::view(&panel.templates, accounts, registry)
+                .map(|message| panel_message(SidePanelMessage::Templates(message))),
+        }
     };
 
-    crate::ui::pane_card::pane_card(column![
+    let mut content = column![
         header,
         widgets::divider(),
         scrollable(body)
             .spacing(SCROLLBAR_SPACING)
             .height(Length::Fill),
-    ])
+    ];
+    if panel.module == Module::Templates && registry.enabled() && compose_visible {
+        content = content.push(widgets::divider());
+        for (label, copy) in [
+            (rust_i18n::t!("ext.advanced"), false),
+            (rust_i18n::t!("ext.copy"), true),
+        ] {
+            content = content.push(
+                button(text(label).size(TEXT_SM))
+                    .width(Length::Fill)
+                    .on_press(crate::studio::message(crate::studio::Event::Compose(copy))),
+            );
+        }
+    }
+    crate::ui::pane_card::pane_card(content)
 }

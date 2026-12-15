@@ -23,6 +23,8 @@ pub struct WindowState {
     pub sidebar_width: f32,
     #[serde(default = "default_thread_list_width")]
     pub thread_list_width: f32,
+    #[serde(default)]
+    pub extensions: crate::ui::side_panel::extensions::Registry,
     #[serde(default, alias = "right_sidebar_open")]
     pub side_panel_open: bool,
     #[serde(default)]
@@ -46,6 +48,7 @@ impl Default for WindowState {
             maximized: false,
             sidebar_width: default_sidebar_width(),
             thread_list_width: default_thread_list_width(),
+            extensions: Default::default(),
             side_panel_open: false,
             side_panel_module: crate::ui::side_panel::Module::default(),
         }
@@ -66,13 +69,16 @@ impl WindowState {
         state
     }
 
-    /// Save to disk. Errors are silently ignored - window state is
-    /// best-effort, not critical.
     pub fn save(&self, data_dir: &std::path::Path) {
-        let path = Self::path(data_dir);
-        if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(path, json);
+        if let Err(error) = self.try_save(data_dir) {
+            log::error!("Window state not saved: {error}");
         }
+    }
+    pub fn try_save(&self, data_dir: &std::path::Path) -> std::io::Result<()> {
+        let path = Self::path(data_dir);
+        let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+        std::fs::write(&temp, serde_json::to_vec_pretty(self)?)?;
+        std::fs::rename(temp, path)
     }
 
     /// Apply this state to iced's window settings.

@@ -7,7 +7,7 @@ use crate::ui;
 use crate::ui::add_account::AddAccountWizard;
 use crate::ui::layout::{
     APP_RAIL_WIDTH, DRAG_GHOST_MAX_WIDTH, ICON_MD, PAD_ICON_BTN, PANE_GAP, READING_PANE_MIN_WIDTH,
-    SIDE_PANEL_WIDTH, SPACE_SM, SPACE_XS, TEXT_MD, THREAD_LIST_MIN_WIDTH,
+    SPACE_SM, SPACE_XS, TEXT_MD, THREAD_LIST_MIN_WIDTH,
 };
 use cmdk::current_platform;
 use iced::widget::{Space, column, container, mouse_area, row, stack};
@@ -26,7 +26,7 @@ impl ReadyApp {
                     pop_out::message_view::view_message_window(window_id, state)
                 }
                 PopOutWindow::Compose(state) => {
-                    pop_out::compose::view_compose_window(window_id, state, None)
+                    pop_out::compose::view_compose_window(window_id, state, None, false)
                 }
                 PopOutWindow::Calendar(_) => ui::calendar::calendar_layout(&self.calendar)
                     .map(|m| Message::Calendar(Box::new(m))),
@@ -356,6 +356,7 @@ impl ReadyApp {
                         id,
                         state,
                         attachments,
+                        self.window.extensions.enabled() && self.window.extensions.compose,
                     ))
                 }
                 None => pane(self.reading_pane.view_with_commands(
@@ -390,14 +391,16 @@ impl ReadyApp {
                 .collect();
             row![
                 panes,
-                Space::new().width(PANE_GAP),
+                self.build_divider(Divider::Extensions),
                 container(ui::side_panel::view(
+                    &self.window.extensions,
                     &self.side_panel,
+                    self.inline_compose_for_selected_thread().is_some(),
                     self.calendar.week_start,
                     ui::side_panel::my_day::by_account(&self.calendar.calendars, &accounts),
                     &accounts,
                 ))
-                .width(SIDE_PANEL_WIDTH)
+                .width(self.extension_width())
                 .height(Length::Fill),
             ]
             .height(Length::Fill)
@@ -500,6 +503,12 @@ impl ReadyApp {
             - self.side_panel_used();
 
         match self.dragging {
+            Some(Divider::Extensions) => {
+                self.window.extensions.width =
+                    (self.window.width - APP_RAIL_WIDTH - point.x - PANE_GAP).clamp(246.0, 720.0);
+                self.settings.extensions.width = self.window.extensions.width;
+                self.clamp_panel_widths();
+            }
             Some(Divider::Sidebar) => {
                 // max: leave room for thread list min + reading pane min
                 let max_sidebar = available - THREAD_LIST_MIN_WIDTH - READING_PANE_MIN_WIDTH;
@@ -547,9 +556,15 @@ impl ReadyApp {
     }
 
     /// Width the open side panel and its gap take from the mail panes.
+    fn extension_width(&self) -> f32 {
+        self.window
+            .extensions
+            .width
+            .clamp(246.0, (self.window.width * 0.46).clamp(246.0, 720.0))
+    }
     fn side_panel_used(&self) -> f32 {
         if self.side_panel.open {
-            SIDE_PANEL_WIDTH + PANE_GAP
+            self.extension_width() + DIVIDER_WIDTH
         } else {
             0.0
         }

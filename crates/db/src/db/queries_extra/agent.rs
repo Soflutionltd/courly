@@ -575,6 +575,7 @@ pub fn get_agent_attachment_text(
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentTemplate {
+    pub account_id: Option<String>,
     pub id: String,
     pub name: String,
     pub subject: Option<String>,
@@ -583,10 +584,11 @@ pub struct AgentTemplate {
 
 pub fn list_agent_templates(conn: &ReadConn<'_>) -> Result<Vec<AgentTemplate>, String> {
     let mut stmt = conn
-        .prepare("SELECT id, name, subject, body_html FROM templates ORDER BY name COLLATE NOCASE")
+        .prepare("SELECT id, account_id, name, subject, body_html FROM templates ORDER BY name COLLATE NOCASE")
         .map_err(|e| e.to_string())?;
     stmt.query_map([], |row| {
         Ok(AgentTemplate {
+            account_id: row.get("account_id")?,
             id: row.get("id")?,
             name: row.get("name")?,
             subject: row.get("subject")?,

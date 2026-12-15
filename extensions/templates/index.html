@@ -1,0 +1,1066 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'nonce-courlyStudio'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; connect-src 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Courly Templates</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f1f3f6;
+        color: #20242a;
+        --card: white;
+        --line: #dfe3e9;
+        --accent: #007c72;
+        --muted: #69737f;
+        --tint: #e2f4ef;
+        font:
+          14px -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+      }
+      button,
+      input,
+      textarea,
+      select {
+        font: inherit;
+        color: inherit;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 8px 11px;
+        max-width: 100%;
+      }
+      button {
+        font-weight: 550;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      button:hover,
+      .on {
+        background: var(--tint);
+        color: var(--accent);
+      }
+      button:disabled {
+        opacity: 0.42;
+        pointer-events: none;
+      }
+      .primary {
+        background: var(--accent);
+        color: white;
+        border-color: transparent;
+      }
+      .primary:hover {
+        color: white;
+        filter: brightness(0.93);
+        background: var(--accent);
+      }
+      body,
+      html,
+      #root {
+        height: 100%;
+        overflow: hidden;
+      }
+      #root,
+      .col {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+      header,
+      .bar {
+        display: flex;
+        gap: 7px;
+        align-items: center;
+        flex-wrap: wrap;
+        padding: 10px 16px;
+        background: var(--card);
+        border-bottom: 1px solid var(--line);
+      }
+      header {
+        min-height: 62px;
+        padding-left: 86px;
+        -webkit-user-select: none;
+      }
+      main {
+        display: flex;
+        flex: 1;
+        min-height: 0;
+      }
+      aside {
+        width: 205px;
+        overflow: auto;
+        background: var(--card);
+        padding: 16px;
+        flex-shrink: 0;
+        border-right: 1px solid var(--line);
+      }
+      aside > * {
+        display: block;
+        width: 100%;
+        margin: 0 0 8px;
+      }
+      aside button {
+        text-align: left;
+      }
+      aside button[draggable] {
+        cursor: grab;
+      }
+      aside:last-child {
+        width: 225px;
+        border-left: 1px solid var(--line);
+        border-right: 0;
+      }
+      #work {
+        flex: 1;
+        padding: 20px;
+        min-width: 0;
+        overflow: auto;
+      }
+      #paper {
+        margin: auto;
+        max-width: 720px;
+        width: 100%;
+        min-height: 100%;
+        border-radius: 9px;
+        overflow: hidden;
+        background: white;
+        box-shadow: 0 2px 12px #2035550c;
+      }
+      iframe {
+        width: 100%;
+        border: 0;
+        display: block;
+        background: white;
+      }
+      input[type="color"] {
+        height: 34px;
+        padding: 3px;
+      }
+      input,
+      select {
+        min-width: 0;
+      }
+      textarea {
+        width: 100%;
+        height: 100%;
+        resize: none;
+        line-height: 1.55;
+        padding: 20px;
+        font:
+          14px/1.6 ui-monospace,
+          monospace;
+      }
+      .grow {
+        flex: 1;
+      }
+      h2 {
+        font-size: 20px;
+        margin: 0 8px 0 0;
+      }
+      h3 {
+        font-size: 13px;
+        margin: 8px 0 15px;
+        color: var(--muted);
+      }
+      small,
+      label {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      label > * {
+        display: block;
+        width: 100%;
+        margin-top: 5px;
+        color: inherit;
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+        gap: 18px;
+      }
+      .card {
+        background: var(--card);
+        box-shadow: 0 2px 10px #45485f09;
+        border-radius: 14px;
+        overflow: hidden;
+        border: 1px solid var(--line);
+      }
+      .card .bar {
+        border: 0;
+        padding: 11px;
+      }
+      .card strong {
+        display: block;
+        padding: 13px 13px 3px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .card small {
+        display: block;
+        padding: 2px 13px;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .thumb {
+        display: block;
+        position: relative;
+        height: 155px;
+        overflow: hidden;
+        cursor: pointer;
+        background: #fff;
+        border-bottom: 1px solid var(--line);
+      }
+      .thumb iframe {
+        pointer-events: none;
+        width: 200%;
+        height: 310px;
+        transform-origin: top left;
+        transform: scale(0.5);
+      }
+      .form {
+        max-width: 580px;
+        width: 95%;
+        margin: 24px auto;
+        background: var(--card);
+        padding: 22px;
+        border-radius: 16px;
+        overflow: auto;
+      }
+      .form label {
+        display: block;
+        margin: 14px 0;
+      }
+      #notice {
+        background: var(--tint);
+        color: var(--accent);
+        padding: 10px 18px;
+        font-weight: 550;
+      }
+      #notice:empty,
+      [hidden] {
+        display: none !important;
+      }
+      .compact {
+        padding: 5px 10px;
+      }
+      .compact button {
+        padding: 6px 10px;
+      }
+      #work.drop {
+        outline: 2px dashed var(--accent);
+        outline-offset: -6px;
+      }
+      @media (max-width: 980px) {
+        aside,
+        aside:last-child {
+          width: 166px;
+          padding: 8px;
+        }
+        body {
+          font-size: 13px;
+        }
+        #work {
+          padding: 8px;
+        }
+        header {
+          padding-left: 78px;
+        }
+        button {
+          padding: 7px;
+        }
+      }
+      @media (prefers-color-scheme: dark) {
+        body {
+          background: #1c1f23;
+          color: #f4f4f6;
+          --card: #292d33;
+          --muted: #b3bfc9;
+          --line: #454a50;
+          --accent: #2eb5a5;
+          --tint: #183734;
+        }
+        select {
+          color-scheme: dark;
+        }
+        .primary {
+          color: #102a25;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script nonce="courlyStudio">
+      ;(() => {
+        "use strict"
+        const $ = (q) => document.querySelector(q),
+          root = $("#root")
+        let timer,
+          db,
+          draft,
+          source,
+          before,
+          picked,
+          mode,
+          view,
+          page,
+          last,
+          dirty,
+          pending,
+          section = 0,
+          query = "",
+          savedSelection,
+          history = [],
+          future = []
+        const t = (en, fr) => (db.locale.startsWith("fr") ? fr : en)
+        const esc = (s) =>
+          String(s ?? "")
+            .replaceAll("&", "&amp;")
+            .replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;")
+            .replaceAll('"', "&quot;")
+            .replaceAll("'", "&#39;")
+        const post = (action, body = {}) => window.ipc.postMessage(JSON.stringify({ ...body, action }))
+        const button = (act, label, cl = "") =>
+          `<button data-do="${act}" class="${cl}">${esc(label)}</button>`
+        const field = (key, label, value = "", type = "text") =>
+          `<label>${esc(label)}<input data-field="${key}" type="${type}" value="${esc(value)}"></label>`
+        const row = (content) => `<div class="bar">${content}</div>`
+        const grow = '<div class="grow"></div>'
+        const notice = (label) => ($("#notice").textContent = label)
+        const error = () =>
+          notice(
+            t(
+              "Could not complete the action. Check the content and the open draft.",
+              "Action impossible. Vérifiez le contenu et le brouillon ouvert.",
+            ),
+          )
+        const back = () =>
+          page === "library" || ["copy", "compose", "fill"].includes(db.mode)
+            ? post("close")
+            : library()
+        const doc = () => $("#canvas").contentDocument
+        const body = () => doc().body
+        const focus = () => $("#canvas").contentWindow.focus()
+        const stopNavigation = (e) => {
+          if (e.target.closest("a")) e.preventDefault()
+        }
+        const strip = (html) => html.replace(/^<!--courly-layout-v1-->/, "")
+        const validLink = (url) => /^(https?:\/\/|mailto:|tel:|#)/i.test(url)
+        const validImg = (url) =>
+          /^(data:image\/(jpeg|gif|webp|png);base64,|cid:|https:\/\/)/i.test(url)
+        function clean(html) {
+          const parser = document.createElement("template")
+          parser.innerHTML = strip(html)
+          const allowed = new Set(
+            "a article b blockquote br caption center code col colgroup del div em figcaption figure font footer h1 h2 h3 h4 h5 h6 header hr i img li main ol p pre s section small span strike strong sub sup table tbody td tfoot th thead tr u ul".split(
+              " ",
+            ),
+          )
+          let removed = html.includes("<!--")
+          for (const el of parser.content.querySelectorAll("*")) {
+            if (!allowed.has(el.localName) || el.namespaceURI !== "http://www.w3.org/1999/xhtml") {
+              el.remove()
+              removed = true
+              continue
+            }
+            for (const a of [...el.attributes]) {
+              const k = a.name,
+                v = a.value.trim()
+              if (
+                !/^(style|href|src|alt|width|height|title|align|valign|cellspacing|cellpadding|border|bgcolor|role|dir|lang|color|face|size|class|colspan|rowspan|target|rel|aria-label)$/.test(
+                  k,
+                ) ||
+                (k === "href" && !validLink(v)) ||
+                (k === "src" && !validImg(v)) ||
+                (k === "style" &&
+                  /url\s*\(|@import|expression|behavior|position\s*:|\\|image-set/i.test(v))
+              ) {
+                el.removeAttribute(k)
+                removed = true
+              }
+            }
+          }
+          return { html: parser.innerHTML, removed }
+        }
+        function frame(f, html, edit) {
+          const d = f.contentDocument
+          d.open()
+          d.write(
+            '<!doctype html><meta charset="utf-8"><style>html{background:white;color:#1c2330}body{margin:0;padding:24px;min-height:320px;font:16px/1.53 -apple-system,Segoe UI,sans-serif;overflow-wrap:anywhere;outline:none}img,table{max-width:100%}img{height:auto}td{min-width:16px}a{cursor:pointer}body[contenteditable=true] :hover:is(img,td,a,hr){outline:1px dashed #00867b}</style><body></body>',
+          )
+          d.close()
+          d.body.innerHTML = clean(html).html
+          d.addEventListener("click", stopNavigation)
+          if (!edit) return
+          d.body.contentEditable = String(mode === "visual")
+          d.addEventListener("selectionchange", () => {
+            const sel = d.getSelection()
+            if (sel.rangeCount) savedSelection = sel.getRangeAt(0).cloneRange()
+          })
+          d.addEventListener("paste", (e) => {
+            e.preventDefault()
+            d.execCommand("insertText", false, e.clipboardData.getData("text/plain"))
+          })
+          d.addEventListener("input", () => {
+            if (mode === "visual") {
+              touch()
+              select(d.getSelection().anchorNode?.parentElement)
+            }
+          })
+          d.addEventListener("click", (e) => {
+            if (mode === "visual") select(e.target)
+          })
+          d.addEventListener("dragstart", (e) => {
+            if (mode !== "visual" || !d.getSelection().isCollapsed) return
+            const block = topBlock(e.target)
+            if (block) {
+              e.dataTransfer.setData("text/plain", "courly-move")
+              picked = block
+            }
+          })
+          d.addEventListener("dragover", (e) => e.preventDefault())
+          d.addEventListener("drop", (e) => {
+            e.preventDefault()
+            if (mode !== "visual") return
+            const block = topBlock(e.target)
+            const kind = e.dataTransfer.getData("text/plain")
+            dropBlock(kind, block)
+          })
+          const resize = () => {
+            if (f.isConnected) {
+              f.style.height = Math.max(360, d.body.offsetHeight + 12) + "px"
+            }
+          }
+          new ResizeObserver(resize).observe(d.body)
+          resize()
+        }
+        function dropBlock(kind, block = null) {
+          if (kind === "courly-move") {
+            const moving = topBlock(picked)
+            if (!moving || moving === block || !body().contains(moving)) return
+            remember(read())
+            body().insertBefore(moving, block)
+            touch()
+          } else if (kind.startsWith("courly-block:")) add(kind.slice("courly-block:".length), block)
+        }
+        function topBlock(el) {
+          while (el && el !== body() && el.parentElement !== body()) el = el.parentElement
+          return el === body() ? null : el
+        }
+        function community() {
+          const accent = "#087e73"
+          return [
+            [
+              t("Welcome", "Bienvenue"),
+              t("Thank you for joining us.", "Merci de nous avoir rejoints."),
+            ],
+            [
+              t("Reservation confirmation", "Confirmation de réservation"),
+              t(
+                "We look forward to welcoming you on {{date}}.",
+                "Nous serons ravis de vous accueillir le {{date}}.",
+              ),
+            ],
+            [
+              t("Follow-up", "Relance"),
+              t("Did you receive our proposal?", "Avez-vous reçu notre proposition ?"),
+            ],
+          ].map(([name, line], n) => ({
+            name,
+            subject: name,
+            html: `<div style="background-color:${["#eff7f4", "#fff4e7", "#f2f1ff"][n]};padding:28px;border-radius:12px"><h2 style="color:${[accent, "#91522e", "#6649ae"][n]}">${name}</h2><p>${t("Hello {{first_name}},", "Bonjour {{first_name}},")}</p><p>${line}</p></div>`,
+          }))
+        }
+        function library() {
+          page = "library"
+          dirty = false
+          last = null
+          root.innerHTML = `<header>${button("back", t("‹ Back to mail", "‹ Retour au courrier"))}<h2>${t("Templates", "Modèles")}</h2>${grow}<input id="query" type="search" value="${esc(query)}" placeholder="${t("Search", "Rechercher")}">${button("import", t("Import", "Importer"))}${button("new", t("＋ New template", "＋ Nouveau modèle"), "primary")}</header><div id="notice"></div><main><aside>${[t("My templates", "Mes modèles"), t("Favorites", "Favoris"), t("Community", "Communauté")].map((s, i) => button("list" + i, s, i === section ? "on" : "")).join("")}</aside><section id="work"></section></main>`
+          if (db.recovery?.html)
+            $("#notice").innerHTML = button(
+              "restore",
+              t("Restore unsaved template", "Récupérer le modèle non enregistré"),
+            )
+          $("#query").oninput = (e) => {
+            query = e.target.value
+            cards()
+          }
+          cards()
+        }
+        let entries = []
+        function cards() {
+          entries = (section === 2 ? [...community(), ...(db.community || [])] : db.templates).filter(
+            (m) =>
+              (section !== 1 || db.favorites.includes(m.id)) &&
+              `${m.name} ${m.subject || ""}`.toLowerCase().includes(query.toLowerCase()),
+          )
+          $("#work").innerHTML =
+            (section === 2
+              ? `<p>${t("Reviewed designs bundled with Courly. Share a copy from the editor.", "Modèles vérifiés inclus dans Courly. Partagez une copie depuis l’éditeur.")}</p>`
+              : "") +
+            `<div class="cards">${entries.map((m, i) => `<article class="card"><div class="thumb" data-do="edit${i}"><iframe sandbox="allow-same-origin" title="${esc(m.name)}"></iframe></div><strong>${esc(m.name)}</strong><small>${esc(m.subject || "")}</small>${row(`${m.id ? button("fav" + i, db.favorites.includes(m.id) ? "★" : "☆") : ""}${button("edit" + i, m.id ? t("Edit", "Modifier") : t("Copy", "Copier"))}${grow}${button("use" + i, t("Insert", "Insérer"), "primary")}`)}</article>`).join("")}</div>` +
+            (entries.length
+              ? ""
+              : `<p>${t("No matching template. Create one or browse Community.", "Aucun modèle. Créez-en un ou consultez la communauté.")}</p>`)
+          const list = entries
+          const observer = new IntersectionObserver((items) =>
+            items.forEach((item) => {
+              if (item.isIntersecting) {
+                const f = item.target
+                frame(f, list[Number(f.parentNode.dataset.do.slice(4))].html, false)
+                observer.unobserve(f)
+              }
+            }),
+          )
+          document.querySelectorAll(".thumb iframe").forEach((f) => observer.observe(f))
+        }
+        function start(m = {}) {
+          draft = {
+            id: null,
+            account: null,
+            name: "",
+            subject: "",
+            html: "<p><br></p>",
+            ...m,
+            subject: m.subject ?? "",
+          }
+          source = strip(draft.html)
+          dirty = false
+          history = []
+          future = []
+          pending = false
+          view = "desktop"
+          page = "editor"
+          editor("visual")
+        }
+        function blocks() {
+          const pairs = [
+            ["title", t("Heading", "Titre"), `<h2>${t("Heading", "Titre")}</h2>`],
+            ["text", t("Text", "Texte"), `<p>${t("Your text", "Votre texte")}</p>`],
+            [
+              "button",
+              t("Button", "Bouton"),
+              `<p><a style="display:inline-block;padding:12px 22px;background-color:#047a6c;border-radius:9px;color:#ffffff;text-decoration:none" href="https://example.com">${t("Learn more", "Découvrir")}</a></p>`,
+            ],
+            ["image", t("Image", "Image")],
+            ["logo", "Logo"],
+            ["gallery", t("Gallery", "Galerie")],
+            [
+              "columns",
+              t("Columns", "Colonnes"),
+              `<table role="presentation" width="100%" cellpadding="10"><tbody><tr><td width="50%">${t("Left", "Gauche")}</td><td>${t("Right", "Droite")}</td></tr></tbody></table>`,
+            ],
+            [
+              "separator",
+              t("Divider", "Séparateur"),
+              '<hr style="border:0;border-top:1px solid #d5dce0">',
+            ],
+            ["space", t("Space", "Espacement"), '<div style="height:24px"><br></div>'],
+            [
+              "social",
+              t("Social links", "Réseaux sociaux"),
+              '<p><a href="https://www.instagram.com/">Instagram</a> · <a href="https://www.linkedin.com/">LinkedIn</a></p>',
+            ],
+            [
+              "signature",
+              "Signature",
+              `<p>${t("Best regards,", "Cordialement,")}<br>{{signature}}</p>`,
+            ],
+            [
+              "footer",
+              t("Footer", "Pied de page"),
+              `<div style="padding:20px;text-align:center;color:#70747e;font-size:13px">{{company}}</div>`,
+            ],
+          ]
+          return pairs
+        }
+        function remember(value) {
+          if (history.at(-1) !== value) {
+            history.push(value)
+            if (history.length > 25) history.shift()
+          }
+          future = []
+        }
+        function clearRecovery() {
+          clearTimeout(timer)
+          if (db.mode !== "compose" && db.mode !== "fill") {
+            db.recovery = null
+            post("clear")
+          }
+        }
+        function touch() {
+          dirty = true
+          notice("")
+          $("#back").hidden = false
+          clearTimeout(timer)
+          if (db.mode !== "compose" && db.mode !== "fill")
+            timer = setTimeout(() => {
+              if (!dirty || page !== "editor" || !$("#work")) return
+              db.recovery = { name: draft.name, subject: draft.subject, html: read() }
+              post("recover", db.recovery)
+            }, 650)
+        }
+        function read() {
+          if (mode === "code") return $("#source").value
+          if (mode === "text") return "<p>" + esc($("#source").value).replace(/\n/g, "<br>") + "</p>"
+          if (mode === "preview") return source
+          const now = body().innerHTML
+          if (now === before) return source
+          return preserve(source, before, now)
+        }
+        function preserve(original, oldHtml, newHtml) {
+          const split = (h) => h.split(/(<(?:[^>"']|"[^"]*"|'[^']*')*>)/g)
+          const a = split(oldHtml),
+            b = split(newHtml),
+            raw = split(original)
+          if (a.length !== b.length) return newHtml
+          let cursor = 0
+          for (let i = 0; i < a.length; i++) {
+            if (i % 2) {
+              if (a[i] !== b[i]) return newHtml
+              continue
+            }
+            if (!a[i]) {
+              if (b[i]) return newHtml
+              continue
+            }
+            while (cursor < raw.length && raw[cursor] !== a[i]) cursor += 2
+            if (cursor === raw.length) return newHtml
+            raw[cursor] = b[i]
+            cursor += 2
+          }
+          return raw.join("")
+        }
+        function editor(next) {
+          mode = next
+          picked = null
+          savedSelection = null
+          const warnings = clean(source)
+          if (warnings.removed && mode === "visual") mode = "preview"
+          const compose = db.mode === "compose"
+          root.innerHTML = `<header>${button("back", t("‹ Back", "‹ Retour"))}<span id="back" ${dirty ? "" : "hidden"}>●</span>${compose ? "" : `<input id="name" class="grow" placeholder="${t("Template name", "Nom du modèle")}" value="${esc(draft.name)}"><select id="account"><option value="">${t("Personal", "Personnel")}</option>${db.accounts.map((a) => `<option value="${esc(a.id)}" ${a.id === draft.account ? "selected" : ""}>${esc(a.label)}</option>`).join("")}</select>`}${grow}${compose ? "" : button("export", "HTML ↓") + button("share", t("Share", "Partager"))}${!compose && draft.id ? button("duplicate", t("Save a copy", "Copier")) : ""}${compose ? "" : button("save", draft.id ? t("Update template", "Mettre à jour le modèle") : t("Save", "Enregistrer"), "primary")}${button("apply", compose ? t("Apply to draft", "Appliquer au brouillon") : t("Insert", "Insérer"), compose ? "primary" : "")}</header><div id="notice"></div>
+ ${row(`<input id="subject" class="grow" value="${esc(draft.subject)}" placeholder="${t("Subject", "Objet")}">${["visual", "code", "text", "preview"].map((v, i) => button(v, [t("Visual", "Visuel"), "HTML", t("Text", "Texte"), t("Preview", "Aperçu")][i], mode === v ? "on" : "")).join("")}${button("device", view === "desktop" ? t("Mobile", "Mobile") : t("Desktop", "Ordinateur"))}`)}
+ ${mode === "visual" ? `<div class="bar compact">${button("undo", "↶") + button("redo", "↷") + button("bold", t("B", "G")) + button("italic", "I") + button("underline", t("U", "S")) + button("justifyLeft", t("Left", "Gauche")) + button("justifyCenter", t("Center", "Centre")) + button("justifyRight", t("Right", "Droite"))}<select id="font"><option>Arial</option><option>Georgia</option><option>Verdana</option><option>Helvetica</option><option>Times New Roman</option></select><select id="size">${[12, 14, 16, 18, 24, 32, 48].map((n, i) => `<option value="${i + 1}" ${i === 2 ? "selected" : ""}>${n}</option>`).join("")}</select><input id="ink" type="color" value="#20242a">${button("link", t("Link", "Lien"))}${grow}${button("panels", t("Panels", "Panneaux"))}</div>` : ""}
+ <main>${
+   mode === "visual"
+     ? `<aside><h3>${t("Blocks", "Blocs")}</h3>${blocks()
+         .map(([k, label]) => `<button data-do="add-${k}" draggable="true">⠿　${label}</button>`)
+         .join(
+           "",
+         )}<h3>${t("Variables", "Variables")}</h3><input id="variable" placeholder="${t("first_name", "prenom")}">${button("variable", t("＋ Add field", "＋ Ajouter un champ"))}</aside>`
+     : ""
+ }
+ <section id="work"><div id="paper" style="max-width:${view === "desktop" ? 720 : 375}px">${["code", "text"].includes(mode) ? '<textarea id="source" spellcheck="false"></textarea>' : `<iframe id="canvas" sandbox="allow-same-origin" title="${t("Email", "Courriel")}"></iframe>`}</div></section>${mode === "visual" ? '<aside id="props"></aside>' : ""}</main>`
+          if (warnings.removed)
+            $("#notice").innerHTML =
+              t(
+                "Unsupported markup is hidden in preview. ",
+                "Les éléments non pris en charge sont masqués dans l’aperçu. ",
+              ) + button("convert", t("Remove unsupported markup", "Retirer ces éléments du modèle"))
+          for (const key of ["subject", "name", "account"])
+            if ($("#" + key))
+              $("#" + key).oninput = (e) => {
+                draft[key] = e.target.value || (key === "account" ? null : "")
+                touch()
+              }
+          if ($("#source")) {
+            const area = $("#source")
+            area.style.minHeight = "62vh"
+            const tmp = document.createElement("template")
+            tmp.innerHTML = clean(source).html.replace(/<br\s*\/?>|<\/p>/gi, "\n")
+            area.value = mode === "code" ? source : tmp.content.textContent.trimEnd()
+            area.oninput = touch
+          } else {
+            frame($("#canvas"), source, true)
+            before = body().innerHTML
+            if (mode === "visual") {
+              select(null)
+              $("#font").onchange = (e) => cmd("fontName", e.target.value)
+              $("#size").onchange = (e) => cmd("fontSize", e.target.value)
+              $("#ink").onchange = (e) => cmd("foreColor", e.target.value)
+              const area = $("#work")
+              area.ondragover = (e) => {
+                e.preventDefault()
+                area.classList.add("drop")
+              }
+              area.ondragleave = () => area.classList.remove("drop")
+              area.ondrop = (e) => {
+                e.preventDefault()
+                area.classList.remove("drop")
+                dropBlock(e.dataTransfer.getData("text/plain"))
+              }
+            }
+          }
+        }
+        function select(el) {
+          if (el === body() || !el || !body().contains(el)) {
+            picked = null
+            $("#props").innerHTML =
+              `<h3>${t("Properties", "Propriétés")}</h3><small>${t("Click a block to change its appearance.", "Cliquez sur un bloc pour modifier son apparence.")}</small>`
+            return
+          }
+          picked = el.closest("a,img") || el
+          const a = picked.matches("a"),
+            img = picked.matches("img")
+          $("#props").innerHTML =
+            `<h3>${t("Properties", "Propriétés")}</h3>${a ? field("href", t("Link", "Lien"), picked.getAttribute("href")) : ""}${img ? field("alt", t("Alternative text", "Texte alternatif"), picked.alt) + button("replaceImage", t("Replace image", "Remplacer l’image")) : ""}${field("width", t("Width", "Largeur"), picked.style.width || picked.getAttribute("width") || "") + field("backgroundColor", t("Background", "Fond"), "#ffffff", "color") + field("color", t("Text", "Texte"), "#222222", "color") + field("borderRadius", t("Radius", "Arrondis"), picked.style.borderRadius) + field("padding", t("Padding", "Marges internes"), picked.style.padding) + field("margin", t("Margin", "Marges"), picked.style.margin)}<h3>${t("Block", "Bloc")}</h3><button draggable="true" id="drag-current">⠿　${t("Drag block", "Déplacer le bloc")}</button>${button("up", t("↑ Move up", "↑ Monter")) + button("down", t("↓ Move down", "↓ Descendre")) + button("remove", t("Delete block", "Supprimer le bloc"))}`
+        }
+        function cmd(key, value) {
+          focus()
+          if (savedSelection) {
+            const sel = doc().getSelection()
+            sel.removeAllRanges()
+            sel.addRange(savedSelection)
+          }
+          doc().execCommand(key, false, value)
+          touch()
+        }
+        function add(key, at = null) {
+          const row = blocks().find((r) => r[0] === key)
+          if (!row) return
+          if (!row[2]) return images(key, at)
+          insert(row[2], at)
+        }
+        function insert(html, at) {
+          remember(read())
+          const wrap = doc().createElement("div")
+          wrap.innerHTML = html
+          const node = wrap.firstElementChild
+          body().insertBefore(node, at)
+          select(node.querySelector("img,a") || node)
+          node.scrollIntoView({ block: "nearest" })
+          touch()
+        }
+        function images(kind, at) {
+          const file = document.createElement("input")
+          file.type = "file"
+          file.multiple = kind === "gallery"
+          file.accept = "image/png,image/jpeg,image/webp,image/gif"
+          file.onchange = async () => {
+            const files = [...file.files]
+            if (
+              !files.length ||
+              files.reduce((s, f) => s + f.size, 0) > 1400000 ||
+              files.some((f) => !/^image\/(jpeg|png|gif|webp)$/.test(f.type))
+            )
+              return notice(t("Choose up to 1.4 MB of images.", "Choisissez jusqu’à 1,4 Mo d’images."))
+            const list = await Promise.all(
+              files.map(
+                (f) =>
+                  new Promise((resolve) => {
+                    const r = new FileReader()
+                    r.onload = () => resolve(r.result)
+                    r.readAsDataURL(f)
+                  }),
+              ),
+            )
+            if (kind === "replace") {
+              remember(read())
+              picked.src = list[0]
+              touch()
+              return
+            }
+            insert(
+              `<p>${list.map((src) => `<img alt="" src="${src}" style="width:${kind === "logo" ? "140px" : Math.floor(100 / files.length) + "%"}">`).join("")}</p>`,
+              at,
+            )
+          }
+          file.click()
+        }
+        function apply(m, replace) {
+          const fields = [
+            ...new Set(
+              [...((m.subject || "") + "\n" + m.html).matchAll(/\{\{\s*([\p{L}\d_.-]+)\s*\}\}/gu)].map(
+                (match) => match[1],
+              ),
+            ),
+          ]
+          const send = (values) => {
+            const resolve = (str, html) =>
+              str.replace(/\{\{\s*([\p{L}\d_.-]+)\s*\}\}/gu, (_, key) =>
+                html ? esc(values[key]) : values[key],
+              )
+            const html = resolve(m.html, true),
+              subject = resolve(m.subject || "", false)
+            if (clean(html).removed) return error()
+            post(replace ? "replace" : "insert", { html, subject, id: m.id })
+          }
+          if (!fields.length) {
+            if (!$("#notice")) library()
+            return send({})
+          }
+          const recipient = db.recipient || {},
+            name = recipient.name?.includes("@") ? "" : recipient.name || ""
+          const auto = {
+            email: recipient.email || "",
+            name,
+            nom: name,
+            first_name: name.split(" ")[0],
+            prenom: name.split(" ")[0],
+          }
+          last = () => editor("visual")
+          const labels = {
+            first_name: t("First name", "Prénom"),
+            prenom: t("First name", "Prénom"),
+            name: t("Name", "Nom"),
+            nom: t("Name", "Nom"),
+            company: t("Company", "Entreprise"),
+            entreprise: t("Company", "Entreprise"),
+            date: "Date",
+            email: t("Email", "Adresse email"),
+            project: t("Project", "Projet"),
+            domain: t("Domain", "Domaine"),
+            action: t("Button label", "Libellé du bouton"),
+            introduction: "Introduction",
+            signature: "Signature",
+          }
+          root.innerHTML = `<header>${button("cancelFill", t("‹ Back", "‹ Retour"))}<h2>${esc(m.name || t("Personalize", "Personnaliser"))}</h2></header><div id="notice"></div><form class="form">${fields.map((k) => field(k, Object.hasOwn(labels, k) ? labels[k] : k, Object.hasOwn(auto, k) ? auto[k] : "")).join("")}<button class="primary">${t("Insert into draft", "Insérer dans le brouillon")}</button></form>`
+          $("form").onsubmit = (e) => {
+            e.preventDefault()
+            const inputs = [...document.querySelectorAll("[data-field]")]
+            if (inputs.some((i) => !i.value.trim()))
+              return notice(t("Complete every field.", "Complétez tous les champs."))
+            send(Object.fromEntries(inputs.map((i) => [i.dataset.field, i.value])))
+          }
+        }
+        document.ondragstart = (e) => {
+          if (e.target.id === "drag-current" && picked)
+            e.dataTransfer.setData("text/plain", "courly-move")
+          else if (e.target.draggable && e.target.dataset.do?.startsWith("add-"))
+            e.dataTransfer.setData("text/plain", "courly-block:" + e.target.dataset.do.slice(4))
+        }
+        document.oninput = (e) => {
+          const k = e.target.dataset.field
+          if (!k || !picked || !$("#props")?.contains(e.target)) return
+          const value = e.target.value
+          if (k === "href") {
+            if (!validLink(value))
+              return notice(
+                t("Use a valid email or web link.", "Utilisez une adresse ou un lien valide."),
+              )
+            picked.setAttribute("href", value)
+          } else if (k === "alt") picked.alt = value
+          else if (!/url|[\\@;]/i.test(value))
+            picked.style[k] = /^\d+$/.test(value) ? value + "px" : value
+          touch()
+        }
+        function snapshot() {
+          if (page !== "editor" || !$("#work")) return
+          const value = read()
+          if (value !== source) {
+            remember(source)
+            source = value
+          }
+        }
+        document.onclick = (e) => {
+          const act = e.target.closest("[data-do]")?.dataset.do
+          if (!act || pending) return
+          if (act === "back") {
+            if (!dirty) return back()
+            $("#notice").innerHTML =
+              t("Leave without saving? ", "Quitter sans enregistrer ? ") +
+              button("discard", t("Discard changes", "Abandonner")) +
+              button("cancel", t("Stay", "Rester"))
+            return
+          }
+          if (act === "cancel") return notice("")
+          if (act === "discard") {
+            clearRecovery()
+            return back()
+          }
+          if (act === "restore") {
+            start(db.recovery)
+            touch()
+            return
+          }
+          if (act === "publish") return post("publish")
+          if (act === "cancelFill")
+            return db.mode === "fill" ? post("close") : page === "library" ? library() : last()
+          if (act === "new") return start()
+          if (act === "import") return post("import")
+          if (act.startsWith("list")) {
+            section = Number(act.at(-1))
+            query = ""
+            return library()
+          }
+          const match = act.match(/^(use|edit|fav)(\d+)$/)
+          if (match) {
+            const m = entries[match[2]]
+            if (match[1] === "edit") return start(m)
+            if (match[1] === "use") return apply(m, false)
+            db.favorites = db.favorites.includes(m.id)
+              ? db.favorites.filter((id) => id !== m.id)
+              : [...db.favorites, m.id]
+            post("favorite", { id: m.id })
+            return cards()
+          }
+          if (act.startsWith("add-")) return add(act.slice(4))
+          if (act === "panels") {
+            document.querySelectorAll("aside").forEach((a) => (a.hidden = !a.hidden))
+            return
+          }
+          if (act === "replaceImage") return images("replace")
+          if (act === "variable") {
+            const key = $("#variable").value.trim()
+            if (/^[\p{L}\d_.-]+$/u.test(key)) cmd("insertText", `{{${key}}}`)
+            else error()
+            return
+          }
+          if (act === "link") {
+            cmd("createLink", "https://example.com")
+            select(doc().getSelection().anchorNode?.parentElement)
+            return
+          }
+          if (
+            ["bold", "italic", "underline", "justifyLeft", "justifyRight", "justifyCenter"].includes(
+              act,
+            )
+          )
+            return cmd(act)
+          if (["up", "down", "remove"].includes(act)) {
+            const block = topBlock(picked)
+            if (!block) return
+            remember(read())
+            if (act === "remove") {
+              block.remove()
+              select(null)
+            } else if (act === "up" && block.previousElementSibling)
+              body().insertBefore(block, block.previousElementSibling)
+            else if (act === "down" && block.nextElementSibling)
+              body().insertBefore(block.nextElementSibling, block)
+            touch()
+            return
+          }
+          if (act === "undo" || act === "redo") {
+            const [from, to] = act === "undo" ? [history, future] : [future, history]
+            if (doc().queryCommandEnabled(act)) return cmd(act)
+            if (from.length) {
+              to.push(read())
+              source = from.pop()
+              touch()
+              editor(mode)
+            }
+            return
+          }
+          snapshot()
+          if (["visual", "code", "preview", "text"].includes(act)) {
+            if (act === "text" && mode !== "text" && source !== "<p><br></p>") {
+              $("#notice").innerHTML =
+                t("Remove formatting? ", "Supprimer la mise en forme ? ") +
+                button("plain", t("Convert", "Convertir")) +
+                button("cancel", t("Cancel", "Annuler"))
+              return
+            }
+            return editor(act)
+          }
+          if (act === "convert") {
+            source = clean(source).html
+            touch()
+            return editor("visual")
+          }
+          if (act === "plain") {
+            touch()
+            return editor("text")
+          }
+          if (act === "device") {
+            view = view === "desktop" ? "mobile" : "desktop"
+            return editor(mode)
+          }
+          if (clean(source).removed || source.length > 2097152) return error()
+          const m = { ...draft, html: source }
+          if (act === "apply") {
+            clearTimeout(timer)
+            return apply(m, db.mode === "compose")
+          }
+          if (act === "save" || act === "duplicate") {
+            if (!m.name.trim()) return notice(t("Name your template.", "Donnez un nom au modèle."))
+            if (act === "duplicate") m.id = null
+            pending = m
+            root.inert = true
+            post("save", m)
+            return
+          }
+          if (act === "export") return post("export", m)
+          if (act === "share") {
+            $("#notice").innerHTML =
+              t(
+                "Check the text, links and images for personal details. ",
+                "Vérifiez les données personnelles dans les textes, liens et images. ",
+              ) +
+              button("confirmShare", t("Export for review", "Exporter pour validation")) +
+              button("cancel", t("Cancel", "Annuler"))
+            return
+          }
+          if (act === "confirmShare") {
+            post("share", m)
+            $("#notice").innerHTML =
+              t(
+                "Upload the exported JSON for review. ",
+                "Déposez le fichier JSON exporté pour validation. ",
+              ) + button("publish", t("Submit on GitHub", "Proposer sur GitHub"))
+          }
+        }
+        window.receive = (payload) => {
+          root.inert = false
+          if (payload.recoveryError)
+            return notice(
+              t("Could not save your recovery copy.", "Échec de la sauvegarde automatique."),
+            )
+          if (payload.error) {
+            pending = false
+            return error()
+          }
+          if (payload.saved) {
+            clearRecovery()
+            pending.id = payload.saved
+            draft = pending
+            db.templates = [draft, ...db.templates.filter((m) => m.id !== draft.id)]
+            pending = false
+            dirty = false
+            editor(mode)
+            notice(t("Template saved.", "Modèle enregistré."))
+            return
+          }
+          if (payload.done) return
+          if ("file" in payload) {
+            try {
+              const m = payload.file.trimStart().startsWith("{")
+                ? JSON.parse(payload.file)
+                : { html: payload.file }
+              if (typeof m.html !== "string") return error()
+              start({ html: m.html, name: String(m.name || ""), subject: String(m.subject || "") })
+            } catch {
+              error()
+            }
+            return
+          }
+          db = payload
+          document.documentElement.lang = db.locale
+          const item = db.templates.find((m) => m.id === db.selected)
+          if (db.mode === "library") return library()
+          if (db.mode === "fill" && item) return apply(item, false)
+          start(item || (["copy", "compose"].includes(db.mode) ? db.draft : null) || {})
+        }
+        const receive = window.receive
+        window.receive = (payload) => {
+          receive(payload)
+          if (payload.mode) post("loaded")
+        }
+        window.ipc.postMessage("ready")
+      })()
+    </script>
+  </body>
+</html>

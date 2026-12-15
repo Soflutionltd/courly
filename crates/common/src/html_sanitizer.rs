@@ -302,6 +302,129 @@ fn build_ammonia() -> ammonia::Builder<'static> {
 
 static AMMONIA: LazyLock<ammonia::Builder<'static>> = LazyLock::new(build_ammonia);
 
+/// Validate the markup without serializing it. A draft comment is a format
+/// hint, not authorization to re-emit active HTML from a synchronized draft.
+pub fn supported_template(html: &str) -> bool {
+    use lol_html::{RewriteStrSettings, element, rewrite_str};
+    if html.len() > 2 * 1024 * 1024 || html.contains('\0') || html.contains("<!--") {
+        return false;
+    }
+    let settings = RewriteStrSettings::new().append_element_content_handler(element!("*", |el| {
+        let tag = el.tag_name().to_ascii_lowercase();
+        if !matches!(
+            tag.as_str(),
+            "a" | "article"
+                | "b"
+                | "blockquote"
+                | "br"
+                | "caption"
+                | "center"
+                | "code"
+                | "col"
+                | "colgroup"
+                | "del"
+                | "div"
+                | "em"
+                | "figcaption"
+                | "figure"
+                | "font"
+                | "footer"
+                | "h1"
+                | "h2"
+                | "h3"
+                | "h4"
+                | "h5"
+                | "h6"
+                | "header"
+                | "hr"
+                | "i"
+                | "img"
+                | "li"
+                | "main"
+                | "ol"
+                | "p"
+                | "pre"
+                | "s"
+                | "section"
+                | "small"
+                | "span"
+                | "strike"
+                | "strong"
+                | "sub"
+                | "sup"
+                | "table"
+                | "tbody"
+                | "td"
+                | "tfoot"
+                | "th"
+                | "thead"
+                | "tr"
+                | "u"
+                | "ul"
+        ) {
+            return Err("unsupported template element".into());
+        }
+        for attr in el.attributes() {
+            let name = attr.name().to_ascii_lowercase();
+            let value = attr.value().trim().to_ascii_lowercase();
+            let valid = match name.as_str() {
+                "href" => {
+                    tag == "a"
+                        && ["https://", "http://", "mailto:", "tel:", "#"]
+                            .iter()
+                            .any(|prefix| value.starts_with(prefix))
+                }
+                "src" => {
+                    tag == "img"
+                        && (value.starts_with("https://")
+                            || value.starts_with("cid:")
+                            || DATA_IMAGE_RE.is_match(&value))
+                }
+                "style" => ![
+                    "url(",
+                    "@import",
+                    "expression",
+                    "behavior",
+                    "position:",
+                    "\\",
+                    "image-set",
+                    "&#",
+                ]
+                .iter()
+                .any(|bad| value.contains(bad)),
+                "alt" | "width" | "height" | "title" | "align" | "valign" | "cellspacing"
+                | "cellpadding" | "border" | "bgcolor" | "role" | "dir" | "lang" | "color"
+                | "face" | "size" | "class" | "colspan" | "rowspan" | "target" | "rel"
+                | "aria-label" => true,
+                _ => false,
+            };
+            if !valid {
+                return Err("unsupported template attribute".into());
+            }
+        }
+        Ok(())
+    }));
+    rewrite_str(html, settings).is_ok()
+}
+#[cfg(test)]
+mod template_safety {
+    use super::*;
+    #[test]
+    fn markup_is_checked_before_reuse() {
+        assert!(supported_template("<table><tr><td>Hi</td></tr></table>"));
+        assert!(!supported_template("<img src='file:///abc'>"));
+        assert!(!supported_template(
+            "<a href='javascript:alert(1)'>Open</a>"
+        ));
+        assert!(!supported_template("<p onmouseover='bad()'>Hello</p>"));
+        assert!(!supported_template("<script>bad()</script>"));
+    }
+}
+/// Templates from assistants do not need a CSS inliner or a network resolver.
+pub fn clean_template_fragment(html: &str) -> String {
+    whitelist_sanitize(html)
+}
+
 fn whitelist_sanitize(html: &str) -> String {
     AMMONIA.clean(html).to_string()
 }

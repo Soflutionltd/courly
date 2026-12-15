@@ -193,7 +193,8 @@ impl ReadyApp {
         if let Some(subject) = subject {
             state.subject = subject.to_string();
         }
-        state.body = rte::EditorState::from_html(body_html);
+        state.body = rte::EditorState::from_template(body_html);
+        state.draft_dirty = true;
         let show = self.show_mail_view();
         Task::batch([show, self.insert_inline_compose(state)])
     }

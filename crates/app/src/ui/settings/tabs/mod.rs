@@ -33,6 +33,7 @@ mod translator;
 pub(super) fn settings_view(state: &Settings) -> Element<'_, SettingsMessage> {
     let nav = tab_nav(state.active_tab);
     let content = match state.active_tab {
+        Tab::Extensions => crate::ui::side_panel::extensions::settings(state),
         Tab::Accounts => accounts::accounts_tab(state),
         Tab::Appearance => theme_panel::theme_tab(state),
         Tab::Notifications => behavior::notifications_tab(state),

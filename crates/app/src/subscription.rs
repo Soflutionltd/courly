@@ -74,6 +74,17 @@ impl ReadyApp {
         // Follow the pointer anywhere in the window while the toolbar is
         // being customized, including over the panel, which captures the
         // events under it: a drag starts from the last position seen.
+        if self.side_panel.dragging.is_some() {
+            subs.push(iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Mouse(
+                    iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)
+                    | iced::mouse::Event::CursorLeft,
+                ) => Some(Message::SidePanel(
+                    crate::ui::side_panel::SidePanelMessage::Drag(None),
+                )),
+                _ => None,
+            }));
+        }
         if self.toolbar.customizing {
             subs.push(iced::event::listen_with(|event, _status, _id| {
                 use crate::ui::toolbar::ToolbarMessage;
@@ -187,7 +198,7 @@ impl ReadyApp {
         }
 
         // My Day follows the clock past midnight while it shows.
-        if self.side_panel.shows_my_day() {
+        if self.window.extensions.calendar && self.side_panel.shows_my_day() {
             subs.push(
                 iced::time::every(std::time::Duration::from_secs(60)).map(|_| {
                     Message::SidePanel(crate::ui::side_panel::SidePanelMessage::MyDay(

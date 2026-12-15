@@ -14,6 +14,7 @@ use crate::pop_out::{PopOutMessage, PopOutWindow};
 use crate::ui::calendar::{CalendarEventData, CalendarMessage};
 use crate::ui::side_panel::SidePanelMessage;
 use crate::ui::side_panel::my_day::MyDayMessage;
+use crate::ui::side_panel::templates::Templates;
 use crate::ui::side_panel::templates::{Template, TemplatesMessage};
 
 /// Hour a new event from My Day starts at on a day other than today.
@@ -21,18 +22,54 @@ const NEW_EVENT_DEFAULT_HOUR: u32 = 9;
 
 impl ReadyApp {
     pub(crate) fn handle_side_panel(&mut self, message: SidePanelMessage) -> Task<Message> {
+        use crate::ui::side_panel::Module;
         match message {
+            SidePanelMessage::Manage => self.open_settings(crate::ui::settings::Tab::Extensions),
+            SidePanelMessage::Drag(module) => {
+                self.side_panel.dragging = module;
+                Task::none()
+            }
+            SidePanelMessage::Move(module) => {
+                if self.side_panel.dragging.is_some_and(|m| m != module) {
+                    self.side_panel.dragging = None;
+                    self.window
+                        .extensions
+                        .apply(crate::ui::side_panel::extensions::Change::Swap);
+                    self.settings.extensions = self.window.extensions.clone();
+                    return self.schedule_window_save();
+                }
+                Task::none()
+            }
+            SidePanelMessage::Studio(event) => self.handle_studio(event),
             SidePanelMessage::Toggle => self.set_side_panel(!self.side_panel.open),
             SidePanelMessage::Close => self.set_side_panel(false),
             SidePanelMessage::Show(module) => {
+                self.side_panel.dragging = None;
+                if !self.window.extensions.tabs().any(|m| m == module)
+                    && !(module == Module::Templates
+                        && self.window.extensions.enabled()
+                        && self.window.extensions.compose)
+                {
+                    return Task::none();
+                }
                 self.side_panel.module = module;
                 self.set_side_panel(true)
             }
             SidePanelMessage::MyDay(message) => self.handle_my_day(message),
-            SidePanelMessage::Templates(message) => self.handle_templates(message),
+            SidePanelMessage::Templates(message) if self.window.extensions.enabled() => {
+                self.handle_templates(message)
+            }
+            SidePanelMessage::Templates(_) => Task::none(),
         }
     }
 
+    pub(crate) fn refresh_extensions(&mut self) -> Task<Message> {
+        self.side_panel.module = self.window.extensions.resolve(self.side_panel.module);
+        if !self.window.extensions.enabled() {
+            self.side_panel.templates = Templates::default();
+        }
+        self.set_side_panel(self.side_panel.open)
+    }
     fn set_side_panel(&mut self, open: bool) -> Task<Message> {
         self.side_panel.open = open;
         self.clamp_panel_widths();
@@ -43,17 +80,18 @@ impl ReadyApp {
         }
         // My Day lists the calendars too: an open panel that has none yet
         // loads them with the events.
-        let agenda = if open && self.calendar.calendars.is_empty() {
-            self.reload_calendar_events()
-        } else {
-            self.reload_my_day()
-        };
+        let agenda =
+            if open && self.window.extensions.calendar && self.calendar.calendars.is_empty() {
+                self.reload_calendar_events()
+            } else {
+                self.reload_my_day()
+            };
         Task::batch([agenda, self.reload_templates()])
     }
 
     /// Loads My Day's events when it is on screen; nothing otherwise.
     pub(crate) fn reload_my_day(&mut self) -> Task<Message> {
-        if !self.side_panel.shows_my_day() {
+        if !self.window.extensions.calendar || !self.side_panel.shows_my_day() {
             return Task::none();
         }
         let (generation, from, to) = self.side_panel.my_day.begin_load(self.calendar.week_start);
@@ -135,7 +173,7 @@ impl ReadyApp {
 
     /// Loads the templates when their list is on screen; nothing otherwise.
     pub(crate) fn reload_templates(&self) -> Task<Message> {
-        if !self.side_panel.shows_templates() {
+        if !self.window.extensions.enabled() || !self.side_panel.shows_templates() {
             return Task::none();
         }
         let db = Arc::clone(&self.db);
@@ -155,6 +193,7 @@ impl ReadyApp {
     }
 
     fn handle_templates(&mut self, message: TemplatesMessage) -> Task<Message> {
+        use crate::studio::Event;
         let templates = &mut self.side_panel.templates;
         match message {
             TemplatesMessage::Loaded(Ok(list)) => {
@@ -166,6 +205,18 @@ impl ReadyApp {
                 self.status =
                     t!("main.side_panel.templates.load_failed", error = error).into_owned();
                 Task::none()
+            }
+            TemplatesMessage::Studio(event) => self.handle_studio(event),
+            TemplatesMessage::Favorite(id) => {
+                self.window.extensions.favorite(id);
+                self.settings.extensions = self.window.extensions.clone();
+                self.schedule_window_save()
+            }
+            TemplatesMessage::New if cfg!(any(target_os = "macos", target_os = "windows")) => {
+                self.handle_studio(Event::New)
+            }
+            TemplatesMessage::Edit(id) if cfg!(any(target_os = "macos", target_os = "windows")) => {
+                self.handle_studio(Event::Edit(id))
             }
             TemplatesMessage::Query(query) => {
                 templates.query = query;
@@ -282,7 +333,20 @@ impl ReadyApp {
                     t!("main.side_panel.templates.delete_failed", error = error).into_owned();
                 self.reload_templates()
             }
-            TemplatesMessage::Insert(id) => self.insert_template(&id),
+            TemplatesMessage::Insert(id) => {
+                self.window.extensions.used(id.clone());
+                self.settings.extensions = self.window.extensions.clone();
+                let action = if cfg!(any(target_os = "macos", target_os = "windows"))
+                    && self.side_panel.templates.find(&id).is_some_and(|m| {
+                        m.body_html.contains("{{")
+                            || m.subject.as_deref().is_some_and(|s| s.contains("{{"))
+                    }) {
+                    self.handle_studio(Event::Fill(id))
+                } else {
+                    self.insert_template(&id)
+                };
+                Task::batch([self.schedule_window_save(), action])
+            }
         }
     }
 
@@ -335,6 +399,10 @@ impl ReadyApp {
         let Some(template) = self.side_panel.templates.find(id).cloned() else {
             return Task::none();
         };
+        if !rtsk::supported_template(&template.body_html) {
+            self.status = t!("ext.unsupported").into_owned();
+            return Task::none();
+        }
         let Some(window_id) = self.template_target() else {
             return self
                 .open_compose_from_template(template.subject.as_deref(), &template.body_html);
@@ -342,7 +410,7 @@ impl ReadyApp {
         let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id) else {
             return Task::none();
         };
-        state.body.insert_html(&template.body_html);
+        state.body.insert_template(&template.body_html);
         state.draft_dirty = true;
         if state.subject.trim().is_empty()
             && let Some(subject) = template.subject
@@ -360,7 +428,7 @@ impl ReadyApp {
         }
     }
 
-    fn template_target(&self) -> Option<iced::window::Id> {
+    pub(crate) fn template_target(&self) -> Option<iced::window::Id> {
         if let Some((id, _)) = self.inline_compose_for_selected_thread() {
             return Some(id);
         }

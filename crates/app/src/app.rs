@@ -35,6 +35,7 @@ pub enum AppMode {
 /// Which vertical divider is being dragged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Divider {
+    Extensions,
     Sidebar,
     ThreadList,
 }
@@ -551,7 +552,12 @@ impl ReadyApp {
             sidebar: Sidebar::new(),
             thread_list: ThreadList::new(),
             reading_pane: ReadingPane::new(),
-            settings: Settings::with_scale(*crate::DEFAULT_SCALE.get().unwrap_or(&1.0)),
+            settings: {
+                let mut settings =
+                    Settings::with_scale(*crate::DEFAULT_SCALE.get().unwrap_or(&1.0));
+                settings.extensions = window.extensions.clone();
+                settings
+            },
             status_bar: StatusBar::new(),
             status: "Service ready".to_string(),
             mode: appearance::Mode::Dark,
@@ -563,7 +569,7 @@ impl ReadyApp {
             hovered_divider: None,
             side_panel: crate::ui::side_panel::SidePanel::new(
                 window.side_panel_open,
-                window.side_panel_module,
+                window.extensions.resolve(window.side_panel_module),
             ),
             show_settings: false,
             window,

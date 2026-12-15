@@ -218,6 +218,10 @@ async fn describe(
                     ..Detail::default()
                 }
             }
+            "save_template" => Detail {
+                target: text_arg(&args, "name"),
+                ..Detail::default()
+            },
             "create_draft" => {
                 let recipients: Vec<String> = ["to", "cc", "bcc"]
                     .iter()

@@ -354,7 +354,12 @@ impl ComposeState {
             .as_ref()
             .map(|p| p.editor_html)
             .filter(|h| !h.trim().is_empty())
-            .map(EditorState::from_html)
+            .map(|html| match html.strip_prefix("<!--courly-layout-v1-->") {
+                Some(fragment) if rtsk::supported_template(fragment) => {
+                    EditorState::from_template(fragment)
+                }
+                _ => EditorState::from_html(html),
+            })
             .unwrap_or_default();
         let (signature, quote) = parts.map(|p| (p.signature, p.quote)).unwrap_or_default();
 
@@ -587,7 +592,11 @@ impl ComposeState {
             document.remove_block(index);
         }
         outgoing_body(
-            &rte::html_serialize::to_html(&document),
+            &if self.signature_separator_index.is_none() {
+                self.body.to_html()
+            } else {
+                rte::html_serialize::to_html(&document)
+            },
             &document.flattened_text(),
             self.signature.as_ref(),
             self.quote.as_ref(),

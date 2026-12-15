@@ -192,6 +192,12 @@ impl ReadyApp {
                     // Clamp panel widths so minimums are respected after
                     // the window shrinks.
                     self.clamp_panel_widths();
+                    if self.side_panel.studio.open {
+                        return Task::batch([
+                            self.schedule_window_save(),
+                            crate::studio::surface::resize(id, size),
+                        ]);
+                    }
                     return self.schedule_window_save();
                 } else {
                     match self.pop_out_windows.get_mut(&id) {
@@ -1076,7 +1082,9 @@ impl ReadyApp {
             }
             Message::OpenMessageView(message_index) => self.open_message_view_window(message_index),
             Message::ComposeDraftTick => self.auto_save_compose_drafts(),
-            Message::LocalDraftLoaded(g, _) if !self.thread_generation.is_current(g) => Task::none(),
+            Message::LocalDraftLoaded(g, _) if !self.thread_generation.is_current(g) => {
+                Task::none()
+            }
             Message::LocalDraftLoaded(_, result) => self.draft_ready(result),
             Message::DraftsSavedInService(result) => {
                 // The Service announces the change itself; on failure the

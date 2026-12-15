@@ -692,6 +692,28 @@ fn build() -> Vec<ToolSpec> {
             ),
         },
         ToolSpec {
+            name: "preview_template",
+            title: "Preview an email template",
+            risk: Risk::Read,
+            capability: AgentCapability::Read,
+            description: "Check an HTML template without saving it. Returns its sanitized HTML and text.",
+            input_schema: object(
+                json!({"body_html":string("Email HTML with inline styles.")}),
+                &["body_html"],
+            ),
+        },
+        ToolSpec {
+            name: "save_template",
+            title: "Save an email template",
+            risk: Risk::Write,
+            capability: AgentCapability::Draft,
+            description: "Create a reusable template in the selected mailbox. Supply template_id only for an explicitly requested update in that mailbox. Never sends mail. Requires Templates.",
+            input_schema: object(
+                json!({"account_id":account(),"template_id":string("Existing template to update."),"name":string("Template name."),"subject":string("Optional subject."),"body_html":string("Email HTML with inline styles and optional {{variables}}.")}),
+                &["account_id", "name", "body_html"],
+            ),
+        },
+        ToolSpec {
             name: "list_templates",
             title: "List reply templates",
             risk: Risk::Read,
@@ -797,6 +819,8 @@ mod tests {
         ("find_free_time", Risk::Read),
         ("create_event", Risk::Write),
         ("respond_to_invite", Risk::Sensitive),
+        ("preview_template", Risk::Read),
+        ("save_template", Risk::Write),
         ("list_templates", Risk::Read),
         ("get_approval", Risk::Read),
     ];

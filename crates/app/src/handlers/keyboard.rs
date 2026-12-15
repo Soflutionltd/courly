@@ -45,6 +45,9 @@ fn is_text_editing_chord(key: &iced::keyboard::Key, modifiers: iced::keyboard::M
 
 impl ReadyApp {
     pub(crate) fn handle_key_event(&mut self, msg: KeyEventMessage) -> Task<Message> {
+        if self.side_panel.studio.open {
+            return Task::none();
+        }
         match msg {
             KeyEventMessage::KeyPressed {
                 key,

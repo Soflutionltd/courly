@@ -30,11 +30,27 @@ pub fn view_compose_window<'a>(
     window_id: iced::window::Id,
     state: &'a ComposeState,
     answered_attachments: Option<Element<'a, Message>>,
+    templates: bool,
 ) -> Element<'a, Message> {
     let header = compose_header(window_id, state);
     let toolbar = formatting_toolbar(window_id, state);
     let body = compose_body(window_id, state, answered_attachments);
     let footer = compose_footer(window_id, state);
+    let toolbar: Element<'a, Message> = if templates {
+        use crate::ui::side_panel::{Module, SidePanelMessage};
+        row![
+            widgets::nav_icon_button(
+                icon::layout_template(),
+                false,
+                Message::SidePanel(SidePanelMessage::Show(Module::Templates))
+            ),
+            toolbar
+        ]
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        toolbar
+    };
 
     let mut content = column![header,].spacing(SPACE_0);
 

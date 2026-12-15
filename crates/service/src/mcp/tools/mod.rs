@@ -14,6 +14,7 @@ mod mail;
 mod outgoing;
 mod read;
 mod send;
+mod templates;
 mod unsubscribe;
 
 use std::sync::Arc;
@@ -161,6 +162,7 @@ pub(crate) fn check_args(name: &str, args: &Map<String, Value>) -> Result<(), To
         "move_messages" | "set_flags" | "set_labels" | "create_folder" => {
             mail::check_args(name, args)
         }
+        "save_template" => templates::check_args(args),
         "create_draft" | "draft_reply" | "draft_forward" => drafts::check_args(name, args),
         "send_draft" | "send_reply" => send::check_args(name, args),
         "create_rule" | "delete_rule" | "set_auto_reply" => automate::check_args(name, args),
@@ -188,7 +190,14 @@ pub(crate) async fn run(
         "get_thread" => read::get_thread(boot_state, args).await,
         "get_message" => read::get_message(boot_state, args).await,
         "new_messages_since" => read::new_messages_since(boot_state, args, access).await,
-        "list_templates" => read::list_templates(boot_state, args).await,
+        "list_templates" | "save_template" | "preview_template" => {
+            templates::require_installed(boot_state).await?;
+            match name {
+                "list_templates" => read::list_templates(boot_state, args, access).await,
+                "save_template" => templates::save(boot_state, args).await,
+                _ => templates::preview(args),
+            }
+        }
         "get_approval" => approvals::get_approval(boot_state, args, access, client).await,
         "list_attachments" => attachments::list_attachments(boot_state, args).await,
         "get_attachment_text" => attachments::get_attachment_text(boot_state, args).await,

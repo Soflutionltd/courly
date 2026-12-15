@@ -1,0 +1,6 @@
+{
+  "name": "Atelier",
+  "subject": "{{project}}",
+  "html": "<table role='presentation' width='100%' cellpadding='22'><tr><td style='background-color:#173f40;color:#fff'><h2>{{project}}</h2><p>{{introduction}}</p><a style='background-color:#e6f4ea;color:#143a3a;padding:10px 18px;border-radius:8px;display:inline-block' href='https://{{domain}}'>{{action}}</a></td></tr></table>",
+  "format": 1
+}
