@@ -758,6 +758,7 @@ fn compose_body<'a>(
     };
     let compose = move |msg| Message::PopOut(window_id, PopOutMessage::Compose(msg));
     let editor = rich_text_editor(&state.body)
+        .writing_space()
         .on_action(move |action| compose(ComposeMessage::BodyChanged(action)))
         .marks(&state.proofread.marks)
         .height(editor_height)

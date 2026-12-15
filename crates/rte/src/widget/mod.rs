@@ -72,6 +72,17 @@ fn is_content_sized(height: Length) -> bool {
     !matches!(height, Length::Fixed(_)) && height.fill_factor() == 0
 }
 
+fn writing_line_height() -> f32 {
+    render::body_font_size() * render::LINE_HEIGHT_MULTIPLIER
+}
+
+fn blank_line_at(y: f32, bottom: f32) -> Option<u8> {
+    let line = (y - bottom) / writing_line_height();
+    (0.0..2.0)
+        .contains(&line)
+        .then_some(if line < 1.0 { 1 } else { 2 })
+}
+
 /// The scroll offset after a wheel movement, kept inside the document.
 fn scrolled_offset(current: f32, delta: f32, total_height: f32, viewport_height: f32) -> f32 {
     let max_scroll = (total_height - viewport_height).max(0.0);
@@ -352,6 +363,7 @@ pub struct RichTextEditor<'a, Message> {
     on_action: Option<Box<dyn Fn(Action) -> Message + 'a>>,
     on_paste_html: Option<Box<dyn Fn(String) -> Message + 'a>>,
     marks: &'a [Mark],
+    writing_space: bool,
     font: Font,
     text_color: Color,
     link_color: Color,
@@ -375,6 +387,7 @@ impl<'a, Message> RichTextEditor<'a, Message> {
             on_action: None,
             on_paste_html: None,
             marks: &[],
+            writing_space: false,
             font: Font::DEFAULT,
             text_color: Color::BLACK,
             link_color: Color::from_rgb(0.2, 0.4, 0.8),
@@ -402,6 +415,20 @@ impl<'a, Message> RichTextEditor<'a, Message> {
     pub fn on_paste_html(mut self, f: impl Fn(String) -> Message + 'a) -> Self {
         self.on_paste_html = Some(Box::new(f));
         self
+    }
+
+    /// Allow the next two blank lines in the composer to receive the caret.
+    pub fn writing_space(mut self) -> Self {
+        self.writing_space = true;
+        self
+    }
+
+    fn trailing_height(&self) -> f32 {
+        if self.writing_space {
+            f32::from(self.state.trailing) * writing_line_height()
+        } else {
+            0.0
+        }
     }
 
     /// Underline these parts of the document with dots.
@@ -695,7 +722,7 @@ impl<Message> RichTextEditor<'_, Message> {
             let overshoot = position.y - (bounds.y + bounds.height);
             let scroll_amount = (overshoot * DRAG_SCROLL_SPEED).min(DRAG_SCROLL_MAX);
             let viewport_height = bounds.height - self.padding.top - self.padding.bottom;
-            let total_height = widget_state.cache.total_height();
+            let total_height = widget_state.cache.total_height() + self.trailing_height();
             let max_scroll = (total_height - viewport_height).max(0.0);
             widget_state.scroll_offset =
                 (widget_state.scroll_offset + scroll_amount).min(max_scroll);
@@ -737,6 +764,25 @@ impl<Message> RichTextEditor<'_, Message> {
             _ => return None,
         };
         let focus = self.state.selection.focus;
+        if !extend
+            && self.writing_space
+            && self.state.scope().is_empty()
+            && self.state.selection.is_collapsed()
+            && focus == self.state.document.end_position()
+            && matches!(
+                self.state.document.block(focus.block_index),
+                Some(Block::Paragraph { .. })
+            )
+            && (down || self.state.trailing > 0)
+        {
+            let n = self.state.trailing;
+            widget_state.vertical_x = None;
+            return Some(Action::TrailingLine(if down {
+                (n + 1).min(2)
+            } else {
+                n - 1
+            }));
+        }
         let placed = placed_at(&widget_state.cache, 0.0, self.state.scope())?;
         let document = self.state.active_document();
         let x_offset = |block_index: usize| -> Option<f32> {
@@ -872,6 +918,7 @@ impl<Message> RichTextEditor<'_, Message> {
                     widget_state.focus = Some(FocusState::now());
 
                     shell.publish(on_action(Action::Focus));
+                    let root = scope.is_empty();
                     if scope != self.state.scope() {
                         shell.publish(on_action(Action::EnterCell(scope)));
                     }
@@ -888,7 +935,21 @@ impl<Message> RichTextEditor<'_, Message> {
                             shell.publish(on_action(Action::DoubleClick(doc_pos)));
                         }
                         iced::advanced::mouse::click::Kind::Single => {
-                            if let Some(block_index) =
+                            if self.writing_space
+                                && root
+                                // A click anywhere in a new message starts at the top.
+                                && document.end_position() != crate::document::DocPosition::zero()
+                                && matches!(
+                                    document.blocks.last().map(AsRef::as_ref),
+                                    Some(Block::Paragraph { .. })
+                                )
+                                && let Some(n) =
+                                    blank_line_at(content_pos.y, placed.cache.total_height())
+                            {
+                                widget_state.dragging = false;
+                                widget_state.vertical_x = None;
+                                shell.publish(on_action(Action::TrailingLine(n)));
+                            } else if let Some(block_index) =
                                 image_at_content_point(content_pos, placed.cache)
                             {
                                 widget_state.dragging = false;
@@ -952,7 +1013,7 @@ impl<Message> RichTextEditor<'_, Message> {
                     mouse::ScrollDelta::Pixels { y, .. } => -y,
                 };
 
-                let total_height = widget_state.cache.total_height();
+                let total_height = widget_state.cache.total_height() + self.trailing_height();
                 let viewport_height = bounds.height - self.padding.top - self.padding.bottom;
                 let offset = scrolled_offset(
                     widget_state.scroll_offset,
@@ -1679,7 +1740,14 @@ impl<Message> RichTextEditor<'_, Message> {
                 .table()
                 .map(|table| Size::new(table.width, table.height))
         });
-        let (cursor_x, cursor_y, cursor_height) = if let Some(size) = atom_size {
+        let (cursor_x, cursor_y, cursor_height) = if self.trailing_height() > 0.0 {
+            let lh = writing_line_height();
+            (
+                text_bounds.x,
+                text_bounds.y + cache.total_height() + self.trailing_height() - lh,
+                lh,
+            )
+        } else if let Some(size) = atom_size {
             // Before or after the image or the table, as tall as it is.
             let x = if pos.offset == 0 { 0.0 } else { size.width };
             (para_origin_x + x, para_origin_y, size.height)
@@ -1775,7 +1843,15 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for RichTextEditor<'_
             &natural_size,
         );
 
-        let content_height = total_height + self.padding.top + self.padding.bottom;
+        let total_height = total_height + self.trailing_height();
+        // Keep both rows clickable before a signature, without adding them
+        // to the message. Do not make a full-height editor scroll for them.
+        let extra = if self.writing_space && is_content_sized(self.height) {
+            2.0 * writing_line_height() - self.trailing_height()
+        } else {
+            0.0
+        };
+        let content_height = total_height + extra + self.padding.top + self.padding.bottom;
 
         let size = if is_content_sized(self.height) {
             // The widget is as tall as its document, within any bounds the
@@ -1801,7 +1877,10 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for RichTextEditor<'_
             if let Some(placed) = placed_at(cache, available_width, self.state.scope())
                 && let Some(entry) = placed.cache.get(focus_pos.block_index)
             {
-                let (caret_y_in_block, line_h) = if let Some(para) = entry.paragraph() {
+                let (caret_y_in_block, line_h) = if self.trailing_height() > 0.0 {
+                    let lh = writing_line_height();
+                    (total_height - entry.y_offset() - lh, lh)
+                } else if let Some(para) = entry.paragraph() {
                     let glyph_pos = grapheme_pixel_position(para, focus_pos.offset);
                     (glyph_pos.y, paragraph_line_height_px(para))
                 } else {
@@ -2008,9 +2087,13 @@ fn offset_at_point(paragraph: &IcedParagraph, point: Point) -> Option<usize> {
 fn build_line_starts(paragraph: &IcedParagraph) -> Vec<(usize, usize)> {
     let mut line_starts: Vec<(usize, usize)> = vec![(0, 0)];
     for (line_idx, run) in paragraph.buffer().layout_runs().enumerate().skip(1) {
-        let Some(start) = run.glyphs.iter().map(|glyph| glyph.start).min() else {
-            continue;
-        };
+        // An empty visual line still has a document offset and caret.
+        let start = run
+            .glyphs
+            .iter()
+            .map(|glyph| glyph.start)
+            .min()
+            .unwrap_or(0);
         let offset = offset_of_byte(paragraph, run.line_i, start);
         // Only add if this line starts at a different offset than the previous.
         if line_starts.last().is_some_and(|&(_, prev)| prev != offset) {
@@ -2066,6 +2149,9 @@ fn grapheme_position(paragraph: &IcedParagraph, line: usize, index: usize) -> Op
     let hint_factor = paragraph.hint_factor().unwrap_or(1.0);
     let run = paragraph.buffer().layout_runs().nth(line)?;
 
+    if run.glyphs.is_empty() {
+        return Some(Point::new(0.0, run.line_top / hint_factor));
+    }
     // index represents a grapheme, not a glyph.
     // Find the first glyph for the given grapheme cluster.
     let mut last_start = None;
@@ -2417,6 +2503,47 @@ impl<'a, Message: 'a> From<RichTextEditor<'a, Message>>
 mod tests {
     use super::{is_content_sized, scrolled_offset};
     use iced::Length;
+
+    #[test]
+    fn blank_rows_after_a_wrapped_paragraph_work_by_mouse_and_keyboard() {
+        use super::*;
+        let mut state = EditorState::from_html("<p>À bientôt, dans l’attente</p>");
+        state.set_selection(crate::document::DocSelection::caret(
+            state.document.end_position(),
+        ));
+        let mut tree = widget::Tree::new(Element::<Action>::from(
+            rich_text_editor(&state).writing_space(),
+        ));
+        let ws = tree.state.downcast_mut::<WidgetState>();
+        let height = ws.cache.layout(
+            &state.document.blocks,
+            80.,
+            Font::DEFAULT,
+            Color::BLACK,
+            Color::BLACK,
+            &|_| None,
+        );
+        let lh = writing_line_height();
+        assert!(height > lh);
+        assert_eq!(blank_line_at(height - 1., height), None);
+        assert_eq!(blank_line_at(height + 1., height), Some(1));
+        assert_eq!(blank_line_at(height + lh + 1., height), Some(2));
+        assert_eq!(blank_line_at(height + lh * 3., height), None);
+        for (movement, n) in [
+            (input::MoveAction::Down, 1),
+            (input::MoveAction::Down, 2),
+            (input::MoveAction::Up, 1),
+            (input::MoveAction::Up, 0),
+        ] {
+            let action = rich_text_editor::<Action>(&state)
+                .writing_space()
+                .line_move(ws, movement, false)
+                .expect("blank row is reachable");
+            state.perform(action);
+            assert_eq!(state.trailing, n);
+        }
+        assert_eq!(state.document.block_count(), 1);
+    }
 
     #[test]
     fn a_shrinking_height_with_a_minimum_still_follows_the_document() {

@@ -37,6 +37,8 @@ pub enum Action {
     /// The caret goes to the line above or below, at a position the widget
     /// resolved from the laid out text; `extend` keeps the anchor.
     MoveToLine { position: DocPosition, extend: bool },
+    /// A blank writing line below the document. Zero returns to its end.
+    TrailingLine(u8),
     /// Select all text in the document.
     SelectAll,
     /// Undo the last action.
@@ -99,6 +101,8 @@ struct InternalClipboard {
 #[derive(Debug, Clone)]
 pub struct EditorState {
     source: Option<preserve::Source>,
+    /// Visual only. Never serialize a blank line just because the user clicked.
+    pub(super) trailing: u8,
     /// The document being edited.
     pub document: Document,
     /// Current cursor / selection.
@@ -140,6 +144,7 @@ impl EditorState {
     pub fn from_document(doc: Document) -> Self {
         Self {
             source: None,
+            trailing: 0,
             document: doc,
             selection: DocSelection::caret(DocPosition::zero()),
             undo_stack: UndoStack::default(),
@@ -410,7 +415,7 @@ impl EditorState {
                 .map_or(0, Block::char_len);
             let is_paragraph =
                 |block: Option<&Block>| matches!(block, Some(Block::Paragraph { .. }));
-            if start.offset > 0 || !is_paragraph(blocks.first()) {
+            if (self.trailing == 0 && start.offset > 0) || !is_paragraph(blocks.first()) {
                 blocks.insert(0, Block::paragraph(""));
             }
             if end.offset < end_len || !is_paragraph(blocks.last()) {
@@ -578,6 +583,7 @@ impl EditorState {
 
     /// Set the selection explicitly.
     pub fn set_selection(&mut self, sel: DocSelection) {
+        self.trailing = 0;
         self.selection = sel;
         self.cursor.reset_blink();
         self.cursor.clear_target_x();
@@ -597,6 +603,16 @@ impl EditorState {
 
     /// Perform an action (called by the app in its `update` method).
     pub fn perform(&mut self, action: Action) {
+        match &action {
+            Action::TrailingLine(n) if self.scope.is_empty() => {
+                self.set_selection(DocSelection::caret(self.document.end_position()));
+                self.trailing = (*n).min(2);
+                self.drag = None;
+                return;
+            }
+            Action::Edit(_) | Action::Paste(_) | Action::Focus | Action::Blur => {}
+            _ => self.trailing = 0,
+        }
         match action {
             Action::Edit(edit_action) => {
                 // A letter typed at the start of a sentence gets its capital
@@ -640,6 +656,7 @@ impl EditorState {
             | Action::Redo
             | Action::EnterCell(_)
             | Action::MoveCell { .. }
+            | Action::TrailingLine(_)
             | Action::LeaveCell => {}
             Action::Move(move_action) => self.apply_move(move_action, false),
             Action::Select(move_action) => self.apply_move(move_action, true),
@@ -719,9 +736,52 @@ impl EditorState {
         }
     }
 
+    fn commit_trailing_lines(&mut self, ops: &mut Vec<EditOp>) {
+        let count = std::mem::take(&mut self.trailing);
+        if count == 0
+            || !self.scope.is_empty()
+            || self.selection != DocSelection::caret(self.document.end_position())
+        {
+            return;
+        }
+        for _ in 0..count {
+            let op = EditOp::InsertBlock {
+                index: self.document.block_count(),
+                block: Block::empty_paragraph(),
+            };
+            op.apply(&mut self.document);
+            ops.push(op);
+        }
+        self.selection = DocSelection::caret(self.document.end_position());
+    }
+
     /// Apply a high-level edit action through the rules engine, in the
     /// table cell being edited if there is one.
     pub fn apply_action(&mut self, action: EditAction) {
+        if self.trailing > 0 {
+            match &action {
+                EditAction::DeleteBackward => {
+                    self.trailing -= 1;
+                    return;
+                }
+                EditAction::DeleteForward | EditAction::DeleteSelection => return,
+                EditAction::ToggleInlineStyle(style) => {
+                    self.pending_style.toggle(*style);
+                    return;
+                }
+                EditAction::SetFormat(change) => {
+                    self.pending_format.set(*change);
+                    return;
+                }
+                EditAction::ClearFormatting => {
+                    self.pending_style = InlineStyle::empty();
+                    self.pending_format = PendingFormat::default();
+                    return;
+                }
+                EditAction::ResizeImage { .. } | EditAction::Table(_) => self.trailing = 0,
+                _ => {}
+            }
+        }
         if let EditAction::Table(change) = action {
             self.change_table(change);
             return;
@@ -738,6 +798,8 @@ impl EditorState {
     /// table the action inserted, if it inserted one.
     fn apply_action_here(&mut self, action: EditAction) -> Option<CellStep> {
         let cursor_before = self.selection;
+        let mut prefix = Vec::new();
+        self.commit_trailing_lines(&mut prefix);
         let collapsed_toggle = match &action {
             EditAction::ToggleInlineStyle(style) if self.selection.is_collapsed() => Some(*style),
             _ => None,
@@ -764,6 +826,9 @@ impl EditorState {
         // pending style. The rules engine still gets first refusal so collapsed
         // toggles inside links can format the whole link span.
         if ops.is_empty() {
+            if !prefix.is_empty() {
+                self.undo_stack.push(prefix, cursor_before, self.selection);
+            }
             if let Some(style) = collapsed_toggle {
                 self.pending_style.toggle(style);
                 self.undo_stack.break_group();
@@ -868,7 +933,11 @@ impl EditorState {
             }),
         };
 
-        // Push to undo stack.
+        // The blank lines and the first input are a single undo step.
+        if !prefix.is_empty() {
+            prefix.append(&mut ops);
+            ops = prefix;
+        }
         self.undo_stack.push(ops, cursor_before, cursor_after);
 
         if let Some(range) = word_end {
@@ -1017,6 +1086,7 @@ impl EditorState {
         // computed up front (atom-trailing-edge aware) because the deletion
         // shifts the document under the selection.
         let mut all_ops: Vec<EditOp> = Vec::new();
+        self.commit_trailing_lines(&mut all_ops);
         let insert_pos = if !self.selection.is_collapsed() {
             let pos = rules::post_delete_position(&self.document, self.selection);
             let delete_ops = rules::resolve(
@@ -1593,6 +1663,94 @@ mod tests {
     };
 
     // ── EditorState::new ─────────────────────────────────
+
+    #[test]
+    fn blank_lines_exist_only_once_typed_and_undo_together() {
+        let mut state = EditorState::from_html("<p>En attente</p>");
+        let html = state.to_html();
+        state.perform(Action::TrailingLine(2));
+        assert_eq!(state.to_html(), html);
+        state.perform(Action::Edit(EditAction::DeleteBackward));
+        assert_eq!(state.trailing, 1);
+        assert_eq!(state.to_html(), html);
+        state.perform(Action::TrailingLine(2));
+        state.perform(Action::Edit(EditAction::InsertText("Suite".into())));
+        assert_eq!(state.document.block_count(), 3);
+        assert_eq!(
+            state
+                .document
+                .block(1)
+                .expect("paragraph in the test document")
+                .char_len(),
+            0
+        );
+        assert_eq!(
+            state
+                .document
+                .block(2)
+                .expect("paragraph in the test document")
+                .flattened_text(),
+            "Suite"
+        );
+        state.perform(Action::Undo);
+        assert_eq!(state.to_html(), html);
+        state.perform(Action::Redo);
+        assert_eq!(state.document.block_count(), 3);
+    }
+
+    #[test]
+    fn formatting_a_blank_row_leaves_the_previous_paragraph_intact() {
+        use crate::document::TextAlignment;
+        let mut state = EditorState::from_html("<p>En attente</p>");
+        let html = state.to_html();
+        state.perform(Action::TrailingLine(2));
+        state.perform(Action::Blur); // The toolbar takes focus.
+        state.perform(Action::Edit(EditAction::SetAlignment(
+            TextAlignment::Center,
+        )));
+        assert_eq!(
+            state
+                .document
+                .block(0)
+                .expect("paragraph in the test document")
+                .attrs()
+                .alignment,
+            TextAlignment::Left
+        );
+        assert_eq!(
+            state
+                .document
+                .block(2)
+                .expect("paragraph in the test document")
+                .attrs()
+                .alignment,
+            TextAlignment::Center
+        );
+        state.perform(Action::Undo);
+        assert_eq!(state.to_html(), html);
+    }
+
+    #[test]
+    fn moving_away_discards_blank_space_and_pasting_keeps_it() {
+        let mut state = EditorState::from_html("<p>En attente</p>");
+        state.perform(Action::TrailingLine(2));
+        state.perform(Action::Click(DocPosition::zero()));
+        state.perform(Action::Paste("Bonjour ".into()));
+        assert_eq!(state.document.block_count(), 1);
+        state.perform(Action::TrailingLine(1));
+        state.insert_html("<p><b>Suite</b></p>");
+        assert_eq!(state.document.block_count(), 2);
+        assert_eq!(
+            state
+                .document
+                .block(1)
+                .expect("paragraph in the test document")
+                .flattened_text(),
+            "Suite"
+        );
+        state.perform(Action::Undo);
+        assert_eq!(state.document.block_count(), 1);
+    }
 
     #[test]
     fn new_editor_has_empty_document() {
