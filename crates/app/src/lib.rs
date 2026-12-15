@@ -91,6 +91,8 @@ mod ui;
 use rtsk::unsubscribe;
 mod update;
 mod updater;
+#[cfg(windows)]
+mod windows_open;
 mod window_state;
 
 pub(crate) use app::PendingChord;

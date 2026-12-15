@@ -2754,9 +2754,7 @@ pub(crate) fn open_url_in_browser(url: &str) {
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("cmd")
-            .args(["/c", "start", url])
-            .spawn();
+        let _ = crate::windows_open::message_link(url);
     }
 }
 

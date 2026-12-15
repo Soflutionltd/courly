@@ -717,9 +717,7 @@ pub(crate) fn open_browser_url(url: &str) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/c", "start", url])
-            .spawn()
+        crate::windows_open::browser(url)
             .map_err(|e| t!("account_setup.error.open_browser_failed", error = e).into_owned())?;
     }
     Ok(())

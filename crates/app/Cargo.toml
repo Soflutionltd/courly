@@ -88,7 +88,7 @@ libc = "0.2"
 # speaks the Wayland data-device protocol itself.
 [target.'cfg(target_os = "windows")'.dependencies]
 drag = "2.1.1"
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 tempfile = "3"
 
