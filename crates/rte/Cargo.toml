@@ -11,12 +11,13 @@ workspace = true
 
 [features]
 default = ["widget"]
-widget = ["dep:iced"]
+widget = ["dep:iced", "dep:image"]
 software-render = ["iced?/tiny-skia"]
 hotpath = ["dep:hotpath", "hotpath/hotpath"]
 hotpath-alloc = ["hotpath", "hotpath/hotpath-alloc"]
 
 [dependencies]
+image = { version = "0.25", optional = true, default-features = false, features = ["webp", "png", "jpeg"] }
 base64 = { workspace = true }
 bitflags = "2.11.1"
 html5ever = "0.40"

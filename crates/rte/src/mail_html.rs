@@ -97,7 +97,13 @@ pub fn outgoing_html(
     // other with the empty lines that were typed, and links told apart by
     // their colour, without the underline each mail client would add.
     let mut html = if let Some(layout) = editor_html.strip_prefix("<!--courly-layout-v1-->") {
-        layout.to_owned()
+        if layout.contains("class=\"courly-newsletter\"") {
+            format!(
+                r#"<table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%"><tr><td align="center"><table role="presentation" width="640" border="0" cellspacing="0" cellpadding="0" align="center" style="border-collapse:collapse;width:100%;max-width:640px"><tr><td align="left" style="font:16px/1.53 Arial,Helvetica,sans-serif;color:#1c2330">{layout}</td></tr></table></td></tr></table>"#
+            )
+        } else {
+            layout.to_owned()
+        }
     } else {
         plain_links(&mail_paragraphs(editor_html))
     };
@@ -492,8 +498,33 @@ pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Move `data:` images into inline parts referenced by `cid:`, which every
-/// mail client shows (several webmails drop `data:` images).
+/// Older mail readers cannot display WebP. Preserve animation and avoid
+/// decoding unbounded images from quoted mail on the compose thread.
+#[cfg(feature = "widget")]
+fn static_webp_for_mail(bytes: &[u8], budget: &mut u64) -> Option<(&'static str, Vec<u8>)> {
+    use image::{DynamicImage, ImageDecoder, ImageFormat, codecs::webp::WebPDecoder};
+    use std::io::Cursor;
+    let decoder = WebPDecoder::new(Cursor::new(bytes)).ok()?;
+    let (width, height) = decoder.dimensions();
+    let pixels = u64::from(width) * u64::from(height);
+    if decoder.has_animation() || pixels > 2_000_000 || pixels > *budget {
+        return None;
+    }
+    *budget -= pixels;
+    let image = DynamicImage::from_decoder(decoder).ok()?;
+    let mut encoded = Cursor::new(Vec::new());
+    let mime = if image.color().has_alpha() {
+        image.write_to(&mut encoded, ImageFormat::Png).ok()?;
+        "image/png"
+    } else {
+        image.write_to(&mut encoded, ImageFormat::Jpeg).ok()?;
+        "image/jpeg"
+    };
+    (encoded.position() <= 2_097_152).then(|| (mime, encoded.into_inner()))
+}
+
+/// Move `data:` images into inline parts referenced by `cid:` for mail
+/// readers that drop embedded data URLs.
 ///
 /// `mail` is a token unique to the mail being sent, and goes into every
 /// content id. A content id must be unique in the world (RFC 2045), and a
@@ -509,6 +540,8 @@ pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
 /// reply goes to.
 pub fn extract_data_images(html: &str, mail: &str) -> (String, Vec<InlineImage>) {
     let mut images = Vec::new();
+    #[cfg(feature = "widget")]
+    let mut pixel_budget = 4_000_000;
     let rewritten = rewrite_img_sources(html, |src| {
         let rest = src.strip_prefix("data:")?;
         let (meta, payload) = rest.split_once(',')?;
@@ -517,6 +550,12 @@ pub fn extract_data_images(html: &str, mail: &str) -> (String, Vec<InlineImage>)
             .decode(payload.trim())
             .ok()?;
         let mime = image_mime(&data)?;
+        #[cfg(feature = "widget")]
+        let (mime, data) = if mime == "image/webp" {
+            static_webp_for_mail(&data, &mut pixel_budget).unwrap_or((mime, data))
+        } else {
+            (mime, data)
+        };
         let number = images.len() + 1;
         let content_id = format!("image{number:03}.{mail}@courly");
         let extension = mime_guess::get_mime_extensions_str(mime)
@@ -712,6 +751,46 @@ mod tests {
         let (_, images) = extract_data_images(html, "mail1");
         assert_eq!(images[0].mime_type, "image/png");
         assert!(images[0].filename.ends_with(".png"));
+    }
+
+    #[test]
+    fn only_a_newsletter_gets_the_fluid_email_wrapper() {
+        let visual = r#"<!--courly-layout-v1--><div class="courly-newsletter">Hello</div>"#;
+        let sent = outgoing_html(visual, Some("Signed"), MailFont::FALLBACK, None);
+        assert!(sent.contains("max-width:640px"));
+        assert!(sent.contains(r#"width="640""#));
+        assert!(sent.contains("</table>"));
+        assert!(!sent.contains("<!--courly-layout"));
+        assert!(sent.rfind("</table>") < sent.find("Signed"));
+        let simple = outgoing_html(
+            "<!--courly-layout-v1--><p>Hi</p>",
+            None,
+            MailFont::FALLBACK,
+            None,
+        );
+        assert!(!simple.contains("<table"));
+    }
+
+    #[cfg(feature = "widget")]
+    #[test]
+    fn send_webp_as_a_compatible_cid_without_changing_the_template() {
+        use image::{DynamicImage, ImageFormat};
+        for (photo, mime) in [
+            (DynamicImage::new_rgb8(5, 6), "image/jpeg"),
+            (DynamicImage::new_rgba8(5, 6), "image/png"),
+        ] {
+            let mut webp = std::io::Cursor::new(Vec::new());
+            photo
+                .write_to(&mut webp, ImageFormat::WebP)
+                .expect("fixture");
+            let payload = base64::engine::general_purpose::STANDARD.encode(webp.get_ref());
+            let original = format!(r#"<img alt="Sea" src="data:image/webp;base64,{payload}">"#);
+            let (html, images) = extract_data_images(&original, "mail");
+            assert!(html.contains("cid:image001.mail@courly"));
+            assert!(original.contains("data:image/webp"));
+            assert_eq!(images[0].mime_type, mime);
+            assert_eq!(image_mime(&images[0].data), Some(mime));
+        }
     }
 
     #[test]

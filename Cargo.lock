@@ -7714,6 +7714,7 @@ dependencies = [
  "hotpath 0.27.0",
  "html5ever 0.40.1",
  "iced",
+ "image",
  "linkify",
  "markup5ever 0.40.0",
  "mime_guess",
