@@ -562,7 +562,7 @@ fn field<'a>(
     .into()
 }
 
-fn formatting_bar<'a>(editor: &'a Editor) -> Element<'a, TemplatesMessage> {
+pub(crate) fn formatting_bar<'a>(editor: &'a Editor) -> Element<'a, TemplatesMessage> {
     let edit = |action| TemplatesMessage::Body(RteAction::Edit(action));
     let caret = widgets::CaretContext::of(&editor.body);
     let style_tool = |glyph: fn() -> iced::widget::Text<'a>, label, style: InlineStyle| {

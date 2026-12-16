@@ -94,6 +94,8 @@ mod extension_store;
 #[doc(hidden)]
 pub use extension_store::verify_template_channel;
 mod studio;
+#[doc(hidden)]
+pub use studio::smoke::run_template_preview;
 mod subscription;
 mod translate;
 mod translation_cache;

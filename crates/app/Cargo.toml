@@ -33,6 +33,9 @@ smart-folder = { path = "../smart-folder" }
 label-colors = { path = "../label-colors" }
 rte = { path = "../rte" }
 proofread = { path = "../proofread" }
+regex = "1"
+lol_html = "3.0.0"
+html-escape = "0.2.15"
 mail-html = { path = "../mail-html" }
 import = { path = "../import" }
 env_logger = "0.11"
@@ -153,6 +156,3 @@ hotpath-alloc = [
     "store/hotpath-alloc",
     "dev-seed?/hotpath-alloc",
 ]
-
-[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
-wry = { version = "=0.58.2", default-features = false }

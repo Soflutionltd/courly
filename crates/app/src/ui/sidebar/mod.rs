@@ -323,6 +323,7 @@ pub struct Sidebar {
     pub selected_scope: ViewScope,
     pub selection: SidebarSelection,
     pub scope_dropdown_open: bool,
+    single_account: bool,
     pub folders_expanded: bool,
     pub labels_expanded: bool,
     pub smart_folders_expanded: bool,
@@ -456,6 +457,7 @@ impl Sidebar {
             selected_scope: ViewScope::AllAccounts,
             selection: SidebarSelection::Inbox,
             scope_dropdown_open: false,
+            single_account: false,
             folders_expanded: true,
             labels_expanded: true,
             smart_folders_expanded: true,
@@ -710,12 +712,13 @@ impl Component for Sidebar {
     fn update(&mut self, message: SidebarMessage) -> (Task<SidebarMessage>, Option<SidebarEvent>) {
         match message {
             SidebarMessage::SelectAccount(idx) => {
-                let account_id = self
-                    .accounts
-                    .get(idx)
-                    .map(|a| a.id.clone())
-                    .unwrap_or_default();
-                self.selected_scope = ViewScope::Account(account_id);
+                let Some(account) = self.accounts.get(idx).filter(|a| !a.is_deleting) else {
+                    return (Task::none(), None);
+                };
+                self.single_account = true;
+                self.folders_expanded = true;
+                self.folder_query.clear();
+                self.selected_scope = ViewScope::Account(account.id.clone());
                 self.selection = SidebarSelection::Inbox;
                 self.scope_dropdown_open = false;
                 (Task::none(), Some(SidebarEvent::AccountSelected(idx)))
@@ -725,6 +728,9 @@ impl Component for Sidebar {
                 (Task::none(), None)
             }
             SidebarMessage::SelectAllAccounts => {
+                self.single_account = false;
+                self.folders_expanded = true;
+                self.folder_query.clear();
                 self.selected_scope = ViewScope::AllAccounts;
                 self.selection = SidebarSelection::Inbox;
                 self.scope_dropdown_open = false;
@@ -1188,17 +1194,31 @@ impl Component for Sidebar {
 
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     fn view(&self) -> Element<'_, SidebarMessage> {
-        // Shared mailboxes are only reachable from the scope selector.
-        let header_row = (!self.shared_mailboxes.is_empty()).then(|| {
-            row![
-                scope::folders_toggle(self.folders_expanded),
-                container(scope_dropdown(self)).width(Length::Fill),
-                widgets::add_button(SidebarMessage::AddAccount),
-            ]
-            .spacing(SPACE_XXS)
-            .align_y(Alignment::Center)
-        });
+        self.folder_content(false)
+    }
+}
+impl Sidebar {
+    fn show_all_sections(&self) -> bool {
+        self.shows_tree()
+            && !(self.single_account && matches!(self.selected_scope, ViewScope::Account(_)))
+    }
 
+    pub(crate) fn account_switcher(&self) -> Element<'_, SidebarMessage> {
+        if self.shared_mailboxes.is_empty() {
+            return scope_dropdown(self);
+        }
+        row![
+            scope::folders_toggle(self.folders_expanded),
+            container(scope_dropdown(self)).width(Length::Fill),
+            widgets::add_button(SidebarMessage::AddAccount),
+        ]
+        .spacing(SPACE_XXS)
+        .align_y(Alignment::Center)
+        .into()
+    }
+    pub(crate) fn folder_content(&self, external_switcher: bool) -> Element<'_, SidebarMessage> {
+        let header_row = (!external_switcher && !self.shared_mailboxes.is_empty())
+            .then(|| self.account_switcher());
         let mut scroll_content = column![Space::new().height(SPACE_XXS)]
             .spacing(0)
             .width(Length::Fill);
@@ -1215,8 +1235,8 @@ impl Component for Sidebar {
             scroll_content = scroll_content.push(widgets::section_break::<SidebarMessage>());
         }
 
-        if header_row.is_none() {
-            scroll_content = scroll_content.push(if self.shows_tree() {
+        if self.shared_mailboxes.is_empty() {
+            scroll_content = scroll_content.push(if self.show_all_sections() {
                 tree::tree_view(self)
             } else {
                 tree::sole_scope_section(self)
@@ -1224,7 +1244,7 @@ impl Component for Sidebar {
             scroll_content = scroll_content.push(widgets::section_break());
         } else if self.folders_expanded {
             scroll_content = scroll_content.push(Space::new().height(SPACE_XS));
-            scroll_content = scroll_content.push(if self.shows_tree() {
+            scroll_content = scroll_content.push(if self.show_all_sections() {
                 tree::tree_view(self)
             } else {
                 nav_items(self, &self.selected_scope)
@@ -1907,6 +1927,21 @@ mod tests {
 
     fn nav(scope: AccountScope, folders: Vec<NavigationFolder>) -> NavigationState {
         NavigationState { scope, folders }
+    }
+
+    #[test]
+    fn switcher_filters_only_explicit_account_choices() {
+        let mut sidebar = tree_sidebar();
+        sidebar.selected_scope = ViewScope::Account("camille".into());
+        assert!(sidebar.show_all_sections());
+        sidebar.folder_query = "old".into();
+        sidebar.folders_expanded = false;
+        let _ = sidebar.update(SidebarMessage::SelectAccount(1));
+        assert!(!sidebar.show_all_sections());
+        assert!(sidebar.folder_query.is_empty() && sidebar.folders_expanded);
+        assert_eq!(sidebar.selected_scope, ViewScope::Account("atelier".into()));
+        let _ = sidebar.update(SidebarMessage::SelectAllAccounts);
+        assert!(sidebar.show_all_sections());
     }
 
     fn tree_sidebar() -> Sidebar {

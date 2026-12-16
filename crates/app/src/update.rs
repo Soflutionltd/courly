@@ -161,6 +161,7 @@ impl ReadyApp {
 
             // Settings and UI toggles
             Message::ToggleSettings => {
+                self.side_panel.studio.open = false;
                 self.side_panel.library_open = false;
                 if self.show_settings {
                     self.close_settings();
@@ -196,12 +197,6 @@ impl ReadyApp {
                     // Clamp panel widths so minimums are respected after
                     // the window shrinks.
                     self.clamp_panel_widths();
-                    if self.side_panel.studio.open {
-                        return Task::batch([
-                            self.schedule_window_save(),
-                            crate::studio::surface::resize(id, size),
-                        ]);
-                    }
                     return self.schedule_window_save();
                 } else {
                     match self.pop_out_windows.get_mut(&id) {
@@ -1002,6 +997,7 @@ impl ReadyApp {
                 self.update(Message::SetAppMode(target))
             }
             Message::SetAppMode(mode) => {
+                self.side_panel.studio.open = false;
                 self.side_panel.library_open = false;
                 // If switching to calendar while it's popped out, focus the pop-out
                 if mode == AppMode::Calendar

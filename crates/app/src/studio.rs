@@ -1,6 +1,11 @@
-//! Trusted local extension surface. The child view lives on the host window's
-//! event thread. No network, external navigation, file system or send API.
-use crate::{app::ReadyApp, message::Message, pop_out::PopOutWindow, ui::side_panel::SidePanelMessage};
+//! Iced workspace. HTML is document data only.
+mod document;
+pub(super) mod smoke;
+pub(crate) mod surface;
+mod view;
+use crate::{
+    app::ReadyApp, message::Message, pop_out::PopOutWindow, ui::side_panel::SidePanelMessage,
+};
 use iced::{Task, window};
 use rust_i18n::t;
 use serde::Deserialize;
@@ -16,18 +21,21 @@ pub enum Event {
     Recovery(Result<(), String>),
     Request(String),
     Saved(Result<(String, String), String>),
-    Timeout(std::time::Instant),
+    Ui(Box<surface::Action>),
+    Reply(std::sync::Arc<Value>),
     Failed(String),
+    Resume,
+    CloseTab,
     Close,
     File(Result<Option<String>, String>),
 }
 #[derive(Default)]
 pub struct Studio {
     extension: String,
-    digest: String,
+    native: Option<Box<surface::Workspace>>,
     account: Option<String>,
     pub open: bool,
-    starting: Option<std::time::Instant>,
+
     saving: bool,
     target: Option<window::Id>,
     snapshot: Option<(String, String)>,
@@ -46,16 +54,46 @@ struct Request {
     subject: String,
     html: String,
 }
+impl Studio {
+    fn activate_tab(&mut self, close: bool) -> Task<Message> {
+        let Some(editor) = self.native.as_mut() else {
+            return Task::none();
+        };
+        self.open = true;
+        if close && !self.saving {
+            return editor.update(surface::Action::Exit(true));
+        }
+        Task::none()
+    }
+
+    pub(crate) fn tab(&self) -> Option<(bool, &str)> {
+        self.native.as_ref().map(|editor| {
+            let name = editor.draft.name.trim();
+            (
+                self.open,
+                if name.is_empty() {
+                    surface::tr("Templates", "Modèles")
+                } else {
+                    name
+                },
+            )
+        })
+    }
+
+    pub(crate) fn view(&self, width: f32) -> Option<iced::Element<'_, Message>> {
+        self.native
+            .as_ref()
+            .filter(|_| self.open)
+            .map(|editor| editor.view(width).map(surface::dispatch))
+    }
+}
 impl ReadyApp {
     fn studio_templates(&self, active: Option<&str>) -> Vec<Value> {
         self.side_panel.templates.templates.iter().filter(|m|m.visible_for(active)).map(|m|json!({"id":m.id,"name":m.name,"subject":m.subject,"html":m.body_html,"account":m.account_id,"version":m.version()})).collect()
     }
     pub(crate) fn refresh_studio_templates(&self) -> Task<Message> {
         let studio = &self.side_panel.studio;
-        if !studio.open
-            || studio.extension != crate::extension_store::TEMPLATES
-            || studio.starting.is_some()
-        {
+        if studio.native.is_none() || studio.extension != crate::extension_store::TEMPLATES {
             return Task::none();
         }
         surface::reply(
@@ -65,9 +103,10 @@ impl ReadyApp {
     }
 
     pub(crate) fn handle_studio(&mut self, event: Event) -> Task<Message> {
-        let isolated = self.side_panel.studio.open
+        let isolated = self.side_panel.studio.native.is_some()
             && self.side_panel.studio.extension != crate::extension_store::TEMPLATES;
         if !isolated
+            && self.side_panel.studio.native.is_none()
             && !self.window.extensions.enabled()
             && !matches!(event, Event::Close | Event::Failed(_))
         {
@@ -77,18 +116,31 @@ impl ReadyApp {
             Event::Library | Event::New | Event::Edit(_) | Event::Compose(_) | Event::Fill(_) => {
                 self.launch_studio(event)
             }
+            Event::Resume => self.side_panel.studio.activate_tab(false),
+            Event::CloseTab => self.side_panel.studio.activate_tab(true),
             Event::Close => {
                 if self.side_panel.studio.saving {
                     return Task::none();
                 }
                 self.side_panel.studio = Studio::default();
-                Task::batch([surface::close(self.main_window_id), self.reload_templates()])
+                self.reload_templates()
             }
-            Event::Timeout(started) => {
-                if self.side_panel.studio.starting == Some(started) {
-                    return self.handle_studio(Event::Failed("Editor startup timed out".into()));
+            Event::Ui(action) => {
+                if self.side_panel.studio.saving {
+                    return Task::none();
                 }
-                Task::none()
+                if let Some(editor) = self.side_panel.studio.native.as_mut() {
+                    editor.update(*action)
+                } else {
+                    Task::none()
+                }
+            }
+            Event::Reply(payload) => {
+                if let Some(editor) = self.side_panel.studio.native.as_mut() {
+                    editor.reply(&payload)
+                } else {
+                    Task::none()
+                }
             }
             Event::Failed(error) => {
                 log::error!("Template studio: {error}");
@@ -98,13 +150,8 @@ impl ReadyApp {
                     t!("ext.failed")
                 }
                 .into_owned();
-                let failed = std::mem::take(&mut self.side_panel.studio);
-                let rollback = if failed.starting.is_some() {
-                    self.rollback_extension(&failed.extension, &failed.digest)
-                } else {
-                    Task::none()
-                };
-                Task::batch([surface::close(self.main_window_id), rollback])
+                self.side_panel.studio = Studio::default();
+                Task::none()
             }
             Event::Saved(answer) => {
                 self.side_panel.studio.saving = false;
@@ -131,7 +178,7 @@ impl ReadyApp {
                 },
             ),
             Event::Request(raw) => {
-                if !self.side_panel.studio.open {
+                if self.side_panel.studio.native.is_none() {
                     return Task::none();
                 }
                 let error = || surface::reply(self.main_window_id, json!({"error":true}));
@@ -157,10 +204,7 @@ impl ReadyApp {
                     return Task::none();
                 }
                 match req.action.as_str() {
-                    "loaded" => {
-                        self.side_panel.studio.starting = None;
-                        Task::none()
-                    }
+                    "loaded" => Task::none(),
                     "close" => self.handle_studio(Event::Close),
                     "publish" => {
                         crate::ui::reading_pane::open_url_in_browser(
@@ -272,13 +316,13 @@ impl ReadyApp {
         }
     }
 
-    fn verified_extension(&self, id: &str) -> Option<(crate::extension_store::Package, String)> {
+    fn verified_extension(&self, id: &str) -> Option<crate::extension_store::Package> {
         let installed = self.window.extensions.packages.get(id)?;
         if !installed.enabled {
             return None;
         }
         match crate::extension_store::load(crate::APP_DATA_DIR.get()?, id, &installed.current) {
-            Ok(package) => Some((package, installed.current.sha256.clone())),
+            Ok(package) => Some(package),
             Err(error) => {
                 log::error!("Extension verification: {error}");
                 None
@@ -300,48 +344,28 @@ impl ReadyApp {
     }
 
     pub(crate) fn open_workspace(&mut self, id: &str) -> Task<Message> {
-        if self.side_panel.studio.open || id == crate::extension_store::TEMPLATES {
+        if self.side_panel.studio.native.is_some() || id == crate::extension_store::TEMPLATES {
             return Task::none();
         }
-        let Some((package, digest)) = self.verified_extension(id) else {
+        let Some(package) = self.verified_extension(id) else {
             return self.handle_unavailable_extension(id);
         };
-        let started = std::time::Instant::now();
+        if package.ui.is_null() {
+            return self.handle_studio(Event::Failed("Native workspace required".into()));
+        }
+        let (native, task) = surface::Workspace::new(json!({}), package.ui);
         self.side_panel.studio = Studio {
             open: true,
             extension: id.into(),
-            digest,
-            starting: Some(started),
+            native: Some(Box::new(native)),
             ..Default::default()
         };
-        let content = package
-            .html
-            .replace('&', "&amp;")
-            .replace('"', "&quot;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;");
-        let html = format!(
-            r#"<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-src about:; form-action 'none'; base-uri 'none'">
-            <style>body{{margin:0;display:flex;flex-direction:column;height:100vh}}button{{align-self:flex-end;margin:12px;padding:8px}}iframe{{flex:1;border:0}}</style>
-            <button onclick='window.ipc.postMessage(JSON.stringify({{action:"close"}}))'>{}</button>
-            <iframe sandbox="allow-scripts" onload='window.ipc.postMessage(JSON.stringify({{action:"loaded"}}))' srcdoc="{}"></iframe>"#,
-            t!("ext.close"),
-            content
-        );
-        Task::batch([
-            surface::open(self.main_window_id, Value::Null, html, true),
-            Task::perform(
-                async {
-                    tokio::time::sleep(std::time::Duration::from_secs(15)).await;
-                },
-                move |()| message(Event::Timeout(started)),
-            ),
-        ])
+        task
     }
 
     fn launch_studio(&mut self, event: Event) -> Task<Message> {
-        if self.side_panel.studio.open {
-            return Task::none();
+        if self.side_panel.studio.native.is_some() {
+            return self.handle_studio(Event::Resume);
         }
         let target = self.template_target();
         let compose = target.and_then(|id| match self.pop_out_windows.get(&id) {
@@ -393,32 +417,26 @@ impl ReadyApp {
                     .is_none_or(|id| Some(id) == account.as_deref())
             });
         let id = crate::extension_store::TEMPLATES;
-        let Some((package, digest)) = self.verified_extension(id) else {
+        let Some(package) = self.verified_extension(id) else {
             return self.handle_unavailable_extension(id);
         };
         let community = package.community;
         let payload = json!({"defaultAccount":account,"recovery":recovery,"community":community,"locale":rust_i18n::locale().to_string(),"mode":mode,"selected":selected,"accounts":accounts,"templates":templates,
             "favorites":self.window.extensions.favorites,"recipient":recipient,"draft":snapshot.as_ref().map(|(html,subject)|json!({"html":html,"subject":subject}))});
-        let started = std::time::Instant::now();
+        if package.ui.is_null() {
+            return self.handle_studio(Event::Failed("Native Templates package required".into()));
+        }
+        let (native, task) = surface::Workspace::new(payload, package.ui);
         self.side_panel.studio = Studio {
             extension: id.into(),
-            digest,
             account,
-            starting: Some(started),
+            native: Some(Box::new(native)),
             open: true,
             saving: false,
             target,
             snapshot,
         };
-        Task::batch([
-            surface::open(self.main_window_id, payload, package.html, false),
-            Task::perform(
-                async {
-                    tokio::time::sleep(std::time::Duration::from_secs(15)).await;
-                },
-                move |()| message(Event::Timeout(started)),
-            ),
-        ])
+        task
     }
 }
 const RECOVERY: &str = "templates-recovery.json";
@@ -493,23 +511,4 @@ async fn file(req: Request) -> Result<Option<String>, String> {
         .await
         .map_err(|e| e.to_string())?;
     Ok(None)
-}
-
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-pub(crate) mod surface;
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub(crate) mod surface {
-    use super::*;
-    pub fn open(_: window::Id, _: Value, _: String, _: bool) -> Task<Message> {
-        Task::done(message(Event::Failed("Unsupported host".into())))
-    }
-    pub fn close(_: window::Id) -> Task<Message> {
-        Task::none()
-    }
-    pub fn resize(_: window::Id, _: iced::Size) -> Task<Message> {
-        Task::none()
-    }
-    pub fn reply(_: window::Id, _: Value) -> Task<Message> {
-        Task::none()
-    }
 }

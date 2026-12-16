@@ -419,6 +419,19 @@ fn content_size(document: &BaseDocument, width: f32, zoom: f32) -> (f32, f32) {
 /// Lay out and rasterise one HTML email. CPU only; call from a blocking
 /// worker, never from the UI thread.
 pub fn render(request: RenderRequest) -> RenderedMail {
+    render_measured(request, None)
+}
+
+/// Studio supplies temporary markers only for layout. No markers are sent or saved.
+pub fn render_studio(request: RenderRequest) -> (RenderedMail, Vec<(usize, [f32; 4])>) {
+    let mut boxes = Vec::new();
+    let mail = render_measured(request, Some(&mut boxes));
+    (mail, boxes)
+}
+fn render_measured(
+    request: RenderRequest,
+    boxes: Option<&mut Vec<(usize, [f32; 4])>>,
+) -> RenderedMail {
     let _rendering = RenderingGuard::enter();
     let zoom = if request.zoom.is_finite() {
         request.zoom.clamp(MIN_ZOOM, MAX_ZOOM)
@@ -510,6 +523,24 @@ pub fn render(request: RenderRequest) -> RenderedMail {
 
     let (cut_rows, quote_headers) = quote_rows(&document, quote_cards, zoom * scale, px_height);
     let tiles = split_into_tiles(buffer, px_width, px_height, scale, &cut_rows);
+    if let Some(boxes) = boxes
+        && let Ok(nodes) = document.query_selector_all("[data-azur]")
+    {
+        for &id in &nodes {
+            if let Some(index) = document
+                .get_node(id)
+                .and_then(|node| node.attr("data-azur".into()))
+                .and_then(|key| key.parse::<usize>().ok())
+                && let Some(rect) = document.get_client_bounding_rect(id)
+            {
+                boxes.push((
+                    index,
+                    [rect.x, rect.y, rect.width, rect.height]
+                        .map(|v| v.to_f32().unwrap_or_default() * zoom),
+                ));
+            }
+        }
+    }
     let links = collect_links(&document, zoom);
     let text = text::collect_text(&document, zoom);
 

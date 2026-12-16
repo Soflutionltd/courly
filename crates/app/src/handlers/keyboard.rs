@@ -46,6 +46,24 @@ fn is_text_editing_chord(key: &iced::keyboard::Key, modifiers: iced::keyboard::M
 impl ReadyApp {
     pub(crate) fn handle_key_event(&mut self, msg: KeyEventMessage) -> Task<Message> {
         if self.side_panel.studio.open {
+            use crate::studio::surface::{Action, dispatch};
+            if let KeyEventMessage::KeyPressed {
+                key,
+                modifiers,
+                window_id,
+                ..
+            } = &msg
+                && *window_id == self.main_window_id
+            {
+                let action = match key.as_ref() {
+                    iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape) => {
+                        Action::Escape
+                    }
+                    iced::keyboard::Key::Character("s") if modifiers.command() => Action::Save,
+                    _ => return Task::none(),
+                };
+                return Task::done(dispatch(action));
+            }
             return Task::none();
         }
         match msg {

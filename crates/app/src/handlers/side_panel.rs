@@ -51,6 +51,7 @@ impl ReadyApp {
                 Task::none()
             }
             SidePanelMessage::Manage => {
+                self.side_panel.studio.open = false;
                 self.toolbar
                     .update(crate::ui::toolbar::ToolbarMessage::Done);
                 self.toolbar.overflow_open = false;

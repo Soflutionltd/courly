@@ -1954,6 +1954,9 @@ impl ReadyApp {
 
     pub(crate) fn handle_window_close(&mut self, id: iced::window::Id) -> Task<Message> {
         if id == self.main_window_id {
+            if self.side_panel.studio.tab().is_some() {
+                return self.handle_studio(crate::studio::Event::CloseTab);
+            }
             // Mail keeps arriving with the window closed: the app is hidden
             // instead, and quitting stays the Quit menu item. A message
             // being written is saved first, since quitting from there ends

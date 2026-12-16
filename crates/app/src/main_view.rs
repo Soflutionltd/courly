@@ -38,6 +38,11 @@ impl ReadyApp {
 
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub(crate) fn view_main_window(&self) -> Element<'_, Message> {
+        if !ui::theme::azur::active(&self.theme())
+            && let Some(editor) = self.side_panel.studio.view(self.window.width)
+        {
+            return editor;
+        }
         let window = self.view_main_window_content();
         // The window is always the first layer of the same stack, card or
         // not: a root that changed kind would rebuild every widget's state,
@@ -231,7 +236,8 @@ impl ReadyApp {
     pub(crate) fn view_main_layout(&self) -> Element<'_, Message> {
         let azur = ui::theme::azur::active(&self.theme());
         let composing = self.inline_compose_for_selected_thread().is_some();
-        let library = self.side_panel.library_open;
+        let studio = &self.side_panel.studio;
+        let library = self.side_panel.library_open && !studio.open;
         if library && !azur {
             return ui::side_panel::extensions::library(
                 &self.settings,
@@ -240,13 +246,12 @@ impl ReadyApp {
         }
         let search = if azur {
             ui::search_scope::field(
-                container(
-                    crate::icon::search()
-                        .size(ui::layout::ICON_XL)
-                        .style(iced::widget::text::secondary),
-                )
-                .padding(ui::layout::SPACE_XXS)
-                .into(),
+                ui::search_scope::scope_button(
+                    &self.search_scope,
+                    &self.search_scope_in_effect(),
+                    &self.sidebar.accounts,
+                    true,
+                ),
                 self.search_sender.as_deref(),
                 self.thread_list.search_bar().map(Message::ThreadList),
                 !self.search_query.text().is_empty() || self.search_sender.is_some(),
@@ -293,7 +298,9 @@ impl ReadyApp {
                 self.commitment_list.is_some(),
             )
         };
-        let body: Element<'_, Message> = if library {
+        let body: Element<'_, Message> = if let Some(editor) = studio.view(self.window.width) {
+            editor
+        } else if library {
             ui::side_panel::library::view(&self.settings, &self.side_panel.catalog_view, composing)
         } else if self.show_settings {
             pane(self.settings.view().map(Message::Settings))
@@ -313,12 +320,6 @@ impl ReadyApp {
         };
 
         if azur {
-            let scope = ui::search_scope::scope_button(
-                &self.search_scope,
-                &self.search_scope_in_effect(),
-                &self.sidebar.accounts,
-                true,
-            );
             let name = self
                 .sidebar
                 .selected_account_index()
@@ -329,14 +330,14 @@ impl ReadyApp {
                 self.app_mode,
                 library,
                 (&self.thread_list.folder_name, composing),
-                scope,
+                studio.tab(),
                 search,
                 name,
                 ui::update_banner::pill(&self.updater).map(|pill| pill.map(Message::Updater)),
             );
-            return column![
-                bar,
-                ui::widgets::divider(),
+            let workspace: Element<'_, Message> = if studio.open {
+                body
+            } else {
                 row![
                     rail,
                     container(Space::new())
@@ -345,7 +346,13 @@ impl ReadyApp {
                         .style(ui::theme::azur::line),
                     body
                 ]
-                .height(Length::Fill),
+                .height(Length::Fill)
+                .into()
+            };
+            return column![
+                bar,
+                ui::widgets::divider(),
+                workspace,
                 self.status_bar_view()
             ]
             .width(Length::Fill)
@@ -390,9 +397,13 @@ impl ReadyApp {
             self.move_menu.as_ref(),
             self.category_menu.as_ref(),
         );
-        let folders = pane(self.sidebar.view().map(Message::Sidebar));
+        let folders = pane(self.sidebar.folder_content(azur).map(Message::Sidebar));
         let sidebar = container(if azur {
-            ui::chrome::folders(folders, &self.sidebar.folder_query)
+            ui::chrome::folders(
+                self.sidebar.account_switcher().map(Message::Sidebar),
+                folders,
+                &self.sidebar.folder_query,
+            )
         } else {
             folders
         })
