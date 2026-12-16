@@ -1,5 +1,6 @@
 //! Iced workspace. HTML is document data only.
 mod document;
+mod rich;
 pub(super) mod smoke;
 pub(crate) mod surface;
 mod view;

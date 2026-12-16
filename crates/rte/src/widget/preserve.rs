@@ -14,6 +14,23 @@ impl EditorState {
         state.remember(html);
         state
     }
+    /// Project a text fragment without the graphical styling of a link button.
+    /// Keep its original HTML for text changes and for unmodified round trips.
+    pub fn from_text_fragment(html: &str) -> Self {
+        let mut state = Self::from_html(html);
+        for block in &mut state.document.blocks {
+            if let Some(runs) = std::sync::Arc::make_mut(block).runs_mut() {
+                for run in runs {
+                    if run.link.is_some() && run.format.background.is_some() {
+                        run.format.background = None;
+                        run.format.color = None;
+                    }
+                }
+            }
+        }
+        state.remember(html);
+        state
+    }
     pub(super) fn remember(&mut self, html: &str) {
         // Edits normalize their dirty blocks. Normalize the baseline too, so
         // merging equal styles on either side of a line break is not an edit.

@@ -249,6 +249,13 @@ fn serialize_child_blocks(blocks: &[Arc<Block>], tight: bool, buf: &mut String) 
     }
 }
 
+/// Serialize the formatted label inside an existing HTML element.
+pub fn inline_html(runs: &[StyledRun]) -> String {
+    let mut html = String::new();
+    serialize_runs(runs, &mut html);
+    html
+}
+
 fn serialize_runs(runs: &[StyledRun], buf: &mut String) {
     for run in runs {
         if run.is_empty() {

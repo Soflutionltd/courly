@@ -145,6 +145,7 @@ pub(super) struct Workspace {
     pub draft: Draft,
     pub clean: Draft,
     pub editor: Editor,
+    rich_layout: Option<super::rich::Layout>,
     pub source: text_editor::Content,
     pub nodes: Vec<Node>,
     pub painting: Option<Arc<Painting>>,
@@ -291,6 +292,7 @@ impl Workspace {
             draft: Draft::default(),
             clean: Draft::default(),
             editor: editor(""),
+            rich_layout: None,
             source: text_editor::Content::new(),
             nodes: vec![],
             painting: None,
@@ -389,7 +391,13 @@ impl Workspace {
         self.revision = generation();
         self.switch(mode)
     }
+    fn load_rich_text(&mut self) {
+        let (layout, body) = super::rich::Layout::open(Arc::clone(&self.draft.html));
+        self.rich_layout = Some(layout);
+        self.editor.body = body;
+    }
     fn switch(&mut self, mode: Mode) -> Task<Message> {
+        self.rich_layout = None;
         self.mode = mode;
         self.editing = false;
         self.selected = None;
@@ -398,7 +406,7 @@ impl Workspace {
         self.editor = editor("");
         self.preview = false;
         match mode {
-            Mode::Rich => self.editor = editor(&self.draft.html),
+            Mode::Rich => self.load_rich_text(),
             Mode::Code => self.source = text_editor::Content::with_text(&self.draft.html),
             Mode::Plain => self.source = text_editor::Content::with_text(&plain(&self.draft.html)),
             _ => {}
@@ -451,7 +459,7 @@ impl Workspace {
         }
         if body.len() > MAX_SIZE {
             if self.mode == Mode::Rich {
-                self.editor = editor(&self.draft.html);
+                self.load_rich_text();
             } else if self.editing {
                 self.editing = false;
                 self.prepare_text(true);
@@ -503,6 +511,7 @@ impl Workspace {
         self.future.clear();
         self.painting = None;
         self.mode = Mode::Library;
+        self.rich_layout = None;
         self.render_id = generation();
         self.nodes.clear();
         self.source = text_editor::Content::new();
@@ -565,7 +574,8 @@ impl Workspace {
     }
     fn insert(&mut self, body: &str) -> Task<Message> {
         if self.mode == Mode::Rich {
-            self.editor.body.insert_html(body);
+            let (_, fragment) = super::rich::Layout::open(Arc::from(body));
+            self.editor.body.insert_html(&fragment.to_html());
             return self.sync_editor();
         }
         let mut html = self.draft.html.to_string();
@@ -623,15 +633,22 @@ impl Workspace {
         task
     }
     fn sync_editor(&mut self) -> Task<Message> {
+        self.sync_editor_at(None)
+    }
+    fn sync_editor_at(&mut self, anchor: Option<usize>) -> Task<Message> {
+        if self.mode == Mode::Rich {
+            let Some(layout) = &mut self.rich_layout else {
+                return self.error();
+            };
+            let html = layout.apply(&self.editor.body.document, anchor);
+            return self.change(html);
+        }
         let html = self
             .editor
             .body
             .to_html()
             .trim_start_matches("<!--courly-layout-v1-->")
             .to_owned();
-        if self.mode == Mode::Rich {
-            return self.change(html);
-        }
         if self.mode == Mode::Visual
             && let Some(n) = self.current()
             && n.editable(&self.draft.html)
@@ -686,13 +703,32 @@ impl Workspace {
                         return Task::none();
                     }
                 }
-                let before = self.editor.body.to_html();
+                if self.mode == Mode::Rich
+                    && matches!(
+                        &change,
+                        rte::Action::Edit(
+                            rte::EditAction::InsertImage { .. }
+                                | rte::EditAction::ResizeImage { .. }
+                                | rte::EditAction::InsertTable { .. }
+                                | rte::EditAction::Table(_)
+                                | rte::EditAction::SetBlockType(
+                                    rte::BlockKind::Image
+                                        | rte::BlockKind::Table
+                                        | rte::BlockKind::HorizontalRule
+                                )
+                        )
+                    )
+                {
+                    return Task::none();
+                }
+                let before = self.editor.body.document.clone();
+                let anchor = self.editor.body.selection.start().block_index;
                 if matches!(change, rte::Action::Edit(_)) {
                     self.editor.format_bar.close();
                 }
                 self.editor.body.perform(change);
-                if self.editor.body.to_html() != before {
-                    return self.sync_editor();
+                if self.editor.body.document != before {
+                    return self.sync_editor_at(Some(anchor));
                 }
             }
             Format::ToggleFormatMenu(menu) => {
@@ -1511,6 +1547,123 @@ mod tests {
         let _ = state.update(Action::Block(Operation::Up));
         assert!(state.draft.html.starts_with("<h2>"));
     }
+    #[test]
+    fn rich_mode_exposes_only_text_and_updates_the_original_newsletter() {
+        let mut state = studio();
+        let _ = state.update(Action::Open(1, 0));
+        let original = Arc::clone(&state.draft.html);
+        let _ = state.update(Action::Mode(Mode::Rich));
+        let body = &mut state.editor.body;
+        let text = body.to_html();
+        for tag in ["<img", "<table", "<hr", "data:image"] {
+            assert!(!text.contains(tag), "unexpected graphic {tag}");
+        }
+        for content in [
+            "Rivages",
+            "Un été à Calvi",
+            "{{first_name}}",
+            "Découvrir le guide",
+            "À l’heure dorée",
+        ] {
+            assert!(text.contains(content), "missing {content}");
+        }
+        assert!(!text.contains("background-color"));
+        let title = body
+            .document
+            .blocks
+            .iter()
+            .position(|block| block.flattened_text() == "Un été à Calvi")
+            .expect("heading");
+        assert!(body.replace_range(title, 9..14, "Bastia"));
+        let _ = state.sync_editor();
+        assert!(*state.draft.html == original.replace("Un été à Calvi", "Un été à Bastia"));
+        let _ = state.update(Action::Mode(Mode::Visual));
+        assert_eq!(state.nodes.iter().filter(|n| n.image()).count(), 3);
+        let _ = state.update(Action::Mode(Mode::Rich));
+        let body = &mut state.editor.body;
+        let caption = body
+            .document
+            .blocks
+            .iter()
+            .position(|block| block.flattened_text() == "À l’heure dorée")
+            .expect("caption");
+        assert!(body.replace_range(caption, 0..15, "Le soir"));
+        let _ = state.sync_editor();
+        assert!(state.draft.html.contains("Le soir"));
+        assert!(state.draft.html.contains("Un été à Bastia"));
+        assert_eq!(state.draft.html.matches("<img").count(), 3);
+        assert!(state.draft.html.contains("<table"));
+        assert!(rtsk::supported_template(&state.draft.html));
+    }
+
+    #[test]
+    fn rich_enter_stays_before_a_photo_and_button_formatting_preserves_the_link() {
+        let mut state = studio();
+        let source = "<p>First</p><img src='cid:photo'><div><a href='https://example.test/' style='background-color:#126ae7;color:white;border-radius:32px'>Visit us</a></div>";
+        let _ = state.start(&json!({"html":source}), Mode::Rich);
+        state
+            .editor
+            .body
+            .set_selection(rte::DocSelection::caret(rte::DocPosition::new(0, 5)));
+        let _ = state.format(Format::Body(rte::Action::Edit(rte::EditAction::SplitBlock)));
+        let _ = state.format(Format::Body(rte::Action::Edit(
+            rte::EditAction::InsertText("Added".into()),
+        )));
+        assert!(state.draft.html.contains("Added</p><img"));
+        state.editor.body.set_selection(rte::DocSelection::range(
+            rte::DocPosition::new(2, 0),
+            rte::DocPosition::new(2, 5),
+        ));
+        let _ = state.format(Format::Body(rte::Action::Edit(
+            rte::EditAction::ToggleInlineStyle(rte::InlineStyle::BOLD),
+        )));
+        assert!(
+            state
+                .draft
+                .html
+                .contains("border-radius:32px'><strong>Visit</strong> us</a>")
+        );
+        assert_eq!(state.draft.html.matches("<a ").count(), 1);
+    }
+
+    #[test]
+    fn rich_mode_keeps_media_between_paragraphs_and_inside_cells() {
+        let mut state = studio();
+        let source = "<p>First</p><img src='cid:photo'><hr><table><tr><td>Left</td><td>Right</td></tr></table>";
+        let _ = state.start(&json!({"html":source}), Mode::Rich);
+        assert_eq!(state.editor.body.document.block_count(), 3);
+        state
+            .editor
+            .body
+            .set_selection(rte::DocSelection::caret(rte::DocPosition::new(0, 2)));
+        state.editor.body.apply_action(rte::EditAction::SplitBlock);
+        let _ = state.sync_editor();
+        assert!(
+            state
+                .draft
+                .html
+                .contains("</p><img src='cid:photo'><hr><table>")
+        );
+        assert!(state.draft.html.contains("<td>Left</td><td>Right</td>"));
+        state.editor.body.perform(rte::Action::Undo);
+        let _ = state.sync_editor();
+        assert_eq!(&*state.draft.html, source);
+        state.editor.body.perform(rte::Action::SelectAll);
+        state
+            .editor
+            .body
+            .apply_action(rte::EditAction::InsertText("Only text".into()));
+        let _ = state.sync_editor();
+        assert!(state.draft.html.contains("Only text"));
+        assert!(
+            state
+                .draft
+                .html
+                .contains("<img src='cid:photo'><hr><table>")
+        );
+        assert!(!state.draft.html.contains("Right"));
+    }
+
     #[test]
     fn rich_formatting_round_trips_without_internal_markers() {
         let mut state = studio();

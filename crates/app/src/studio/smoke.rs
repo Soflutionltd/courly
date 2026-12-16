@@ -226,6 +226,20 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 }
                 7 => {
                     let _task = editor.update(Action::Mode(Mode::Rich));
+                    let body = &mut editor.editor.body;
+                    let title = body
+                        .document
+                        .blocks
+                        .iter()
+                        .position(|block| block.flattened_text() == "Un été à Calvi")
+                        .expect("text heading");
+                    assert!(!body.to_html().contains("<img"));
+                    assert!(!body.to_html().contains("<table"));
+                    body.set_selection(rte::DocSelection::range(
+                        rte::DocPosition::new(title, 0),
+                        rte::DocPosition::new(title, 6),
+                    ));
+                    body.perform(rte::Action::Focus);
                 }
                 8 => {
                     let _task = editor.update(Action::Mobile(true));

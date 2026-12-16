@@ -269,7 +269,7 @@ impl Workspace {
                     panel(
                         row![
                             container(
-                                formatting_bar(&self.editor)
+                                formatting_bar(&self.editor, self.mode != Mode::Rich)
                                     .map(|event| Action::Format(Box::new(event)))
                             )
                             .width(Fill),

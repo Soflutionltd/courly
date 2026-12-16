@@ -538,7 +538,7 @@ fn editor_view<'a>(
         field(t!("main.side_panel.templates.subject"), subject.into()),
         field(
             t!("main.side_panel.templates.body"),
-            column![formatting_bar(editor), body]
+            column![formatting_bar(editor, true), body]
                 .spacing(SPACE_XXS)
                 .into()
         ),
@@ -562,7 +562,10 @@ fn field<'a>(
     .into()
 }
 
-pub(crate) fn formatting_bar<'a>(editor: &'a Editor) -> Element<'a, TemplatesMessage> {
+pub(crate) fn formatting_bar<'a>(
+    editor: &'a Editor,
+    allow_tables: bool,
+) -> Element<'a, TemplatesMessage> {
     let edit = |action| TemplatesMessage::Body(RteAction::Edit(action));
     let caret = widgets::CaretContext::of(&editor.body);
     let style_tool = |glyph: fn() -> iced::widget::Text<'a>, label, style: InlineStyle| {
@@ -593,7 +596,7 @@ pub(crate) fn formatting_bar<'a>(editor: &'a Editor) -> Element<'a, TemplatesMes
     );
     // The side panel is narrow: the last tools fold into the "more" panel
     // so the bar holds on one line.
-    let tools = vec![
+    let mut tools = vec![
         bar.font,
         bar.size,
         style_tool(icon::bold, t!("compose.format.bold"), InlineStyle::BOLD),
@@ -623,9 +626,11 @@ pub(crate) fn formatting_bar<'a>(editor: &'a Editor) -> Element<'a, TemplatesMes
         bar.indent,
         bar.smaller,
         bar.larger,
-        bar.table,
-        bar.clear,
     ];
+    if allow_tables {
+        tools.push(bar.table);
+    }
+    tools.push(bar.clear);
     widgets::toolbar(
         tools,
         &editor.format_bar,
