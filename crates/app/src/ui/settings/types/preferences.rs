@@ -153,6 +153,7 @@ impl MarkAsRead {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreferencesState {
     pub theme: String,
+    pub selected_theme: Option<usize>,
     pub scale: f32,
     pub density: String,
     pub font_size: String,

@@ -36,6 +36,8 @@ pub enum SettingValue {
     PhishingDetectionEnabled(bool),
     PhishingSensitivity(String),
     Theme(String),
+    /// Stable palette name, independent of the current appearance mode.
+    ColorTheme(String),
     FontSize(String),
     /// Row density of the folder column and the message list, as its
     /// settings value ("Compact", "Comfortable", "Spacious").
@@ -160,6 +162,7 @@ impl SettingValue {
             Self::PhishingDetectionEnabled(_) => "phishing_detection_enabled",
             Self::PhishingSensitivity(_) => "phishing_sensitivity",
             Self::Theme(_) => "theme",
+            Self::ColorTheme(_) => "color_theme",
             Self::FontSize(_) => "font_size",
             Self::EmailDensity(_) => "email_density",
             Self::ReadingPanePosition(_) => "reading_pane_position",
@@ -242,6 +245,7 @@ impl SettingValue {
             }
             Self::PhishingSensitivity(s)
             | Self::Theme(s)
+            | Self::ColorTheme(s)
             | Self::FontSize(s)
             | Self::EmailDensity(s)
             | Self::ReadingPanePosition(s)
@@ -296,6 +300,7 @@ mod tests {
             SettingValue::ShowSyncStatus(true),
             SettingValue::BlockRemoteImages(false),
             SettingValue::Theme("dark".to_string()),
+            SettingValue::ColorTheme("Nord".into()),
             SettingValue::FontSize("medium".to_string()),
             SettingValue::ReadingPanePosition("right".to_string()),
         ];

@@ -619,6 +619,11 @@ impl Settings {
         if let Some(canonical) = ui.theme.as_deref().and_then(canonical_theme) {
             self.theme = canonical.into();
         }
+        self.selected_theme = ui.color_theme.as_deref().and_then(|name| {
+            crate::ui::theme::THEMES
+                .iter()
+                .position(|entry| entry.name == name)
+        });
         if let Some(canonical) = ui.font_size.as_deref().and_then(canonical_font_size) {
             self.font_size = canonical.into();
         }
@@ -791,6 +796,7 @@ impl Settings {
     fn snapshot_preferences(&self) -> PreferencesState {
         PreferencesState {
             theme: self.theme.clone(),
+            selected_theme: self.selected_theme,
             scale: self.scale,
             density: self.density.clone(),
             font_size: self.font_size.clone(),
@@ -832,6 +838,7 @@ impl Settings {
     /// Apply a `PreferencesState` to the live fields (for preview or restore).
     fn apply_preferences(&mut self, prefs: &PreferencesState) {
         self.theme = prefs.theme.clone();
+        self.selected_theme = prefs.selected_theme;
         self.scale = prefs.scale;
         self.density = prefs.density.clone();
         self.font_size = prefs.font_size.clone();
@@ -880,6 +887,7 @@ impl Settings {
 impl Default for Settings {
     fn default() -> Self {
         let initial_preferences = PreferencesState {
+            selected_theme: None,
             theme: "Light".into(),
             scale: 1.0,
             density: Density::default().setting().into(),
@@ -1217,6 +1225,33 @@ mod tests {
             allow_lossy_compression: false,
             opened_files_cleanup_days: None,
         }
+    }
+
+    #[test]
+    fn named_palette_survives_reload_and_cancel() {
+        use crate::component::Component;
+        use crate::ui::theme::THEMES;
+        let mut ui = empty_ui_snapshot();
+        ui.theme = Some("Theme".into());
+        ui.color_theme = Some("Nord".into());
+        let index = THEMES
+            .iter()
+            .position(|entry| entry.name == "Nord")
+            .expect("Nord is a built-in palette");
+        let mut settings = Settings::default();
+        settings.apply_bootstrap(&ui, &default_settings_snapshot());
+        assert_eq!(settings.selected_theme, Some(index));
+        settings.begin_editing();
+        let _ = settings.update(SettingsMessage::ThemeSelected(0));
+        settings.discard_preferences();
+        assert_eq!(settings.selected_theme, Some(index));
+        settings.begin_editing();
+        let _ = settings.update(SettingsMessage::ThemeSelected(0));
+        settings.commit_preferences();
+        assert_eq!(settings.committed_preferences.selected_theme, Some(0));
+        ui.color_theme = Some("unknown".into());
+        settings.apply_bootstrap(&ui, &default_settings_snapshot());
+        assert_eq!(settings.selected_theme, None);
     }
 
     /// Every Settings field that the commit handler in `handlers/core.rs`

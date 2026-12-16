@@ -960,6 +960,7 @@ impl Settings {
                 self.theme = "Theme".into();
                 if let Some(ref mut prefs) = self.editing_preferences {
                     prefs.theme = "Theme".into();
+                    prefs.selected_theme = Some(i);
                 }
             }
             SettingsMessage::ToggleThreadDateGroups(v) => {

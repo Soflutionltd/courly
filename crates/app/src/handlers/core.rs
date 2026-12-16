@@ -820,7 +820,7 @@ impl ReadyApp {
             crate::desktop_notifications::request_authorization();
         }
         self.settings.persisted_preferences = Some(prefs.clone());
-        let values = vec![
+        let mut values = vec![
             SettingValue::ShowSyncStatus(prefs.sync_status_bar),
             SettingValue::AutoUpdate(prefs.auto_update),
             SettingValue::KeepRunning(prefs.keep_running),
@@ -858,6 +858,12 @@ impl ReadyApp {
             SettingValue::NotifyCategories(prefs.notify_categories.join(",")),
             SettingValue::NotificationVipSenders(prefs.vip_senders.join("\n")),
         ];
+        if let Some(entry) = prefs
+            .selected_theme
+            .and_then(|index| crate::ui::theme::THEMES.get(index))
+        {
+            values.push(SettingValue::ColorTheme(entry.name.to_owned()));
+        }
         Task::perform(async move { client.set_settings(values).await }, |result| {
             if let Err(e) = result {
                 log::warn!("settings.set failed: {e}");
