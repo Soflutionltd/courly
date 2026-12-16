@@ -2914,9 +2914,23 @@
           if ($("#source")) {
             const area = $("#source")
             area.style.minHeight = "62vh"
-            const tmp = document.createElement("template")
-            tmp.innerHTML = clean(source).html.replace(/<br\s*\/?>|<\/p>/gi, "\n")
-            area.value = mode === "code" ? source : tmp.content.textContent.trimEnd()
+            if (mode === "code") area.value = source
+            else {
+              const fragment = document.createElement("template")
+              fragment.innerHTML = clean(source).html
+              for (const lineBreak of fragment.content.querySelectorAll("br"))
+                lineBreak.replaceWith("\n")
+              for (const cell of fragment.content.querySelectorAll("td+td,th+th"))
+                cell.prepend("\t")
+              for (const block of [
+                ...fragment.content.querySelectorAll(
+                  "h1,h2,h3,h4,h5,h6,div,p,li,tr,blockquote,section,header,footer,article,pre,hr",
+                ),
+              ].reverse()) {
+                if (!block.textContent.endsWith("\n")) block.after("\n")
+              }
+              area.value = fragment.content.textContent.replace(/\n$/, "")
+            }
             area.oninput = touch
           } else {
             frame($("#canvas"), source, true)

@@ -233,6 +233,15 @@
     await updateText("First")
     await click("save")
     assert.equal(await p.evaluate(() => window.sent.at(-1).html), "<p>First</p>")
+    await start({
+      ...payload,
+      mode: "edit",
+      selected: "demo",
+      templates: [{ ...item, html: "<h1>Title</h1><div>First</div><div>Second</div><p>Text</p>" }],
+    })
+    await click("text")
+    await click("plain")
+    assert.equal(await p.inputValue("#source"), "Title\nFirst\nSecond\nText")
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
