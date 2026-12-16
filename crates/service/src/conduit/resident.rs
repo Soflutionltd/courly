@@ -1765,6 +1765,11 @@ async fn run_aux_pass(
     if let Err(error) = result {
         log::warn!("resident auxiliary pass for {account_id} skipped: {error}");
     }
+    // The phone has no address book. Never import contacts or directory
+    // groups, including for previously authorised accounts with wider grants.
+    if cfg!(any(target_os = "ios", target_os = "android")) {
+        return;
+    }
     let cycle = next_contact_pull_cycle(inner, account_id, provider).await;
     if super::contacts::pull::should_pull_on_cycle(provider, cycle) {
         match super::contacts::pull::run_contact_pull(

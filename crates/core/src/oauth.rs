@@ -229,6 +229,25 @@ impl GenericOAuthProvider {
         }
     }
 
+    /// Mobile reads Outlook categories but does not manage mailbox settings,
+    /// calendars, shared mailboxes, contacts or the organisation directory.
+    pub fn microsoft_graph_mobile() -> Self {
+        let mut provider = Self::microsoft_graph_default();
+        provider.scopes = [
+            "Mail.ReadWrite",
+            "Mail.Send",
+            "MailboxSettings.Read",
+            "offline_access",
+            "openid",
+            "profile",
+            "User.Read",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        provider
+    }
+
     pub fn microsoft_graph_default() -> Self {
         Self::microsoft_graph(MICROSOFT_DEFAULT_CLIENT_ID.to_string())
     }

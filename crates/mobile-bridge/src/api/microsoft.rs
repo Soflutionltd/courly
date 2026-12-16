@@ -52,7 +52,7 @@ pub struct AddedAccount {
 /// straight to that account instead of showing its account picker, as on
 /// the desktop.
 pub fn microsoft_sign_in_start(email_hint: Option<String>) -> Result<MicrosoftSignIn, String> {
-    let provider = GenericOAuthProvider::microsoft_graph_default();
+    let provider = GenericOAuthProvider::microsoft_graph_mobile();
     let mut request = provider.authorization_request();
     if let Some(email) = email_hint
         .map(|e| e.trim().to_owned())
@@ -86,7 +86,7 @@ pub fn microsoft_sign_in_finish(callback_url: String) -> Result<AddedAccount, St
         .ok_or_else(|| "no Microsoft sign-in is in progress".to_owned())?;
     let code = code_from_callback(&callback_url, &pending.state)?;
 
-    let provider = GenericOAuthProvider::microsoft_graph_default();
+    let provider = GenericOAuthProvider::microsoft_graph_mobile();
     let authorization = provider.authorization_request();
     let token_request = provider.token_request();
     let exchange: OauthExchangeCodeAck = call(RequestParams::OauthExchangeCode {
@@ -244,6 +244,11 @@ mod tests {
         let url = url::Url::parse(&start.auth_url).expect("url");
         assert_eq!(url.host_str(), Some("login.microsoftonline.com"));
         let pairs: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        let expected =
+            "Mail.ReadWrite Mail.Send MailboxSettings.Read offline_access openid profile User.Read";
+        assert_eq!(pairs.get("scope").map(String::as_str), Some(expected));
+        let provider = GenericOAuthProvider::microsoft_graph_mobile();
+        assert_eq!(provider.token_request().scope.as_deref(), Some(expected));
         assert_eq!(
             pairs.get("login_hint").map(String::as_str),
             Some("jo@contoso.com")
