@@ -427,13 +427,26 @@ impl Workspace {
         self.revision = generation();
         delay(650, Action::Recover(self.revision))
     }
+    fn reject_oversize(&mut self) -> Task<Message> {
+        self.notice = tr(
+            "Change rejected. The template would exceed 2 MB. Previous content kept.",
+            "Modification refusée. Le modèle dépasserait 2 Mo. Le contenu précédent est conservé.",
+        )
+        .into();
+        Task::none()
+    }
     fn change(&mut self, body: String) -> Task<Message> {
         if body == *self.draft.html {
             return Task::none();
         }
         if body.len() > MAX_SIZE {
-            self.notice = tr("Template exceeds 2 MB", "Le modèle dépasse 2 Mo").into();
-            return Task::none();
+            if self.mode == Mode::Rich {
+                self.editor = editor(&self.draft.html);
+            } else if self.editing {
+                self.editing = false;
+                self.edit();
+            }
+            return self.reject_oversize();
         }
         self.history.push(Arc::clone(&self.draft.html));
         self.future.clear();
@@ -940,18 +953,30 @@ impl Workspace {
             }
             Action::Format(action) => return self.format(*action),
             Action::Source(action) => {
+                if matches!(&action, text_editor::Action::Edit(text_editor::Edit::Paste(value)) if value.len() > MAX_SIZE)
+                {
+                    return self.reject_oversize();
+                }
                 let edit = matches!(action, text_editor::Action::Edit(_));
+                let previous = (edit && self.mode == Mode::Plain).then(|| self.source.text());
                 self.source.perform(action);
                 if edit {
                     let value = self.source.text();
-                    return self.change(if self.mode == Mode::Plain {
+                    let html = if self.mode == Mode::Plain {
                         format!(
                             "<p>{}</p>",
                             html_escape::encode_text(&value).replace('\n', "<br>")
                         )
                     } else {
                         value
-                    });
+                    };
+                    if html.len() > MAX_SIZE {
+                        self.source = text_editor::Content::with_text(
+                            previous.as_deref().unwrap_or(&self.draft.html),
+                        );
+                        return self.reject_oversize();
+                    }
+                    return self.change(html);
                 }
             }
             Action::Select(index) => {
@@ -1257,6 +1282,36 @@ mod tests {
         assert!(!editor.dirty());
     }
 
+    #[test]
+    fn oversized_paste_cannot_diverge_from_the_saved_content() {
+        let mut state = studio();
+        let _ = state.update(Action::Open(0, 0));
+        let _ = state.update(Action::Name("Keep this edit".into()));
+        let before = Arc::clone(&state.draft.html);
+        for mode in [Mode::Code, Mode::Plain] {
+            let _ = state.update(Action::Mode(mode));
+            let original = state.source.text();
+            let paste = if mode == Mode::Plain {
+                "&".repeat(MAX_SIZE / 4)
+            } else {
+                "a".repeat(MAX_SIZE + 1)
+            };
+            let _ = state.update(Action::Source(text_editor::Action::Edit(
+                text_editor::Edit::Paste(Arc::new(paste)),
+            )));
+            assert_eq!(state.source.text(), original);
+            assert!(state.notice.contains('2'));
+            assert_eq!(state.draft.html, before);
+        }
+        let _ = state.update(Action::Mode(Mode::Rich));
+        let previous = state.editor.body.to_html();
+        state.editor = editor("Rejected text");
+        let _ = state.change("b".repeat(MAX_SIZE + 1));
+        assert_eq!(state.editor.body.to_html(), previous);
+        let _ = state.update(Action::Exit(true));
+        assert_eq!(state.exit, Some(true));
+        assert_eq!(state.draft.name, "Keep this edit");
+    }
     #[test]
     fn documents_are_data_only() {
         let mut state = studio();
