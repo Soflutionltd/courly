@@ -32,7 +32,7 @@ impl ReadyApp {
         if is_compose(&window) {
             return Some(window);
         }
-        if window == self.main_window_id {
+        if window == self.main_window_id && !self.side_panel.library_open {
             return self.inline_compose.filter(is_compose);
         }
         None

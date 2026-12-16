@@ -21,10 +21,36 @@ use crate::ui::side_panel::templates::{Template, TemplatesMessage};
 const NEW_EVENT_DEFAULT_HOUR: u32 = 9;
 
 impl ReadyApp {
+    pub(crate) fn open_panel_extension(&mut self, id: String) -> Task<Message> {
+        if self.window.extensions.shortcut_label(&id).is_none() {
+            return Task::none();
+        }
+        if id == crate::extension_store::TEMPLATES {
+            self.side_panel.workspace = None;
+            self.side_panel.module = crate::ui::side_panel::Module::Templates;
+        } else {
+            // Workspace-only packages have no mail access. Keep their code in the isolated host.
+            self.side_panel.workspace = Some(id);
+        }
+        self.set_side_panel(true)
+    }
+
     pub(crate) fn handle_side_panel(&mut self, message: SidePanelMessage) -> Task<Message> {
         use crate::ui::side_panel::Module;
         match message {
-            SidePanelMessage::Manage => self.open_settings(crate::ui::settings::Tab::Extensions),
+            SidePanelMessage::Manage => {
+                self.toolbar
+                    .update(crate::ui::toolbar::ToolbarMessage::Done);
+                self.toolbar.overflow_open = false;
+                self.toolbar.menu = None;
+                self.side_panel.dragging = None;
+                self.side_panel.library_open = true;
+                self.market(crate::extension_store::Action::Browse)
+            }
+            SidePanelMessage::BackToMail => {
+                self.side_panel.library_open = false;
+                self.update(Message::SetAppMode(crate::app::AppMode::Mail))
+            }
             SidePanelMessage::Drag(module) => {
                 self.side_panel.dragging = module;
                 Task::none()
@@ -52,6 +78,7 @@ impl ReadyApp {
                 {
                     return Task::none();
                 }
+                self.side_panel.workspace = None;
                 self.side_panel.module = module;
                 self.set_side_panel(true)
             }
@@ -64,7 +91,17 @@ impl ReadyApp {
     }
 
     pub(crate) fn refresh_extensions(&mut self) -> Task<Message> {
-        self.side_panel.module = self.window.extensions.resolve(self.side_panel.module);
+        if self
+            .side_panel
+            .workspace
+            .as_ref()
+            .is_some_and(|id| self.window.extensions.shortcut_label(id).is_none())
+        {
+            self.side_panel.workspace = None;
+        }
+        if !self.side_panel.shows_templates() || !self.window.extensions.enabled() {
+            self.side_panel.module = self.window.extensions.resolve(self.side_panel.module);
+        }
         if !self.window.extensions.enabled() {
             self.side_panel.templates = Templates::default();
         }

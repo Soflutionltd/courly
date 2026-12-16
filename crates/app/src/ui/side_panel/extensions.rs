@@ -60,6 +60,17 @@ pub enum Change {
     Swap,
 }
 impl Registry {
+    pub fn shortcut_label(&self, id: &str) -> Option<String> {
+        let local = self.packages.get(id)?;
+        if !local.enabled || local.current.manifest.id != id {
+            return None;
+        }
+        if id == crate::extension_store::TEMPLATES {
+            return self.enabled().then(|| t!("ext.name").into_owned());
+        }
+        Some(local.current.manifest.name.clone())
+    }
+
     pub fn enabled(&self) -> bool {
         self.templates == Status::Enabled
     }
@@ -126,33 +137,116 @@ impl Registry {
         self.recent.truncate(8);
     }
 }
+pub fn library(
+    settings_state: &crate::ui::settings::Settings,
+    composing: bool,
+) -> Element<'_, crate::Message> {
+    use crate::{Message, icon, ui::widgets};
+    use iced::widget::{container, scrollable};
+    let back = if composing {
+        t!("ext.back_editor")
+    } else {
+        t!("ext.back_mail")
+    };
+    let header = row![
+        button(
+            row![icon::arrow_left(), text(back).size(TEXT_MD)]
+                .spacing(SPACE_XS)
+                .align_y(Alignment::Center)
+        )
+        .on_press(Message::SidePanel(super::SidePanelMessage::BackToMail))
+        .style(theme::ButtonClass::Nav { active: true }.style())
+        .padding(PAD_BUTTON),
+        Space::new().width(Length::Fill),
+    ]
+    .padding(PAD_PANEL_HEADER);
+    let list = column![
+        row![
+            icon::puzzle().size(ICON_RAIL),
+            text(t!("ext.library"))
+                .font(crate::font::text_semibold())
+                .size(TEXT_HEADING)
+        ]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center),
+        container(catalog_content(settings_state, true).map(Message::Settings))
+            .padding(SPACE_LG)
+            .style(theme::ContainerClass::SettingsSection.style()),
+    ]
+    .spacing(SPACE_LG)
+    .padding(PAD_SETTINGS_CONTENT);
+    let page = scrollable(
+        container(container(list).width(Length::Fill.max(SETTINGS_CONTENT_MAX_WIDTH)))
+            .center_x(Length::Fill),
+    )
+    .height(Length::Fill);
+    container(column![
+        crate::ui::chrome::title_bar(crate::ui::chrome::drag_area(Length::Fill), None),
+        header,
+        widgets::divider(),
+        page,
+    ])
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(theme::ContainerClass::Content.style())
+    .into()
+}
+
 pub fn settings(settings: &crate::ui::settings::Settings) -> Element<'_, SettingsMessage> {
+    column![
+        text(t!("ext.title"))
+            .size(TEXT_LG)
+            .font(crate::font::text_semibold()),
+        catalog_content(settings, false),
+    ]
+    .spacing(SPACE_MD)
+    .into()
+}
+
+fn catalog_content(
+    settings: &crate::ui::settings::Settings,
+    library: bool,
+) -> Element<'_, SettingsMessage> {
     use crate::extension_store::{Action, TEMPLATES};
     let market = &settings.marketplace;
     let action = |label: String, action: Action| {
-        button(text(label))
+        button(text(label).size(TEXT_MD))
+            .padding(PAD_BUTTON)
             .on_press_maybe((!market.busy).then_some(SettingsMessage::Market(action)))
     };
     let state = &settings.extensions;
     let toggle =
         |label: std::borrow::Cow<'static, str>, value: bool, change: fn(bool) -> Change| {
             row![
-                text(label),
+                text(label).size(TEXT_LG),
                 Space::new().width(Length::Fill),
                 toggler(value).on_toggle(move |v| SettingsMessage::Extension(change(v)))
             ]
             .align_y(Alignment::Center)
         };
-    let mut list = column![
-        text(t!("ext.title"))
-            .size(TEXT_LG)
-            .font(crate::font::text_semibold()),
-        toggle(t!("ext.calendar"), state.calendar, Change::Calendar),
-        crate::ui::widgets::divider(),
+    let mut title = row![
+        crate::icon::layout_template()
+            .size(ICON_RAIL)
+            .style(theme::TextClass::Accent.style()),
         text(t!("ext.name"))
-            .size(TEXT_LG)
+            .size(TEXT_TITLE)
             .font(crate::font::text_semibold()),
-        text(t!("ext.description")),
+        Space::new().width(Length::Fill),
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center);
+    if library && state.enabled() {
+        title = title.push(
+            action(
+                t!("ext.open").into_owned(),
+                Action::Launch(TEMPLATES.into()),
+            )
+            .style(theme::ButtonClass::Primary.style()),
+        );
+    }
+    let mut list = column![
+        title,
+        text(t!("ext.description")).size(TEXT_LG),
         text(t!("ext.permissions")).size(TEXT_SM),
         text(if let Some(p) = state.packages.get(TEMPLATES) {
             t!("ext.version", version = p.current.manifest.version.as_str()).into_owned()
@@ -163,7 +257,7 @@ pub fn settings(settings: &crate::ui::settings::Settings) -> Element<'_, Setting
         })
         .size(TEXT_SM)
     ]
-    .spacing(SPACE_MD)
+    .spacing(SPACE_SM)
     .width(Length::Fill);
     if settings.extension_save_failed {
         list = list.push(text(t!("ext.save_failed")));
@@ -189,17 +283,24 @@ pub fn settings(settings: &crate::ui::settings::Settings) -> Element<'_, Setting
                 .push(toggle(t!("ext.compose"), state.compose, Change::Compose));
             if state.pinned && state.calendar {
                 list = list.push(
-                    button(text(if state.templates_first {
-                        t!("ext.last")
-                    } else {
-                        t!("ext.first")
-                    }))
+                    button(
+                        text(if state.templates_first {
+                            t!("ext.last")
+                        } else {
+                            t!("ext.first")
+                        })
+                        .size(TEXT_MD),
+                    )
+                    .padding(PAD_BUTTON)
+                    .style(theme::ButtonClass::Nav { active: true }.style())
                     .on_press(SettingsMessage::Extension(Change::Swap)),
                 );
             }
         }
         list = list.push(
-            button(text(t!("ext.uninstall")))
+            button(text(t!("ext.uninstall")).size(TEXT_MD))
+                .style(theme::ButtonClass::Action.style())
+                .padding(PAD_BUTTON)
                 .on_press(SettingsMessage::Extension(Change::Uninstall)),
         );
     }
@@ -239,15 +340,19 @@ pub fn settings(settings: &crate::ui::settings::Settings) -> Element<'_, Setting
             Action::Remove(id.clone()),
         ));
     }
-    list = list.push(crate::ui::widgets::divider()).push(action(
-        if market.busy {
-            t!("ext.checking")
-        } else {
-            t!("ext.check")
-        }
-        .into_owned(),
-        Action::Check,
-    ));
+    list = list
+        .push(crate::ui::widgets::divider())
+        .push(toggle(t!("ext.calendar"), state.calendar, Change::Calendar))
+        .push(crate::ui::widgets::divider())
+        .push(action(
+            if market.busy {
+                t!("ext.checking")
+            } else {
+                t!("ext.check")
+            }
+            .into_owned(),
+            Action::Check,
+        ));
     if let Some(note) = &market.note {
         list = list.push(text(note).size(TEXT_SM));
     }

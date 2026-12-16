@@ -37,6 +37,8 @@ impl Module {
 
 pub struct SidePanel {
     pub dragging: Option<Module>,
+    pub library_open: bool,
+    pub workspace: Option<String>,
     pub studio: crate::studio::Studio,
     pub open: bool,
     pub module: Module,
@@ -48,6 +50,8 @@ impl SidePanel {
     pub fn new(open: bool, module: Module) -> Self {
         Self {
             dragging: None,
+            library_open: false,
+            workspace: None,
             studio: Default::default(),
             open,
             module,
@@ -58,18 +62,19 @@ impl SidePanel {
 
     /// Whether the My Day agenda is on screen and needs fresh events.
     pub fn shows_my_day(&self) -> bool {
-        self.open && self.module == Module::MyDay
+        self.open && self.workspace.is_none() && self.module == Module::MyDay
     }
 
     /// Whether the templates list is on screen and needs loading.
     pub fn shows_templates(&self) -> bool {
-        self.open && self.module == Module::Templates
+        self.open && self.workspace.is_none() && self.module == Module::Templates
     }
 }
 
 #[derive(Debug, Clone)]
 pub enum SidePanelMessage {
     Manage,
+    BackToMail,
     Drag(Option<Module>),
     Move(Module),
     Studio(crate::studio::Event),
@@ -95,7 +100,7 @@ pub fn view<'a>(
 ) -> Element<'a, Message> {
     let mut tabs = row![].spacing(SPACE_XXS).align_y(Alignment::Center);
     for module in registry.tabs() {
-        let active = module == panel.module;
+        let active = panel.workspace.is_none() && module == panel.module;
         let cell = iced::widget::container(module.icon().size(ICON_XL).style(if active {
             crate::ui::theme::TextClass::Accent.style()
         } else {
@@ -126,8 +131,33 @@ pub fn view<'a>(
     )
     .padding(PAD_SIDE_PANEL);
 
-    let body = if registry.tabs().next().is_none()
-        && !(panel.module == Module::Templates && registry.enabled() && registry.compose)
+    let body = if let Some(id) = &panel.workspace
+        && let Some(local) = registry.packages.get(id).filter(|local| local.enabled)
+    {
+        let meta = &local.current.manifest;
+        column![
+            text(&meta.name)
+                .size(TEXT_TITLE)
+                .font(crate::font::text_semibold()),
+            text(if rust_i18n::locale().starts_with("fr") {
+                &meta.description_fr
+            } else {
+                &meta.description
+            }),
+            text(rust_i18n::t!("ext.isolated"))
+                .size(TEXT_SM)
+                .style(text::secondary),
+            button(text(rust_i18n::t!("ext.open"))).on_press(Message::Settings(
+                crate::ui::settings::SettingsMessage::Market(
+                    crate::extension_store::Action::Launch(id.clone())
+                )
+            )),
+        ]
+        .padding(PAD_SIDE_PANEL)
+        .spacing(SPACE_SM)
+        .into()
+    } else if registry.tabs().next().is_none()
+        && !(panel.module == Module::Templates && registry.enabled())
     {
         button(text(rust_i18n::t!("ext.title")))
             .on_press(manage)
@@ -148,7 +178,7 @@ pub fn view<'a>(
             .spacing(SCROLLBAR_SPACING)
             .height(Length::Fill),
     ];
-    if panel.module == Module::Templates && registry.enabled() && compose_visible {
+    if panel.shows_templates() && registry.enabled() && compose_visible {
         content = content.push(widgets::divider());
         for (label, copy) in [
             (rust_i18n::t!("ext.advanced"), false),

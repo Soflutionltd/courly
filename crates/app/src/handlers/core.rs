@@ -719,6 +719,7 @@ impl ReadyApp {
     /// Dismiss all mutually exclusive overlays (palette, settings, calendar
     /// overlays, add-account wizard). Call before opening a new overlay.
     pub(crate) fn dismiss_overlays(&mut self) {
+        self.side_panel.library_open = false;
         if self.palette.is_open() {
             self.palette.close();
         }

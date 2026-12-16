@@ -803,7 +803,8 @@ impl ReadyApp {
             commands: crate::command_dispatch::build_context(self),
             folder: self.sidebar.selected_folder(),
             compose: self.active_compose(),
-            busy: self.folder_dialog.is_some(),
+            busy: self.folder_dialog.is_some()
+                || (self.side_panel.library_open && self.focused_window == self.main_window_id),
         };
         let states: Vec<ItemState> = bar
             .entries
@@ -908,6 +909,9 @@ impl ReadyApp {
     }
 
     pub(crate) fn handle_menu_bar(&mut self, id: &str) -> Task<Message> {
+        if self.side_panel.library_open && self.focused_window == self.main_window_id {
+            return Task::none();
+        }
         // A click can land after the item was greyed out.
         let Some(action) = self
             .menu_bar

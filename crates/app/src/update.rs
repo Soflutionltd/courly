@@ -709,6 +709,9 @@ impl ReadyApp {
             Message::ExecuteCommand(id) => self.handle_execute_command(id),
             Message::ExecuteParameterized(id, args) => self.handle_execute_parameterized(id, args),
             Message::NavigateTo(target) => self.handle_navigate_to(target),
+            Message::Escape if self.side_panel.library_open => {
+                self.handle_side_panel(ui::side_panel::SidePanelMessage::BackToMail)
+            }
             Message::Escape => {
                 // Route calendar Escape through the calendar's own handlers
                 // so workflow-aware behavior runs - importantly, Escape from
@@ -992,6 +995,7 @@ impl ReadyApp {
                 self.update(Message::SetAppMode(target))
             }
             Message::SetAppMode(mode) => {
+                self.side_panel.library_open = false;
                 // If switching to calendar while it's popped out, focus the pop-out
                 if mode == AppMode::Calendar
                     && let Some(win_id) = self.calendar_pop_out_id()

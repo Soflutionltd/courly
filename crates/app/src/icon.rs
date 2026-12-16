@@ -269,6 +269,9 @@ pub fn bell<'a>() -> Text<'a> {
 pub fn calendar<'a>() -> Text<'a> {
     to_text('\u{e063}')
 }
+pub fn puzzle<'a>() -> Text<'a> {
+    to_text('\u{e29c}')
+}
 pub fn layout_template<'a>() -> Text<'a> {
     to_text('\u{e207}')
 }

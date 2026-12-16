@@ -13,7 +13,7 @@ use crate::ui::anchored_overlay::{AnchorPosition, AnchoredOverlay, anchored_over
 use crate::ui::category_menu::{CategoryMenu, CategoryMenuMessage};
 use crate::ui::layout::*;
 use crate::ui::move_menu::{MoveMenu, MoveMenuMessage};
-use crate::ui::side_panel::SidePanelMessage;
+use crate::ui::side_panel::{SidePanelMessage, extensions::Registry};
 use crate::ui::theme;
 use crate::ui::widgets;
 
@@ -26,19 +26,32 @@ struct Resolved {
     available: bool,
 }
 
-fn resolve(state: &Toolbar, registry: &CommandRegistry, ctx: &CommandContext) -> Vec<Resolved> {
+fn resolve(
+    state: &Toolbar,
+    registry: &CommandRegistry,
+    ctx: &CommandContext,
+    extensions: &Registry,
+) -> Vec<Resolved> {
     state
         .layout
         .items
         .iter()
         .enumerate()
-        .filter_map(|(index, &item)| {
-            let desc = registry.get(item.command())?;
+        .filter_map(|(index, item)| {
+            let (label, available) = if let ToolbarItem::Extension(id) = item {
+                (extensions.shortcut_label(id)?, true)
+            } else {
+                let desc = registry.get(item.command()?)?;
+                (
+                    crate::i18n::command(desc.resolved_label(ctx)).into_owned(),
+                    (desc.is_available)(ctx),
+                )
+            };
             Some(Resolved {
-                item,
+                item: item.clone(),
                 index,
-                label: crate::i18n::command(desc.resolved_label(ctx)).into_owned(),
-                available: (desc.is_available)(ctx),
+                label,
+                available,
             })
         })
         .collect()
@@ -46,11 +59,29 @@ fn resolve(state: &Toolbar, registry: &CommandRegistry, ctx: &CommandContext) ->
 
 /// The neutral name of a button ("Mark Read" rather than its current
 /// toggle state), for the customize panel and the dragged button.
-fn catalog_label(registry: &CommandRegistry, item: ToolbarItem) -> String {
+fn catalog_label(
+    registry: &CommandRegistry,
+    item: &ToolbarItem,
+    extensions: &Registry,
+) -> Option<String> {
+    if let ToolbarItem::Extension(id) = item {
+        return extensions.shortcut_label(id);
+    }
     registry
-        .get(item.command())
+        .get(item.command()?)
         .map(|desc| crate::i18n::command(desc.label).into_owned())
-        .unwrap_or_default()
+}
+
+fn activate(item: &ToolbarItem, overflow: bool) -> Option<Message> {
+    if let ToolbarItem::Extension(id) = item {
+        return Some(toolbar_message(ToolbarMessage::OpenExtension(id.clone())));
+    }
+    let command = item.command()?;
+    Some(if overflow {
+        toolbar_message(ToolbarMessage::RunFromOverflow(command))
+    } else {
+        Message::ExecuteCommand(command)
+    })
 }
 
 fn toolbar_message(message: ToolbarMessage) -> Message {
@@ -61,7 +92,7 @@ pub fn toolbar<'a>(
     state: &'a Toolbar,
     registry: &CommandRegistry,
     ctx: &CommandContext,
-    side_panel_open: bool,
+    (side_panel_open, extensions): (bool, &Registry),
     selection: &SidebarSelection,
     move_menu: Option<&'a MoveMenu>,
     category_menu: Option<&'a CategoryMenu>,
@@ -69,7 +100,7 @@ pub fn toolbar<'a>(
     let hanging = move_menu
         .map(HangingMenu::Move)
         .or(category_menu.map(HangingMenu::Categorize));
-    let buttons = resolve(state, registry, ctx);
+    let buttons = resolve(state, registry, ctx, extensions);
     let labels = state.layout.labels;
     let bar = responsive(move |size| {
         if state.customizing {
@@ -99,10 +130,26 @@ pub fn toolbar<'a>(
     )
     .on_right_press(|point| toolbar_message(ToolbarMessage::OpenBackgroundMenu(point)));
     if state.customizing {
-        let catalog: Vec<(ToolbarItem, String)> = ToolbarItem::ALL
-            .iter()
-            .map(|&item| (item, catalog_label(registry, item)))
-            .collect();
+        let catalog: Vec<_> = if state.extensions_tab {
+            extensions
+                .packages
+                .keys()
+                .filter_map(|id| {
+                    Some((
+                        ToolbarItem::Extension(id.clone()),
+                        extensions.shortcut_label(id)?,
+                    ))
+                })
+                .collect()
+        } else {
+            ToolbarItem::ALL
+                .into_iter()
+                .filter_map(|item| {
+                    let label = catalog_label(registry, &item, extensions)?;
+                    Some((item, label))
+                })
+                .collect()
+        };
         ribbon = ribbon
             .popup(customize_panel(state, &catalog))
             .popup_width(TOOLBAR_CUSTOMIZE_WIDTH);
@@ -119,15 +166,19 @@ pub fn toolbar<'a>(
         .as_ref()
         .filter(|drag| drag.moved)
         .and_then(|drag| {
-            let item = match drag.source {
-                DragSource::Bar(index) => state.layout.items.get(index).copied()?,
+            let item = match &drag.source {
+                DragSource::Bar(index) => state.layout.items.get(*index)?,
                 DragSource::Catalog(item) => item,
             };
-            Some((item, drag.cursor?))
+            Some((
+                item,
+                catalog_label(registry, item, extensions)?,
+                drag.cursor?,
+            ))
         });
     match dragged {
-        Some((item, cursor)) => anchored_overlay(ribbon)
-            .popup(drag_ghost(item, &catalog_label(registry, item), labels))
+        Some((item, label, cursor)) => anchored_overlay(ribbon)
+            .popup(drag_ghost(item, &label, labels))
             .anchor_point(cursor + Vector::new(SPACE_SM, SPACE_SM))
             .into(),
         None => ribbon.into(),
@@ -247,7 +298,7 @@ fn bar_button<'a>(
     .padding(PAD_ICON_BTN)
     .style(theme::ButtonClass::Action.style());
     if resolved.available {
-        face = face.on_press(Message::ExecuteCommand(resolved.item.command()));
+        face = face.on_press_maybe(activate(&resolved.item, false));
     }
     let face: Element<'a, Message> = face.into();
 
@@ -303,9 +354,11 @@ fn more_button<'a>(
             menu_row(
                 resolved.item.icon(),
                 resolved.label.clone(),
-                resolved.available.then(|| {
-                    toolbar_message(ToolbarMessage::RunFromOverflow(resolved.item.command()))
-                }),
+                if resolved.available {
+                    activate(&resolved.item, true)
+                } else {
+                    None
+                },
             )
         })
         .collect();
@@ -431,12 +484,45 @@ fn customize_panel<'a>(
     for chunk in catalog.chunks(TOOLBAR_CUSTOMIZE_COLUMNS) {
         let mut line = row![].spacing(SPACE_XXS);
         for (item, label) in chunk {
-            line = line.push(catalog_tile(*item, label.clone()));
+            line = line.push(catalog_tile(item.clone(), label.clone()));
         }
         for _ in chunk.len()..TOOLBAR_CUSTOMIZE_COLUMNS {
             line = line.push(Space::new().width(Length::Fill));
         }
         grid = grid.push(line);
+    }
+
+    if state.extensions_tab && catalog.is_empty() {
+        grid = grid.push(
+            text(t!("ext.no_shortcuts"))
+                .size(TEXT_MD)
+                .style(text::secondary),
+        );
+    }
+    let tab = |label: String, selected: bool| {
+        button(text(label).size(TEXT_MD).font(crate::font::text_semibold()))
+            .on_press(toolbar_message(ToolbarMessage::SelectExtensions(selected)))
+            .padding(PAD_BUTTON)
+            .style(
+                theme::ButtonClass::Nav {
+                    active: state.extensions_tab == selected,
+                }
+                .style(),
+            )
+    };
+    let mut tabs = row![
+        tab(t!("main.toolbar.mail_options").into_owned(), false),
+        tab(t!("ext.title").into_owned(), true),
+    ]
+    .spacing(SPACE_XXS)
+    .align_y(Alignment::Center);
+    if state.extensions_tab {
+        tabs = tabs.push(Space::new().width(Length::Fill)).push(
+            button(text(t!("ext.library")).size(TEXT_MD))
+                .on_press(Message::SidePanel(SidePanelMessage::Manage))
+                .padding(PAD_BUTTON)
+                .style(theme::ButtonClass::Action.style()),
+        );
     }
 
     let always = state.layout.labels == LabelMode::Always;
@@ -471,11 +557,10 @@ fn customize_panel<'a>(
             text(t!("main.toolbar.customize_hint"))
                 .size(TEXT_LG)
                 .style(text::base),
-            text(t!("main.toolbar.mail_options"))
-                .size(TEXT_SM)
-                .font(crate::font::text_semibold())
-                .style(theme::TextClass::Tertiary.style()),
-            grid,
+            tabs,
+            scrollable(grid)
+                .spacing(SCROLLBAR_SPACING)
+                .height(Length::Fit.max(TOOLBAR_CATALOG_HEIGHT)),
             widgets::divider(),
             footer,
         ]
@@ -508,7 +593,7 @@ fn catalog_tile<'a>(item: ToolbarItem, label: String) -> Element<'a, Message> {
     .into()
 }
 
-fn drag_ghost<'a>(item: ToolbarItem, label: &str, labels: LabelMode) -> Element<'a, Message> {
+fn drag_ghost<'a>(item: &ToolbarItem, label: &str, labels: LabelMode) -> Element<'a, Message> {
     container(button_face(item.icon(), label, labels, true))
         .padding(PAD_ICON_BTN)
         .style(theme::ContainerClass::SelectMenu.style())

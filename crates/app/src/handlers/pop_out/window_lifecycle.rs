@@ -495,6 +495,7 @@ impl ReadyApp {
 
     /// Leave settings and the calendar so the reading pane is on screen.
     pub(super) fn show_mail_view(&mut self) -> Task<Message> {
+        self.side_panel.library_open = false;
         if self.active_chat.take().is_some() {
             self.chat_timeline = None;
             let _ = self.chat_generation.next();

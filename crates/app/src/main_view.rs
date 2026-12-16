@@ -229,6 +229,12 @@ impl ReadyApp {
     /// rail, and the floating panes for the current mode.
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub(crate) fn view_main_layout(&self) -> Element<'_, Message> {
+        if self.side_panel.library_open {
+            return ui::side_panel::extensions::library(
+                &self.settings,
+                self.inline_compose_for_selected_thread().is_some(),
+            );
+        }
         let search = ui::search_scope::search_field(
             &self.search_scope,
             &self.search_scope_in_effect(),
@@ -305,7 +311,7 @@ impl ReadyApp {
             &self.toolbar,
             &self.registry,
             &ctx,
-            self.side_panel.open,
+            (self.side_panel.open, &self.window.extensions),
             &self.sidebar.selection,
             self.move_menu.as_ref(),
             self.category_menu.as_ref(),

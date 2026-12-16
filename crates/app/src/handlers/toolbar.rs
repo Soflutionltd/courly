@@ -8,6 +8,7 @@ use crate::ui::toolbar::{ToolbarEvent, ToolbarMessage};
 impl ReadyApp {
     pub(crate) fn handle_toolbar(&mut self, message: ToolbarMessage) -> Task<Message> {
         match self.toolbar.update(message) {
+            Some(ToolbarEvent::OpenExtension(id)) => self.open_panel_extension(id),
             Some(ToolbarEvent::Execute(id)) => self.handle_execute_command(id),
             Some(ToolbarEvent::LayoutChanged(json)) => self.persist_toolbar_layout(json),
             None => Task::none(),

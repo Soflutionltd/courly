@@ -55,6 +55,14 @@ impl ReadyApp {
                 status,
                 window_id,
             } => {
+                if self.side_panel.library_open && window_id == self.main_window_id {
+                    if key == iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape) {
+                        return self.handle_side_panel(
+                            crate::ui::side_panel::SidePanelMessage::BackToMail,
+                        );
+                    }
+                    return Task::none();
+                }
                 // Pre-send confirmation dialog takes Escape ("Return to message")
                 // and Cmd+Enter ("Send anyway") for both pop-out and inline compose.
                 let active_compose_id = if window_id != self.main_window_id {

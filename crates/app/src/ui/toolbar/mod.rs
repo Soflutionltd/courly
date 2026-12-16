@@ -21,7 +21,7 @@ fn shows_not_junk(selection: &SidebarSelection, customizing: bool) -> bool {
 }
 
 /// A button the toolbar can hold. Stored by name in `toolbar_layout`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolbarItem {
     Delete,
@@ -48,6 +48,7 @@ pub enum ToolbarItem {
     Undo,
     Redo,
     Unsubscribe,
+    Extension(String),
 }
 
 impl ToolbarItem {
@@ -76,8 +77,8 @@ impl ToolbarItem {
         Self::Unsubscribe,
     ];
 
-    pub fn command(self) -> CommandId {
-        match self {
+    fn command(&self) -> Option<CommandId> {
+        Some(match self {
             Self::Delete => CommandId::EmailTrash,
             Self::Archive => CommandId::EmailArchive,
             Self::Block => CommandId::EmailBlockSender,
@@ -99,10 +100,11 @@ impl ToolbarItem {
             Self::Undo => CommandId::Undo,
             Self::Redo => CommandId::Redo,
             Self::Unsubscribe => CommandId::EmailUnsubscribe,
-        }
+            Self::Extension(_) => return None,
+        })
     }
 
-    fn icon<'a>(self) -> iced::widget::Text<'a> {
+    fn icon<'a>(&self) -> iced::widget::Text<'a> {
         match self {
             Self::Delete => icon::trash(),
             Self::Archive => icon::archive(),
@@ -125,6 +127,10 @@ impl ToolbarItem {
             Self::Undo => icon::undo(),
             Self::Redo => icon::redo(),
             Self::Unsubscribe => icon::x(),
+            Self::Extension(id) if id == crate::extension_store::TEMPLATES => {
+                icon::layout_template()
+            }
+            Self::Extension(_) => icon::puzzle(),
         }
     }
 }
@@ -210,7 +216,7 @@ impl ToolbarLayout {
             DropTarget::Before(index) => index,
             DropTarget::End => self.items.len(),
         };
-        if let Some(current) = self.items.iter().position(|&other| other == item) {
+        if let Some(current) = self.items.iter().position(|other| other == &item) {
             self.items.remove(current);
             if current < index {
                 index -= 1;
@@ -221,7 +227,7 @@ impl ToolbarLayout {
 }
 
 /// Where a drag started.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DragSource {
     /// A button on the bar, by position.
     Bar(usize),
@@ -335,18 +341,21 @@ pub struct Toolbar {
     pub overflow_open: bool,
     pub menu: Option<ToolbarMenu>,
     pub customizing: bool,
+    pub extensions_tab: bool,
     pub drag: Option<ToolbarDrag>,
     /// Last pointer position while customizing, so a drag measures its
     /// movement from the press rather than from the first move after it.
     pointer: Option<Point>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum ToolbarMessage {
     ToggleOverflow,
     CloseOverflow,
     /// A button picked from the "…" menu.
     RunFromOverflow(CommandId),
+    SelectExtensions(bool),
+    OpenExtension(String),
     OpenItemMenu {
         index: usize,
         offset: Vector,
@@ -370,6 +379,7 @@ pub enum ToolbarMessage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolbarEvent {
     Execute(CommandId),
+    OpenExtension(String),
     /// The arrangement changed; carries the `toolbar_layout` JSON.
     LayoutChanged(String),
 }
@@ -385,6 +395,15 @@ impl Toolbar {
             ToolbarMessage::CloseOverflow => {
                 self.overflow_open = false;
                 None
+            }
+            ToolbarMessage::SelectExtensions(selected) => {
+                self.extensions_tab = selected;
+                self.drag = None;
+                None
+            }
+            ToolbarMessage::OpenExtension(id) => {
+                self.overflow_open = false;
+                Some(ToolbarEvent::OpenExtension(id))
             }
             ToolbarMessage::RunFromOverflow(id) => {
                 self.overflow_open = false;
@@ -421,6 +440,7 @@ impl Toolbar {
             ToolbarMessage::Customize => {
                 self.menu = None;
                 self.overflow_open = false;
+                self.extensions_tab = false;
                 self.customizing = true;
                 None
             }
@@ -504,7 +524,7 @@ impl Toolbar {
         let before = self.layout.items.clone();
         match (drag.source, drag.target) {
             (DragSource::Bar(index), Some(target)) => {
-                let item = *self.layout.items.get(index)?;
+                let item = self.layout.items.get(index)?.clone();
                 self.layout.place(item, target);
             }
             (DragSource::Bar(index), None) => {
@@ -576,13 +596,17 @@ mod tests {
         source: DragSource,
         over: Option<DropTarget>,
     ) -> Option<ToolbarEvent> {
+        let original = match source {
+            DragSource::Bar(index) => Some(DropTarget::Before(index)),
+            DragSource::Catalog(_) => None,
+        };
         toolbar.update(ToolbarMessage::DragStart(source));
         toolbar.update(ToolbarMessage::CursorMoved(Point::new(10.0, 10.0)));
         toolbar.update(ToolbarMessage::CursorMoved(Point::new(60.0, 12.0)));
         if let Some(target) = over {
             toolbar.update(ToolbarMessage::DragOver(target));
-        } else if let DragSource::Bar(index) = source {
-            toolbar.update(ToolbarMessage::DragLeave(DropTarget::Before(index)));
+        } else if let Some(slot) = original {
+            toolbar.update(ToolbarMessage::DragLeave(slot));
         }
         toolbar.update(ToolbarMessage::DragEnd)
     }
@@ -752,6 +776,42 @@ mod tests {
     }
 
     #[test]
+    fn installed_shortcut_can_move_between_commands_and_survive_restart() {
+        let id = crate::extension_store::TEMPLATES.to_owned();
+        let tile = ToolbarItem::Extension(id.clone());
+        let mut toolbar = bar(&[Delete, Archive]);
+        toolbar.update(ToolbarMessage::SelectExtensions(true));
+        let Some(ToolbarEvent::LayoutChanged(saved)) = drag(
+            &mut toolbar,
+            DragSource::Catalog(tile.clone()),
+            Some(DropTarget::Before(1)),
+        ) else {
+            panic!("missing layout")
+        };
+        assert_eq!(
+            ToolbarLayout::parse(Some(&saved)).items,
+            [Delete, tile.clone(), Archive]
+        );
+        drag(
+            &mut toolbar,
+            DragSource::Catalog(tile.clone()),
+            Some(DropTarget::End),
+        );
+        assert_eq!(toolbar.layout.items, [Delete, Archive, tile]);
+        toolbar.update(ToolbarMessage::Done);
+        toolbar.update(ToolbarMessage::ToggleOverflow);
+        assert_eq!(
+            toolbar.update(ToolbarMessage::OpenExtension(id.clone())),
+            Some(ToolbarEvent::OpenExtension(id))
+        );
+        assert!(!toolbar.overflow_open);
+        toolbar.update(ToolbarMessage::Customize);
+        assert!(!toolbar.extensions_tab);
+        drag(&mut toolbar, DragSource::Bar(2), None);
+        assert_eq!(toolbar.layout.items, [Delete, Archive]);
+    }
+
+    #[test]
     fn reset_restores_the_default_bar() {
         let mut toolbar = bar(&[Pin]);
         assert!(toolbar.update(ToolbarMessage::Reset).is_some());
@@ -763,7 +823,7 @@ mod tests {
     fn every_button_runs_a_registered_command() {
         let registry = cmdk::CommandRegistry::new();
         for item in ToolbarItem::ALL {
-            let desc = registry.get(item.command());
+            let desc = registry.get(item.command().expect("built-in command"));
             assert!(desc.is_some(), "{item:?} has no registered command");
             assert!(
                 desc.is_some_and(|desc| !desc.label.is_empty()),

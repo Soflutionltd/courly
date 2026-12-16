@@ -18,7 +18,7 @@ use crate::ui::widgets;
 /// Empty title bar space that moves the window when pressed and zooms it
 /// on a double click, since the system title bar is transparent and
 /// covered by this one.
-fn drag_area<'a>(width: Length) -> Element<'a, Message> {
+pub(super) fn drag_area<'a>(width: Length) -> Element<'a, Message> {
     mouse_area(container(Space::new()).width(width).height(Length::Fill))
         .on_press(Message::DragMainWindow)
         .on_double_click(Message::ToggleMaximizeMainWindow)
@@ -91,6 +91,16 @@ pub fn app_rail<'a>(
                 Message::SetAppMode(AppMode::Calendar)
             ),
             widgets::rail_button(icon::check(), commitments_open, Message::OpenCommitments),
+            iced::widget::tooltip(
+                widgets::rail_button(
+                    icon::puzzle(),
+                    false,
+                    Message::SidePanel(crate::ui::side_panel::SidePanelMessage::Manage)
+                ),
+                iced::widget::text(rust_i18n::t!("ext.library")).size(crate::ui::layout::TEXT_MD),
+                iced::widget::tooltip::Position::Right,
+            )
+            .style(theme::ContainerClass::SelectMenu.style()),
             Space::new().height(Length::Fill),
             widgets::rail_button(icon::settings(), settings_open, Message::ToggleSettings),
         ]

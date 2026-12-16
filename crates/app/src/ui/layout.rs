@@ -148,6 +148,7 @@ pub const MOVE_MENU_WIDTH: f32 = 300.0;
 pub const DRAG_GHOST_MAX_WIDTH: f32 = 280.0;
 /// Customize-toolbar panel under the ribbon.
 pub const TOOLBAR_CUSTOMIZE_WIDTH: f32 = 860.0;
+pub const TOOLBAR_CATALOG_HEIGHT: f32 = 220.0;
 pub const TOOLBAR_CUSTOMIZE_COLUMNS: usize = 4;
 /// Drop slot after the last button while customizing.
 pub const TOOLBAR_END_SLOT_WIDTH: f32 = 120.0;

@@ -1,11 +1,11 @@
 //! Signed, data-only desktop packages. No installers, paths or executable
 //! names come from a catalog. All network access stays in the host.
+use crate::updater::{is_newer, verify_signature};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use crate::updater::{is_newer, verify_signature};
 
 pub const TEMPLATES: &str = "org.soflution.templates";
 const BASE: &str = "https://raw.githubusercontent.com/Soflutionltd/courly/courly-extensions";
@@ -376,7 +376,7 @@ pub async fn refresh(
 use crate::app::ReadyApp;
 use crate::message::Message;
 use crate::ui::settings::SettingsMessage;
-use crate::ui::side_panel::extensions::{Registry, Status, Change};
+use crate::ui::side_panel::extensions::{Change, Registry, Status};
 use iced::Task;
 use rust_i18n::t;
 use std::sync::Arc;
@@ -445,6 +445,11 @@ impl ReadyApp {
                 }
                 market.note = None;
                 return self.commit_extensions(next);
+            }
+            Action::Launch(id) if id == TEMPLATES && self.side_panel.library_open => {
+                let back =
+                    self.handle_side_panel(crate::ui::side_panel::SidePanelMessage::BackToMail);
+                return Task::batch([back, self.open_panel_extension(id.clone())]);
             }
             Action::Launch(id) => return self.open_workspace(id),
             Action::Browse if market.catalog.is_some() => return Task::none(),
@@ -690,6 +695,36 @@ mod tests {
             .expect("signed test catalog")
             .entries
             .remove(0)
+    }
+
+    #[test]
+    fn shortcuts_require_an_installed_active_package_but_not_a_sidebar_pin() {
+        use crate::ui::side_panel::extensions::Change;
+        let mut registry = Registry::default();
+        assert!(registry.shortcut_label(TEMPLATES).is_none());
+        let current = entry();
+        registry.packages.insert(
+            TEMPLATES.into(),
+            Installed {
+                file_sha256: current.sha256.clone(),
+                current,
+                enabled: true,
+                blocked: None,
+                previous: None,
+            },
+        );
+        registry.apply(Change::Install);
+        registry.apply(Change::Calendar(false));
+        registry.apply(Change::Compose(false));
+        registry.apply(Change::Pin(false));
+        assert!(registry.shortcut_label(TEMPLATES).is_some());
+        assert!(registry.shortcut_label("uninstalled").is_none());
+        registry.apply(Change::Enable(false));
+        assert!(registry.shortcut_label(TEMPLATES).is_none());
+        registry.apply(Change::Enable(true));
+        assert!(registry.shortcut_label(TEMPLATES).is_some());
+        registry.apply(Change::Uninstall);
+        assert!(registry.shortcut_label(TEMPLATES).is_none());
     }
 
     #[test]
