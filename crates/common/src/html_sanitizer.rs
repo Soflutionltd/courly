@@ -302,6 +302,22 @@ fn build_ammonia() -> ammonia::Builder<'static> {
 
 static AMMONIA: LazyLock<ammonia::Builder<'static>> = LazyLock::new(build_ammonia);
 
+/// Outgoing signatures can link a telephone number without granting
+/// additional URL schemes to received messages.
+pub fn sanitize_outgoing_signature(html: &str) -> String {
+    static SIGNATURE: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
+        let mut builder = build_ammonia();
+        builder.url_schemes(
+            ["http", "https", "mailto", "cid", "tel"]
+                .into_iter()
+                .collect(),
+        );
+        builder
+    });
+    let body = strip_amp_elements(&strip_dangerous_elements(&inline_css(html)));
+    SIGNATURE.clean(&body).to_string()
+}
+
 fn whitelist_sanitize(html: &str) -> String {
     AMMONIA.clean(html).to_string()
 }

@@ -361,6 +361,119 @@ pub fn compose_draft(
     })
 }
 
+fn append_signature(
+    html: &mut String,
+    plain: &mut String,
+    images: &mut Vec<(String, Vec<u8>)>,
+    signature: &str,
+    fallback: Option<&str>,
+    nonce: &str,
+) -> Result<(), String> {
+    if signature.trim().is_empty() {
+        return Ok(());
+    }
+    let signature = signature
+        .strip_prefix("<!--courly-rule:")
+        .and_then(|s| s.split_once("-->"))
+        .map_or(signature, |(_, body)| body);
+    if signature.len() > 2 * 1024 * 1024 {
+        return Err("Signature too large".to_owned());
+    }
+    let processed = common::signature_images::process_signature_images(signature);
+    let mut fragment = processed.html;
+    for (index, image) in processed.images.into_iter().enumerate() {
+        if !matches!(
+            image_mime_type(&image.data),
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+        ) {
+            return Err("Unsupported signature image".into());
+        }
+        let cid = format!("sig{index}.{nonce}@courly");
+        fragment = fragment.replace(
+            &format!("inline-image:{}", image.content_hash),
+            &format!("cid:{cid}"),
+        );
+        images.push((cid, image.data));
+    }
+    html.push_str("<br><div>");
+    let body = common::html_sanitizer::sanitize_outgoing_signature(&fragment);
+    if body.to_ascii_lowercase().contains("src=\"data:") {
+        return Err("Malformed signature image".to_owned());
+    }
+    html.push_str(&body);
+    html.push_str("</div>");
+    let text = fallback
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| html_to_plain_text(signature));
+    if !text.trim().is_empty() {
+        plain.push_str("\n\n");
+        plain.push_str(&text);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod signature_tests {
+    use super::*;
+    #[test]
+    fn signature_before_quote_and_inline_photo() {
+        let mut html = "Body".to_string();
+        let mut plain = html.clone();
+        let mut images = vec![];
+        append_signature(
+            &mut html,
+            &mut plain,
+            &mut images,
+            r#"<b>Jane</b><img src="data:image/png;base64,iVBORw0KGgo="/>"#,
+            Some("Jane"),
+            "draft",
+        )
+        .unwrap();
+        assert_eq!(plain, "Body\n\nJane");
+        assert!(html.contains("cid:sig0.draft@courly"));
+        assert!(!html.contains("base64"));
+        assert_eq!(images[0].0, "sig0.draft@courly");
+    }
+    #[test]
+    fn rule_and_unsafe_markup_never_leave_the_phone() {
+        let mut html = String::new();
+        append_signature(&mut html,&mut String::new(),&mut vec![],r#"<!--courly-rule:private--><p onclick="test()">Jane</p><script>test()</script><img src="data:image/png;base64,!!!">"#,None,"draft").unwrap();
+        assert!(html.contains("Jane"));
+        for forbidden in ["private", "script", "onclick", "base64"] {
+            assert!(!html.contains(forbidden))
+        }
+    }
+    #[test]
+    fn outgoing_phone_number_remains_callable() {
+        let mut html = String::new();
+        append_signature(
+            &mut html,
+            &mut String::new(),
+            &mut vec![],
+            r#"<a href="tel:+33199001234">Call</a>"#,
+            None,
+            "draft",
+        )
+        .unwrap();
+        assert!(html.contains("tel:+33199001234"));
+    }
+    #[test]
+    fn bogus_photo_cannot_become_attachment() {
+        assert!(
+            append_signature(
+                &mut String::new(),
+                &mut String::new(),
+                &mut vec![],
+                r#"<img src="data:image/png;base64,YWJj"/>"#,
+                None,
+                "draft"
+            )
+            .is_err()
+        );
+    }
+}
+
 /// Hand the mail to the engine, which journals it and sends it, retrying
 /// while the network is down.
 pub fn send_mail(data_dir: String, mail: OutgoingMail) -> Result<(), String> {
@@ -376,6 +489,19 @@ pub fn send_mail(data_dir: String, mail: OutgoingMail) -> Result<(), String> {
     }
     let dir = Path::new(&data_dir);
     let (email, display_name) = account_email(dir, &mail.account_id)?;
+    let signature = {
+        let connection = open_read_only(&dir.join(db::db::DB_FILE_NAME))?;
+        db::db::queries_extra::signature_for_mobile(
+            &ReadConn::from_raw(&connection),
+            &mail.account_id,
+            &email,
+            !matches!(mail.mode, ComposeMode::New),
+            match to.as_slice() {
+                [address] if cc.is_empty() && bcc.is_empty() => Some(address.as_str()),
+                _ => None,
+            },
+        )?
+    };
     let from = match display_name.filter(|name| !name.trim().is_empty()) {
         Some(name) => format!("{name} <{email}>"),
         None => email,
@@ -384,6 +510,32 @@ pub fn send_mail(data_dir: String, mail: OutgoingMail) -> Result<(), String> {
     let mut body_html = plain_text_body(mail.body_text.trim_end());
     let mut body_text = mail.body_text.trim_end().to_owned();
     let mut images = Vec::new();
+    let send_id = PlanId::new_v7();
+    if let Some(signature) = signature {
+        let start = body_html.len();
+        if let Err(reason) = append_signature(
+            &mut body_html,
+            &mut body_text,
+            &mut images,
+            &signature.body_html,
+            signature.body_text.as_deref(),
+            &send_id.to_string(),
+        ) {
+            log::warn!("Rendering the signature as text: {reason}");
+            images.clear();
+            body_html.truncate(start);
+            let text = signature
+                .body_text
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| html_to_plain_text(&signature.body_html));
+            if !text.trim().is_empty() {
+                body_html.push_str("<br>");
+                body_html.push_str(&plain_text_body(&text));
+                body_text.push_str("\n\n");
+                body_text.push_str(&text)
+            }
+        }
+    }
     let (intent, in_reply_to, thread_id, source_message_id) = match (&mail.mode, mail.reply_source)
     {
         (ComposeMode::New, _) => (SendIntent::New, None, None, None),
@@ -394,7 +546,7 @@ pub fn send_mail(data_dir: String, mail: OutgoingMail) -> Result<(), String> {
             body_html.push_str(&original.quote.html);
             body_text.push_str("\n\n");
             body_text.push_str(&original.quote.text);
-            images = original.quote.images;
+            images.extend(original.quote.images);
             (
                 SendIntent::Reply,
                 original
@@ -408,7 +560,6 @@ pub fn send_mail(data_dir: String, mail: OutgoingMail) -> Result<(), String> {
         }
     };
 
-    let send_id = PlanId::new_v7();
     let attachments = stage_inline_images(dir, send_id, &images)?;
     let request = SendWireRequest {
         send_id,

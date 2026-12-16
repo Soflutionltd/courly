@@ -12,6 +12,39 @@ const SIG_COLS: &str = "id, account_id, name, body_html, body_text, \
     is_default, is_reply_default, sort_order, source, server_id, \
     server_html_hash, last_synced_at, created_at";
 
+/// Resolve an offline signature on an existing read-only connection.
+pub fn signature_for_mobile(
+    conn: &crate::db::ReadConn<'_>,
+    account: &str,
+    email: &str,
+    reply: bool,
+    recipient: Option<&str>,
+) -> Result<Option<DbSignature>, String> {
+    let (direct, domain): (Option<String>, Option<String>) = recipient
+        .and_then(|address| {
+            let normalized = address.trim().to_ascii_lowercase();
+            let (_, host) = normalized.split_once('@')?;
+            let marker = |key: &str| {
+                format!(
+                    "<!--courly-rule:{}-->%",
+                    crate::blob_hash::BlobHash::hash(key.as_bytes())
+                )
+            };
+            Some((Some(marker(&normalized)), Some(marker(&format!("@{host}")))))
+        })
+        .unwrap_or_default();
+    let sql = format!(
+        "SELECT {SIG_COLS} FROM signatures
+        WHERE account_id = ?1 AND (
+          id IN (SELECT signature_id FROM send_as_aliases WHERE account_id=?1 AND email=?2)
+          OR is_default=1 OR (?3 AND is_reply_default=1) OR body_html LIKE ?4 OR body_html LIKE ?5)
+        ORDER BY CASE WHEN body_html LIKE ?4 THEN 0 WHEN body_html LIKE ?5 THEN 1
+          WHEN id IN (SELECT signature_id FROM send_as_aliases WHERE account_id=?1 AND email=?2)
+          THEN 2 WHEN ?3 AND is_reply_default=1 THEN 3 ELSE 4 END, sort_order, id LIMIT 1"
+    );
+    query_one(conn, &sql, &[&account, &email, &reply, &direct, &domain])
+}
+
 pub async fn db_get_signatures_for_account(
     db: &WriterPool,
     account_id: String,
