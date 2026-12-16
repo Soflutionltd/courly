@@ -137,18 +137,24 @@ pub fn apply_mailbox_signature_sync_sync(
         .map_err(|e| format!("delete signature gone from the mailbox: {e}"))?;
     }
     for row in &write.pulled {
-        tx.execute(
+        // Remote keys belong to a mailbox. Local keys are global, including Gmail mirrors.
+        let changed = tx.execute(
             "INSERT INTO signatures \
              (id, account_id, name, body_html, body_text, is_default, is_reply_default, \
               sort_order, server_id, source, server_html_hash, last_synced_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
+             VALUES (COALESCE( \
+                (SELECT id FROM signatures WHERE account_id = ?2 AND COALESCE(server_id, id) = ?9 AND source <> ?13), \
+                CASE WHEN EXISTS (SELECT 1 FROM signatures WHERE id = ?1) THEN ?14 ELSE ?1 END \
+             ), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
              ON CONFLICT(id) DO UPDATE SET \
                name = excluded.name, body_html = excluded.body_html, \
                body_text = excluded.body_text, is_default = excluded.is_default, \
                is_reply_default = excluded.is_reply_default, \
                sort_order = excluded.sort_order, server_id = excluded.server_id, \
                source = excluded.source, server_html_hash = excluded.server_html_hash, \
-               last_synced_at = excluded.last_synced_at",
+               last_synced_at = excluded.last_synced_at \
+             WHERE signatures.account_id = excluded.account_id \
+               AND COALESCE(signatures.server_id, signatures.id) = excluded.server_id AND signatures.source <> ?13",
             params![
                 row.id,
                 account_id,
@@ -162,9 +168,14 @@ pub fn apply_mailbox_signature_sync_sync(
                 MAILBOX_SOURCE,
                 row.synced_hash,
                 now,
+                GMAIL_SOURCE,
+                uuid::Uuid::new_v4().to_string(),
             ],
         )
         .map_err(|e| format!("write signature from the mailbox: {e}"))?;
+        if changed != 1 {
+            return Err("Signature does not belong to this mailbox".to_owned());
+        }
     }
     for mark in &write.marked {
         tx.execute(
@@ -231,6 +242,61 @@ mod tests {
             sort_order: 2,
             synced_hash: Some("hash".to_owned()),
         }
+    }
+
+    #[test]
+    fn resolving_competing_defaults_updates_the_original_local_row() {
+        let raw = open_with_account();
+        let conn = WriteConn::from_raw(&raw);
+        let id = insert(&conn, "Local");
+        raw.execute("UPDATE signatures SET is_default = 1 WHERE id = ?1", [&id])
+            .expect("default");
+        let mut local = pulled(&id, "Local");
+        local.is_default = false;
+        let write = MailboxSignatureWrite {
+            pulled: vec![pulled("remote", "Remote"), local.clone()],
+            ..MailboxSignatureWrite::default()
+        };
+        apply_mailbox_signature_sync_sync(&conn, "acc", &write, 1).expect("sync");
+        let rows = mailbox_signature_rows_sync(&conn.as_read(), "acc").expect("rows");
+        assert_eq!(rows.len(), 2);
+        assert!(rows.contains(&local));
+        assert_eq!(rows.iter().filter(|row| row.is_default).count(), 1);
+    }
+
+    #[test]
+    fn identical_remote_ids_do_not_cross_mailboxes() {
+        let raw = open_with_account();
+        raw.execute(
+            "INSERT INTO accounts (id, email, provider) VALUES ('other', 'other@example.com', 'graph')",
+            [],
+        ).expect("second account");
+        let conn = WriteConn::from_raw(&raw);
+        let rows = |account| mailbox_signature_rows_sync(&conn.as_read(), account).expect("rows");
+        for (account, name) in [("acc", "First"), ("other", "Second"), ("other", "Revised")] {
+            let write = MailboxSignatureWrite {
+                pulled: vec![pulled("same-id", name)],
+                ..MailboxSignatureWrite::default()
+            };
+            apply_mailbox_signature_sync_sync(&conn, account, &write, 1).expect("pull");
+        }
+        let other = rows("other");
+        assert_eq!(other.len(), 1);
+        assert_eq!(other[0].name, "Revised");
+        assert_ne!(other[0].id, "same-id");
+        assert_eq!(other[0].server_id.as_deref(), Some("same-id"));
+        db_delete_signature_sync(&conn, &other[0].id).expect("delete");
+        assert!(rows("other").is_empty());
+        assert_eq!(rows("acc"), vec![pulled("same-id", "First")]);
+        assert!(
+            signature_tombstones_sync(&conn.as_read(), "acc")
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            signature_tombstones_sync(&conn.as_read(), "other").unwrap(),
+            ["same-id"]
+        );
     }
 
     #[test]
