@@ -1946,10 +1946,45 @@
       }
       #highlight .photoAction { display: flex; padding: 0 8px; min-height: 27px; align-items: center; gap: 5px; font-size: 12px }
       #highlight .photoTools button:hover { color: var(--accent); background: #3685ef20 }
+      #top .crumb { min-width: 0 }
+      #top .crumb > button { flex-shrink: 0 }
+      #top #name { min-width: 0 }
+      #top [data-do="mail"] { color: var(--accent) }
+      #exitDialog {
+        color: var(--text);
+        background: white;
+        width: min(440px, calc(100vw - 28px));
+        padding: 24px;
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        box-shadow: 0 18px 62px #0e234534;
+      }
+      #exitDialog::backdrop { background: #10244150 }
+      #exitDialog h2 { font-size: 17px; line-height: 1.35; margin: 0; overflow-wrap: anywhere }
+      #exitDialog p { color: var(--muted); line-height: 1.5; margin: 8px 0 0 }
+      #exitDialog label { display: grid; gap: 6px; margin-top: 14px }
+      #exitDialog footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px }
+      #exitDialog button { min-height: 34px; padding: 0 12px }
+      #exitDialog [data-do="discard"] { color: #bc3139; margin-right: auto }
+      @media (prefers-color-scheme: dark) {
+        #exitDialog, #exitDialog input { background: #1b2533 }
+        #exitDialog [data-do="discard"] { color: #ff989f }
+      }
+      @media (max-width: 1290px) {
+        #top .crumb [data-do="mail"] span { display: none }
+      }
+      @media (max-width: 1060px) {
+        #top .crumb [data-do="back"] span { display: none }
+      }
+      @media (max-width: 440px) {
+        #exitDialog footer { flex-direction: column-reverse }
+        #exitDialog button { width: 100% }
+      }
     </style>
   </head>
   <body>
     <div id="root"></div>
+    <dialog id="exitDialog" aria-labelledby="exitTitle" aria-describedby="exitHint"></dialog>
     <script nonce="courlyStudio">
       ;(() => {
         "use strict"
@@ -1967,6 +2002,7 @@
           last,
           dirty,
           pending,
+          exitAfterSave,
           section = 0,
           query = "",
           savedSelection,
@@ -1996,10 +2032,37 @@
               "Action impossible. Vérifiez le contenu et le brouillon ouvert.",
             ),
           )
-        const back = () =>
-          page === "library" || ["copy", "compose", "fill"].includes(db.mode)
-            ? post("close")
-            : library()
+        const exitDialog = $("#exitDialog")
+        const leave = (destination) => destination === "mail" ? post("close") : library()
+        function requestExit(destination) {
+          if (!dirty) return leave(destination)
+          const compose = db.mode === "compose"
+          const name = draft.name.trim()
+          const title = compose
+            ? t("Apply changes to the draft?", "Appliquer les modifications au brouillon ?")
+            : name
+              ? t(`Save changes to “${name}”?`, `Enregistrer les modifications de « ${name} » ?`)
+              : t("Save this template?", "Enregistrer ce modèle ?")
+          const hint = destination === "mail"
+            ? t("You’ll return to your mail. Unsaved changes will be lost.", "Vous reviendrez au courrier. Les modifications non enregistrées seront perdues.")
+            : t("You’ll return to your templates. Unsaved changes will be lost.", "Vous reviendrez aux modèles. Les modifications non enregistrées seront perdues.")
+          const nameField = compose || name ? "" :
+            `<label>${t("Template name", "Nom du modèle")}<input id="exitName" required autofocus></label>`
+          exitDialog.dataset.destination = destination
+          exitDialog.innerHTML = `<h2 id="exitTitle">${esc(title)}</h2><p id="exitHint">${hint}</p>${nameField}<footer>` +
+            button("discard", t("Don’t save", "Ne pas enregistrer")) +
+            button("cancelExit", t("Cancel", "Annuler"), "outline") +
+            button("saveExit", compose ? t("Apply to draft", "Appliquer au brouillon") : t("Save", "Enregistrer"), "primary") +
+            "</footer>"
+          exitDialog.showModal()
+          if (!nameField) $('#exitDialog [data-do="saveExit"]').focus()
+        }
+        exitDialog.onkeydown = (event) => {
+          if (event.key === "Enter" && event.target.id === "exitName") {
+            event.preventDefault()
+            $('#exitDialog [data-do="saveExit"]').click()
+          }
+        }
         const doc = () => $("#canvas").contentDocument
         const body = () => doc().body
         const focus = () => $("#canvas").contentWindow.focus()
@@ -2969,7 +3032,11 @@
           highlightObserver?.disconnect()
           const visual = mode === "visual",
             preview = mode === "preview"
-          const header = `<header id="top"><div class="crumb">${iconButton("back", "chevron-left", t("Templates", "Modèles"), "nav")}${I("chevron-right", 13)}${compose ? t("Draft", "Brouillon") : `<input id="name" aria-label="${t("Template name", "Nom du modèle")}" placeholder="${t("Template name", "Nom du modèle")}" value="${esc(draft.name)}">`}<span id="back" class="blue" ${dirty ? "" : "hidden"}>●</span></div>
+          const mailLabel = t("Back to mail", "Retour au courrier")
+          const libraryLabel = t("Templates", "Modèles")
+          const navigation = `<button data-do="mail" title="${mailLabel}" aria-label="${mailLabel}">${I("arrow-left", 16)}<span>${mailLabel}</span></button>` +
+            (compose || db.mode === "copy" ? "" : `<button data-do="back" title="${libraryLabel}" aria-label="${libraryLabel}">${I("folder-open", 16)}<span>${libraryLabel}</span></button>`)
+          const header = `<header id="top"><div class="crumb">${navigation}${I("chevron-right", 13)}${compose ? t("Draft", "Brouillon") : `<input id="name" aria-label="${t("Template name", "Nom du modèle")}" placeholder="${t("Template name", "Nom du modèle")}" value="${esc(draft.name)}">`}<span id="back" class="blue" ${dirty ? "" : "hidden"}>●</span></div>
  <div class="segment modes">${["visual", "rich", "code"].map((k, i) => iconButton(k, ["layout-template", "type", "code-xml"][i], [t("Visual", "Visuel"), t("Rich text", "Texte enrichi"), "HTML"][i], mode === k ? "on" : "mode")).join("")}</div>
  <div class="bar">${editable() ? iconButton("undo", "undo-2", t("Undo", "Annuler")) + iconButton("redo", "redo-2", t("Redo", "Rétablir")) : ""}${iconButton("preview", preview ? "arrow-left" : "eye", preview ? t("Edit", "Modifier") : t("Preview", "Aperçu"), "outline")}${compose ? "" : iconButton("save", "check", t("Save", "Enregistrer"), "primary")}${iconButton("apply", "send", compose ? t("Apply to draft", "Appliquer au brouillon") : t("Insert", "Insérer"), compose ? "primary" : "icon")}</div></header>`
           const device = (id, icon, label) =>
@@ -3502,12 +3569,33 @@
             page === "editor"
           ) {
             e.preventDefault()
-            document.querySelector('[data-do="save"]')?.click()
+            document.querySelector(exitDialog.open ? '#exitDialog [data-do="saveExit"]' : '[data-do="save"]')?.click()
           }
         }
         document.onclick = (e) => {
-          const act = e.target.closest("[data-do]")?.dataset.do
+          let act = e.target.closest("[data-do]")?.dataset.do
           if (!act || pending) return
+          let destination
+          if (exitDialog.open) {
+            if (act === "cancelExit") return exitDialog.close()
+            destination = exitDialog.dataset.destination
+            if (act === "discard") {
+              exitDialog.close()
+              clearRecovery()
+              dirty = false
+              return leave(destination)
+            }
+            if (act !== "saveExit") return
+            const name = $("#exitName")
+            if (name) {
+              name.value = name.value.trim()
+              if (!name.reportValidity()) return
+              $("#name").value = draft.name = name.value
+              touch()
+            }
+            exitDialog.close()
+            act = db.mode === "compose" ? "apply" : "save"
+          }
           if (act === "newRich") {
             start()
             editor("rich")
@@ -3563,19 +3651,9 @@
             previewFrom = mode
             return editor("preview")
           }
-          if (act === "back") {
-            if (!dirty) return back()
-            $("#notice").innerHTML =
-              t("Leave without saving? ", "Quitter sans enregistrer ? ") +
-              button("discard", t("Discard changes", "Abandonner")) +
-              button("cancel", t("Stay", "Rester"))
-            return
-          }
+          if (act === "mail" || act === "back")
+            return requestExit(act === "mail" || page === "library" ? "mail" : "library")
           if (act === "cancel") return notice("")
-          if (act === "discard") {
-            clearRecovery()
-            return back()
-          }
           if (act === "restore") {
             start({ account: null, ...db.recovery })
             touch()
@@ -3734,6 +3812,7 @@
           if (act === "save" || act === "duplicate") {
             if (!m.name.trim()) return notice(t("Name your template.", "Donnez un nom au modèle."))
             if (act === "duplicate") m.id = null
+            exitAfterSave = destination
             pending = m
             root.inert = true
             post("save", m)
@@ -3765,16 +3844,21 @@
             if (page === "library") cards()
             return
           }
-          root.inert = false
           if (payload.recoveryError)
             return notice(
               t("Could not save your recovery copy.", "Échec de la sauvegarde automatique."),
             )
+          if (payload.saved && !pending) return
           if (payload.error) {
+            root.inert = false
+            exitAfterSave = null
             pending = false
             return error()
           }
           if (payload.saved) {
+            root.inert = false
+            const destination = exitAfterSave
+            exitAfterSave = null
             clearRecovery()
             const copied =
               pending.id &&
@@ -3787,6 +3871,7 @@
             if (!draft.account || draft.account === db.defaultAccount) db.templates.unshift(draft)
             pending = false
             dirty = false
+            if (destination && !copied) return leave(destination)
             editor(mode)
             notice(
               copied
