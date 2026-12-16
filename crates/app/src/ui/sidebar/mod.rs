@@ -1654,6 +1654,28 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_parent_preserves_the_visible_subtree() {
+        let mut sidebar = nested_sidebar();
+        let nav = sidebar.nav_state.as_mut().expect("test navigation");
+        let parent = nav
+            .folders
+            .iter_mut()
+            .find(|f| f.id == "g-devis")
+            .expect("visible parent");
+        parent.parent_id = Some("hidden".into());
+        assert_eq!(
+            ids(&sidebar),
+            ["INBOX", "SENT", "TRASH", "g-devis", "other"]
+        );
+        let targets = sidebar.move_targets("acc", "g-devis");
+        assert!(
+            !targets
+                .iter()
+                .any(|t| t.parent_id.as_deref() == Some("child"))
+        );
+    }
+
+    #[test]
     fn leaving_a_target_or_canceling_does_not_move_a_folder() {
         for end in [
             SidebarMessage::DragCancel,

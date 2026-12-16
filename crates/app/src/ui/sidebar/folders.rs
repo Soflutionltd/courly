@@ -143,13 +143,15 @@ pub(super) fn is_folder_active(
         )
 }
 
-/// Depth-first ordering for tree rendering. Orphans (parent_id pointing
-/// at a non-existent folder) are appended as roots.
+/// Treat the first visible folder of a hidden branch as a root, so
+/// its descendants retain their hierarchy and cannot become move targets
+/// for their own ancestor.
 fn tree_sort<'a>(folders: &[&'a NavigationFolder]) -> Vec<TreeNode<'a>> {
+    let visible: HashSet<_> = folders.iter().map(|f| f.id.as_str()).collect();
     let mut children_of: HashMap<Option<&str>, Vec<&NavigationFolder>> = HashMap::new();
     for f in folders {
         children_of
-            .entry(f.parent_id.as_deref())
+            .entry(f.parent_id.as_deref().filter(|id| visible.contains(id)))
             .or_default()
             .push(f);
     }
