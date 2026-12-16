@@ -30,9 +30,8 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // The build server produces an unsigned bundle. Sign it on the Mac.
+            signingConfig = null
         }
     }
 }
