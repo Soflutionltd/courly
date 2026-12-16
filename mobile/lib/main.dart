@@ -33,6 +33,7 @@ class CourlyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      debugShowCheckedModeBanner: false,
       title: 'Courly',
       theme: CourlyTheme.light(),
       darkTheme: CourlyTheme.dark(),
