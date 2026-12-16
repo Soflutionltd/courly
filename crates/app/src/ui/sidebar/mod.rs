@@ -1204,17 +1204,14 @@ impl Sidebar {
     }
 
     pub(crate) fn account_switcher(&self) -> Element<'_, SidebarMessage> {
-        if self.shared_mailboxes.is_empty() {
-            return scope_dropdown(self);
+        let mut controls = row![].spacing(SPACE_XXS).align_y(Alignment::Center);
+        if !self.shared_mailboxes.is_empty() {
+            controls = controls.push(scope::folders_toggle(self.folders_expanded));
         }
-        row![
-            scope::folders_toggle(self.folders_expanded),
-            container(scope_dropdown(self)).width(Length::Fill),
-            widgets::add_button(SidebarMessage::AddAccount),
-        ]
-        .spacing(SPACE_XXS)
-        .align_y(Alignment::Center)
-        .into()
+        controls
+            .push(container(scope_dropdown(self)).width(Length::Fill))
+            .push(widgets::add_button(SidebarMessage::AddAccount))
+            .into()
     }
     pub(crate) fn folder_content(&self, external_switcher: bool) -> Element<'_, SidebarMessage> {
         let header_row = (!external_switcher && !self.shared_mailboxes.is_empty())
