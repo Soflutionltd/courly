@@ -92,21 +92,20 @@ pub(crate) async fn drain_blocked_senders(ctx: &ActionContext, sync_runtime: Opt
         return;
     }
 
-    let operations = found
-        .iter()
-        .map(|thread| {
-            (
-                thread.account_id.clone(),
-                thread.thread_id.clone(),
-                MailOperation::SetSpam { to: true },
-            )
-        })
-        .collect();
-    let outcomes = batch_execute(ctx, sync_runtime, operations).await;
-
     let mut moved = 0usize;
-    for (thread, outcome) in found.into_iter().zip(outcomes) {
-        if let ActionOutcome::Failed { error } = &outcome {
+    for thread in found {
+        // An inbox thread can contain both blocked and wanted senders.
+        let scoped = ActionContext {
+            only_messages: Some(thread.message_ids.clone().into()),
+            ..ctx.clone()
+        };
+        let operations = vec![(
+            thread.account_id.clone(),
+            thread.thread_id.clone(),
+            MailOperation::SetSpam { to: true },
+        )];
+        let outcomes = batch_execute(&scoped, sync_runtime, operations).await;
+        if let Some(ActionOutcome::Failed { error }) = outcomes.first() {
             log::warn!(
                 "blocked sender sweep: spam {}/{} failed: {}",
                 thread.account_id,
