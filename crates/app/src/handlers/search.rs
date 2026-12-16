@@ -5,9 +5,9 @@ use rust_i18n::t;
 use service_api::{PinnedSearchCreateOrUpdateParams, PinnedSearchUpdateParams, PinnedThreadRef};
 
 use crate::db::{self, Thread};
-use crate::ui::search_scope::{SearchScopeChoice, SearchScopeMessage};
+use crate::ui::search_scope::{SearchScopeChoice, SearchScopeMessage, SearchScopeState};
 use crate::ui::search_suggest::{SearchSuggestMessage, SuggestRow};
-use crate::ui::sidebar::truncate_query;
+use crate::ui::sidebar::{Sidebar, truncate_query};
 use crate::ui::thread_list::{ServerSearchStatus, ThreadListMode};
 use crate::{Message, ReadyApp};
 use rtsk::contacts::search::ContactOrigins;
@@ -297,6 +297,17 @@ fn execution_scope_to_account_scope(scope: &SearchScope) -> AccountScope {
 
 // ── Search handling ────────────────────────────────────
 
+// The sidebar determines where clearing a search returns. The field has
+// its own scope, which must not inherit a previous folder or account.
+fn select_global_inbox(sidebar: &mut Sidebar, scope: &mut SearchScopeState) {
+    sidebar.selected_scope = ViewScope::AllAccounts;
+    sidebar.selection = SidebarSelection::Inbox;
+    sidebar.scope_dropdown_open = false;
+    sidebar.folder_query.clear();
+    scope.reset();
+    scope.menu_open = false;
+}
+
 impl ReadyApp {
     fn record_search_restore_origin(&mut self) {
         if self.thread_list.mode == ThreadListMode::Scope {
@@ -402,7 +413,38 @@ impl ReadyApp {
         )
     }
 
+    /// The title bar stays mounted over Settings. Switch before resolving
+    /// the first query, without loading inbox rows over the live results.
+    fn start_settings_search(&mut self) -> Task<Message> {
+        let mail = self.show_mail_view();
+        self.commitment_list = None;
+        self.release_inline_compose();
+        select_global_inbox(&mut self.sidebar, &mut self.search_scope);
+        self.reset_view_state();
+        self.pending_search = None;
+        self.close_search_menus();
+        let _ = self.thread_list.typeahead.generation.next();
+        self.thread_list.set_threads(Vec::new());
+        self.record_search_restore_origin();
+        self.thread_list.mode = ThreadListMode::Search;
+        let token = self.nav_generation.next();
+        Task::batch([
+            mail,
+            self.fire_navigation_load(token),
+            self.handle_focus_search_bar(),
+        ])
+    }
+
     pub(crate) fn handle_search_query_changed(&mut self, query: String) -> Task<Message> {
+        let navigation = if self.show_settings && !query.trim().is_empty() {
+            self.start_settings_search()
+        } else {
+            Task::none()
+        };
+        Task::batch([navigation, self.update_search_text(query)])
+    }
+
+    fn update_search_text(&mut self, query: String) -> Task<Message> {
         self.search_scope.touch_activity(iced::time::Instant::now());
         self.search_query.set_text(query);
         self.thread_list.search_query = self.search_query.text().to_string();
@@ -886,7 +928,21 @@ impl ReadyApp {
     /// Enter or Show all: the typed words searched, and kept in the history.
     fn execute_typed_search(&mut self) -> Task<Message> {
         let typed = self.search_query.text().to_owned();
-        Task::batch([self.handle_search_execute(), self.remember_search(&typed)])
+        let navigation = if self.show_settings && !self.effective_search_query().is_empty() {
+            let sender = self.search_sender.take();
+            let navigation = self.start_settings_search();
+            self.search_sender = sender;
+            self.search_query.reset(typed.clone());
+            self.thread_list.search_query.clone_from(&typed);
+            navigation
+        } else {
+            Task::none()
+        };
+        Task::batch([
+            navigation,
+            self.handle_search_execute(),
+            self.remember_search(&typed),
+        ])
     }
 
     /// A recent search run again: an address alone shows the person's mail,
@@ -1028,6 +1084,11 @@ impl ReadyApp {
     /// Show the mail a person sent, with the person as a pill and the field
     /// emptied for more words.
     pub(crate) fn show_mail_sent_by(&mut self, address: String) -> Task<Message> {
+        let navigation = if self.show_settings {
+            self.start_settings_search()
+        } else {
+            Task::none()
+        };
         self.record_search_restore_origin();
         self.clear_pinned_search_context();
         self.search_sender = Some(address.clone());
@@ -1042,6 +1103,7 @@ impl ReadyApp {
             self.handle_search_execute(),
             self.handle_focus_search_bar(),
             self.start_server_search(address),
+            navigation,
         ])
     }
 
@@ -1602,6 +1664,7 @@ impl ReadyApp {
     /// This avoids the O(n) clone on every search entry and ensures the
     /// thread list reflects any changes that happened during the search.
     pub(crate) fn restore_folder_view(&mut self) -> Task<Message> {
+        self.pending_search = None;
         self.thread_list.mode = ThreadListMode::Scope;
         self.search_sender = None;
         self.search_query.reset(String::new());
@@ -1903,6 +1966,36 @@ impl ReadyApp {
 mod tests {
     use super::{PersonSide, messages_of_person, sender_query};
     use crate::db::Thread;
+
+    #[test]
+    fn settings_search_leaves_sent_and_resets_both_scopes() {
+        use super::{
+            SearchScopeChoice, SearchScopeState, Sidebar, SidebarSelection, SystemFolder,
+            ViewScope, select_global_inbox,
+        };
+        for choice in [
+            SearchScopeChoice::ActiveFolder,
+            SearchScopeChoice::Mailbox {
+                account_id: "one".into(),
+            },
+        ] {
+            let mut sidebar = Sidebar::new();
+            sidebar.selected_scope = ViewScope::Account("one".into());
+            sidebar.selection = SidebarSelection::Folder(SystemFolder::Sent);
+            sidebar.scope_dropdown_open = true;
+            sidebar.folder_query = "old".into();
+            let mut scope = SearchScopeState::default();
+            scope.set_choice(choice, iced::time::Instant::now());
+            scope.menu_open = true;
+            select_global_inbox(&mut sidebar, &mut scope);
+            assert_eq!(sidebar.selected_scope, ViewScope::AllAccounts);
+            assert_eq!(sidebar.selection, SidebarSelection::Inbox);
+            assert!(sidebar.folder_query.is_empty());
+            assert_eq!(scope.choice, SearchScopeChoice::AllMailboxes);
+            assert!(scope.reset_deadline.is_none());
+            assert!(!scope.menu_open && !sidebar.scope_dropdown_open);
+        }
+    }
 
     #[test]
     fn the_sender_pill_narrows_the_typed_words() {
