@@ -225,32 +225,10 @@ pub(super) fn folder_row_content<'a>(
     text_size: SidebarTextSize,
     density: Density,
 ) -> Element<'a, SidebarMessage> {
-    let mut item_row = row![].spacing(SPACE_XXS).align_y(Alignment::Center);
-
-    if indent > 0.0 {
-        item_row = item_row.push(Space::new().width(indent));
-    }
-
-    if let Some((has_children, is_collapsed)) = tree_state
-        && has_children
-    {
-        let chevron = if is_collapsed {
-            icon::chevron_right()
-        } else {
-            icon::chevron_down()
-        };
-        item_row = item_row.push(
-            button(
-                chevron
-                    .size(ICON_XS)
-                    .style(theme::TextClass::Tertiary.style()),
-            )
-            .on_press(SidebarMessage::ToggleFolderExpand(folder.id.clone()))
-            .padding(SPACE_XXXS)
-            .style(theme::ButtonClass::Ghost.style()),
-        );
-    }
-
+    // The disclosure lives in the existing gutter. Only depth moves the icon.
+    let mut item_row = row![].spacing(SPACE_XS).align_y(Alignment::Center);
+    let mut padding = density.nav_item_padding();
+    padding.left += indent;
     let lbl_style: fn(&iced::Theme) -> text::Style = if active {
         theme::TextClass::Accent.style()
     } else {
@@ -274,10 +252,26 @@ pub(super) fn folder_row_content<'a>(
             .push(widgets::count_badge(folder.unread_count()));
     }
 
-    container(item_row)
-        .padding(density.nav_item_padding())
-        .width(Length::Fill)
-        .into()
+    let base = container(item_row).padding(padding).width(Length::Fill);
+    let Some((true, collapsed)) = tree_state else {
+        return base.into();
+    };
+    let glyph = if collapsed {
+        icon::chevron_right()
+    } else {
+        icon::chevron_down()
+    };
+    let disclosure = button(glyph.size(8).style(theme::TextClass::Tertiary.style()))
+        .padding(0)
+        .on_press(SidebarMessage::ToggleFolderExpand(folder.id.clone()))
+        .style(theme::ButtonClass::Ghost.style());
+    iced::widget::stack![
+        base,
+        container(disclosure)
+            .padding(iced::Padding::new(0.).left(indent))
+            .center_y(Length::Fill)
+    ]
+    .into()
 }
 
 /// A subfolder row: selectable, right-click opens the folder menu, whose
@@ -400,7 +394,7 @@ impl Sidebar {
         })
     }
 
-    fn can_nest(&self, scope: &ViewScope, source: &str, target: &str) -> bool {
+    pub(super) fn can_nest(&self, scope: &ViewScope, source: &str, target: &str) -> bool {
         let (Some(folder), Some(parent)) = (
             self.personal_folder(scope, source),
             self.personal_folder(scope, target),
@@ -536,11 +530,34 @@ pub(super) fn drop_zones<'a>(
             .zone
             .as_ref()
             .is_some_and(|(target, current)| target == id && *current == part);
+        let inside = part == FolderZone::Inside;
+        let allowed = !inside || sidebar.can_nest(scope, source, id);
         let mut area = container(Space::new()).width(Length::Fill).height(height);
-        if active && (part != FolderZone::Inside || sidebar.can_nest(scope, source, id)) {
-            area = area.style(theme::ContainerClass::DropTarget.style());
+        if active && allowed {
+            area = area.style(move |theme: &iced::Theme| {
+                let color = theme.palette().primary.base.color;
+                iced::widget::container::Style {
+                    background: Some(color.scale_alpha(if inside { 0.15 } else { 1.0 }).into()),
+                    border: iced::Border {
+                        color,
+                        width: if inside { 1.5 } else { 0. },
+                        radius: if inside { 6.0.into() } else { 1.5.into() },
+                    },
+                    ..Default::default()
+                }
+            });
         }
         mouse_area(area)
+            .interaction(if allowed {
+                iced::mouse::Interaction::Grabbing
+            } else {
+                iced::mouse::Interaction::NotAllowed
+            })
+            .on_release(SidebarMessage::FolderZoneRelease(
+                scope.clone(),
+                id.to_owned(),
+                part,
+            ))
             .on_enter(SidebarMessage::FolderZoneEnter(
                 scope.clone(),
                 id.to_owned(),
@@ -554,14 +571,58 @@ pub(super) fn drop_zones<'a>(
     };
     let overlay: Element<'a, SidebarMessage> = if edges {
         iced::widget::column![
-            zone(FolderZone::Before, Length::Fixed(SPACE_XXS)),
+            zone(FolderZone::Before, Length::Fixed(3.0)),
             zone(FolderZone::Inside, Length::Fill),
-            zone(FolderZone::After, Length::Fixed(SPACE_XXS)),
+            zone(FolderZone::After, Length::Fixed(3.0)),
         ]
         .height(Length::Fill)
         .into()
     } else {
         zone(FolderZone::Inside, Length::Fill).into()
     };
-    iced::widget::stack![base, overlay].into()
+    let mut layers = iced::widget::stack![base, overlay];
+    if drag
+        .zone
+        .as_ref()
+        .is_some_and(|(target, part)| target == id && *part == FolderZone::Inside)
+        && let Some(target) = sidebar.personal_folder(scope, id)
+    {
+        let allowed = sidebar.can_nest(scope, source, id);
+        let glyph = if allowed {
+            icon::arrow_right()
+        } else {
+            icon::lock()
+        };
+        let hint = container(
+            row![
+                glyph.size(12),
+                icon::folder().size(13),
+                text(target.name.clone())
+                    .size(sidebar.text_size.scale(TEXT_MD))
+                    .wrapping(text::Wrapping::None)
+                    .ellipsis(text::Ellipsis::End)
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
+        )
+        .center_y(Length::Fill)
+        .width(Length::Fill)
+        .padding([0, 8])
+        .style(move |theme: &iced::Theme| {
+            let palette = theme.palette();
+            let pair = if allowed {
+                palette.primary.base
+            } else {
+                palette.background.strong
+            };
+            iced::widget::container::Style {
+                background: Some(pair.color.into()),
+                text_color: Some(pair.text),
+                border: iced::Border::default().rounded(6),
+                ..Default::default()
+            }
+        });
+        layers = layers.push(hint);
+    }
+    layers.into()
 }

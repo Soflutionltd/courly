@@ -87,6 +87,8 @@ pub enum SidebarMessage {
     RowHover(ViewScope, usize),
     FolderZoneEnter(ViewScope, String, FolderZone),
     FolderZoneExit(ViewScope, String, FolderZone),
+    FolderZoneRelease(ViewScope, String, FolderZone),
+    ExpandHoveredFolder(ViewScope, String, SidebarEntry),
     RowExit(ViewScope, usize),
     /// The pointer entered or left a subfolder row, for dropping messages.
     FolderEnter(ViewScope, String),
@@ -833,7 +835,54 @@ impl Component for Sidebar {
                 {
                     drag.moved = true;
                     drag.to = None;
+                    drag.zone = Some((id.clone(), zone));
+                    if zone == FolderZone::Inside && self.collapsed_folders.contains(&id) {
+                        let from = drag.from.clone();
+                        return (
+                            Task::perform(
+                                async {
+                                    tokio::time::sleep(std::time::Duration::from_millis(550)).await;
+                                },
+                                move |()| {
+                                    SidebarMessage::ExpandHoveredFolder(
+                                        scope.clone(),
+                                        id.clone(),
+                                        from.clone(),
+                                    )
+                                },
+                            ),
+                            None,
+                        );
+                    }
+                }
+                (Task::none(), None)
+            }
+            SidebarMessage::ExpandHoveredFolder(scope, id, from) => {
+                if let SidebarEntry::Folder(source) = &from
+                    && self.drag.as_ref().is_some_and(|d| {
+                        d.scope == scope
+                            && d.from == from
+                            && d.zone.as_ref().is_some_and(|(target, z)| {
+                                target == &id && *z == FolderZone::Inside
+                            })
+                    })
+                    && self.can_nest(&scope, source, &id)
+                {
+                    self.collapsed_folders.remove(&id);
+                }
+                (Task::none(), None)
+            }
+            SidebarMessage::FolderZoneRelease(scope, id, zone) => {
+                // Resolve the target under the pointer at mouse-up, even if a fast
+                // drop arrived before the last hover or the row captured it.
+                if let Some(drag) = self
+                    .drag
+                    .as_mut()
+                    .filter(|d| d.personal && d.scope == scope)
+                {
                     drag.zone = Some((id, zone));
+                    drag.to = None;
+                    return self.update(SidebarMessage::DragEnd);
                 }
                 (Task::none(), None)
             }
@@ -900,6 +949,18 @@ impl Component for Sidebar {
                 self.drag = None;
                 match entry {
                     SidebarEntry::Folder(id) => {
+                        if let Some(folder) = self.personal_folder(&scope, &id)
+                            && self.section_nav(&scope).is_some_and(|nav| {
+                                nav.folders
+                                    .iter()
+                                    .any(|child| child.parent_id.as_deref() == Some(id.as_str()))
+                            })
+                        {
+                            let selected = folders::is_folder_active(self, &scope, folder);
+                            if !self.collapsed_folders.remove(&id) && selected {
+                                self.collapsed_folders.insert(id.clone());
+                            }
+                        }
                         self.select_in(scope, universal_folder_selection(&id))
                     }
                     SidebarEntry::Separator(_) => (Task::none(), None),
@@ -1582,6 +1643,32 @@ mod tests {
             .folders
             .extend([child, folder("other", "Other", "AccountFolder")]);
         sidebar
+    }
+
+    #[test]
+    fn clicking_a_parent_name_opens_then_toggles_the_branch() {
+        let mut sidebar = nested_sidebar();
+        sidebar.collapsed_folders.insert("g-devis".into());
+        for collapsed in [false, true, false] {
+            let _ = sidebar.update(SidebarMessage::RowPress(acc(), row("g-devis")));
+            let _ = sidebar.update(SidebarMessage::RowRelease(acc(), row("g-devis")));
+            assert_eq!(sidebar.collapsed_folders.contains("g-devis"), collapsed);
+        }
+    }
+
+    #[test]
+    fn fast_release_uses_current_target_once_and_preserves_a_parent_with_children() {
+        let mut sidebar = nested_sidebar();
+        let _ = sidebar.update(SidebarMessage::RowPress(acc(), row("other")));
+        let (_, event) = sidebar.update(SidebarMessage::FolderZoneRelease(
+            acc(),
+            "g-devis".into(),
+            FolderZone::Inside,
+        ));
+        assert!(
+            matches!(event,Some(SidebarEvent::Folder(FolderCommand::MoveInto{folder_id,parent_id,..})) if folder_id=="other"&&parent_id=="g-devis")
+        );
+        assert!(sidebar.update(SidebarMessage::DragEnd).1.is_none());
     }
 
     #[test]
