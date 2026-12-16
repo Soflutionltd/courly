@@ -195,6 +195,7 @@ pub struct ComposeState {
 
     // Signature tracking
     pub active_signature_id: Option<String>,
+    pub pending_signature: Option<uuid::Uuid>,
     pub signature_separator_index: Option<usize>,
 
     // Draft auto-save
@@ -298,6 +299,7 @@ impl ComposeState {
             format_bar: crate::ui::widgets::FormatBarState::default(),
             emoji_picker_query: String::new(),
             emoji_picker_category: EmojiCategory::Smileys,
+            pending_signature: None,
             active_signature_id: None,
             signature_separator_index: None,
             width: COMPOSE_DEFAULT_WIDTH,
@@ -447,6 +449,7 @@ impl ComposeState {
             format_bar: crate::ui::widgets::FormatBarState::default(),
             emoji_picker_query: String::new(),
             emoji_picker_category: EmojiCategory::Smileys,
+            pending_signature: None,
             active_signature_id: draft.signature_id.clone(),
             signature_separator_index,
             width: COMPOSE_DEFAULT_WIDTH,

@@ -24,7 +24,7 @@ pub(super) fn string(v: &Value) -> &str {
 pub(super) fn items(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
-pub(super) fn tr(en: &'static str, fr: &'static str) -> &'static str {
+pub(crate) fn tr(en: &'static str, fr: &'static str) -> &'static str {
     if rust_i18n::locale().starts_with("fr") {
         fr
     } else {
@@ -179,7 +179,7 @@ pub(super) struct Workspace {
     pub replace: bool,
     owns_recovery: bool,
 }
-fn generation() -> u64 {
+pub(super) fn generation() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
@@ -206,7 +206,7 @@ fn editor(html: &str) -> Editor {
         saving: false,
     }
 }
-fn paint(html: &str, width: f32, zoom: f32) -> Painting {
+pub(super) fn paint(html: &str, width: f32, zoom: f32) -> Painting {
     let (mail, areas) = mail_html::render_studio(mail_html::RenderRequest {
         html: format!(
             r#"<body style="margin:0;padding:0;font:16px Arial;color:#14243b;overflow-wrap:anywhere">{html}</body>"#

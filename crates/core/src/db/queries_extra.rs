@@ -25,7 +25,7 @@ pub use db_read::db::queries_extra::{
     db_expand_contact_group_with_names, db_find_contact_group_id_by_name,
     db_find_contact_id_by_email, db_find_group_matching_emails, db_get_all_accounts,
     db_get_all_blocked_senders, db_get_all_signatures, db_get_all_templates, db_get_list_senders,
-    db_draft_in_thread, db_get_local_draft, db_resolve_signature_for_compose, get_account_auth_info_sync,
+    db_draft_in_thread, db_get_local_draft, db_recipient_signature, db_resolve_signature_for_compose, get_account_auth_info_sync,
     get_account_provider_sync, get_account_sync, get_active_account_ids_sync,
     get_all_accounts_sync, get_calendar_default_view_sync, get_drafts_view,
     get_folder_messages_scoped, get_folder_messages_sorted, get_snoozed_threads,

@@ -1,0 +1,222 @@
+//! Render the real workspace without a mailbox or a visible window.
+use super::*;
+use iced::{Element, Size, window};
+struct Preview {
+    id: window::Id,
+    editor: Editor,
+    step: usize,
+}
+#[derive(Clone, Debug)]
+enum Tick {
+    Ready,
+    Capture,
+    Frame(window::Screenshot),
+    Timeout,
+}
+pub fn run_signature_preview() -> iced::Result {
+    rust_i18n::set_locale("fr");
+    let boot = || {
+        let account = Account {
+            id: "demo".into(),
+            email: "clara@example.com".into(),
+            name: "Clara Marin".into(),
+        };
+        let mut draft = Draft::new(&account);
+        let doc = &mut draft.design;
+        doc.put("title", "Architecte");
+        doc.put("company", "ATELIER RIVE");
+        doc.put("site", "https://example.com");
+        doc.put("phone", "01 99 00 12 34");
+        doc.put("button", "Prendre rendez-vous");
+        doc.put("url", "https://example.com/contact");
+        doc.put("instagram", "https://example.com/photos");
+        let fixture: Value = serde_json::from_str(
+            &std::fs::read_to_string("extensions/templates/studio.json").expect("preview art"),
+        )
+        .expect("studio");
+        doc.put("banner", {
+            use base64::Engine as _;
+            let (_, bytes) = fixture["assets"][0]
+                .as_str()
+                .expect("banner")
+                .split_once(',')
+                .expect("test image prefix");
+            let image = image::load_from_memory(
+                &base64::engine::general_purpose::STANDARD
+                    .decode(bytes)
+                    .expect("test image bytes"),
+            )
+            .expect("decode test artwork");
+            document::png(&image.thumbnail(980, 360)).expect("encode banner")
+        });
+        // An optional local design fixture provides only the three test media.
+        // Every control, line of text, contact and link is rendered by the editor.
+        if let Some(path) = std::env::args_os().nth(1) {
+            let fixture = image::open(path).expect("signature media fixture");
+            assert_eq!((fixture.width(), fixture.height()), (1568, 1003));
+            for (key, left, top, width, height) in [
+                ("photo", 375, 466, 176, 176),
+                ("logo", 964, 481, 124, 65),
+                ("banner", 354, 672, 792, 155),
+            ] {
+                doc.put(
+                    key,
+                    document::png(&fixture.crop_imm(left, top, width, height))
+                        .expect("fixture asset"),
+                );
+            }
+            doc.put("linkedin", "https://example.com/profile");
+            doc.put("title", "ARCHITECTE");
+            for (name, size) in [
+                ("width", 740),
+                ("photo_size", 162),
+                ("name_size", 38),
+                ("logo_size", 112),
+                ("size", 17),
+                ("gap", 22),
+            ] {
+                doc.sizes.insert(name.into(), size);
+            }
+        }
+        let mut editor = Editor::new(vec![account.clone()], draft);
+        for layout in ["compact", "personal"] {
+            let mut item = Draft::new(&account);
+            item.id = Some(layout.into());
+            item.name = view::title(layout).into();
+            item.design.preset(layout);
+            item.design.put("title", "Architecte");
+            if layout == "compact" {
+                item.design.put("photo", editor.draft.design.get("photo"));
+            }
+            editor.list.push(item);
+        }
+        let (id, task) = window::open(window::Settings {
+            visible: false,
+            size: Size::new(1568., 1004.),
+            ..Default::default()
+        });
+        (
+            Preview {
+                id,
+                editor,
+                step: 0,
+            },
+            Task::batch([
+                task.map(|_| Tick::Ready),
+                Task::perform(
+                    async { tokio::time::sleep(std::time::Duration::from_secs(70)).await },
+                    |_| Tick::Timeout,
+                ),
+            ]),
+        )
+    };
+    let mut app = iced::daemon(boot, update, view)
+        .theme(|_: &Preview, _| crate::ui::theme::light_theme())
+        .default_font(crate::font::text());
+    for font in crate::font::load() {
+        app = app.font(font);
+    }
+    app.run()
+}
+fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
+    let id = state.id;
+    match event {
+        Tick::Ready => {
+            let editor = &mut state.editor;
+            let (width, zoom) = editor.dimensions();
+            let html = editor
+                .draft
+                .design
+                .preview(editor.dark, editor.mobile)
+                .expect("signature");
+            let page = surface::paint(&html, width, zoom);
+            assert!(
+                page.areas
+                    .iter()
+                    .any(|(index, area)| *index == 0 && area.width > 20.)
+            );
+            editor.preview = Some(Arc::new(page));
+            Task::perform(
+                async { tokio::time::sleep(std::time::Duration::from_millis(450)).await },
+                |()| (),
+            )
+            .then(move |()| window::screenshot(id))
+            .map(|_| Tick::Capture)
+        }
+        Tick::Capture => Task::perform(
+            async { tokio::time::sleep(std::time::Duration::from_millis(450)).await },
+            |()| (),
+        )
+        .then(move |()| window::screenshot(id))
+        .map(Tick::Frame),
+        Tick::Timeout => panic!("Signature preview timeout"),
+        Tick::Frame(frame) => {
+            let pixels = image::RgbaImage::from_raw(
+                frame.size.width,
+                frame.size.height,
+                frame.rgba.to_vec(),
+            )
+            .expect("pixels");
+            let pixels = image::DynamicImage::ImageRgba8(pixels).thumbnail(1568, 1004);
+            let folder = std::path::Path::new("target/signature-iced-check");
+            std::fs::create_dir_all(folder).expect("capture folder");
+            pixels
+                .save(folder.join(format!(
+                    "{}.png",
+                    ["editor", "resize", "style", "rules", "mobile", "close"][state.step]
+                )))
+                .expect("capture");
+            let editor = &mut state.editor;
+            match state.step {
+                0 => editor.section = "banner",
+                1 => {
+                    editor.section = "identity";
+                    editor.tab = 1;
+                }
+                2 => editor.tab = 2,
+                3 => {
+                    editor.mobile = true;
+                    editor.dark = true;
+                    editor.tab = 0;
+                }
+                4 => {
+                    editor.pending = Some(Next::Close);
+                }
+                _ => return window::close(id).chain(iced::exit()),
+            }
+            state.step += 1;
+            Task::done(Tick::Ready)
+        }
+    }
+}
+fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
+    use crate::ui::{chrome, search_scope};
+    let scope = search_scope::scope_button(
+        &search_scope::SearchScopeState::default(),
+        &search_scope::SearchScopeChoice::AllMailboxes,
+        &[],
+        true,
+    );
+    let search = search_scope::field(
+        scope,
+        None,
+        iced::widget::text_input("Rechercher", "")
+            .size(crate::ui::layout::TEXT_MD)
+            .padding(crate::ui::layout::PAD_INPUT)
+            .style(crate::ui::theme::TextInputClass::TitleSearch.style())
+            .on_input(|_| Message::SearchClear)
+            .into(),
+        false,
+    );
+    let bar = chrome::workspace_bar(
+        crate::app::AppMode::Mail,
+        false,
+        ("Courrier", false),
+        Some((true, "Signatures")),
+        search,
+        Some("Demo"),
+        None,
+    )
+    .map(|_| Tick::Ready);
+    iced::widget::column![bar, state.editor.view(1568.).map(|_| Tick::Ready)].into()
+}

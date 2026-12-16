@@ -878,12 +878,17 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             state.rejected_file = None;
         }
         ComposeMessage::SignatureResolved {
+            request,
             signature_id,
             signature_html,
         } => {
             // A draft saved before signatures moved out of the editor still
             // carries one inline: drop it so the account's signature is not
             // shown twice.
+            if state.pending_signature != Some(request) {
+                return;
+            }
+            state.pending_signature = None;
             if let Some(separator) = state.signature_separator_index.take()
                 && matches!(
                     state.body.document.block(separator),

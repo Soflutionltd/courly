@@ -1440,8 +1440,8 @@ fn block_tools<'a>() -> View<'a> {
     ]
     .into()
 }
-struct Grid;
-impl iced::widget::canvas::Program<Action> for Grid {
+pub(super) struct Grid;
+impl<M> iced::widget::canvas::Program<M> for Grid {
     type State = iced::widget::canvas::Cache;
     fn draw(
         &self,

@@ -30,10 +30,19 @@ pub const LEGACY_SIGNATURE_MARKER: &str = "<!--ratatoskr-signature-->";
 /// its height.
 pub const SIGNATURE_GAP: &str = "<p style=\"margin:0\"><br></p><p style=\"margin:0\"><br></p>";
 
+/// Private rule tokens belong to the synchronized document only.
+pub fn strip_route(html: &str) -> &str {
+    html.strip_prefix("<!--courly-rule:")
+        .and_then(|rest| rest.split_once("-->"))
+        .map_or(html, |(_, body)| body)
+}
+
 /// A signature as it is shown under the editor and sent: tables free to
 /// fit their content, blank lines kept, links plain.
 pub fn mail_signature(html: &str) -> String {
-    plain_links(&keep_blank_lines(&free_measured_table_widths(html)))
+    plain_links(&keep_blank_lines(&free_measured_table_widths(strip_route(
+        html,
+    ))))
 }
 
 /// A saved draft split back into the parts [`join_draft`] stored.

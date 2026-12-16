@@ -94,6 +94,9 @@ mod extension_store;
 #[doc(hidden)]
 pub use extension_store::verify_template_channel;
 mod studio;
+#[cfg(feature = "dev-seed")]
+#[doc(hidden)]
+pub use studio::signatures::smoke::run_signature_preview;
 #[doc(hidden)]
 pub use studio::smoke::run_template_preview;
 mod subscription;

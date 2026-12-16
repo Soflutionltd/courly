@@ -1,5 +1,7 @@
 use super::super::ReadDbState;
-use super::super::types::{DbBlockedSenderEntry, DbListSender, DbLocalDraft, DbSignature, DbTemplate};
+use super::super::types::{
+    DbBlockedSenderEntry, DbListSender, DbLocalDraft, DbSignature, DbTemplate,
+};
 use crate::db::{query_as, query_one};
 use rusqlite::params;
 
@@ -101,6 +103,34 @@ pub fn get_list_senders_sync(
          LIMIT ?2",
         &[&since_ms, &limit],
     )
+}
+
+pub async fn db_recipient_signature(
+    db: &ReadDbState,
+    account_id: String,
+    address: String,
+) -> Result<Option<DbSignature>, String> {
+    let normalized = address.trim().to_ascii_lowercase();
+    let Some((_, host)) = normalized.split_once('@') else {
+        return Ok(None);
+    };
+    let marker = |key: &str| {
+        format!(
+            "<!--courly-rule:{}-->%",
+            crate::blob_hash::BlobHash::hash(key.as_bytes())
+        )
+    };
+    let direct = marker(&normalized);
+    let domain = marker(&format!("@{host}"));
+    db.with_read(move |conn| {
+        let sql = format!(
+            "SELECT {SIG_COLS} FROM signatures WHERE account_id=?1
+            AND (body_html LIKE ?2 OR body_html LIKE ?3)
+            ORDER BY CASE WHEN body_html LIKE ?2 THEN 0 ELSE 1 END,sort_order,id LIMIT 1"
+        );
+        query_one(conn, &sql, &[&account_id, &direct, &domain])
+    })
+    .await
 }
 
 pub async fn db_resolve_signature_for_compose(

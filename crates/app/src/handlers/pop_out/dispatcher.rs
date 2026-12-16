@@ -95,9 +95,21 @@ impl ReadyApp {
             }
             other => (other, Task::none()),
         };
+        let recipient = |app: &Self| match app.pop_out_windows.get(&window_id) {
+            Some(PopOutWindow::Compose(state)) => {
+                super::compose_signature::single_recipient(state).map(str::to_owned)
+            }
+            _ => None,
+        };
+        let before = recipient(self);
         let handled = self.route_pop_out_message(window_id, pop_out_msg);
+        let signature = if before != recipient(self) {
+            self.resolve_compose_signature(window_id)
+        } else {
+            Task::none()
+        };
         let proofread = self.after_text_change(window_id, text_change);
-        Task::batch([remember, handled, proofread])
+        Task::batch([remember, handled, proofread, signature])
     }
 
     /// Make the font or size of `change` the default of what is written,
@@ -623,8 +635,11 @@ impl ReadyApp {
             }
             (
                 PopOutWindow::Compose(state),
-                PopOutMessage::Compose(ComposeMessage::SignatureResolved { .. }),
+                PopOutMessage::Compose(ComposeMessage::SignatureResolved { request, .. }),
             ) => {
+                if state.pending_signature != Some(*request) {
+                    return Task::none();
+                }
                 let PopOutMessage::Compose(msg) = pop_out_msg else {
                     return Task::none();
                 };

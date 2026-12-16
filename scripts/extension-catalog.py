@@ -95,6 +95,10 @@ def validate_manifest(meta):
             raise ValueError("Reserved publisher")
         expected = ("templates", ["panel", "workspace", "compose"],
                     ["templates", "active-draft"], ["assistants"])
+    elif meta["id"] == "org.soflution.signatures":
+        if meta["publisher"] != "Soflution":
+            raise ValueError("Reserved publisher")
+        expected = ("signatures", ["workspace"], ["signatures"], [])
     else:
         expected = ("workspace", ["workspace"], [], [])
     if tuple(meta[key] for key in ["host", "surfaces", "permissions", "optional"]) != expected:
@@ -113,7 +117,7 @@ def package(folder):
             raise ValueError("Invalid template fields")
         examples.append(data)
     ui = json.loads((folder / "studio.json").read_text())
-    component = "studio-azur-v1" if meta["host"] == "templates" else "workspace-v1"
+    component = {"templates": "studio-azur-v1", "signatures": "signatures-azur-v1"}.get(meta["host"], "workspace-v1")
     if ui.get("component") != component or not ui.get("screens"):
         raise ValueError("Invalid native workspace")
     body = dict(kind="courly.package.v1", version=meta["version"], manifest=meta,
@@ -175,7 +179,7 @@ def main():
             raise ValueError("Package too large")
         (folder / "packages" / (digest + ".json")).write_bytes(blob)
         entries.append(dict(manifest=meta, sha256=digest))
-    ratings = {key: poll_snapshot(POLLS[key]) for key in sorted(seen)}
+    ratings = {key: poll_snapshot(POLLS[key]) for key in sorted(seen.intersection(POLLS))}
     catalog = sign(dict(kind="courly.catalog.v1", version=args.version,
                         entries=entries, ratings=ratings))
     if not entries or len(catalog) > 2 * 1024 * 1024:

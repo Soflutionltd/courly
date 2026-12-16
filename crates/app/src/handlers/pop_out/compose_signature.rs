@@ -6,6 +6,17 @@ use crate::pop_out::compose::{ComposeMessage, ComposeMode};
 use crate::pop_out::{PopOutMessage, PopOutWindow};
 use crate::{Message, ReadyApp};
 
+pub(super) fn single_recipient(state: &crate::pop_out::compose::ComposeState) -> Option<&str> {
+    match state.to.tokens.as_slice() {
+        [person]
+            if !person.is_group && state.cc.tokens.is_empty() && state.bcc.tokens.is_empty() =>
+        {
+            Some(&person.email)
+        }
+        _ => None,
+    }
+}
+
 impl ReadyApp {
     /// When the user changes the "From" account, update the compose state
     /// and dispatch a signature resolution task for the new account.
@@ -37,11 +48,17 @@ impl ReadyApp {
     ///
     /// Used both on initial compose window open and when the user switches
     /// the From account.
-    pub(crate) fn resolve_compose_signature(&self, window_id: iced::window::Id) -> Task<Message> {
-        let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get(&window_id) else {
+    pub(crate) fn resolve_compose_signature(
+        &mut self,
+        window_id: iced::window::Id,
+    ) -> Task<Message> {
+        let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id) else {
             return Task::none();
         };
 
+        state.signature = None;
+        state.active_signature_id = None;
+        state.pending_signature = None;
         let Some(ref account) = state.from_account else {
             return Task::none();
         };
@@ -53,11 +70,24 @@ impl ReadyApp {
             ComposeMode::Reply { .. } | ComposeMode::ReplyAll { .. }
         );
 
+        let recipient = single_recipient(state).map(str::to_owned);
+        let request = uuid::Uuid::new_v4();
+        state.pending_signature = Some(request);
         let db = Arc::clone(&self.db);
 
         Task::perform(
             async move {
                 let core_db = db.read_db_state();
+                if let Some(address) = recipient
+                    && let Some(signature) = rtsk::db::queries_extra::db_recipient_signature(
+                        &core_db,
+                        account_id.clone(),
+                        address,
+                    )
+                    .await?
+                {
+                    return Ok(Some(signature));
+                }
                 let sig = rtsk::db::queries_extra::db_resolve_signature_for_compose(
                     &core_db, account_id, from_email, is_reply,
                 )
@@ -76,6 +106,7 @@ impl ReadyApp {
                 Message::PopOut(
                     window_id,
                     PopOutMessage::Compose(ComposeMessage::SignatureResolved {
+                        request,
                         signature_id: sig_id,
                         signature_html: sig_html,
                     }),

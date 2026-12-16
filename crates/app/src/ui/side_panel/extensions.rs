@@ -137,6 +137,17 @@ impl Registry {
         self.recent.truncate(8);
     }
 }
+pub(super) fn access_notice(id: &str) -> String {
+    if id == crate::extension_store::SIGNATURES {
+        return crate::studio::surface::tr(
+            "Manages signatures for your mailboxes. Cannot send mail.",
+            "Gère les signatures de vos boîtes. Aucun droit d'envoi.",
+        )
+        .into();
+    }
+    t!("ext.isolated").into_owned()
+}
+
 pub fn library(
     settings_state: &crate::ui::settings::Settings,
     composing: bool,
@@ -398,7 +409,7 @@ pub(super) fn catalog_content(
                     } else {
                         &meta.description
                     }))
-                    .push(text(t!("ext.isolated")).size(TEXT_SM))
+                    .push(text(access_notice(&meta.id)).size(TEXT_SM))
                     .push(action(
                         t!("ext.add").into_owned(),
                         Action::Install(meta.id.clone()),

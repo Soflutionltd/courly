@@ -25,6 +25,9 @@ impl ReadyApp {
         if self.window.extensions.shortcut_label(&id).is_none() {
             return Task::none();
         }
+        if id == crate::extension_store::SIGNATURES {
+            return self.open_workspace(&id);
+        }
         if id == crate::extension_store::TEMPLATES {
             self.side_panel.workspace = None;
             self.side_panel.module = crate::ui::side_panel::Module::Templates;

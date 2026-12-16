@@ -286,6 +286,7 @@ pub enum ComposeMessage {
     // ── Signature ──
     /// Signature resolved for the current From account.
     SignatureResolved {
+        request: uuid::Uuid,
         signature_id: Option<String>,
         signature_html: Option<String>,
     },

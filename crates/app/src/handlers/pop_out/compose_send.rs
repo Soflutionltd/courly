@@ -901,6 +901,16 @@ fn prepare_compose_send(
         return Err(ComposeSendBlock::AlreadySending);
     }
 
+    if state.pending_signature.is_some() {
+        state.status = Some(
+            crate::studio::surface::tr(
+                "Selecting a signature. Try sending again in a moment.",
+                "Choix de la signature en cours. Réessayez dans un instant.",
+            )
+            .into(),
+        );
+        return Err(ComposeSendBlock::ValidationFailed);
+    }
     if !state.attachments_ready() {
         return Err(ComposeSendBlock::ValidationFailed);
     }
@@ -1114,6 +1124,25 @@ mod tests {
             Some(ComposeSendBlock::ValidationFailed)
         );
         update_compose(&mut state, ComposeMessage::AcceptMissingDraftFiles);
+        assert!(prepare_compose_send(&mut state, false, true).is_ok());
+    }
+
+    #[test]
+    fn a_stale_signature_cannot_unblock_a_new_recipient() {
+        let mut state = sample_compose("Test", "<p>Message</p>");
+        let current = uuid::Uuid::new_v4();
+        state.pending_signature = Some(current);
+        let resolve = |request| ComposeMessage::SignatureResolved {
+            request,
+            signature_id: None,
+            signature_html: None,
+        };
+        update_compose(&mut state, resolve(uuid::Uuid::new_v4()));
+        assert_eq!(
+            prepare_compose_send(&mut state, false, true).err(),
+            Some(ComposeSendBlock::ValidationFailed)
+        );
+        update_compose(&mut state, resolve(current));
         assert!(prepare_compose_send(&mut state, false, true).is_ok());
     }
 

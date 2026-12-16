@@ -1,0 +1,14 @@
+{
+  "id": "org.soflution.signatures",
+  "api": 1,
+  "publisher": "Soflution",
+  "version": "1.0.0",
+  "license": "MIT",
+  "surfaces": ["workspace"],
+  "permissions": ["signatures"],
+  "optional": [],
+  "name": "Signatures",
+  "description": "Design, import and share signatures for each mailbox.",
+  "description_fr": "Créez, importez et partagez les signatures de chaque boîte.",
+  "host": "signatures"
+}

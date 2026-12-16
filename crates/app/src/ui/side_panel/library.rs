@@ -511,7 +511,7 @@ pub fn view<'a>(
             rating(settings, id),
             text(description(meta)).size(TEXT_LG),
             text(format!("{} · v{}", meta.publisher, meta.version)).size(TEXT_MD),
-            text(t!("ext.isolated")).size(TEXT_MD)
+            text(extensions::access_notice(&meta.id)).size(TEXT_MD)
         ]
         .spacing(SPACE_SM);
         if let Some(local) = registry.packages.get(id) {
@@ -670,9 +670,12 @@ pub fn view<'a>(
         let matching: Vec<_> = entries
             .into_values()
             .filter(|meta| {
-                state.filter != Filter::Writing
-                    && (state.filter != Filter::Installed
-                        || registry.packages.contains_key(&meta.id))
+                (if meta.id == crate::extension_store::SIGNATURES {
+                    state.filter != Filter::Other
+                } else {
+                    state.filter != Filter::Writing
+                }) && (state.filter != Filter::Installed
+                    || registry.packages.contains_key(&meta.id))
                     && [&meta.name, &meta.publisher, description(meta)]
                         .iter()
                         .any(|value| value.to_lowercase().contains(&query))

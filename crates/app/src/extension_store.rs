@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub const SIGNATURES: &str = "org.soflution.signatures";
 pub const TEMPLATES: &str = "org.soflution.templates";
 const BASE: &str = "https://raw.githubusercontent.com/Soflutionltd/courly/courly-extensions";
 const CATALOG_MAX: usize = 2 * 1024 * 1024;
@@ -63,6 +64,12 @@ impl Manifest {
                 && self.surfaces == ["panel", "workspace", "compose"]
                 && self.permissions == ["templates", "active-draft"]
                 && self.optional == ["assistants"]
+        } else if self.id == SIGNATURES {
+            self.host == "signatures"
+                && self.publisher == "Soflution"
+                && self.surfaces == ["workspace"]
+                && self.permissions == ["signatures"]
+                && self.optional.is_empty()
         } else {
             self.host == "workspace"
                 && self.surfaces == ["workspace"]
@@ -195,6 +202,11 @@ fn digest(bytes: &[u8]) -> String {
 
 fn valid_workspace(body: &Package) -> bool {
     let ui = &body.ui;
+    if body.manifest.id == SIGNATURES {
+        return body.html.is_empty()
+            && body.community.is_empty()
+            && crate::studio::signatures::valid_description(ui);
+    }
     if ui.is_null() {
         // Old signatures remain verifiable for migration. Never run their contents.
         return body.html.contains("default-src 'none'")
@@ -854,6 +866,23 @@ mod tests {
         assert!(catalog(tampered.to_string().as_bytes()).is_err());
         assert!(catalog(br#"{"version":"1.0.0","signed":"{}","signature":""}"#).is_err());
         assert!(package(SIGNED, &entry()).is_err());
+    }
+
+    #[test]
+    fn signatures_only_accept_the_reserved_host_and_permissions() {
+        let manifest: Manifest =
+            serde_json::from_str(include_str!("../../../extensions/signatures/manifest.json"))
+                .unwrap();
+        assert!(manifest.compatible());
+        let mut invalid = manifest.clone();
+        invalid.permissions.push("mail-send".into());
+        assert!(!invalid.compatible());
+        invalid = manifest.clone();
+        invalid.publisher = "other".into();
+        assert!(!invalid.compatible());
+        invalid = manifest;
+        invalid.host = "templates".into();
+        assert!(!invalid.compatible());
     }
 
     #[test]

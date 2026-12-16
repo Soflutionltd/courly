@@ -1,6 +1,7 @@
 //! Iced workspace. HTML is document data only.
 mod document;
 mod rich;
+pub(crate) mod signatures;
 pub(super) mod smoke;
 pub(crate) mod surface;
 mod view;
@@ -14,6 +15,7 @@ use serde_json::{Value, json};
 
 #[derive(Debug, Clone)]
 pub enum Event {
+    Signatures(Box<signatures::Action>),
     Library,
     New,
     Edit(String),
@@ -34,6 +36,7 @@ pub enum Event {
 pub struct Studio {
     extension: String,
     native: Option<Box<surface::Workspace>>,
+    signatures: Option<Box<signatures::Editor>>,
     account: Option<String>,
     pub open: bool,
 
@@ -57,6 +60,10 @@ struct Request {
 }
 impl Studio {
     fn activate_tab(&mut self, close: bool) -> Task<Message> {
+        if let Some(editor) = self.signatures.as_mut() {
+            self.open = true;
+            return if close { editor.exit() } else { Task::none() };
+        }
         let Some(editor) = self.native.as_mut() else {
             return Task::none();
         };
@@ -68,6 +75,9 @@ impl Studio {
     }
 
     pub(crate) fn tab(&self) -> Option<(bool, &str)> {
+        if self.signatures.is_some() {
+            return Some((self.open, "Signatures"));
+        }
         self.native.as_ref().map(|editor| {
             let name = editor.draft.name.trim();
             (
@@ -82,6 +92,9 @@ impl Studio {
     }
 
     pub(crate) fn view(&self, width: f32) -> Option<iced::Element<'_, Message>> {
+        if let Some(editor) = self.signatures.as_ref().filter(|_| self.open) {
+            return Some(editor.view(width).map(signatures::dispatch));
+        }
         self.native
             .as_ref()
             .filter(|_| self.open)
@@ -104,6 +117,33 @@ impl ReadyApp {
     }
 
     pub(crate) fn handle_studio(&mut self, event: Event) -> Task<Message> {
+        if self.side_panel.studio.signatures.is_some() {
+            return match event {
+                Event::Library
+                | Event::New
+                | Event::Edit(_)
+                | Event::Compose(_)
+                | Event::Fill(_) => {
+                    self.side_panel.studio.open = true;
+                    self.update_signatures_editor(signatures::Action::Navigate(
+                        signatures::Next::Templates(Box::new(event)),
+                    ))
+                }
+                Event::CloseTab => self.side_panel.studio.activate_tab(true),
+                Event::Resume => self.side_panel.studio.activate_tab(false),
+                Event::Signatures(action) => self.update_signatures_editor(*action),
+                Event::Ui(action) => match *action {
+                    surface::Action::Escape => {
+                        self.update_signatures_editor(signatures::Action::Escape)
+                    }
+                    surface::Action::Save => {
+                        self.update_signatures_editor(signatures::Action::Save)
+                    }
+                    _ => Task::none(),
+                },
+                _ => Task::none(),
+            };
+        }
         let isolated = self.side_panel.studio.native.is_some()
             && self.side_panel.studio.extension != crate::extension_store::TEMPLATES;
         if !isolated
@@ -117,6 +157,7 @@ impl ReadyApp {
             Event::Library | Event::New | Event::Edit(_) | Event::Compose(_) | Event::Fill(_) => {
                 self.launch_studio(event)
             }
+            Event::Signatures(_) => Task::none(),
             Event::Resume => self.side_panel.studio.activate_tab(false),
             Event::CloseTab => self.side_panel.studio.activate_tab(true),
             Event::Close => {
@@ -345,12 +386,26 @@ impl ReadyApp {
     }
 
     pub(crate) fn open_workspace(&mut self, id: &str) -> Task<Message> {
+        if self.side_panel.studio.tab().is_some() && self.side_panel.studio.extension == id {
+            return self.side_panel.studio.activate_tab(false);
+        }
+        if self.side_panel.studio.tab().is_some() && id != crate::extension_store::TEMPLATES {
+            self.status = surface::tr(
+                "Close the current editor first",
+                "Fermez d'abord l'éditeur ouvert",
+            )
+            .into();
+            return self.side_panel.studio.activate_tab(false);
+        }
         if self.side_panel.studio.native.is_some() || id == crate::extension_store::TEMPLATES {
             return Task::none();
         }
         let Some(package) = self.verified_extension(id) else {
             return self.handle_unavailable_extension(id);
         };
+        if id == crate::extension_store::SIGNATURES {
+            return self.launch_signatures(&package.ui);
+        }
         if package.ui.is_null() {
             return self.handle_studio(Event::Failed("Native workspace required".into()));
         }
@@ -435,6 +490,7 @@ impl ReadyApp {
             open: true,
             saving: false,
             target,
+            signatures: None,
             snapshot,
         };
         task

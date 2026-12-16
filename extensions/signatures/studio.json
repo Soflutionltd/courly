@@ -1,0 +1,5 @@
+{
+  "component": "signatures-azur-v1",
+  "screens": ["content", "style", "rules"],
+  "layouts": ["professional", "compact", "personal", "stacked", "editorial", "minimal"]
+}
