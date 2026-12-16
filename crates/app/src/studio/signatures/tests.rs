@@ -166,3 +166,34 @@ fn shared_images_are_not_stored_twice_and_rules_survive_missing_editor_data() {
     let large = "a".repeat(document::LIMIT / 2);
     assert!(check_document_size(&serde_json::json!([large, large])).is_err());
 }
+
+#[test]
+fn sync_refresh_preserves_the_active_mailbox_and_never_replaces_unsaved_edits() {
+    let saved = Draft {
+        account: "one".into(),
+        id: Some("selected".into()),
+        name: "Old".into(),
+        ..Draft::default()
+    };
+    let mut editor = Editor::new(vec![], saved.clone());
+    let other = Draft {
+        account: "other".into(),
+        name: "Other".into(),
+        ..saved.clone()
+    };
+    let changed = Draft {
+        name: "Updated".into(),
+        ..saved.clone()
+    };
+    editor.refresh = Some(2);
+    let _ = editor.change(Action::Refreshed(1, Ok(vec![other.clone()])));
+    assert_eq!(editor.draft, saved);
+    let _ = editor.change(Action::Refreshed(2, Ok(vec![other, changed.clone()])));
+    assert_eq!(editor.draft, changed);
+    assert!(!editor.dirty());
+    editor.refresh = Some(3);
+    editor.draft.name = "Editing".into();
+    let _ = editor.change(Action::Refreshed(3, Ok(vec![saved])));
+    assert_eq!(editor.draft.name, "Editing");
+    assert!(editor.dirty());
+}

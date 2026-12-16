@@ -34,6 +34,7 @@ pub struct Draft {
     // Two alternating slots keep the last editable copy valid if saving the mail fragment fails.
     document_id: uuid::Uuid,
     next_slot: bool,
+    saved_hash: String,
     id: Option<String>,
     account: String,
     name: String,
@@ -152,7 +153,8 @@ pub enum Next {
 pub enum Action {
     Switch(u64, Box<Event>),
     Loaded(u64, Result<Vec<Draft>, String>),
-    Saved(u64, Result<String, String>),
+    Refreshed(u64, Result<Vec<Draft>, String>),
+    Saved(u64, Result<(String, String), String>),
     Save,
     Escape,
     Navigate(Next),
@@ -198,6 +200,7 @@ pub struct Editor {
     redo: Vec<Draft>,
     pending: Option<Next>,
     session: u64,
+    refresh: Option<u64>,
     busy: bool,
     notice: String,
     tab: u8,
@@ -229,6 +232,7 @@ impl Editor {
             redo: vec![],
             pending: None,
             session: surface::generation(),
+            refresh: None,
             busy: false,
             notice: String::new(),
             tab: 0,
@@ -366,6 +370,54 @@ impl Editor {
             self.resize_frame = None;
         }
         match action {
+            Refreshed(token, answer) if self.refresh == Some(token) => {
+                self.refresh = None;
+                if self.busy
+                    || self.dirty()
+                    || self.pending.is_some()
+                    || self.resize.is_some()
+                    || self.drag.is_some()
+                {
+                    return Task::none();
+                }
+                let list = match answer {
+                    Ok(list) => list,
+                    Err(error) => {
+                        self.notice = error;
+                        return Task::none();
+                    }
+                };
+                let was_empty = !self
+                    .list
+                    .iter()
+                    .any(|item| item.account == self.draft.account);
+                self.list = list;
+                let active = self
+                    .list
+                    .iter()
+                    .find(|item| item.account == self.draft.account && item.id == self.draft.id);
+                if let Some(item) = active {
+                    if item.saved_hash != self.draft.saved_hash
+                        || item.design != self.draft.design
+                        || item.rule != self.draft.rule
+                        || item.name != self.draft.name
+                        || item.new_mail != self.draft.new_mail
+                        || item.replies != self.draft.replies
+                    {
+                        self.replace(item.clone());
+                        return self.paint();
+                    }
+                } else if self.draft.id.is_some()
+                    || (was_empty
+                        && self
+                            .list
+                            .iter()
+                            .any(|item| item.account == self.draft.account))
+                {
+                    return self.select(Next::Account(self.draft.account.clone()));
+                }
+                return Task::none();
+            }
             Loaded(session, answer) if session == self.session => {
                 self.busy = false;
                 match answer {
@@ -421,8 +473,9 @@ impl Editor {
                         self.pending = None;
                         return Task::none();
                     }
-                    Ok(id) => {
+                    Ok((id, hash)) => {
                         self.draft.id = Some(id);
+                        self.draft.saved_hash = hash;
                         self.draft.next_slot = !self.draft.next_slot;
                         let mut replaced = false;
                         for item in &mut self.list {
@@ -462,8 +515,8 @@ impl Editor {
                 }
                 return Task::none();
             }
-            Switch(..) | Paint(_) | Rendered(..) | Loaded(..) | File(..) | Saved(..)
-            | Exported(..) | Save => {
+            Switch(..) | Paint(_) | Rendered(..) | Loaded(..) | Refreshed(..) | File(..)
+            | Saved(..) | Exported(..) | Save => {
                 return Task::none();
             }
             _ if self.busy => return Task::none(),
@@ -710,6 +763,7 @@ async fn load(
             list.push(Draft {
                 document_id,
                 next_slot,
+                saved_hash: id,
                 id: Some(entry.id.clone()),
                 account: entry.account_id.clone(),
                 name: entry.name.clone(),
@@ -736,7 +790,8 @@ async fn store(
     client: Arc<ServiceClient>,
     draft: Draft,
     graph_db: Option<Arc<crate::db::Db>>,
-) -> Result<String, String> {
+    baseline: (String, bool, bool),
+) -> Result<(String, String), String> {
     use service_api::{ExtensionDataSetParams, SignatureCreateParams, SignatureUpdateParams};
     let design = draft.design;
     design.validate()?;
@@ -759,6 +814,21 @@ async fn store(
         let rows = rtsk::db::queries_extra::db_get_all_signatures(&db.read_db_state())
             .await
             .map_err(|_| read_error())?;
+        if let Some(id) = &draft.id
+            && !rows.iter().any(|row| {
+                row.account_id == draft.account
+                    && row.id == *id
+                    && row.name == baseline.0
+                    && (row.is_default != 0) == baseline.1
+                    && (row.is_reply_default != 0) == baseline.2
+                    && key(&row.body_html) == draft.saved_hash
+            })
+        {
+            return Err(tr(
+                "This signature changed on another device. Duplicate it to keep your edits.",
+                "Cette signature a changé sur un autre appareil. Dupliquez-la pour conserver vos modifications.",
+            ).into());
+        }
         let mut signatures = vec![
             serde_json::json!({"id":draft.id.as_deref().unwrap_or("00000000-0000-0000-0000-000000000000"),"name":draft.name,"body_html":html,"body_text":plain,"is_default":draft.new_mail,"is_reply_default":draft.replies,"sort_order":i64::MAX}),
         ];
@@ -794,6 +864,7 @@ async fn store(
         })
         .await
         .map_err(|_| write_error())?;
+    let saved_hash = key(&html);
     if let Some(id) = draft.id {
         client
             .update_signature(SignatureUpdateParams {
@@ -806,7 +877,7 @@ async fn store(
             })
             .await
             .map_err(|_| write_error())?;
-        Ok(id)
+        Ok((id, saved_hash))
     } else {
         client
             .create_signature(SignatureCreateParams {
@@ -818,10 +889,29 @@ async fn store(
                 is_reply_default: draft.replies,
             })
             .await
+            .map(|id| (id, saved_hash))
             .map_err(|_| write_error())
     }
 }
 impl ReadyApp {
+    pub(crate) fn reload_synced_signatures(&mut self) -> Task<Message> {
+        let Some(editor) = self.side_panel.studio.signatures.as_mut() else {
+            return Task::none();
+        };
+        let Some(client) = self.service_client.clone() else {
+            return Task::none();
+        };
+        if editor.busy || editor.dirty() || editor.pending.is_some() {
+            return Task::none();
+        }
+        let token = surface::generation();
+        editor.refresh = Some(token);
+        Task::perform(
+            load(Arc::clone(&self.db), client, editor.accounts.clone()),
+            move |answer| dispatch(Action::Refreshed(token, answer)),
+        )
+    }
+
     pub(super) fn launch_signatures(&mut self, ui: &Value) -> Task<Message> {
         if !valid_description(ui) {
             return Task::none();
@@ -903,6 +993,7 @@ impl ReadyApp {
                 .into();
                 return Task::none();
             };
+            editor.refresh = None;
             editor.busy = true;
             let session = editor.session;
             return Task::perform(
@@ -914,6 +1005,11 @@ impl ReadyApp {
                         .iter()
                         .any(|a| a.id == editor.draft.account && a.provider == "graph")
                         .then(|| Arc::clone(&self.db)),
+                    (
+                        editor.original.name.clone(),
+                        editor.original.new_mail,
+                        editor.original.replies,
+                    ),
                 ),
                 move |answer| dispatch(Action::Saved(session, answer)),
             );

@@ -218,7 +218,7 @@ impl ReadyApp {
     /// sidebar counts reload under them.
     pub(crate) fn reload_after_server_change(&mut self) -> Task<Message> {
         let token = self.nav_generation.next();
-        let templates = self.reload_templates();
+        let templates = Task::batch([self.reload_templates(), self.reload_synced_signatures()]);
         if self.active_chat.is_some()
             || matches!(
                 self.thread_list.mode,
