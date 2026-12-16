@@ -213,6 +213,9 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         scope,
         None,
         iced::widget::text_input("Rechercher", "")
+            .size(crate::ui::layout::TEXT_MD)
+            .padding(crate::ui::layout::PAD_INPUT)
+            .style(crate::ui::theme::TextInputClass::TitleSearch.style())
             .on_input(|_| Message::SearchClear)
             .into(),
         false,

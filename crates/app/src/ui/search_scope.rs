@@ -189,13 +189,15 @@ pub(crate) fn scope_button<'a>(
     )
     .on_press(Message::SearchScope(SearchScopeMessage::ToggleMenu))
     .padding(if azur {
-        iced::Padding::from([crate::ui::layout::SPACE_XS, crate::ui::layout::SPACE_SM])
+        crate::ui::layout::PAD_CHIP
     } else {
         PAD_SEARCH_SCOPE_PILL
     })
     .style(|theme, status| {
         if theme::azur::active(theme) {
-            theme::ButtonClass::Nav { active: true }.style()(theme, status)
+            let mut style = theme::ButtonClass::Nav { active: true }.style()(theme, status);
+            style.border.radius = crate::ui::layout::RADIUS_MD.into();
+            style
         } else {
             theme::ButtonClass::Primary.style()(theme, status)
         }
