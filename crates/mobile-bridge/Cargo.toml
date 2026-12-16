@@ -34,6 +34,10 @@ log = "0.4"
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
 rusqlite = { workspace = true, features = ["bundled"] }
 
+# Android has no system OpenSSL development kit. Build it for each NDK ABI.
+[target.'cfg(target_os = "android")'.dependencies]
+native-tls = { version = "0.2", features = ["vendored"] }
+
 [dev-dependencies]
 tempfile = "3"
 
