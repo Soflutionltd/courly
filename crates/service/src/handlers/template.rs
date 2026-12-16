@@ -24,7 +24,11 @@ pub(crate) async fn handle_save(
                 subject: params.subject,
                 body_html: params.body_html,
             };
-            db::db::queries_extra::db_save_template_sync(conn, &p)
+            db::db::queries_extra::save_template_from_editor_sync(
+                conn,
+                p,
+                params.expected_version.as_deref(),
+            )
         })
         .await
         .map_err(ServiceError::Internal)?;

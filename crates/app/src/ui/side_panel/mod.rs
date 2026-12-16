@@ -88,6 +88,7 @@ pub fn view<'a>(
     registry: &'a extensions::Registry,
     panel: &'a SidePanel,
     compose_visible: bool,
+    active: Option<&str>,
     week_start: Weekday,
     calendars: Vec<my_day::AccountCalendars<'a>>,
     accounts: &[(&'a str, &'a str)],
@@ -135,7 +136,7 @@ pub fn view<'a>(
         match panel.module {
             Module::MyDay => my_day::view(&panel.my_day, week_start, calendars)
                 .map(|message| panel_message(SidePanelMessage::MyDay(message))),
-            Module::Templates => templates::view(&panel.templates, accounts, registry)
+            Module::Templates => templates::view(&panel.templates, accounts, registry, active)
                 .map(|message| panel_message(SidePanelMessage::Templates(message))),
         }
     };

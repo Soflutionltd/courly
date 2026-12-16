@@ -41,6 +41,31 @@
       assert.deepEqual(await p.evaluate(() => window.sent), ["ready"])
       await p.evaluate((v) => window.receive(v), data)
     }
+    const mailbox = {
+      ...payload,
+      defaultAccount: "reservations",
+      accounts: [{ id: "reservations", label: "reservations@example.invalid" }],
+    }
+    await start({ ...mailbox, mode: "new" })
+    assert.equal(await p.inputValue("#account"), "reservations")
+    await screenshot("mailbox")
+    await p.fill("#name", "Welcome")
+    await click("save")
+    assert.equal(await p.evaluate(() => window.sent.at(-1).account), "reservations")
+    await start({ ...mailbox, mode: "edit", selected: "demo" })
+    assert.equal(await p.inputValue("#account"), "")
+    await p.fill("#name", "Keep this edit")
+    await p.evaluate(() => window.receive({ updatedTemplates: [] }))
+    assert.equal(await p.inputValue("#name"), "Keep this edit")
+    await start({ ...mailbox, mode: "edit", selected: "demo", templates: [{ ...item, version: "older" }] })
+    await p.fill("#name", "Edited")
+    await click("save")
+    assert.equal(await p.evaluate(() => window.sent.at(-1).version), "older")
+    await p.evaluate(() => window.receive({ saved: "copy", version: "new" }))
+    assert((await p.locator("#notice").innerText()).includes("copie"))
+    await start(mailbox)
+    await p.evaluate((m) => window.receive({ updatedTemplates: [{ ...m, name: "Latest" }] }), item)
+    assert((await p.locator("#work").innerText()).includes("Latest"))
     await start(payload)
     await click("list2")
     await screenshot("gallery")

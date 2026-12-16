@@ -1563,7 +1563,7 @@ const APP_DATA_PUSH_INTERVAL: Duration = Duration::from_secs(20);
 
 /// Every this many checks the hidden mailbox folder is listed in one batched
 /// call whatever the local tables hold, to pick up edits written by another
-/// Courly: once every five minutes, two Graph requests total.
+/// Courly: once every five minutes. Template metadata is checked once a minute.
 const APP_DATA_PULL_EVERY: u32 = 15;
 
 async fn app_data_sync_loop(
@@ -1593,6 +1593,7 @@ async fn app_data_sync_loop(
             &inner.read_db,
             &inner.write_db,
             only_if_pending,
+            checks % 3 == 1,
         )
         .await
         {

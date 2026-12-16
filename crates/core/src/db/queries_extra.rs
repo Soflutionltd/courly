@@ -34,7 +34,7 @@ pub use db_read::db::queries_extra::{
     get_threads_for_shared_mailbox_snoozed, get_threads_for_shared_mailbox_starred,
     get_threads_scoped, get_threads_scoped_sorted, get_used_account_colors_sync, list_commitments,
     load_contacts_for_settings_sync, load_group_member_emails_sync, load_groups_for_settings_sync,
-    query_thread_list_decorations, search_people_for_typeahead_sync, threads_awaiting_reply,
+    query_thread_list_decorations, search_people_for_typeahead_sync, template_version, threads_awaiting_reply,
 };
 
 // navigation.rs remains in core until the smart-folder count/query glue moves

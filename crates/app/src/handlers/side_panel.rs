@@ -194,11 +194,29 @@ impl ReadyApp {
 
     fn handle_templates(&mut self, message: TemplatesMessage) -> Task<Message> {
         use crate::studio::Event;
+        match &message {
+            TemplatesMessage::Insert(id)
+            | TemplatesMessage::Edit(id)
+            | TemplatesMessage::Delete(id)
+            | TemplatesMessage::ConfirmDelete(id)
+                if !self
+                    .side_panel
+                    .templates
+                    .find(id)
+                    .is_some_and(|m| m.visible_for(self.template_account())) =>
+            {
+                return Task::none();
+            }
+            _ => {}
+        }
         let templates = &mut self.side_panel.templates;
         match message {
             TemplatesMessage::Loaded(Ok(list)) => {
+                if templates.templates == list {
+                    return Task::none();
+                }
                 templates.templates = list;
-                Task::none()
+                self.refresh_studio_templates()
             }
             TemplatesMessage::Loaded(Err(error)) => {
                 log::error!("Templates: loading failed: {error}");
@@ -223,10 +241,7 @@ impl ReadyApp {
                 Task::none()
             }
             TemplatesMessage::New => {
-                let default_account_id = match &self.sidebar.selected_scope {
-                    rtsk::scope::ViewScope::Account(id) => Some(id.clone()),
-                    _ => None,
-                };
+                let default_account_id = self.template_account().map(str::to_owned);
                 self.side_panel.templates.start_new(default_account_id);
                 Task::none()
             }
@@ -362,6 +377,7 @@ impl ReadyApp {
         };
         editor.saving = true;
         let params = service_api::TemplateSaveParams {
+            expected_version: editor.version.clone(),
             id: editor.id.clone(),
             account_id: editor.account_id.clone(),
             name: editor.name.clone(),
@@ -425,6 +441,25 @@ impl ReadyApp {
             body_focus
         } else {
             Task::batch([iced::window::gain_focus(window_id), body_focus])
+        }
+    }
+
+    /// The sender wins over the folder. Never guess a mailbox in a unified view.
+    pub(crate) fn template_account(&self) -> Option<&str> {
+        if let Some(window) = self.template_target()
+            && let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get(&window)
+        {
+            return state
+                .from_account
+                .as_ref()
+                .map(|account| account.id.as_str());
+        }
+        if let Some(index) = self.sidebar.selected_account_index() {
+            return Some(self.sidebar.accounts[index].id.as_str());
+        }
+        match self.sidebar.accounts.as_slice() {
+            [only] => Some(only.id.as_str()),
+            _ => None,
         }
     }
 

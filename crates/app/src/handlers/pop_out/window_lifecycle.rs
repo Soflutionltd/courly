@@ -187,8 +187,12 @@ impl ReadyApp {
         subject: Option<&str>,
         body_html: &str,
     ) -> Task<Message> {
+        let sender = self
+            .template_account()
+            .and_then(|id| self.sidebar.accounts.iter().find(|a| a.id == id))
+            .map(|a| (a.id.clone(), a.email.clone()));
         let mut state = ComposeState::new(&self.sidebar.accounts)
-            .with_from(self.last_new_message_from.as_ref());
+            .with_from(sender.as_ref().or(self.last_new_message_from.as_ref()));
         self.prepare_compose_state(&mut state, ComposeMode::New);
         if let Some(subject) = subject {
             state.subject = subject.to_string();

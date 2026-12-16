@@ -2,13 +2,10 @@
 //!
 //! Synchronizes signatures, email templates, mail rules, custom smart
 //! folders and generic `extension_data` entries through the account's
-//! hidden mailbox app-data store (`app_data_list` / `app_data_set`).
-//!
-//! One batched `app_data_list` read fetches every document in the hidden
-//! folder at once, keeping Microsoft Graph quota usage flat regardless of
-//! how many namespaces or extensions are enabled. When the account is the
-//! user's chosen vault account (`is_vault_account_sync`), personal
-//! cross-account documents (`global.*`) sync in the same pass.
+//! hidden mailbox app-data store. Templates use a metadata-only index
+//! and immutable per-entry documents. Other settings retain their v1 format.
+
+mod delta;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read as _, Write as _};
@@ -23,7 +20,8 @@ use db::db::queries_extra::{
     SyncExtensionDataWrite, SyncRuleRow, SyncRuleWrite, SyncSmartFolderRow, SyncSmartFolderWrite,
     SyncTemplateRow, SyncTemplateWrite, apply_extension_data_sync_sync, apply_rule_sync_sync,
     apply_smart_folder_sync_sync, apply_template_sync_sync, extension_sync_key,
-    is_vault_account_sync, sync_extension_data_for_scope_sync, sync_rules_for_account_sync,
+    explicit_template_vault_sync, sync_entry_hashes_sync, is_vault_account_sync,
+    sync_extension_data_for_scope_sync, sync_rules_for_account_sync,
     sync_smart_folders_for_scope_sync, sync_templates_for_scope_sync, sync_tombstones_sync,
 };
 use flate2::Compression;
@@ -203,11 +201,14 @@ fn decode_document<T: DeserializeOwned>(raw: &str) -> Result<DocumentEnvelope<T>
         let compressed = BASE64
             .decode(encoded.trim())
             .map_err(|e| format!("decode compressed document base64: {e}"))?;
-        let mut decoder = GzDecoder::new(compressed.as_slice());
+        let mut decoder = GzDecoder::new(compressed.as_slice()).take(16 * 1024 * 1024 + 1);
         let mut out = String::new();
         decoder
             .read_to_string(&mut out)
             .map_err(|e| format!("decompress document: {e}"))?;
+        if out.len() > 16 * 1024 * 1024 {
+            return Err("Expanded document too large".into());
+        }
         out
     } else {
         raw.to_owned()
@@ -353,6 +354,8 @@ pub(crate) struct AppDataSyncOutcome {
 }
 
 struct AccountSnapshot {
+    mailbox_state: HashMap<String, String>,
+    personal_state: HashMap<String, String>,
     is_vault: bool,
     acct_templates: (Vec<LocalItem<TemplateEntry>>, Vec<String>),
     acct_rules: (Vec<LocalItem<RuleEntry>>, Vec<String>),
@@ -364,15 +367,18 @@ struct AccountSnapshot {
 }
 
 impl AccountSnapshot {
-    fn has_pending(&self) -> bool {
+    fn templates_pending(&self) -> bool {
         has_local_pending(&self.acct_templates.0, &self.acct_templates.1)
-            || has_local_pending(&self.acct_rules.0, &self.acct_rules.1)
-            || has_local_pending(&self.acct_smart_folders.0, &self.acct_smart_folders.1)
-            || has_local_pending(&self.acct_extensions.0, &self.acct_extensions.1)
             || self
                 .global_templates
                 .as_ref()
                 .is_some_and(|(l, t)| has_local_pending(l, t))
+    }
+
+    fn settings_pending(&self) -> bool {
+        has_local_pending(&self.acct_rules.0, &self.acct_rules.1)
+            || has_local_pending(&self.acct_smart_folders.0, &self.acct_smart_folders.1)
+            || has_local_pending(&self.acct_extensions.0, &self.acct_extensions.1)
             || self
                 .global_smart_folders
                 .as_ref()
@@ -501,12 +507,22 @@ async fn read_snapshot(account_id: &str, read_db: &ReadDbState) -> Result<Accoun
                         .collect(),
                     sync_tombstones_sync(conn, GLOBAL_SCOPE, NS_EXTENSIONS)?,
                 );
-                (Some(g_tpl), Some(g_sf), Some(g_ext))
+                (
+                    explicit_template_vault_sync(conn, &aid)?.then_some(g_tpl),
+                    Some(g_sf),
+                    Some(g_ext),
+                )
             } else {
                 (None, None, None)
             };
 
             Ok(AccountSnapshot {
+                mailbox_state: sync_entry_hashes_sync(conn, &aid, NS_TEMPLATES)?,
+                personal_state: if global_templates.is_some() {
+                    sync_entry_hashes_sync(conn, GLOBAL_SCOPE, NS_TEMPLATES)?
+                } else {
+                    HashMap::new()
+                },
                 is_vault,
                 acct_templates,
                 acct_rules,
@@ -526,24 +542,20 @@ struct SyncContext<'a> {
     write_db: &'a WriteDbState,
 }
 
-/// Synchronize every app-data namespace for `account_id` in one batched read.
-///
-/// With `only_if_pending == true`, touches neither network nor remote store
-/// unless at least one local table (signatures, templates, rules, smart
-/// folders, extensions, or personal vault scopes when this account is the
-/// vault) has unsynced edits or tombstones.
+/// Poll template metadata independently of the slower full settings pass.
 pub(crate) async fn sync_account_app_data(
     engine: &SyncEngine,
     account_id: &str,
     read_db: &ReadDbState,
     write_db: &WriteDbState,
     only_if_pending: bool,
+    poll_templates: bool,
 ) -> Result<AppDataSyncOutcome, String> {
     let snapshot = read_snapshot(account_id, read_db).await?;
-    if only_if_pending
-        && !snapshot.has_pending()
-        && !signatures_have_pending(account_id, read_db).await?
-    {
+    let settings = !only_if_pending
+        || snapshot.settings_pending()
+        || signatures_have_pending(account_id, read_db).await?;
+    if !settings && !poll_templates && !snapshot.templates_pending() {
         return Ok(AppDataSyncOutcome::default());
     }
 
@@ -553,12 +565,46 @@ pub(crate) async fn sync_account_app_data(
         account: &account,
         write_db,
     };
-    let remote_docs: BTreeMap<String, String> = engine
-        .app_data_list(&account)
+    let index = engine
+        .app_data_index(&account)
         .await
-        .map_err(|e| format!("list mailbox app-data documents: {e}"))?;
+        .map_err(|e| format!("index mailbox documents: {e}"))?;
+    let mut local_changed = delta::sync(
+        &ctx,
+        Some(account_id),
+        &index,
+        &snapshot.acct_templates,
+        &snapshot.mailbox_state,
+    )
+    .await?;
+    if let Some(personal) = &snapshot.global_templates {
+        local_changed |=
+            delta::sync(&ctx, None, &index, personal, &snapshot.personal_state).await?;
+    }
+    if !settings {
+        return Ok(AppDataSyncOutcome { local_changed });
+    }
 
-    let mut local_changed = false;
+    let keys: Vec<String> = [
+        SIGNATURES_DOCUMENT_KEY,
+        KEY_FILTER_RULES,
+        KEY_SMART_FOLDERS,
+        KEY_EXTENSIONS,
+        KEY_GLOBAL_SMART_FOLDERS,
+        KEY_GLOBAL_EXTENSIONS,
+    ]
+    .into_iter()
+    .filter(|key| index.contains_key(*key) && (snapshot.is_vault || !key.starts_with("global.")))
+    .map(str::to_owned)
+    .collect();
+    let expected = keys.len();
+    let remote_docs = engine
+        .app_data_get_many(&account, keys)
+        .await
+        .map_err(|e| format!("read mailbox settings: {e}"))?;
+    if remote_docs.len() != expected {
+        return Err("Mailbox settings changed during sync".into());
+    }
 
     // 1. Signatures (preserves exact v1 wire compatibility with older builds).
     let sig_outcome = sync_mailbox_signatures_with_stored(
@@ -570,17 +616,6 @@ pub(crate) async fn sync_account_app_data(
     )
     .await?;
     local_changed |= sig_outcome.local_changed;
-
-    // 2. Mailbox-scoped templates.
-    local_changed |= sync_templates_scope(
-        &ctx,
-        Some(account_id),
-        KEY_TEMPLATES,
-        remote_docs.get(KEY_TEMPLATES).map(String::as_str),
-        &snapshot.acct_templates.0,
-        &snapshot.acct_templates.1,
-    )
-    .await?;
 
     // 3. Mailbox-scoped mail rules.
     local_changed |= sync_rules_scope(
@@ -616,17 +651,6 @@ pub(crate) async fn sync_account_app_data(
 
     // 6. Personal cross-account scopes (only when this account is the vault).
     if snapshot.is_vault {
-        if let Some((local, tombstones)) = &snapshot.global_templates {
-            local_changed |= sync_templates_scope(
-                &ctx,
-                None,
-                KEY_GLOBAL_TEMPLATES,
-                remote_docs.get(KEY_GLOBAL_TEMPLATES).map(String::as_str),
-                local,
-                tombstones,
-            )
-            .await?;
-        }
         if let Some((local, tombstones)) = &snapshot.global_smart_folders {
             local_changed |= sync_smart_folders_scope(
                 &ctx,
@@ -654,53 +678,6 @@ pub(crate) async fn sync_account_app_data(
     }
 
     Ok(AppDataSyncOutcome { local_changed })
-}
-
-async fn sync_templates_scope(
-    ctx: &SyncContext<'_>,
-    account_id: Option<&str>,
-    document_key: &str,
-    stored: Option<&str>,
-    local: &[LocalItem<TemplateEntry>],
-    tombstones: &[String],
-) -> Result<bool, String> {
-    let remote = stored.map(decode_document::<TemplateEntry>).transpose()?;
-    let merged = merge_entries(remote.as_ref(), local, tombstones);
-    if let Some(doc) = &merged.document {
-        let encoded = encode_document(doc)?;
-        ctx.engine
-            .app_data_set(ctx.account, document_key.to_owned(), Some(encoded))
-            .await
-            .map_err(|e| format!("write {document_key}: {e}"))?;
-    }
-    let changed = merged.local_changed();
-    if merged.has_db_writes() {
-        let scope_owned = account_id.map(str::to_owned);
-        let write = SyncTemplateWrite {
-            pulled: merged
-                .pulled
-                .into_iter()
-                .map(|(entry, hash)| SyncTemplateRow {
-                    id: entry.id,
-                    account_id: scope_owned.clone(),
-                    name: entry.name,
-                    subject: entry.subject,
-                    body_html: entry.body_html,
-                    synced_hash: Some(hash),
-                })
-                .collect(),
-            marked: merged.marked,
-            deleted: merged.deleted,
-            cleared_tombstones: merged.cleared_tombstones,
-        };
-        let now = jiff::Timestamp::now().as_second();
-        ctx.write_db
-            .with_write(move |conn| {
-                apply_template_sync_sync(conn, scope_owned.as_deref(), &write, now)
-            })
-            .await?;
-    }
-    Ok(changed)
 }
 
 async fn sync_rules_scope(

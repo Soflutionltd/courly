@@ -5937,6 +5937,7 @@ mod tests {
     fn template_requests_round_trip_from_method_params() {
         let save = RequestParams::TemplateSave {
             params: TemplateSaveParams {
+                expected_version: None,
                 id: Some("tpl-1".into()),
                 account_id: Some("acc-1".into()),
                 name: "Relance".into(),

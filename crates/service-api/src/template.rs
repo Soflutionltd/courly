@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 /// creates one. An empty or blank `subject` is stored as no subject.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TemplateSaveParams {
+    /// Content fingerprint when the editor opened. Older clients omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -42,6 +45,7 @@ mod tests {
     #[test]
     fn save_params_omit_absent_id_and_subject() {
         let params = TemplateSaveParams {
+            expected_version: None,
             id: None,
             account_id: None,
             name: "Relance".to_string(),

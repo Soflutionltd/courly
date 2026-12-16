@@ -1,8 +1,6 @@
 //! Trusted local extension surface. The child view lives on the host window's
 //! event thread. No network, external navigation, file system or send API.
-use crate::{
-    app::ReadyApp, message::Message, pop_out::PopOutWindow, ui::side_panel::SidePanelMessage,
-};
+use crate::{app::ReadyApp, message::Message, pop_out::PopOutWindow, ui::side_panel::SidePanelMessage};
 use iced::{Task, window};
 use rust_i18n::t;
 use serde::Deserialize;
@@ -17,7 +15,7 @@ pub enum Event {
     Fill(String),
     Recovery(Result<(), String>),
     Request(String),
-    Saved(Result<String, String>),
+    Saved(Result<(String, String), String>),
     Timeout(std::time::Instant),
     Failed(String),
     Close,
@@ -25,6 +23,7 @@ pub enum Event {
 }
 #[derive(Default)]
 pub struct Studio {
+    account: Option<String>,
     pub open: bool,
     starting: Option<std::time::Instant>,
     saving: bool,
@@ -37,6 +36,7 @@ pub fn message(e: Event) -> Message {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct Request {
+    version: Option<String>,
     action: String,
     id: Option<String>,
     account: Option<String>,
@@ -45,6 +45,20 @@ struct Request {
     html: String,
 }
 impl ReadyApp {
+    fn studio_templates(&self, active: Option<&str>) -> Vec<Value> {
+        self.side_panel.templates.templates.iter().filter(|m|m.visible_for(active)).map(|m|json!({"id":m.id,"name":m.name,"subject":m.subject,"html":m.body_html,"account":m.account_id,"version":m.version()})).collect()
+    }
+    pub(crate) fn refresh_studio_templates(&self) -> Task<Message> {
+        let studio = &self.side_panel.studio;
+        if !studio.open || studio.starting.is_some() {
+            return Task::none();
+        }
+        surface::reply(
+            self.main_window_id,
+            json!({"updatedTemplates":self.studio_templates(studio.account.as_deref())}),
+        )
+    }
+
     pub(crate) fn handle_studio(&mut self, event: Event) -> Task<Message> {
         if !self.window.extensions.enabled() && !matches!(event, Event::Close | Event::Failed(_)) {
             return Task::none();
@@ -75,9 +89,9 @@ impl ReadyApp {
             Event::Saved(answer) => {
                 self.side_panel.studio.saving = false;
                 match answer {
-                    Ok(id) => Task::batch([
+                    Ok((id, version)) => Task::batch([
                         self.reload_templates(),
-                        surface::reply(self.main_window_id, json!({"saved":id})),
+                        surface::reply(self.main_window_id, json!({"saved":id,"version":version})),
                     ]),
                     Err(_) => surface::reply(self.main_window_id, json!({"error":true})),
                 }
@@ -132,7 +146,9 @@ impl ReadyApp {
                         Task::none()
                     }
                     "recover" | "clear" => recovery(if req.action == "recover" {
-                        Some(json!({"name":req.name,"subject":req.subject,"html":req.html}))
+                        Some(
+                            json!({"account":req.account,"name":req.name,"subject":req.subject,"html":req.html}),
+                        )
                     } else {
                         None
                     }),
@@ -161,6 +177,7 @@ impl ReadyApp {
                         };
                         self.side_panel.studio.saving = true;
                         let params = service_api::TemplateSaveParams {
+                            expected_version: req.version,
                             id: req.id,
                             account_id: req.account,
                             name: req.name,
@@ -169,9 +186,16 @@ impl ReadyApp {
                         };
                         Task::perform(
                             async move {
+                                let version = rtsk::db::queries_extra::template_version(
+                                    params.account_id.as_deref(),
+                                    &params.name,
+                                    params.subject.as_deref(),
+                                    &params.body_html,
+                                );
                                 client
                                     .save_template(params)
                                     .await
+                                    .map(|id| (id, version))
                                     .map_err(|e| e.to_string())
                             },
                             |r| message(Event::Saved(r)),
@@ -179,7 +203,10 @@ impl ReadyApp {
                     }
                     "insert" | "replace" => {
                         let target = self.side_panel.studio.target;
-                        if req.html.is_empty() || self.template_target() != target {
+                        if req.html.is_empty()
+                            || self.template_target() != target
+                            || self.template_account() != self.side_panel.studio.account.as_deref()
+                        {
                             return error();
                         }
                         if let Some(id) = target {
@@ -255,20 +282,34 @@ impl ReadyApp {
             .sidebar
             .accounts
             .iter()
-            .map(|a| json!({"id":a.id,"label":a.account_name.as_ref().unwrap_or(&a.email)}))
+            .map(|a| json!({"id":a.id,"label":a.email}))
             .collect();
-        let templates:Vec<Value>=self.side_panel.templates.templates.iter().map(|m|json!({"id":m.id,"name":m.name,"subject":m.subject,"html":m.body_html,"account":m.account_id})).collect();
+        let account = self.template_account().map(str::to_owned);
+        let templates = self.studio_templates(account.as_deref());
+        if let Some(selected) = &selected
+            && !templates
+                .iter()
+                .any(|m| m["id"].as_str() == Some(selected.as_str()))
+        {
+            return Task::none();
+        }
         let recovery = crate::APP_DATA_DIR
             .get()
             .and_then(|dir| std::fs::read(dir.join(RECOVERY)).ok())
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .filter(|m| {
+                m["account"]
+                    .as_str()
+                    .is_none_or(|id| Some(id) == account.as_deref())
+            });
         let community: Vec<Value> =
             serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/templates.json")))
                 .expect("validated community catalog");
-        let payload = json!({"recovery":recovery,"community":community,"locale":rust_i18n::locale().to_string(),"mode":mode,"selected":selected,"accounts":accounts,"templates":templates,
+        let payload = json!({"defaultAccount":account,"recovery":recovery,"community":community,"locale":rust_i18n::locale().to_string(),"mode":mode,"selected":selected,"accounts":accounts,"templates":templates,
             "favorites":self.window.extensions.favorites,"recipient":recipient,"draft":snapshot.as_ref().map(|(html,subject)|json!({"html":html,"subject":subject}))});
         let started = std::time::Instant::now();
         self.side_panel.studio = Studio {
+            account,
             starting: Some(started),
             open: true,
             saving: false,

@@ -61,13 +61,19 @@ pub fn record_sync_tombstone_if_synced(
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    if was_synced.is_some() {
+    // An initial template upload can be in flight before its first mark.
+    if was_synced.is_some() || namespace == NS_TEMPLATES {
         conn.execute(
             "INSERT OR IGNORE INTO sync_tombstones (scope_id, namespace, entry_id) \
              VALUES (?1, ?2, ?3)",
             params![scope_id, namespace, entry_id],
         )
         .map_err(|e| e.to_string())?;
+        // Preserve the last agreed digest to detect remote edits made
+        // during an offline deletion. It is cleared on acknowledgement.
+        if namespace == NS_TEMPLATES {
+            return Ok(());
+        }
         conn.execute(
             "DELETE FROM sync_entry_state \
              WHERE scope_id = ?1 AND namespace = ?2 AND entry_id = ?3",
@@ -178,6 +184,16 @@ pub fn clear_sync_entry_state_for_scope_sync(
 
 // ── Vault account resolution ───────────────────────────────
 
+/// Automatic vault selection must not publish personal templates to a team mailbox.
+pub fn explicit_template_vault_sync(conn: &ReadConn<'_>, account_id: &str) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM settings WHERE key=?1 AND value=?2)",
+        params![SYNC_VAULT_ACCOUNT_SETTING, account_id],
+        |row| row.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
 /// Decide whether `account_id` is currently the user's personal vault account.
 ///
 /// If `sync_vault_account_id` is set to `"none"`, returns `false`.
@@ -233,6 +249,9 @@ pub struct SyncTemplateRow {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SyncTemplateWrite {
+    /// Snapshot observed before the network round trip.
+    pub expected: Vec<SyncTemplateRow>,
+    pub expected_deletions: Vec<String>,
     pub pulled: Vec<SyncTemplateRow>,
     pub marked: Vec<(String, String)>,
     pub deleted: Vec<String>,
@@ -331,9 +350,17 @@ pub fn apply_template_sync_sync(
 ) -> Result<(), String> {
     let scope = scope_id_of(account_id);
     let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let read = tx.as_read();
+    let mut pending = sync_tombstones_sync(&read, scope, NS_TEMPLATES)?;
+    pending.sort();
+    if pending != write.expected_deletions
+        || sync_templates_for_scope_sync(&read, account_id)? != write.expected
+    {
+        return Err("Templates changed during sync; retry with a fresh snapshot".into());
+    }
     let mut marks = write.marked.clone();
     for row in &write.pulled {
-        tx.execute(
+        let affected = tx.execute(
             "INSERT INTO templates (id, account_id, name, subject, body_html, created_at, updated_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6) \
              ON CONFLICT(id) DO UPDATE SET \
@@ -341,10 +368,14 @@ pub fn apply_template_sync_sync(
                name = excluded.name, \
                subject = excluded.subject, \
                body_html = excluded.body_html, \
-               updated_at = excluded.updated_at",
+               updated_at = excluded.updated_at WHERE templates.account_id IS excluded.account_id",
             params![row.id, account_id, row.name, row.subject, row.body_html, now],
         )
         .map_err(|e| e.to_string())?;
+        if affected == 0 {
+            // Do not let a conflicting id in one scope block unrelated rows.
+            continue;
+        }
         if let Some(hash) = &row.synced_hash {
             marks.push((row.id.clone(), hash.clone()));
         }
@@ -372,7 +403,11 @@ pub fn apply_template_sync_sync(
         scope,
         NS_TEMPLATES,
         &marks,
-        &write.deleted,
+        &[
+            write.deleted.as_slice(),
+            write.cleared_tombstones.as_slice(),
+        ]
+        .concat(),
         &write.cleared_tombstones,
         now,
     )?;
@@ -964,6 +999,45 @@ mod tests {
         )
         .expect("seed accounts");
         conn
+    }
+
+    #[test]
+    fn templates_do_not_cross_accounts_or_overwrite_a_newer_edit() {
+        let conn = setup_db();
+        let write = WriteConn::from_raw(&conn);
+        assert!(!explicit_template_vault_sync(&write.as_read(), "acc-1").expect("vault"));
+        let row = SyncTemplateRow {
+            id: "a".into(),
+            account_id: Some("acc-1".into()),
+            name: "Bookings".into(),
+            subject: None,
+            body_html: "Hi".into(),
+            synced_hash: Some("hash".into()),
+        };
+        let pull = SyncTemplateWrite {
+            pulled: vec![row.clone()],
+            ..Default::default()
+        };
+        apply_template_sync_sync(&write, Some("acc-1"), &pull, 1).expect("first device");
+        apply_template_sync_sync(&write, Some("acc-2"), &pull, 2).expect("skip foreign id");
+        assert!(
+            sync_templates_for_scope_sync(&write.as_read(), Some("acc-2"))
+                .expect("bar")
+                .is_empty()
+        );
+        conn.execute("UPDATE templates SET name='Newer' WHERE id='a'", [])
+            .expect("local edit");
+        let deletion = SyncTemplateWrite {
+            expected: vec![row],
+            deleted: vec!["a".into()],
+            ..Default::default()
+        };
+        assert!(apply_template_sync_sync(&write, Some("acc-1"), &deletion, 3).is_err());
+        assert_eq!(
+            sync_templates_for_scope_sync(&write.as_read(), Some("acc-1")).expect("bookings")[0]
+                .name,
+            "Newer"
+        );
     }
 
     #[test]

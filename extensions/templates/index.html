@@ -530,7 +530,7 @@
         function start(m = {}) {
           draft = {
             id: null,
-            account: null,
+            account: db.defaultAccount ?? null,
             name: "",
             subject: "",
             html: "<p><br></p>",
@@ -609,7 +609,7 @@
           if (db.mode !== "compose" && db.mode !== "fill")
             timer = setTimeout(() => {
               if (!dirty || page !== "editor" || !$("#work")) return
-              db.recovery = { name: draft.name, subject: draft.subject, html: read() }
+              db.recovery = { account: draft.account, name: draft.name, subject: draft.subject, html: read() }
               post("recover", db.recovery)
             }, 650)
         }
@@ -882,7 +882,7 @@
             return back()
           }
           if (act === "restore") {
-            start(db.recovery)
+            start({ account: null, ...db.recovery })
             touch()
             return
           }
@@ -1014,6 +1014,11 @@
           }
         }
         window.receive = (payload) => {
+          if (payload.updatedTemplates) {
+            db.templates = payload.updatedTemplates
+            if (page === "library") cards()
+            return
+          }
           root.inert = false
           if (payload.recoveryError)
             return notice(
@@ -1025,13 +1030,18 @@
           }
           if (payload.saved) {
             clearRecovery()
+            const copied = pending.id && pending.id !== payload.saved && db.templates.some((m) => m.id === pending.id && m.account === pending.account)
+            pending.version = payload.version
             pending.id = payload.saved
             draft = pending
-            db.templates = [draft, ...db.templates.filter((m) => m.id !== draft.id)]
+            db.templates = db.templates.filter((m) => m.id !== draft.id)
+            if (!draft.account || draft.account === db.defaultAccount) db.templates.unshift(draft)
             pending = false
             dirty = false
             editor(mode)
-            notice(t("Template saved.", "Modèle enregistré."))
+            notice(copied
+              ? t("Another edit was saved. Your changes are in a copy.", "Une autre modification a été enregistrée. Vos changements sont dans une copie.")
+              : t("Template saved.", "Modèle enregistré."))
             return
           }
           if (payload.done) return

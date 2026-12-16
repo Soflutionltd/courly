@@ -396,6 +396,7 @@ impl ReadyApp {
                     &self.window.extensions,
                     &self.side_panel,
                     self.inline_compose_for_selected_thread().is_some(),
+                    self.template_account(),
                     self.calendar.week_start,
                     ui::side_panel::my_day::by_account(&self.calendar.calendars, &accounts),
                     &accounts,

@@ -54,7 +54,7 @@ struct Folder {
 struct FolderPage {
     value: Vec<Folder>,
     #[serde(rename = "@odata.nextLink")]
-    next_link: Option<String>,
+    next_link: Option<crate::origin::ProviderLink>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -65,6 +65,8 @@ struct Document {
     subject: String,
     #[serde(default)]
     last_modified_date_time: String,
+    #[serde(default)]
+    change_key: String,
     body: Option<DocumentBody>,
 }
 
@@ -78,7 +80,7 @@ struct DocumentBody {
 struct DocumentPage {
     value: Vec<Document>,
     #[serde(rename = "@odata.nextLink")]
-    next_link: Option<String>,
+    next_link: Option<crate::origin::ProviderLink>,
 }
 
 fn malformed(message: String) -> GraphError {
@@ -138,25 +140,69 @@ async fn create_folder(account: &GraphAccount) -> Result<String, GraphError> {
     Ok(folder.id)
 }
 
-/// Every message stored in the hidden folder.
-async fn all_documents(account: &GraphAccount, folder: &str) -> Result<Vec<Document>, GraphError> {
+/// Restrict both the fields and the rows at the server. An incomplete
+/// index is never returned, even if a later page fails.
+async fn read_documents(
+    account: &GraphAccount,
+    folder: &str,
+    keys: &[&str],
+    body: bool,
+) -> Result<Vec<Document>, GraphError> {
     let prefix = account.client.api_path_prefix();
-    let page: DocumentPage = account
-        .client
-        .get_json_prefer(
-            &format!(
-                "{prefix}/mailFolders/{}/messages?$select=id,subject,lastModifiedDateTime,body&$top={DOCUMENT_PAGE}",
-                conduit_net::url::encode_path_component(folder)
-            ),
-            TEXT_BODY,
-        )
-        .await?;
-    if page.next_link.is_some() {
-        return Err(malformed(format!(
-            "Graph application folder: more than {DOCUMENT_PAGE} documents"
-        )));
+    let fields = if body { "body" } else { "changeKey" };
+    let filter = if keys.is_empty() {
+        String::new()
+    } else {
+        let predicates = keys
+            .iter()
+            .map(|key| {
+                format!(
+                    "subject%20eq%20%27{}%27",
+                    conduit_net::url::encode_path_component(&key.replace("'", "''"))
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("%20or%20");
+        format!("&$filter={predicates}")
+    };
+    let mut url = account.client.api_url(&format!(
+        "{prefix}/mailFolders/{}/messages?$select=id,subject,lastModifiedDateTime,{fields}&$top={DOCUMENT_PAGE}{filter}",
+        conduit_net::url::encode_path_component(folder)))?;
+    let mut walk = crate::paging::PageWalk::new("application documents");
+    let mut docs = Vec::new();
+    loop {
+        walk.enter(&url)?;
+        let page: DocumentPage = account.client.get_prefer(&url, TEXT_BODY).await?;
+        docs.extend(page.value);
+        let Some(next) = account.client.admit_next(page.next_link.as_ref())? else {
+            break;
+        };
+        url = next;
     }
-    Ok(page.value)
+    docs.sort_by(|a, b| {
+        b.last_modified_date_time
+            .cmp(&a.last_modified_date_time)
+            .then_with(|| b.id.cmp(&a.id))
+    });
+    Ok(docs)
+}
+
+async fn index(account: &GraphAccount) -> Result<BTreeMap<String, String>, GraphError> {
+    let Some(folder) = find_folder(account).await? else {
+        return Ok(BTreeMap::new());
+    };
+    let mut versions = BTreeMap::new();
+    for doc in read_documents(account, &folder, &[], false).await? {
+        if !doc.subject.is_empty() {
+            versions.entry(doc.subject).or_insert_with(|| {
+                format!(
+                    "{}:{}:{}",
+                    doc.id, doc.change_key, doc.last_modified_date_time
+                )
+            });
+        }
+    }
+    Ok(versions)
 }
 
 /// Every message filed under `key`, most recently modified first.
@@ -164,33 +210,47 @@ async fn documents(
     account: &GraphAccount,
     folder: &str,
     key: &str,
+    body: bool,
 ) -> Result<Vec<Document>, GraphError> {
-    let mut found: Vec<Document> = all_documents(account, folder)
+    Ok(read_documents(account, folder, &[key], body)
         .await?
         .into_iter()
-        .filter(|document| document.subject == key)
-        .collect();
-    // ISO 8601 UTC timestamps order as text.
-    found.sort_by(|a, b| b.last_modified_date_time.cmp(&a.last_modified_date_time));
-    Ok(found)
+        .filter(|doc| doc.subject == key)
+        .collect())
 }
 
-async fn list(account: &GraphAccount) -> Result<BTreeMap<String, String>, GraphError> {
+async fn list(
+    account: &GraphAccount,
+    keys: &[&str],
+) -> Result<BTreeMap<String, String>, GraphError> {
     let Some(folder) = find_folder(account).await? else {
         return Ok(BTreeMap::new());
     };
-    let mut docs = all_documents(account, &folder).await?;
-    // ISO 8601 UTC timestamps order as text: newest copy wins per key.
-    docs.sort_by(|a, b| b.last_modified_date_time.cmp(&a.last_modified_date_time));
+    let docs = read_documents(account, &folder, keys, true).await?;
     let mut out = BTreeMap::new();
     for document in docs {
-        if document.subject.is_empty() || out.contains_key(&document.subject) {
+        if document.subject.is_empty()
+            || (!keys.is_empty() && !keys.contains(&document.subject.as_str()))
+            || out.contains_key(&document.subject)
+        {
             continue;
         }
         let decoded = decode(&document)?;
         out.insert(document.subject, decoded);
     }
     Ok(out)
+}
+
+async fn selected(
+    account: &GraphAccount,
+    keys: &[String],
+) -> Result<BTreeMap<String, String>, GraphError> {
+    let mut docs = BTreeMap::new();
+    for batch in keys.chunks(8) {
+        let names = batch.iter().map(String::as_str).collect::<Vec<_>>();
+        docs.extend(list(account, &names).await?);
+    }
+    Ok(docs)
 }
 
 fn decode(document: &Document) -> Result<String, GraphError> {
@@ -218,7 +278,7 @@ async fn get(account: &GraphAccount, key: &str) -> Result<Option<String>, GraphE
     let Some(folder) = find_folder(account).await? else {
         return Ok(None);
     };
-    match documents(account, &folder, key).await?.first() {
+    match documents(account, &folder, key, true).await?.first() {
         Some(document) => decode(document).map(Some),
         None => Ok(None),
     }
@@ -251,7 +311,7 @@ async fn set(account: &GraphAccount, key: &str, value: Option<&str>) -> Result<(
         (None, None) => return Ok(()),
         (None, Some(_)) => create_folder(account).await?,
     };
-    let mut existing = documents(account, &folder, key).await?.into_iter();
+    let mut existing = documents(account, &folder, key, false).await?.into_iter();
     let prefix = account.client.api_path_prefix();
     let kept = existing.next();
     match (value, kept) {
@@ -315,7 +375,26 @@ pub(crate) async fn app_data_set(
 pub(crate) async fn app_data_list(
     account: GraphAccount,
 ) -> Result<BTreeMap<String, String>, AccountError> {
-    list(&account)
+    list(&account, &[])
+        .await
+        .map_err(|e| into_account_error(e, GraphErrorContext::graph(AccountOperation::AppDataList)))
+}
+
+/// Read only document keys and opaque version tokens, never message bodies.
+pub(crate) async fn app_data_index(
+    account: GraphAccount,
+) -> Result<BTreeMap<String, String>, AccountError> {
+    index(&account)
+        .await
+        .map_err(|e| into_account_error(e, GraphErrorContext::graph(AccountOperation::AppDataList)))
+}
+
+/// Read only the requested document bodies, grouped into bounded batches.
+pub(crate) async fn app_data_get_many(
+    account: GraphAccount,
+    keys: Vec<String>,
+) -> Result<BTreeMap<String, String>, AccountError> {
+    selected(&account, &keys)
         .await
         .map_err(|e| into_account_error(e, GraphErrorContext::graph(AccountOperation::AppDataList)))
 }
@@ -609,5 +688,63 @@ mod tests {
         let listed = app_data_list(account).await.expect("list succeeds");
         assert!(listed.is_empty());
         assert_eq!(script.requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn index_pages_without_bodies_and_get_limits_the_query_to_one_key() {
+        let (account, script) = scripted(vec![
+            ok(folders_with_store()),
+            ok(json!({"value":[{"id":"one","subject":"a","changeKey":"1"}],
+            "@odata.nextLink":"https://graph.contoso.test/v1.0/me/mailFolders/store/messages?$skip=100"})),
+            ok(json!({"value":[{"id":"two","subject":"b","changeKey":"2"}]})),
+            ok(folders_with_store()),
+            ok(json!({"value":[document("two","b","now","new")]})),
+        ]);
+        let versions = app_data_index(account.clone()).await.expect("index");
+        assert_eq!(versions.len(), 2);
+        assert_eq!(
+            app_data_get(account, "b".into())
+                .await
+                .expect("get")
+                .as_deref(),
+            Some("new")
+        );
+        let requests = script.requests();
+        assert!(!requests[1].url.as_str().contains("body"));
+        assert!(
+            requests[4]
+                .url
+                .query_pairs()
+                .any(|(k, v)| k == "$filter" && v == "subject eq 'b'")
+        );
+    }
+
+    #[tokio::test]
+    async fn batch_read_excludes_unrequested_bodies_and_empty_batches_are_local() {
+        let (account, script) = scripted(vec![
+            ok(folders_with_store()),
+            ok(json!({"value":[
+                document("1","a","now","1"),document("2","b","now","2"),document("3","c","now","3")
+            ]})),
+        ]);
+        assert!(
+            app_data_get_many(account.clone(), Vec::new())
+                .await
+                .expect("empty")
+                .is_empty()
+        );
+        let docs = app_data_get_many(account, vec!["a".into(), "c".into()])
+            .await
+            .expect("batch");
+        assert_eq!(docs.len(), 2);
+        assert!(!docs.contains_key("b"));
+        let requests = script.requests();
+        assert_eq!(requests.len(), 2);
+        assert!(
+            requests[1]
+                .url
+                .query_pairs()
+                .any(|(k, v)| k == "$filter" && v == "subject eq 'a' or subject eq 'c'")
+        );
     }
 }

@@ -603,6 +603,26 @@ impl SyncEngine {
         Ok(self.live_account(account_id)?.app_data_list().await?)
     }
 
+    /// Read only document keys and opaque version tokens, never message bodies.
+    pub async fn app_data_index(
+        &self,
+        account_id: &AccountId,
+    ) -> Result<std::collections::BTreeMap<String, String>, Error> {
+        Ok(self.live_account(account_id)?.app_data_index().await?)
+    }
+
+    /// Read only the requested document bodies, grouped into bounded batches.
+    pub async fn app_data_get_many(
+        &self,
+        account_id: &AccountId,
+        keys: Vec<String>,
+    ) -> Result<std::collections::BTreeMap<String, String>, Error> {
+        Ok(self
+            .live_account(account_id)?
+            .app_data_get_many(keys)
+            .await?)
+    }
+
     /// Forwards to the account's provider reaction-read surface.
     pub async fn message_reactions(
         &self,

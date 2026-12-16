@@ -1232,6 +1232,23 @@ impl Account for GraphAccount {
         Box::pin(async move { app_data::app_data_list(account).await })
     }
 
+    /// Read only document keys and opaque version tokens, never message bodies.
+    fn app_data_index(
+        &self,
+    ) -> AccountFuture<Result<std::collections::BTreeMap<String, String>, AccountError>> {
+        let account = self.clone();
+        Box::pin(async move { app_data::app_data_index(account).await })
+    }
+
+    /// Read only the requested document bodies, grouped into bounded batches.
+    fn app_data_get_many(
+        &self,
+        keys: Vec<String>,
+    ) -> AccountFuture<Result<std::collections::BTreeMap<String, String>, AccountError>> {
+        let account = self.clone();
+        Box::pin(async move { app_data::app_data_get_many(account, keys).await })
+    }
+
     fn category_definitions_list(
         &self,
     ) -> AccountFuture<Result<Vec<conduit_types::CategoryDefinition>, AccountError>> {

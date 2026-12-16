@@ -238,6 +238,21 @@ pub trait Account: Send + Sync {
         Box::pin(async { Err(unsupported_error(AccountOperation::AppDataList)) })
     }
 
+    /// Read only document keys and opaque version tokens, never message bodies.
+    fn app_data_index(
+        &self,
+    ) -> AccountFuture<Result<std::collections::BTreeMap<String, String>, AccountError>> {
+        Box::pin(async { Err(unsupported_error(AccountOperation::AppDataList)) })
+    }
+
+    /// Read only the requested document bodies, grouped into bounded batches.
+    fn app_data_get_many(
+        &self,
+        _keys: Vec<String>,
+    ) -> AccountFuture<Result<std::collections::BTreeMap<String, String>, AccountError>> {
+        Box::pin(async { Err(unsupported_error(AccountOperation::AppDataList)) })
+    }
+
     /// Read reaction state. Providers preserving per-item failures override this.
     fn message_reactions(
         &self,

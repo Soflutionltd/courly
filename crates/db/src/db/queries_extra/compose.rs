@@ -1147,6 +1147,38 @@ pub fn db_save_agent_template_sync(
     }
     db_save_template_sync(conn, p)
 }
+use db_read::db::queries_extra::template_version;
+
+/// Run on the serialized writer. If another client saved while the editor
+/// was open, keep both versions rather than overwriting the newer one.
+pub fn save_template_from_editor_sync(
+    conn: &impl WriteTarget,
+    mut p: SaveTemplateParams,
+    expected: Option<&str>,
+) -> Result<String, String> {
+    if let (Some(id), Some(version)) = (&p.id, expected) {
+        let current = conn
+            .query_row(
+                "SELECT account_id,name,subject,body_html FROM templates WHERE id=?1",
+                params![id],
+                |row| {
+                    Ok(template_version(
+                        row.get::<_, Option<String>>(0)?.as_deref(),
+                        &row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?.as_deref(),
+                        &row.get::<_, String>(3)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if current.as_deref() != Some(version) {
+            p.id = None;
+        }
+    }
+    db_save_template_sync(conn, &p)
+}
+
 pub fn db_save_template_sync(
     conn: &impl WriteTarget,
     p: &SaveTemplateParams,
@@ -1178,7 +1210,7 @@ pub fn db_save_template_sync(
             let Some(prev_account) = previous_account else {
                 return Err(format!("template {id} no longer exists"));
             };
-            if prev_account.as_deref() != account_id {
+            let new_id = if prev_account.as_deref() != account_id {
                 let old_scope = super::app_data_sync::scope_id_of(prev_account.as_deref());
                 super::app_data_sync::record_sync_tombstone_if_synced(
                     conn,
@@ -1186,14 +1218,17 @@ pub fn db_save_template_sync(
                     super::app_data_sync::NS_TEMPLATES,
                     id,
                 )?;
-            }
+                uuid::Uuid::new_v4().to_string()
+            } else {
+                id.clone()
+            };
             conn.execute(
-                "UPDATE templates SET account_id = ?2, name = ?3, subject = ?4, body_html = ?5, \
+                "UPDATE templates SET id=?6, account_id = ?2, name = ?3, subject = ?4, body_html = ?5, \
                  updated_at = unixepoch() WHERE id = ?1",
-                params![id, account_id, name, subject, p.body_html],
+                params![id, account_id, name, subject, p.body_html,new_id],
             )
             .map_err(|e| e.to_string())?;
-            Ok(id.clone())
+            Ok(new_id)
         }
         None => {
             let id = uuid::Uuid::new_v4().to_string();
@@ -1261,6 +1296,44 @@ mod template_tests {
             subject: subject.map(str::to_string),
             body_html: "<p>Bonjour,</p>".to_string(),
         }
+    }
+
+    #[test]
+    fn moving_a_template_starts_a_new_identity_in_the_destination() {
+        let conn = setup_db();
+        conn.execute(
+            "INSERT INTO accounts (id,email,provider) VALUES ('a','a@example.invalid','graph')",
+            [],
+        )
+        .expect("account");
+        let write = crate::db::WriteConn::from_raw(&conn);
+        let id = db_save_template_sync(&write, &params(None, "Personal", None)).expect("create");
+        let mut change = params(Some(id.clone()), "Welcome", None);
+        change.account_id = Some("a".into());
+        let next = db_save_template_sync(&write, &change).expect("move");
+        assert_ne!(id, next);
+        assert_eq!(stored(&conn, &next).0, "Welcome");
+    }
+
+    #[test]
+    fn stale_editor_keeps_both_edits() {
+        let conn = setup_db();
+        let write = crate::db::WriteConn::from_raw(&conn);
+        let id = db_save_template_sync(&write, &params(None, "Shared", None)).expect("create");
+        let version = template_version(None, "Shared", None, "<p>Bonjour,</p>");
+        let edit = |name| {
+            save_template_from_editor_sync(
+                &write,
+                params(Some(id.clone()), name, None),
+                Some(&version),
+            )
+            .expect("save")
+        };
+        assert_eq!(edit("Remote"), id);
+        let copy = edit("Local");
+        assert_ne!(copy, id);
+        assert_eq!(stored(&conn, &id).0, "Remote");
+        assert_eq!(stored(&conn, &copy).0, "Local");
     }
 
     #[test]

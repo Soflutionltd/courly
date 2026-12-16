@@ -14,7 +14,7 @@ use crate::ui::widgets;
 /// Characters of body text shown under a template's name.
 const PREVIEW_CHARS: usize = 120;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Template {
     pub id: String,
     pub account_id: Option<String>,
@@ -25,6 +25,19 @@ pub struct Template {
 }
 
 impl Template {
+    pub fn visible_for(&self, active: Option<&str>) -> bool {
+        self.account_id.is_none() || self.account_id.as_deref() == active
+    }
+
+    pub fn version(&self) -> String {
+        rtsk::db::queries_extra::template_version(
+            self.account_id.as_deref(),
+            &self.name,
+            self.subject.as_deref(),
+            &self.body_html,
+        )
+    }
+
     pub fn new(
         id: String,
         account_id: Option<String>,
@@ -64,6 +77,7 @@ impl Template {
 
 /// The template being written or changed.
 pub struct Editor {
+    pub version: Option<String>,
     pub id: Option<String>,
     pub account_id: Option<String>,
     pub scope_open: bool,
@@ -97,6 +111,7 @@ impl Templates {
     pub fn start_new(&mut self, default_account_id: Option<String>) {
         self.confirm_delete = None;
         self.editor = Some(Editor {
+            version: None,
             id: None,
             account_id: default_account_id,
             scope_open: false,
@@ -113,6 +128,7 @@ impl Templates {
             return;
         };
         let editor = Editor {
+            version: Some(template.version()),
             id: Some(template.id.clone()),
             account_id: template.account_id.clone(),
             scope_open: false,
@@ -162,10 +178,11 @@ pub fn view<'a>(
     state: &'a Templates,
     accounts: &[(&'a str, &'a str)],
     registry: &'a super::extensions::Registry,
+    active: Option<&str>,
 ) -> Element<'a, TemplatesMessage> {
     let content = match &state.editor {
         Some(editor) => editor_view(editor, accounts),
-        None => list_view(state, registry, accounts),
+        None => list_view(active, state, registry, accounts),
     };
     container(content).padding(PAD_SIDE_PANEL).into()
 }
@@ -185,6 +202,7 @@ fn scope_label<'a>(
 }
 
 fn list_view<'a>(
+    active: Option<&str>,
     state: &'a Templates,
     registry: &'a super::extensions::Registry,
     accounts: &[(&'a str, &'a str)],
@@ -212,7 +230,7 @@ fn list_view<'a>(
     .style(theme::ButtonClass::Action.style())
     .on_press(TemplatesMessage::Studio(crate::studio::Event::Library));
     let mut list = column![manage, header].spacing(SPACE_XS);
-    if state.templates.is_empty() {
+    if !state.templates.iter().any(|m| m.visible_for(active)) {
         return list
             .push(hint(t!("main.side_panel.templates.empty")))
             .push(
@@ -229,7 +247,7 @@ fn list_view<'a>(
     let mut sorted: Vec<_> = state
         .templates
         .iter()
-        .filter(|template| template.matches(&state.query))
+        .filter(|template| template.visible_for(active) && template.matches(&state.query))
         .collect();
     sorted.sort_by_key(|m| {
         (
@@ -577,6 +595,16 @@ mod tests {
         assert!(quote.matches("VOTRE"));
         assert!(quote.matches("tarif"));
         assert!(!quote.matches("facture"));
+    }
+
+    #[test]
+    fn team_templates_follow_the_active_mailbox() {
+        let mut m = template("Welcome", None, "Hi");
+        assert!(m.visible_for(None));
+        m.account_id = Some("reservations".into());
+        assert!(m.visible_for(Some("reservations")));
+        assert!(!m.visible_for(Some("bar")));
+        assert!(!m.visible_for(None));
     }
 
     #[test]

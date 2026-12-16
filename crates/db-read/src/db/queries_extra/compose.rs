@@ -1,7 +1,5 @@
 use super::super::ReadDbState;
-use super::super::types::{
-    DbBlockedSenderEntry, DbListSender, DbLocalDraft, DbSignature, DbTemplate,
-};
+use super::super::types::{DbBlockedSenderEntry, DbListSender, DbLocalDraft, DbSignature, DbTemplate};
 use crate::db::{query_as, query_one};
 use rusqlite::params;
 
@@ -224,6 +222,26 @@ fn draft_in_thread(
     }
     let message_id = message.id.clone();
     Ok(Some((message, Some(message_id))))
+}
+
+/// Fingerprint of the persisted fields, including the mailbox, as seen by the editor.
+pub fn template_version(
+    account: Option<&str>,
+    name: &str,
+    subject: Option<&str>,
+    body: &str,
+) -> String {
+    let mut hasher = blake3::Hasher::new();
+    for field in [
+        account.unwrap_or_default(),
+        name.trim(),
+        subject.unwrap_or_default().trim(),
+        body,
+    ] {
+        hasher.update(&field.len().to_le_bytes());
+        hasher.update(field.as_bytes());
+    }
+    hasher.finalize().to_hex().to_string()
 }
 
 #[cfg(test)]
