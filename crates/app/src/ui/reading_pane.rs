@@ -23,6 +23,11 @@ pub enum ReadingPaneMessage {
     /// Unfold or fold the Preview / Open / Download menu of the attachment
     /// with this id.
     ToggleAttachmentMenu(String),
+    RestoreJunk {
+        account: String,
+        thread: String,
+        message: String,
+    },
     CloseAttachmentMenu,
     /// Quick-look the attachment with this id.
     PreviewAttachment(String),
@@ -223,6 +228,12 @@ pub struct QuoteLookup {
 /// Events the reading pane emits upward to the App.
 #[derive(Debug, Clone)]
 pub enum ReadingPaneEvent {
+    RestoreJunk {
+        account: String,
+        thread: String,
+        message: String,
+        sender: Option<String>,
+    },
     /// User clicked the pop-out button on a message; open it in a new window.
     OpenMessagePopOut {
         message_index: usize,
@@ -492,6 +503,30 @@ enum AttachmentAction {
 }
 
 impl ReadingPane {
+    /// A suspicious or unidentified sender can be rescued once, but
+    /// should never gain a permanent exception through this button.
+    fn wanted_sender<'a>(&self, msg: &'a ThreadMessage) -> Option<&'a str> {
+        if msg.is_own_message || self.sender_warnings.contains_key(&msg.id) {
+            return None;
+        }
+        if let Some(auth) = &msg.auth_results {
+            let verdict = auth
+                .to_ascii_lowercase()
+                .replace(|c: char| c.is_ascii_whitespace(), "");
+            if verdict.contains("dmarc=fail") || verdict.contains("compauth=fail") {
+                return None;
+            }
+        }
+        let address = msg.from_address.as_deref()?.trim();
+        let (local, domain) = address.split_once('@')?;
+        (!local.is_empty()
+            && !domain.is_empty()
+            && !domain.contains('@')
+            && !address.contains(char::is_whitespace)
+            && !address.contains(['<', '>', ',', ';']))
+        .then_some(address)
+    }
+
     /// Every attachment the open conversation shows: its messages' own,
     /// then those of the stored messages its quotes stand for.
     fn attachments(&self) -> impl Iterator<Item = &ThreadAttachment> {
@@ -1606,6 +1641,28 @@ impl Component for ReadingPane {
                     None => (Task::none(), None),
                 }
             }
+            ReadingPaneMessage::RestoreJunk {
+                account,
+                thread,
+                message,
+            } => {
+                let event = self
+                    .thread_messages
+                    .iter()
+                    .find(|msg| {
+                        msg.in_junk
+                            && msg.account_id == account
+                            && msg.thread_id == thread
+                            && msg.id == message
+                    })
+                    .map(|msg| ReadingPaneEvent::RestoreJunk {
+                        account,
+                        thread,
+                        message,
+                        sender: self.wanted_sender(msg).map(str::to_owned),
+                    });
+                (Task::none(), event)
+            }
             ReadingPaneMessage::Unsubscribe(message_id) => {
                 (Task::none(), self.begin_unsubscribe(&message_id))
             }
@@ -2470,6 +2527,16 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
         {
             security.push(widgets::sender_warning_banner(warning));
         }
+        if msg.in_junk {
+            security.push(widgets::junk_banner(
+                pane.wanted_sender(msg),
+                ReadingPaneMessage::RestoreJunk {
+                    account: msg.account_id.clone(),
+                    thread: msg.thread_id.clone(),
+                    message: msg.id.clone(),
+                },
+            ));
+        }
         let translate = pane.translations.get(&msg.id).map(|translation| {
             translate_button(
                 translation,
@@ -2708,6 +2775,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_a_current_junk_card_can_remember_its_own_sender() {
+        let mut pane = pane_with_one_message();
+        let click = ReadingPaneMessage::RestoreJunk {
+            account: "account".into(),
+            thread: "thread".into(),
+            message: "m1".into(),
+        };
+        assert!(pane.update(click.clone()).1.is_none());
+        pane.thread_messages[0].in_junk = true;
+        assert!(
+            matches!(pane.update(click.clone()).1, Some(ReadingPaneEvent::RestoreJunk{sender:Some(address),..}) if address=="ann@example.com")
+        );
+        pane.thread_messages[0].auth_results = Some("mx; CompAuth = fail".into());
+        assert!(matches!(
+            pane.update(click.clone()).1,
+            Some(ReadingPaneEvent::RestoreJunk { sender: None, .. })
+        ));
+        pane.thread_messages[0].auth_results = None;
+        pane.sender_warnings.insert(
+            "m1".into(),
+            rtsk::phishing::SenderWarning::Unverified {
+                domain: "example.com".into(),
+            },
+        );
+        assert!(matches!(
+            pane.update(click.clone()).1,
+            Some(ReadingPaneEvent::RestoreJunk { sender: None, .. })
+        ));
+        pane.thread_messages[0].account_id = "other".into();
+        assert!(pane.update(click).1.is_none());
+    }
+
     fn pane_with_one_message() -> ReadingPane {
         let mut pane = ReadingPane::new();
         pane.thread_messages.push(ThreadMessage {
@@ -2734,6 +2834,7 @@ mod tests {
             list_unsubscribe: None,
             list_unsubscribe_post: None,
             auth_results: None,
+            in_junk: false,
             is_own_message: false,
         });
         let _ = pane.update(ReadingPaneMessage::LanguageDetected(

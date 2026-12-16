@@ -316,6 +316,36 @@ static MIGRATIONS: &[Migration] = &[
               );
               CREATE INDEX idx_extension_data_scope ON extension_data(scope_id, namespace);",
     },
+    Migration {
+        version: 116,
+        description: "Account-scoped wanted mail and indexed junk arrival queue",
+        sql: "CREATE TABLE wanted_senders (
+                account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                address TEXT NOT NULL,
+                since_ms INTEGER NOT NULL,
+                PRIMARY KEY(account_id, address)
+              );
+              CREATE TABLE wanted_mail (
+                account_id TEXT NOT NULL, message_id TEXT NOT NULL,
+                address TEXT NOT NULL, handled INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(account_id, message_id),
+                FOREIGN KEY(account_id, address) REFERENCES wanted_senders(account_id, address) ON DELETE CASCADE,
+                FOREIGN KEY(account_id, message_id) REFERENCES messages(account_id, id) ON DELETE CASCADE
+              );
+              CREATE INDEX wanted_pending ON wanted_mail(handled) WHERE handled = 0;
+              CREATE TRIGGER wanted_junk_arrival AFTER INSERT ON message_folders
+              WHEN NEW.folder_id = 'SPAM'
+              BEGIN
+                INSERT INTO wanted_mail(account_id, message_id, address)
+                SELECT m.account_id, m.id, w.address
+                FROM messages m JOIN wanted_senders w
+                  ON w.account_id = m.account_id AND w.address = lower(trim(m.from_address))
+                WHERE m.account_id = NEW.account_id AND m.id = NEW.message_id
+                  AND m.date >= w.since_ms
+                  AND NOT EXISTS (SELECT 1 FROM wanted_mail q
+                                  WHERE q.account_id = m.account_id AND q.message_id = m.id);
+              END;",
+    },
 ];
 
 /// Run all pending migrations. Called once at startup.

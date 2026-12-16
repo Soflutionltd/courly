@@ -1199,6 +1199,18 @@ impl ReadyApp {
             _ => {}
         }
         match behavior.post_success {
+            PostSuccessEffect::RefreshJunk if !all_failed => {
+                for msg in &mut self.reading_pane.thread_messages {
+                    if plan
+                        .messages
+                        .get(&(msg.account_id.clone(), msg.thread_id.clone()))
+                        .is_some_and(|ids| ids.contains(&msg.id))
+                    {
+                        msg.in_junk = false;
+                    }
+                }
+                return self.reload_after_server_change();
+            }
             PostSuccessEffect::RefreshNav if !all_failed => {
                 let token = self.nav_generation.next();
                 return self.fire_navigation_load(token);

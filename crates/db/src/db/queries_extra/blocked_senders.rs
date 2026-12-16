@@ -29,6 +29,9 @@ pub fn block_sender(
     if address.is_empty() {
         return Err("cannot block an empty sender address".to_owned());
     }
+    // A later explicit block supersedes all earlier inbox exceptions.
+    conn.execute("DELETE FROM wanted_senders WHERE address = ?1", [&address])
+        .map_err(|e| format!("revoke inbox exception: {e}"))?;
     let id = uuid::Uuid::new_v4().to_string();
     let inserted = conn
         .execute(
@@ -176,6 +179,83 @@ pub fn blocked_among(
     Ok(blocked)
 }
 
+/// Remember only a sender confirmed by a single-message action, after
+/// the move has succeeded or has been queued for an offline retry.
+pub fn remember_wanted_sender(
+    conn: &WriteConn<'_>,
+    account: &str,
+    address: &str,
+    since_ms: i64,
+) -> Result<(), String> {
+    let address = normalize_sender_address(address);
+    if !address.split_once('@').is_some_and(|(local, domain)| {
+        !local.is_empty() && !domain.is_empty() && !domain.contains('@')
+    }) || address.contains(char::is_whitespace)
+        || address.contains(['<', '>', ',', ';'])
+    {
+        return Err("invalid sender address".into());
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO wanted_senders(account_id,address,since_ms) VALUES (?1,?2,?3)",
+        params![account, address, since_ms],
+    )
+    .map_err(|e| format!("save inbox exception: {e}"))?;
+    Ok(())
+}
+
+/// Reject stale clicks, a different sender or a mixed conversation.
+pub fn check_junk_sender(
+    conn: &WriteConn<'_>,
+    account: &str,
+    thread: &str,
+    message: &str,
+    address: &str,
+) -> Result<(), String> {
+    conn.query_row("SELECT 1 FROM messages m JOIN message_folders f
+        ON f.account_id = m.account_id AND f.message_id = m.id AND f.folder_id = 'SPAM'
+        WHERE m.account_id = ?1 AND m.thread_id = ?2 AND m.id = ?3 AND lower(trim(m.from_address)) = ?4
+          AND replace(replace(replace(replace(lower(coalesce(m.auth_results,'')), ' ', ''),char(9),''),char(13),''),char(10),'') NOT LIKE '%dmarc=fail%'
+          AND replace(replace(replace(replace(lower(coalesce(m.auth_results,'')), ' ', ''),char(9),''),char(13),''),char(10),'') NOT LIKE '%compauth=fail%'",
+        params![account,thread,message,normalize_sender_address(address)], |_| Ok(()))
+        .map_err(|e|format!("junk sender changed: {e}"))
+}
+
+/// The trigger only queues new junk. Recheck membership, identity and
+/// authentication at processing time, even if a sync changed them.
+pub fn wanted_junk(conn: &WriteConn<'_>) -> Result<Vec<BlockedInboxThread>, String> {
+    let mut stmt=conn.prepare("SELECT m.account_id, m.thread_id, m.id
+        FROM wanted_mail q INDEXED BY wanted_pending
+        CROSS JOIN messages m ON m.account_id=q.account_id AND m.id=q.message_id
+        CROSS JOIN message_folders f ON f.account_id=m.account_id AND f.message_id=m.id AND f.folder_id='SPAM'
+        WHERE q.handled=0 AND lower(trim(m.from_address))=q.address
+          AND NOT EXISTS (SELECT 1 FROM message_folders other WHERE other.account_id=m.account_id
+                           AND other.message_id=m.id AND other.folder_id IN ('TRASH','SENT','DRAFT'))
+          AND replace(replace(replace(replace(lower(coalesce(m.auth_results,'')), ' ', ''),char(9),''),char(13),''),char(10),'') NOT LIKE '%dmarc=fail%'
+          AND replace(replace(replace(replace(lower(coalesce(m.auth_results,'')), ' ', ''),char(9),''),char(13),''),char(10),'') NOT LIKE '%compauth=fail%'
+        ORDER BY m.account_id,m.thread_id LIMIT 100").map_err(|e|e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(group_by_thread(rows))
+}
+
+pub fn finish_wanted_mail(
+    conn: &WriteConn<'_>,
+    account: &str,
+    messages: &[String],
+) -> Result<(), String> {
+    for message in messages {
+        conn.execute(
+            "UPDATE wanted_mail SET handled=1 WHERE account_id=?1 AND message_id=?2",
+            params![account, message],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// One inbox thread holding mail that arrived from a blocked sender after the
 /// block and has not been sent to Spam yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,6 +289,10 @@ pub fn blocked_inbox_threads(conn: &WriteConn<'_>) -> Result<Vec<BlockedInboxThr
                ON mf.account_id = m.account_id AND mf.message_id = m.id
               AND mf.folder_id = 'INBOX'
              WHERE lower(trim(m.from_address)) = b.sender_address
+               AND NOT EXISTS (
+                   SELECT 1 FROM wanted_senders w
+                   WHERE w.account_id = m.account_id AND w.address = lower(trim(m.from_address))
+               )
                AND NOT EXISTS (
                    SELECT 1 FROM blocked_sender_moves bm
                    WHERE bm.account_id = m.account_id AND bm.message_id = m.id
@@ -250,6 +334,10 @@ pub fn inbox_threads_from(
              CROSS JOIN messages m
                ON m.account_id = mf.account_id AND m.id = mf.message_id
              WHERE lower(trim(m.from_address)) = ?1
+               AND NOT EXISTS (
+                   SELECT 1 FROM wanted_senders w
+                   WHERE w.account_id = m.account_id AND w.address = lower(trim(m.from_address))
+               )
                AND NOT EXISTS (
                    SELECT 1 FROM blocked_sender_moves bm
                    WHERE bm.account_id = m.account_id AND bm.message_id = m.id
@@ -476,6 +564,66 @@ mod tests {
             [message_id],
         )
         .expect("message folder");
+    }
+
+    #[test]
+    fn inbox_exceptions_only_rescue_new_junk_from_the_same_address_and_account() {
+        let raw = open_with_account();
+        add_account(&raw, "other");
+        let conn = WriteConn::from_raw(&raw);
+        let address = "ann@example.test";
+        let junk = |account: &str, id: &str, sender: &str, date: i64, auth: Option<&str>| {
+            raw.execute(
+                "INSERT OR IGNORE INTO folders (account_id,id,name) VALUES (?1,'SPAM','Junk')",
+                [account],
+            )
+            .expect("folder");
+            raw.execute(
+                "INSERT OR IGNORE INTO threads (account_id,id) VALUES (?1,'mixed')",
+                [account],
+            )
+            .expect("thread");
+            raw.execute("INSERT INTO messages (account_id,id,thread_id,from_address,date,auth_results) VALUES (?1,?2,'mixed',?3,?4,?5)",
+                params![account,id,sender,date,auth]).expect("message");
+            raw.execute("INSERT INTO message_folders(account_id,message_id,folder_id) VALUES (?1,?2,'SPAM')",[account,id]).expect("junk");
+        };
+        junk("acc", "clicked", address, 50, None);
+        assert!(check_junk_sender(&conn, "acc", "mixed", "clicked", "else@example.test").is_err());
+        assert!(check_junk_sender(&conn, "acc", "mixed", "clicked", address).is_ok());
+        remember_wanted_sender(&conn, "acc", " Ann@Example.test ", 100).expect("remember");
+        junk("acc", "old", address, 49, None);
+        junk("acc", "spoof", address, 101, Some("mx; DMARC = fail"));
+        assert!(check_junk_sender(&conn, "acc", "mixed", "spoof", address).is_err());
+        junk("acc", "someone", "bob@example.test", 102, None);
+        junk("other", "copy", address, 104, None);
+        junk(
+            "acc",
+            "next",
+            "ANN@example.test",
+            105,
+            Some("mx; dmarc=pass"),
+        );
+        let selected = wanted_junk(&conn).expect("pending");
+        assert_eq!(
+            selected,
+            vec![BlockedInboxThread {
+                account_id: "acc".into(),
+                thread_id: "mixed".into(),
+                message_ids: vec!["next".into()]
+            }]
+        );
+        finish_wanted_mail(&conn, "acc", &selected[0].message_ids).expect("done");
+        raw.execute("DELETE FROM message_folders WHERE message_id='next'", [])
+            .expect("remove");
+        raw.execute(
+            "INSERT INTO message_folders VALUES ('acc','next','SPAM')",
+            [],
+        )
+        .expect("resync");
+        assert!(wanted_junk(&conn).expect("once").is_empty());
+        block_sender(&conn, "acc", address).expect("revoke");
+        junk("acc", "blocked", address, 107, None);
+        assert!(wanted_junk(&conn).expect("revoked").is_empty());
     }
 
     #[test]

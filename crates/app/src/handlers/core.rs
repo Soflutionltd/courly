@@ -481,6 +481,48 @@ impl ReadyApp {
             ReadingPaneEvent::ToggleStar => {
                 self.update(Message::ExecuteCommand(CommandId::EmailStar))
             }
+            ReadingPaneEvent::RestoreJunk {
+                account,
+                thread,
+                message,
+                sender,
+            } => {
+                use crate::action_resolve as ar;
+                use service_api::actions::MailOperation;
+                let operation = sender.map_or(MailOperation::SetSpam { to: false }, |address| {
+                    MailOperation::RestoreSender { address }
+                });
+                let mut behavior = ar::completion_behavior(&operation);
+                let key = (account.clone(), thread.clone());
+                let messages = ar::MessageTargets::from([(key.clone(), vec![message.clone()])]);
+                let keys = std::slice::from_ref(&key);
+                let mut hidden = ar::HiddenThreads::default();
+                if self.sidebar.selection.is_spam() {
+                    hidden = self.thread_list.hide_rows(keys, &messages);
+                    // In conversation mode the row remains until the last junk card leaves.
+                    if hidden.threads.is_empty()
+                        && !self.reading_pane.thread_messages.iter().any(|other| {
+                            other.in_junk
+                                && other.id != message
+                                && other.thread_id == thread
+                                && other.account_id == account
+                        })
+                    {
+                        hidden = self.thread_list.hide_threads(keys);
+                    }
+                }
+                behavior.view_effect = ar::ViewEffect::Stays;
+                behavior.post_success = ar::PostSuccessEffect::RefreshJunk;
+                self.dispatch_plan_advancing(ar::ActionExecutionPlan {
+                    messages,
+                    operations: vec![(account, thread, operation)],
+                    behavior,
+                    compensation: ar::CompensationContext::None,
+                    optimistic: vec![],
+                    hidden,
+                    replay: ar::Replay::None,
+                })
+            }
             ReadingPaneEvent::Unsubscribe {
                 message_id,
                 account_id,
@@ -2556,6 +2598,7 @@ fn quoted_thread_message(
         list_unsubscribe: None,
         list_unsubscribe_post: None,
         auth_results: None,
+        in_junk: false,
         is_own_message: false,
     }
 }

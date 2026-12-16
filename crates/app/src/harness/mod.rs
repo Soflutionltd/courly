@@ -3885,7 +3885,7 @@ fn parse_action_operation(
         account_id,
         thread_id,
         operation,
-        message_ids: None,
+        message_ids: get_string_field(state, op_idx, "message_id")?.map(|id| vec![id]),
     })
 }
 
@@ -4023,6 +4023,10 @@ fn parse_wire_mail_operation(
         "archive" => Ok(WireMailOperation::Archive),
         "trash" => Ok(WireMailOperation::Trash),
         "permanentdelete" => Ok(WireMailOperation::PermanentDelete),
+        "restoresender" => Ok(WireMailOperation::RestoreSender {
+            address: get_string_field(state, op_idx, "address")?
+                .ok_or_else(|| lua_error_message("RestoreSender requires address"))?,
+        }),
         "setspam" => Ok(WireMailOperation::SetSpam {
             to: required_bool_field(state, op_idx, "to", op_name)?,
         }),

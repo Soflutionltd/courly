@@ -57,6 +57,8 @@ pub struct ThreadDetailMessage {
     pub list_unsubscribe_post: Option<String>,
     /// `Authentication-Results` header text, read for the DKIM verdict.
     pub auth_results: Option<String>,
+    #[serde(default)]
+    pub in_junk: bool,
 
     // Computed fields
     pub is_own_message: bool,
@@ -408,7 +410,9 @@ fn query_messages(
                     to_addresses, cc_addresses, bcc_addresses, \
                     subject, message_id_header, date, is_read, is_starred, is_replied, is_forwarded, \
                     has_meeting_invite, meeting_invite_method, meeting_invite_uid, \
-                    list_unsubscribe, list_unsubscribe_post, auth_results \
+                    list_unsubscribe, list_unsubscribe_post, auth_results, \
+                    EXISTS(SELECT 1 FROM message_folders mf WHERE mf.account_id = messages.account_id \
+                           AND mf.message_id = messages.id AND mf.folder_id = 'SPAM') AS in_junk \
              FROM messages \
              WHERE account_id = ?1 AND thread_id = ?2 \
              ORDER BY date DESC",
@@ -439,6 +443,7 @@ fn query_messages(
                 list_unsubscribe: row.get("list_unsubscribe")?,
                 list_unsubscribe_post: row.get("list_unsubscribe_post")?,
                 auth_results: row.get("auth_results")?,
+                in_junk: row.get("in_junk")?,
                 // Populated later
                 body_html: None,
                 body_text: None,

@@ -1976,6 +1976,14 @@ fn insert_harness_thread(
     )
     .map_err(|e| format!("insert message: {e}"))?;
 
+    // Message-scoped actions use actual folder membership, like sync.
+    tx.execute(
+        "INSERT OR IGNORE INTO message_folders(account_id,message_id,folder_id)
+         SELECT account_id,?3,folder_id FROM thread_folders WHERE account_id=?1 AND thread_id=?2",
+        params![params.account_id, thread_id, message_id],
+    )
+    .map_err(|e| format!("seed message folders: {e}"))?;
+
     tx.execute(
         "INSERT OR IGNORE INTO thread_participants (account_id, thread_id, email)
          VALUES (?1, ?2, ?3)",

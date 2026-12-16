@@ -31,7 +31,7 @@ fn message_change(op: &MailOperation) -> Result<MessageChange, ActionError> {
         MailOperation::Archive => MessageChange::Move(folder("INBOX"), None),
         MailOperation::Trash => MessageChange::Move(folder("INBOX"), folder("TRASH")),
         MailOperation::SetSpam { to: true } => MessageChange::Move(folder("INBOX"), folder("SPAM")),
-        MailOperation::SetSpam { to: false } => {
+        MailOperation::RestoreSender { .. } | MailOperation::SetSpam { to: false } => {
             MessageChange::Move(folder("SPAM"), folder("INBOX"))
         }
         MailOperation::MoveToFolder { dest, source } => MessageChange::Move(

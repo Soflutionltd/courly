@@ -168,6 +168,7 @@ async fn run(
             .await;
         // Inbox mail that arrived from a blocked sender goes to Spam
         // through the standard `SetSpam` action on the same wakeup.
+        crate::blocked_sender_runner::drain_wanted_mail(&action_ctx, sync_runtime).await;
         crate::blocked_sender_runner::drain_blocked_senders(&action_ctx, sync_runtime).await;
         // Inbox mail that arrived since the last wakeup goes through the
         // user's mail rules, again through the standard actions.
@@ -695,6 +696,34 @@ async fn run_one_mail(
         .map(serde_json::from_str::<Vec<String>>)
         .transpose()
         .map_err(|e| format!("deserialize message ids: {e}"))?;
+    // Resolve the explicit sender grant before the move. No address ever
+    // comes from the current selection, a display name, or a reply-to.
+    let grant = if let MailOperation::RestoreSender { address } = &mail_op {
+        let account = op.account_id.clone();
+        let thread = op.thread_id.clone();
+        let sender = address.clone();
+        let valid = if let Some([message]) = only_messages.as_deref() {
+            let message = message.clone();
+            ctx.write_db
+                .with_write(move |conn| {
+                    db::db::queries_extra::check_junk_sender(
+                        conn, &account, &thread, &message, &sender,
+                    )
+                })
+                .await
+        } else {
+            Err("expected exactly one junk message".into())
+        };
+        if let Err(detail) = valid {
+            let (status, result) = action_outcome_to_wire(ActionOutcome::Failed {
+                error: ActionError::invalid_state(detail),
+            });
+            return persist_and_emit(ctx, out_tx, &op, status, result).await;
+        }
+        Some((address.clone(), jiff::Timestamp::now().as_millisecond()))
+    } else {
+        None
+    };
     let scoped_ctx = only_messages.map(|ids| ActionContext {
         only_messages: Some(ids.into()),
         ..ctx.clone()
@@ -709,6 +738,31 @@ async fn run_one_mail(
         .into_iter()
         .next()
         .ok_or_else(|| "batch_execute returned empty outcomes for one input op".to_string())?;
+    let outcome = if let Some((address, since)) = grant
+        && matches!(
+            outcome,
+            ActionOutcome::Success
+                | ActionOutcome::LocalOnly {
+                    retryable: true,
+                    ..
+                }
+        ) {
+        let account = op.account_id.clone();
+        match ctx
+            .write_db
+            .with_write(move |conn| {
+                db::db::queries_extra::remember_wanted_sender(conn, &account, &address, since)
+            })
+            .await
+        {
+            Ok(()) => outcome,
+            Err(error) => ActionOutcome::Failed {
+                error: ActionError::db(error),
+            },
+        }
+    } else {
+        outcome
+    };
     let (status, result) = action_outcome_to_wire(outcome);
     persist_and_emit(ctx, out_tx, &op, status, result).await
 }

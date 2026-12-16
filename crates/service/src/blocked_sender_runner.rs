@@ -52,6 +52,59 @@ fn merge_thread(found: &mut Vec<BlockedInboxThread>, thread: BlockedInboxThread)
     }
 }
 
+/// A provider may still file wanted mail as junk. Never expand an
+/// exception to other messages in the same conversation.
+pub(crate) async fn drain_wanted_mail(ctx: &ActionContext, runtime: Option<&SyncRuntime>) {
+    let pending = match ctx
+        .write_db
+        .with_write(db::db::queries_extra::wanted_junk)
+        .await
+    {
+        Ok(pending) => pending,
+        Err(error) => {
+            log::warn!("wanted mail: {error}");
+            return;
+        }
+    };
+    for thread in pending {
+        let scoped = ActionContext {
+            only_messages: Some(thread.message_ids.clone().into()),
+            ..ctx.clone()
+        };
+        let operations = vec![(
+            thread.account_id.clone(),
+            thread.thread_id,
+            MailOperation::SetSpam { to: false },
+        )];
+        let outcomes = batch_execute(&scoped, runtime, operations).await;
+        if !matches!(
+            outcomes.first(),
+            Some(
+                ActionOutcome::Success
+                    | ActionOutcome::LocalOnly {
+                        retryable: true,
+                        ..
+                    }
+            )
+        ) {
+            continue;
+        }
+        if let Err(error) = ctx
+            .write_db
+            .with_write(move |conn| {
+                db::db::queries_extra::finish_wanted_mail(
+                    conn,
+                    &thread.account_id,
+                    &thread.message_ids,
+                )
+            })
+            .await
+        {
+            log::warn!("wanted mail completion: {error}");
+        }
+    }
+}
+
 pub(crate) async fn drain_blocked_senders(ctx: &ActionContext, sync_runtime: Option<&SyncRuntime>) {
     // Accounts added since a block get it before anything is looked up.
     if let Err(error) = ctx

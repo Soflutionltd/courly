@@ -112,6 +112,7 @@ impl RemoteBatchKey {
             MailOperation::SetRead { to } => Some(Self::Read { to: *to }),
             MailOperation::Archive => Some(Self::Archive),
             MailOperation::Trash => Some(Self::Trash),
+            MailOperation::RestoreSender { .. } => Some(Self::Spam { to: false }),
             MailOperation::SetSpam { to } => Some(Self::Spam { to: *to }),
             MailOperation::MoveToFolder { dest, source } => Some(Self::MoveToFolder {
                 dest: dest.as_str().to_string(),
@@ -420,11 +421,13 @@ pub(crate) async fn dispatch_mutation(
             )
             .await
         }
-        MailOperation::SetSpam { to } => {
+        MailOperation::RestoreSender { .. } | MailOperation::SetSpam { .. } => {
             dispatch_container_op(
                 action_account,
                 &account,
-                ContainerMoveOp::Spam { to: *to },
+                ContainerMoveOp::Spam {
+                    to: matches!(op, MailOperation::SetSpam { to: true }),
+                },
                 ids,
                 namespace,
             )
@@ -1156,6 +1159,7 @@ mod tests {
             MailOperation::SetRead { to } => DispatchClass::Read { to: *to },
             MailOperation::Archive
             | MailOperation::Trash
+            | MailOperation::RestoreSender { .. }
             | MailOperation::SetSpam { .. }
             | MailOperation::MoveToFolder { .. } => DispatchClass::ContainerMove,
             MailOperation::PermanentDelete => DispatchClass::PermanentDelete,

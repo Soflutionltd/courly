@@ -511,6 +511,7 @@ fn is_container_move(op: &MailOperation) -> bool {
         op,
         MailOperation::Archive
             | MailOperation::Trash
+            | MailOperation::RestoreSender { .. }
             | MailOperation::SetSpam { .. }
             | MailOperation::MoveToFolder { .. }
     )
@@ -710,7 +711,9 @@ fn folders_moved_between(op: &MailOperation) -> Option<(Option<&str>, Option<&st
         MailOperation::Archive => Some((Some("INBOX"), None)),
         MailOperation::Trash => Some((Some("INBOX"), Some("TRASH"))),
         MailOperation::SetSpam { to: true } => Some((Some("INBOX"), Some("SPAM"))),
-        MailOperation::SetSpam { to: false } => Some((Some("SPAM"), Some("INBOX"))),
+        MailOperation::RestoreSender { .. } | MailOperation::SetSpam { to: false } => {
+            Some((Some("SPAM"), Some("INBOX")))
+        }
         MailOperation::MoveToFolder { dest, source } => Some((
             source.as_ref().map(common::typed_ids::FolderId::as_str),
             Some(dest.as_str()),
@@ -736,6 +739,9 @@ async fn op_local_write(
         MailOperation::Trash => trash::trash_local(ctx, account_id, thread_id)
             .await
             .map(|()| true),
+        MailOperation::RestoreSender { .. } => {
+            Err(ActionError::invalid_state("expected a single message"))
+        }
         MailOperation::SetSpam { to } => spam::spam_local(ctx, account_id, thread_id, *to)
             .await
             .map(|()| true),
@@ -967,6 +973,7 @@ fn permitted_by(rights: SharedFolderRights, op: &MailOperation) -> bool {
         MailOperation::Archive
         | MailOperation::Trash
         | MailOperation::PermanentDelete
+        | MailOperation::RestoreSender { .. }
         | MailOperation::SetSpam { .. }
         | MailOperation::MoveToFolder { .. } => rights.may_remove,
         MailOperation::SetPinned { .. }
@@ -1008,6 +1015,7 @@ fn enqueue_params(op: &MailOperation) -> (&'static str, String) {
     match op {
         MailOperation::Archive => ("archive", "{}".to_string()),
         MailOperation::Trash => ("trash", "{}".to_string()),
+        MailOperation::RestoreSender { .. } => ("spam", r#"{"isSpam":false}"#.to_owned()),
         MailOperation::SetSpam { to } => ("spam", format!(r#"{{"isSpam":{to}}}"#)),
         MailOperation::MoveToFolder { dest, source } => (
             "moveToFolder",
@@ -1046,7 +1054,7 @@ fn op_name(op: &MailOperation) -> &'static str {
     match op {
         MailOperation::Archive => "archive",
         MailOperation::Trash => "trash",
-        MailOperation::SetSpam { .. } => "spam",
+        MailOperation::RestoreSender { .. } | MailOperation::SetSpam { .. } => "spam",
         MailOperation::MoveToFolder { .. } => "move_to_folder",
         MailOperation::SetStarred { .. } => "star",
         MailOperation::SetRead { .. } => "mark_read",

@@ -69,6 +69,9 @@ pub fn to_wire_op(op: &MailOperation) -> WireMailOperation {
         MailOperation::Archive => WireMailOperation::Archive,
         MailOperation::Trash => WireMailOperation::Trash,
         MailOperation::PermanentDelete => WireMailOperation::PermanentDelete,
+        MailOperation::RestoreSender { address } => WireMailOperation::RestoreSender {
+            address: address.to_owned(),
+        },
         MailOperation::SetSpam { to } => WireMailOperation::SetSpam { to: *to },
         MailOperation::SetStarred { to } => WireMailOperation::SetStarred { to: *to },
         MailOperation::SetRead { to } => WireMailOperation::SetRead { to: *to },
@@ -165,6 +168,9 @@ mod tests {
             MailOperation::Archive,
             MailOperation::Trash,
             MailOperation::PermanentDelete,
+            MailOperation::RestoreSender {
+                address: "alice@example.test".into(),
+            },
             MailOperation::SetSpam { to: true },
             MailOperation::SetStarred { to: false },
             MailOperation::SetRead { to: true },

@@ -1412,6 +1412,42 @@ pub struct TranslateMenu<M> {
     pub on_dismiss: M,
 }
 
+/// A native banner above the body, outside the sender's HTML.
+pub fn junk_banner<'a, M: Clone + 'a>(sender: Option<&str>, restore: M) -> Element<'a, M> {
+    let details = match sender {
+        Some(address) => t!("main.reading_pane.junk_future", address = address),
+        None => t!("main.reading_pane.junk_once"),
+    };
+    let label = if sender.is_some() {
+        t!("main.reading_pane.junk_restore")
+    } else {
+        t!("main.row_menu.not_junk")
+    };
+    container(
+        column![
+            row![
+                icon::alert_triangle()
+                    .size(ICON_SM)
+                    .style(theme::TextClass::Warning.style()),
+                text(t!("main.reading_pane.junk_title"))
+                    .size(TEXT_MD)
+                    .font(font::text_semibold())
+            ]
+            .spacing(SPACE_SM)
+            .align_y(Alignment::Center),
+            text(details.into_owned()).size(TEXT_SM),
+            button(text(label.into_owned()).size(TEXT_SM))
+                .style(theme::ButtonClass::Primary.style())
+                .on_press(restore)
+        ]
+        .spacing(SPACE_SM),
+    )
+    .width(Length::Fill)
+    .padding(PAD_REMOTE_BANNER)
+    .style(theme::ContainerClass::Badge.style())
+    .into()
+}
+
 /// The bar above a message whose sender should not be taken at its word:
 /// what was found, in plain words.
 pub fn sender_warning_banner<'a, M: Clone + 'a>(
@@ -1572,6 +1608,7 @@ mod tests {
             list_unsubscribe: None,
             list_unsubscribe_post: None,
             auth_results: None,
+            in_junk: false,
             is_own_message: false,
         }
     }

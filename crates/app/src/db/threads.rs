@@ -100,6 +100,7 @@ fn convert_message(msg: thread_detail::ThreadDetailMessage) -> ThreadMessage {
         list_unsubscribe: msg.list_unsubscribe,
         list_unsubscribe_post: msg.list_unsubscribe_post,
         auth_results: msg.auth_results,
+        in_junk: msg.in_junk,
         is_own_message: msg.is_own_message,
     }
 }

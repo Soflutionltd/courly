@@ -95,6 +95,10 @@ pub enum WireMailOperation {
     Archive,
     Trash,
     PermanentDelete,
+    /// Restore a single junk message and remember its sender on this account.
+    RestoreSender {
+        address: String,
+    },
     SetSpam {
         to: bool,
     },

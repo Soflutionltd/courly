@@ -25,6 +25,7 @@ fn restorable(op: &MailOperation) -> bool {
         op,
         MailOperation::Archive
             | MailOperation::Trash
+            | MailOperation::RestoreSender { .. }
             | MailOperation::SetSpam { .. }
             | MailOperation::MoveToFolder { .. }
             | MailOperation::SetStarred { .. }

@@ -194,6 +194,7 @@ pub enum ViewEffect {
 pub enum PostSuccessEffect {
     None,
     RefreshNav,
+    RefreshJunk,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,6 +229,12 @@ pub fn completion_behavior(op: &MailOperation) -> CompletionBehavior {
             post_success: PostSuccessEffect::None,
             undo: UndoBehavior::Irreversible,
             success_key: "main.action.permanently_deleted",
+        },
+        MailOperation::RestoreSender { .. } => CompletionBehavior {
+            view_effect: ViewEffect::LeavesCurrentView,
+            post_success: PostSuccessEffect::None,
+            undo: UndoBehavior::Irreversible,
+            success_key: "main.action.sender_restored",
         },
         MailOperation::SetSpam { .. } => CompletionBehavior {
             view_effect: ViewEffect::LeavesCurrentView,
@@ -733,6 +740,7 @@ pub fn aims_at_messages(op: &MailOperation) -> bool {
         MailOperation::Archive
         | MailOperation::Trash
         | MailOperation::PermanentDelete
+        | MailOperation::RestoreSender { .. }
         | MailOperation::SetSpam { .. }
         | MailOperation::SetStarred { .. }
         | MailOperation::SetRead { .. }

@@ -242,6 +242,7 @@ pub struct ThreadMessage {
     pub list_unsubscribe_post: Option<String>,
     /// `Authentication-Results` header text, read for the DKIM verdict.
     pub auth_results: Option<String>,
+    pub in_junk: bool,
     /// Whether this message was sent by the account owner.
     pub is_own_message: bool,
 }
