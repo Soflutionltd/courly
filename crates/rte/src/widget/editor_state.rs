@@ -813,6 +813,18 @@ impl EditorState {
             EditAction::InsertText(text) => Some(text_len(text)),
             _ => None,
         };
+        // A replacement starts on the selected side of a run boundary.
+        // Capture its format before deleting the selection.
+        let replacement_format = if inserted_len.is_some() && !self.selection.is_collapsed() {
+            let start = self.selection.start();
+            self.document.block(start.block_index).and_then(|block| {
+                let (index, offset) = block.resolve_offset(start.offset)?;
+                let run = block.runs()?.get(index)?;
+                (offset < run.char_len() && run.format.image.is_none()).then_some(run.format)
+            })
+        } else {
+            None
+        };
         // A space or a line break after an address ends it: it is then
         // turned into a link.
         let ends_word = matches!(
@@ -893,13 +905,14 @@ impl EditorState {
         // chosen at the caret beforehand is laid over it here, as part of
         // the same undo step.
         if let Some(len) = inserted_len
-            && !self.pending_format.is_empty()
+            && (replacement_format.is_some() || !self.pending_format.is_empty())
         {
             let end = self.selection.focus;
             let start = DocPosition::new(end.block_index, end.offset.saturating_sub(len));
             let pending = self.pending_format;
-            let format_ops =
-                rules::format_range_ops(&self.document, start, end, |format| pending.over(format));
+            let format_ops = rules::format_range_ops(&self.document, start, end, |format| {
+                pending.over(replacement_format.unwrap_or(format))
+            });
             for op in &format_ops {
                 op.apply(&mut self.document);
             }

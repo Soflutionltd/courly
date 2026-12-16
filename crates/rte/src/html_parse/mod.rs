@@ -172,6 +172,21 @@ fn element_format(tag: &str, attrs: &[Attribute], base: RunFormat) -> RunFormat 
                     format.background = Some(background);
                 }
             }
+            // Keep separately styled newsletter labels as distinct text runs.
+            // Studio emits fixed-size shorthand, e.g. "bold 30px Georgia".
+            "font" => {
+                let mut rest = value;
+                while let Some((token, tail)) = rest.split_once(char::is_whitespace) {
+                    rest = tail.trim_start();
+                    if let Some(size) = css_font_size(token) {
+                        if !rest.is_empty() && !rest.starts_with('/') {
+                            format.size = Some(size);
+                            format.font = FontFamily::parse_css(rest).or(format.font);
+                        }
+                        break;
+                    }
+                }
+            }
             "font-family" => {
                 if let Some(font) = FontFamily::parse_css(value) {
                     format.font = Some(font);

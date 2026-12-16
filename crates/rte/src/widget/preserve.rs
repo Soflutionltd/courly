@@ -207,6 +207,14 @@ mod tests {
                 format!("{MARK}{}", template.replace(original, replacement))
             );
         }
+        let mut combined = EditorState::from_template(template);
+        assert!(combined.replace_range(0, 0..7, "Côte & mer"));
+        assert!(combined.replace_range(0, 11..21, "ÉDITION"));
+        let expected = template
+            .replace("Rivages", "Côte &amp; mer")
+            .replace("NEWSLETTER", "ÉDITION");
+        assert_eq!(combined.to_html(), format!("{MARK}{expected}"));
+
         let mut editor = EditorState::from_template(template);
         let index = editor
             .document
