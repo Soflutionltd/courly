@@ -23,7 +23,7 @@ class PasswordAccountScreen extends StatefulWidget {
 }
 
 class _PasswordAccountScreenState extends State<PasswordAccountScreen> {
-  static const _securities = ['tls', 'starttls', 'none'];
+  static const _securities = ['tls', 'starttls'];
 
   final _password = TextEditingController();
   late final TextEditingController _imapHost;
@@ -314,7 +314,7 @@ class _ServerFields extends StatelessWidget {
   static String _securityLabel(String value) => switch (value) {
     'tls' => 'SSL/TLS',
     'starttls' => 'STARTTLS',
-    _ => 'Aucune',
+    _ => throw ArgumentError.value(value, 'security'),
   };
 
   @override

@@ -62,6 +62,11 @@ fn try_add_password_account(
     servers: ImapServers,
 ) -> Result<AddedAccount, (AddFailure, String)> {
     let other = |detail: String| (AddFailure::Other, detail);
+    for security in [&servers.imap_security, &servers.smtp_security] {
+        if !matches!(security.as_str(), "tls" | "starttls") {
+            return Err(other("IMAP and SMTP require TLS or STARTTLS.".to_owned()));
+        }
+    }
     let email = email.trim().to_lowercase();
     let verify: VerifyAccountAck = call(RequestParams::AccountVerify {
         params: Box::new(VerifyAccountParams {
@@ -179,7 +184,7 @@ fn gmail_servers(email: &str) -> ImapServers {
 pub struct ImapServers {
     pub imap_host: String,
     pub imap_port: u16,
-    /// `tls`, `starttls` or `none`, as the desktop stores it.
+    /// Mobile accepts only encrypted mail servers.
     pub imap_security: String,
     pub smtp_host: String,
     pub smtp_port: u16,
@@ -221,7 +226,9 @@ fn kind_of(
             app_password_url: Some(GOOGLE_APP_PASSWORDS.to_owned()),
         },
         Protocol::Imap { incoming, outgoing }
-            if matches!(option.auth.method, AuthMethod::Password) =>
+            if matches!(option.auth.method, AuthMethod::Password)
+                && incoming.security != Security::None
+                && outgoing.security != Security::None =>
         {
             DiscoveredAccount {
                 method: SignInMethod::Imap,
@@ -281,6 +288,33 @@ mod tests {
             provider_name: None,
             help_url: None,
             source: DiscoverySource::Registry,
+        }
+    }
+
+    #[test]
+    fn unencrypted_discovery_requires_manual_setup() {
+        for incoming_clear in [true, false] {
+            let mut option = imap_option(UsernameFormat::EmailAddress);
+            if let Protocol::Imap { incoming, outgoing } = &mut option.protocol {
+                let server = if incoming_clear { incoming } else { outgoing };
+                server.security = Security::None;
+            }
+            let found = kind_of("demo@example.test", Some(&option));
+            assert!(matches!(found.method, SignInMethod::Manual));
+            assert!(found.servers.is_none());
+        }
+    }
+
+    #[test]
+    fn reject_insecure_mail_servers_before_verification() {
+        for (incoming, outgoing) in [("none", "tls"), ("tls", "none"), ("unknown", "tls")] {
+            let mut servers = gmail_servers("demo@example.test");
+            servers.imap_security = incoming.to_owned();
+            servers.smtp_security = outgoing.to_owned();
+            let response =
+                add_password_account("demo@example.test".to_owned(), String::new(), servers);
+            assert_eq!(response.detail, "IMAP and SMTP require TLS or STARTTLS.");
+            assert!(response.added.is_none());
         }
     }
 
