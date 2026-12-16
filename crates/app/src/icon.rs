@@ -325,6 +325,9 @@ pub fn sun<'a>() -> Text<'a> {
 pub fn monitor<'a>() -> Text<'a> {
     to_text('\u{e11d}')
 }
+pub fn smartphone<'a>() -> Text<'a> {
+    to_text('\u{e163}')
+}
 pub fn globe<'a>() -> Text<'a> {
     to_text('\u{e0e8}')
 }

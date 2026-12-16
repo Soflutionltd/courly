@@ -643,13 +643,20 @@ impl Workspace {
         if self.mode == Mode::Visual && !self.preview {
             controls = controls.push(tool(icon::panel_right_open, Action::Panel(true)));
         }
+        let device_icon = |mobile: bool| {
+            if mobile {
+                icon::smartphone()
+            } else {
+                icon::monitor()
+            }
+        };
         controls = controls
-            .push(icon::monitor().size(14))
+            .push(device_icon(self.mobile).size(crate::ui::layout::ICON_XL))
             .push(caption(format!("{} px", self.width())))
             .push(space());
-        for (mobile, glyph) in [(false, icon::monitor as Glyph), (true, icon::file)] {
+        for mobile in [false, true] {
             controls = controls.push(ctl(
-                glyph().size(16),
+                device_icon(mobile).size(16),
                 Action::Mobile(mobile),
                 if self.mobile == mobile { 2 } else { 0 },
             ));
