@@ -1,3 +1,4 @@
+use super::azur;
 use iced::widget::{button, container};
 use iced::{Color, Theme, border};
 
@@ -208,6 +209,20 @@ fn style_dropdown_button(theme: &Theme, status: button::Status, selected: bool) 
 
 fn style_nav_button(theme: &Theme, status: button::Status, active: bool) -> button::Style {
     let p = theme.palette();
+    if azur::active(theme) {
+        return button::Style {
+            background: match (active, status) {
+                (true, _) => Some(azur::SELECTED.into()),
+                (false, button::Status::Hovered | button::Status::Pressed) => {
+                    Some(azur::HOVER.into())
+                }
+                _ => None,
+            },
+            text_color: if active { azur::LINK } else { azur::INK },
+            border: border::rounded(RADIUS_LG),
+            ..Default::default()
+        };
+    }
     let inactive_text = p.background.base.text.scale_alpha(0.6);
     match status {
         button::Status::Hovered => button::Style {
@@ -244,6 +259,14 @@ fn style_thread_card_button(
     starred: bool,
 ) -> button::Style {
     let p = theme.palette();
+    if azur::active(theme) && selected {
+        return button::Style {
+            background: Some(azur::SELECTED.into()),
+            text_color: p.background.base.text,
+            border: border::rounded(RADIUS_LG).color(azur::OUTLINE).width(1),
+            ..Default::default()
+        };
+    }
     let base_bg = if starred {
         mix(
             p.background.base.color,
@@ -361,6 +384,19 @@ fn style_row_action_button(
 }
 
 fn style_action_button(theme: &Theme, status: button::Status) -> button::Style {
+    if azur::active(theme) {
+        return button::Style {
+            background: matches!(status, button::Status::Hovered | button::Status::Pressed)
+                .then_some(azur::HOVER.into()),
+            text_color: if status == button::Status::Disabled {
+                azur::SUBTLE
+            } else {
+                azur::INK
+            },
+            border: border::rounded(RADIUS_MD),
+            ..Default::default()
+        };
+    }
     let p = theme.palette();
     match status {
         button::Status::Hovered => button::Style {

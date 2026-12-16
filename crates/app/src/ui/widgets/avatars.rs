@@ -19,21 +19,24 @@ fn avatar_circle_with_color<'a, M: 'a>(name: &str, size: f32, color: Color) -> E
         AVATAR_ONE_LETTER_FONT_RATIO
     };
 
-    iced::widget::stack![
-        disc(color, size),
-        container(
-            text(letters)
-                .size(size * font_ratio)
-                .color(theme::ON_AVATAR)
-                .font(iced::Font {
-                    weight: iced::font::Weight::Bold,
-                    ..font::text()
-                }),
-        )
-        .center(Length::Fill),
-    ]
-    .width(size)
-    .height(size)
+    container(text(letters).size(size * font_ratio).font(iced::Font {
+        weight: iced::font::Weight::Bold,
+        ..font::text()
+    }))
+    .center(size)
+    .style(move |theme: &Theme| {
+        let (background, foreground) = if theme::azur::active(theme) {
+            theme::azur::initials(color)
+        } else {
+            (color, theme::ON_AVATAR)
+        };
+        container::Style {
+            background: Some(background.into()),
+            text_color: Some(foreground),
+            border: iced::border::rounded(size / 2.0),
+            ..Default::default()
+        }
+    })
     .into()
 }
 

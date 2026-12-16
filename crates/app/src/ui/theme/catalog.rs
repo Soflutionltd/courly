@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use super::color::hex_to_color;
 
-/// Default light palette, laid out like Microsoft Outlook's. The primary is
+/// Legacy light palette, laid out like Microsoft Outlook's. The primary is
 /// the teal of the Courly logo, darkened until white text on it reads at
 /// 4.8 to 1 (the logo's own teal gives 2.6 to 1).
 pub const OUTLOOK_LIGHT: Seed = Seed {
@@ -29,7 +29,7 @@ pub const OUTLOOK_DARK: Seed = Seed {
 };
 
 pub fn light_theme() -> Theme {
-    Theme::custom(String::from("Light"), OUTLOOK_LIGHT)
+    Theme::custom(String::from("Light"), super::azur::SEED)
 }
 
 pub fn dark_theme() -> Theme {

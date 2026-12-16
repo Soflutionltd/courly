@@ -1146,6 +1146,7 @@ impl Component for Sidebar {
                     .spacing(SPACE_XS),
             )
             .padding(PAD_SIDEBAR)
+            .style(crate::ui::theme::azur::sidebar)
             .width(Length::Fill)
             .height(Length::Fill),
         )

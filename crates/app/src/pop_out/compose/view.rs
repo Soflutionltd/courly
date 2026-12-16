@@ -89,7 +89,13 @@ pub fn view_compose_window<'a>(
     let base = container(content)
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(theme::ContainerClass::Content.style());
+        .style(|theme| {
+            if theme::azur::active(theme) {
+                theme::ContainerClass::Base.style()(theme)
+            } else {
+                theme::ContainerClass::Content.style()(theme)
+            }
+        });
 
     let with_context_menu: Element<'a, Message> = if let Some(ref ctx) = state.context_menu {
         crate::ui::anchored_overlay::anchored_overlay(base)

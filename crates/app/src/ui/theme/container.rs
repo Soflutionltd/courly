@@ -1,3 +1,4 @@
+use super::azur;
 use iced::widget::container;
 use iced::{Color, Theme, border};
 
@@ -181,7 +182,9 @@ impl ContainerClass {
 
 fn style_title_bar_container(theme: &Theme) -> container::Style {
     let p = theme.palette();
-    let background = if p.is_dark {
+    let background = if azur::active(theme) {
+        azur::TITLE
+    } else if p.is_dark {
         p.background.base.color
     } else {
         p.primary.base.color
@@ -203,7 +206,11 @@ fn style_title_search_field_container(theme: &Theme) -> container::Style {
     };
     container::Style {
         background: Some(background.into()),
-        border: border::rounded(RADIUS_SM),
+        border: if azur::active(theme) {
+            border::rounded(RADIUS_LG).color(azur::LINE).width(1)
+        } else {
+            border::rounded(RADIUS_SM)
+        },
         ..Default::default()
     }
 }
@@ -212,6 +219,9 @@ fn style_title_search_field_container(theme: &Theme) -> container::Style {
 /// `background.weak` deviates toward the text color, which is darker in
 /// light mode but lighter in dark mode, so dark mode mixes toward black.
 fn canvas_color(theme: &Theme) -> Color {
+    if azur::active(theme) {
+        return azur::READER;
+    }
     let p = theme.palette();
     if p.is_dark {
         mix(p.background.base.color, Color::BLACK, 0.35)
@@ -221,6 +231,9 @@ fn canvas_color(theme: &Theme) -> Color {
 }
 
 fn pane_border_color(theme: &Theme) -> Color {
+    if azur::active(theme) {
+        return azur::LINE;
+    }
     theme.palette().background.strongest.color.scale_alpha(0.12)
 }
 
@@ -369,6 +382,15 @@ fn message_card_is_white(theme: &Theme) -> bool {
 }
 
 fn style_message_card_container(theme: &Theme) -> container::Style {
+    if azur::active(theme) {
+        return container::Style {
+            background: Some(azur::SEED.background.into()),
+            border: border::rounded(crate::ui::layout::RADIUS_MESSAGE)
+                .color(azur::LINE)
+                .width(1),
+            ..Default::default()
+        };
+    }
     let p = theme.palette();
     let background = if message_card_is_white(theme) {
         Color::WHITE

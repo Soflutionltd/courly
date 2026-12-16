@@ -191,5 +191,10 @@ pub fn view<'a>(
             );
         }
     }
-    crate::ui::pane_card::pane_card(content)
+    crate::ui::pane_card::pane_card(
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(crate::ui::theme::azur::sidebar),
+    )
 }

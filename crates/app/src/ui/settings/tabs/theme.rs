@@ -21,8 +21,8 @@ pub(super) fn theme_tab(state: &Settings) -> Element<'_, SettingsMessage> {
     let mut col_count = 0;
 
     for (i, entry) in theme::THEMES.iter().enumerate() {
-        let selected = state.selected_theme == Some(i)
-            || (state.selected_theme.is_none() && state.theme == entry.name);
+        let selected = (state.theme == "Theme" && state.selected_theme.unwrap_or(0) == i)
+            || (state.theme == "Dark" && entry.name == "Dark");
 
         let card = column![
             widgets::theme_preview(&entry.palette, selected, crate::Message::Noop)

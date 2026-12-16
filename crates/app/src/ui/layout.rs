@@ -44,6 +44,8 @@ pub const TEXT_XL: f32 = 14.0;
 pub const TEXT_TITLE: f32 = 16.0;
 /// 18px - Page titles, thread subject
 pub const TEXT_HEADING: f32 = 18.0;
+pub const TEXT_LIBRARY_HEADING: f32 = 28.0;
+pub const LIBRARY_WIDTH: u32 = 960;
 
 // ── Icon sizes ─────────────────────────────────────────
 // Every icon .size() call must reference one of these.
@@ -126,6 +128,7 @@ pub const RADIUS_SM: f32 = 4.0;
 pub const RADIUS_MD: f32 = 6.0;
 /// 8px - Cards, floating menus, badges, primary button
 pub const RADIUS_LG: f32 = 8.0;
+pub const RADIUS_MESSAGE: f32 = 14.0;
 
 // ── Item heights ────────────────────────────────────────
 

@@ -77,7 +77,7 @@ pub fn nav_button_noted<'a, M: Clone + 'a>(
     badge: Option<NavBadge>,
     on_press: M,
 ) -> Element<'a, M> {
-    button(nav_row(ico, label, note, active, size, badge))
+    button(nav_row(ico, label, note, active, size, badge, None))
         .on_press(on_press)
         .padding(0)
         .style(theme::ButtonClass::Nav { active }.style())
@@ -94,7 +94,26 @@ pub fn nav_button_content<'a, M: 'a>(
     size: NavSize,
     badge: Option<NavBadge>,
 ) -> Element<'a, M> {
-    nav_row(ico, label, None, active, size, badge)
+    nav_row(ico, label, None, active, size, badge, None)
+}
+
+pub fn folder_button_content<'a, M: 'a>(
+    id: &str,
+    ico: iced::widget::Text<'a>,
+    label: impl text::IntoFragment<'a>,
+    active: bool,
+    size: NavSize,
+    badge: Option<NavBadge>,
+) -> Element<'a, M> {
+    nav_row(
+        Some(ico),
+        label,
+        None,
+        active,
+        size,
+        badge,
+        Some(theme::azur::folder(id)),
+    )
 }
 
 fn nav_row<'a, M: 'a>(
@@ -104,14 +123,15 @@ fn nav_row<'a, M: 'a>(
     active: bool,
     size: NavSize,
     badge: Option<NavBadge>,
+    tint: Option<iced::Color>,
 ) -> Element<'a, M> {
     let label_style: fn(&Theme) -> text::Style = if active {
-        text::primary
+        theme::TextClass::Accent.style()
     } else {
         theme::TextClass::Default.style()
     };
     let icon_style: fn(&Theme) -> text::Style = if active {
-        text::primary
+        theme::TextClass::Accent.style()
     } else {
         theme::TextClass::Muted.style()
     };
@@ -134,8 +154,18 @@ fn nav_row<'a, M: 'a>(
     let mut content = row![].spacing(SPACE_XS).align_y(Alignment::Center);
 
     if let Some(ico) = ico {
-        content = content
-            .push(container(ico.size(icon_size).style(icon_style)).align_y(Alignment::Center));
+        content = content.push(
+            container(ico.size(icon_size).style(move |theme: &Theme| {
+                if !active
+                    && theme::azur::active(theme)
+                    && let Some(color) = tint
+                {
+                    return text::Style { color: Some(color) };
+                }
+                icon_style(theme)
+            }))
+            .align_y(Alignment::Center),
+        );
     }
 
     let label = text(label).size(text_size).style(label_style);
@@ -202,7 +232,7 @@ pub fn label_nav_item<'a, M: Clone + 'a>(
     on_press: M,
 ) -> Element<'a, M> {
     let lbl_style: fn(&Theme) -> text::Style = if active {
-        text::primary
+        theme::TextClass::Accent.style()
     } else {
         text::secondary
     };

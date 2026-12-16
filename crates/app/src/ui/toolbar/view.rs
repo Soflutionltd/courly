@@ -609,7 +609,13 @@ fn button_face<'a>(
     available: bool,
 ) -> Element<'a, Message> {
     let style: fn(&iced::Theme) -> text::Style = if available {
-        text::secondary
+        |theme| {
+            if theme::azur::active(theme) {
+                theme::TextClass::Muted.style()(theme)
+            } else {
+                text::secondary(theme)
+            }
+        }
     } else {
         theme::TextClass::Tertiary.style()
     };

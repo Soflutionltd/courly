@@ -174,8 +174,7 @@ pub fn thread_card<'a, M: Clone + 'a>(
 
     let date_str = list_date(thread.last_message_at);
 
-    // Unread reads as in Outlook: a blue dot, the sender and subject in
-    // bold, the subject and time in the accent color.
+    // The dot and font weight keep unread rows distinct in every palette.
     let emphasis_font = if thread.is_read {
         font::text()
     } else {
@@ -185,12 +184,24 @@ pub fn thread_card<'a, M: Clone + 'a>(
     let subject_style: fn(&Theme) -> text::Style = if thread.is_read {
         theme::TextClass::Muted.style()
     } else {
-        theme::TextClass::Accent.style()
+        |theme| {
+            if theme::azur::active(theme) {
+                text::base(theme)
+            } else {
+                theme::TextClass::Accent.style()(theme)
+            }
+        }
     };
     let date_style: fn(&Theme) -> text::Style = if thread.is_read {
         theme::TextClass::Tertiary.style()
     } else {
-        theme::TextClass::Accent.style()
+        |theme| {
+            if theme::azur::active(theme) {
+                theme::TextClass::Tertiary.style()(theme)
+            } else {
+                theme::TextClass::Accent.style()(theme)
+            }
+        }
     };
 
     let mut indicators = row![].spacing(SPACE_XXS).align_y(Alignment::Center);

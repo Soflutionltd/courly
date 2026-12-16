@@ -171,7 +171,13 @@ pub fn search_field<'a>(
     )
     .on_press(Message::SearchScope(SearchScopeMessage::ToggleMenu))
     .padding(PAD_SEARCH_SCOPE_PILL)
-    .style(theme::ButtonClass::Primary.style());
+    .style(|theme, status| {
+        if theme::azur::active(theme) {
+            theme::ButtonClass::Nav { active: true }.style()(theme, status)
+        } else {
+            theme::ButtonClass::Primary.style()(theme, status)
+        }
+    });
 
     let pill: Element<'a, Message> = if state.menu_open {
         anchored_overlay(pill)

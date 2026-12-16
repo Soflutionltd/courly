@@ -2193,7 +2193,11 @@ fn thread_view_with_commands<'a>(
     }
 
     col = col.push(message_list(pane).map(Message::ReadingPane));
-    col.into()
+    container(col)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(theme::azur::reader)
+        .into()
 }
 
 fn ai_summary_card(pane: &ReadingPane) -> Option<Element<'_, ReadingPaneMessage>> {

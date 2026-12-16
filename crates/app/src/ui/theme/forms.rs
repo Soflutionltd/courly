@@ -1,3 +1,4 @@
+use super::azur;
 use iced::widget::{pick_list, radio, rule, slider, text, text_input, toggler};
 use iced::{Color, Theme, border};
 
@@ -35,18 +36,33 @@ impl TextClass {
 }
 
 fn style_text_accent(theme: &Theme) -> text::Style {
+    if azur::active(theme) {
+        return text::Style {
+            color: Some(azur::LINK),
+        };
+    }
     text::Style {
         color: Some(theme.palette().primary.base.color),
     }
 }
 
 fn style_text_tertiary(theme: &Theme) -> text::Style {
+    if azur::active(theme) {
+        return text::Style {
+            color: Some(azur::SUBTLE),
+        };
+    }
     text::Style {
         color: Some(theme.palette().background.strongest.text.scale_alpha(0.5)),
     }
 }
 
 fn style_text_muted(theme: &Theme) -> text::Style {
+    if azur::active(theme) {
+        return text::Style {
+            color: Some(azur::INK),
+        };
+    }
     text::Style {
         color: Some(theme.palette().background.base.text.scale_alpha(0.6)),
     }

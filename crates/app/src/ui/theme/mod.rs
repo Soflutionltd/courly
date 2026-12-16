@@ -7,6 +7,7 @@ use iced::Color;
 use crate::ui::settings::types::EmailBodyBackground;
 
 mod avatar;
+pub(crate) mod azur;
 mod button;
 mod catalog;
 mod color;

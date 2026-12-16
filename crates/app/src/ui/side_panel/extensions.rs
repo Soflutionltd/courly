@@ -2,7 +2,7 @@
 //! Installation grants access to the named surfaces, never to arbitrary code.
 use super::Module;
 use crate::ui::{layout::*, settings::SettingsMessage, theme};
-use iced::widget::{Space, button, column, row, text, toggler};
+use iced::widget::{Space, button, column, container, row, text, toggler};
 use iced::{Alignment, Element, Length};
 use rust_i18n::t;
 use serde::{Deserialize, Serialize};
@@ -139,10 +139,11 @@ impl Registry {
 }
 pub fn library(
     settings_state: &crate::ui::settings::Settings,
+    azur: bool,
     composing: bool,
 ) -> Element<'_, crate::Message> {
     use crate::{Message, icon, ui::widgets};
-    use iced::widget::{container, scrollable};
+    use iced::widget::scrollable;
     let back = if composing {
         t!("ext.back_editor")
     } else {
@@ -155,29 +156,58 @@ pub fn library(
                 .align_y(Alignment::Center)
         )
         .on_press(Message::SidePanel(super::SidePanelMessage::BackToMail))
-        .style(theme::ButtonClass::Nav { active: true }.style())
+        .style(
+            if azur {
+                theme::ButtonClass::Primary
+            } else {
+                theme::ButtonClass::Nav { active: true }
+            }
+            .style()
+        )
         .padding(PAD_BUTTON),
         Space::new().width(Length::Fill),
     ]
     .padding(PAD_PANEL_HEADER);
-    let list = column![
-        row![
-            icon::puzzle().size(ICON_RAIL),
+    let catalog = catalog_content(
+        settings_state,
+        if azur {
+            Surface::Azur
+        } else {
+            Surface::Library
+        },
+    )
+    .map(Message::Settings);
+    let list = if azur {
+        column![
             text(t!("ext.library"))
                 .font(crate::font::text_semibold())
-                .size(TEXT_HEADING)
+                .size(TEXT_LIBRARY_HEADING),
+            catalog,
         ]
-        .spacing(SPACE_XS)
-        .align_y(Alignment::Center),
-        container(catalog_content(settings_state, true).map(Message::Settings))
-            .padding(SPACE_LG)
-            .style(theme::ContainerClass::SettingsSection.style()),
-    ]
+    } else {
+        column![
+            row![
+                icon::puzzle().size(ICON_RAIL),
+                text(t!("ext.library"))
+                    .font(crate::font::text_semibold())
+                    .size(TEXT_HEADING)
+            ]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center),
+            container(catalog)
+                .padding(SPACE_LG)
+                .style(theme::ContainerClass::SettingsSection.style()),
+        ]
+    }
     .spacing(SPACE_LG)
     .padding(PAD_SETTINGS_CONTENT);
     let page = scrollable(
-        container(container(list).width(Length::Fill.max(SETTINGS_CONTENT_MAX_WIDTH)))
-            .center_x(Length::Fill),
+        container(container(list).width(Length::Fill.max(if azur {
+            LIBRARY_WIDTH
+        } else {
+            SETTINGS_CONTENT_MAX_WIDTH
+        })))
+        .center_x(Length::Fill),
     )
     .height(Length::Fill);
     container(column![
@@ -188,7 +218,14 @@ pub fn library(
     ])
     .width(Length::Fill)
     .height(Length::Fill)
-    .style(theme::ContainerClass::Content.style())
+    .style(
+        if azur {
+            theme::ContainerClass::Base
+        } else {
+            theme::ContainerClass::Content
+        }
+        .style(),
+    )
     .into()
 }
 
@@ -197,15 +234,22 @@ pub fn settings(settings: &crate::ui::settings::Settings) -> Element<'_, Setting
         text(t!("ext.title"))
             .size(TEXT_LG)
             .font(crate::font::text_semibold()),
-        catalog_content(settings, false),
+        catalog_content(settings, Surface::Settings),
     ]
     .spacing(SPACE_MD)
     .into()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Surface {
+    Settings,
+    Library,
+    Azur,
+}
+
 fn catalog_content(
     settings: &crate::ui::settings::Settings,
-    library: bool,
+    surface: Surface,
 ) -> Element<'_, SettingsMessage> {
     use crate::extension_store::{Action, TEMPLATES};
     let market = &settings.marketplace;
@@ -224,18 +268,37 @@ fn catalog_content(
             ]
             .align_y(Alignment::Center)
         };
-    let mut title = row![
-        crate::icon::layout_template()
-            .size(ICON_RAIL)
-            .style(theme::TextClass::Accent.style()),
-        text(t!("ext.name"))
-            .size(TEXT_TITLE)
-            .font(crate::font::text_semibold()),
-        Space::new().width(Length::Fill),
-    ]
-    .spacing(SPACE_XS)
+    let azur = surface == Surface::Azur;
+    let mut title = if azur {
+        row![
+            container(crate::icon::layout_template().size(ICON_HERO))
+                .center(SPACE_XXL)
+                .style(theme::azur::extension_icon),
+            column![
+                text(t!("ext.name"))
+                    .size(TEXT_HEADING)
+                    .font(crate::font::text_semibold()),
+                text(t!("ext.description"))
+                    .size(TEXT_LG)
+                    .style(theme::TextClass::Muted.style()),
+            ]
+            .spacing(SPACE_XXS)
+            .width(Length::Fill),
+        ]
+    } else {
+        row![
+            crate::icon::layout_template()
+                .size(ICON_RAIL)
+                .style(theme::TextClass::Accent.style()),
+            text(t!("ext.name"))
+                .size(TEXT_TITLE)
+                .font(crate::font::text_semibold()),
+            Space::new().width(Length::Fill),
+        ]
+    }
+    .spacing(if azur { SPACE_MD } else { SPACE_XS })
     .align_y(Alignment::Center);
-    if library && state.enabled() {
+    if surface != Surface::Settings && state.enabled() {
         title = title.push(
             action(
                 t!("ext.open").into_owned(),
@@ -244,32 +307,49 @@ fn catalog_content(
             .style(theme::ButtonClass::Primary.style()),
         );
     }
-    let mut list = column![
-        title,
-        text(t!("ext.description")).size(TEXT_LG),
-        text(t!("ext.permissions")).size(TEXT_SM),
-        text(if let Some(p) = state.packages.get(TEMPLATES) {
-            t!("ext.version", version = p.current.manifest.version.as_str()).into_owned()
-        } else if state.migrate {
-            t!("ext.migrate").into_owned()
-        } else {
-            t!("ext.download").into_owned()
-        })
-        .size(TEXT_SM)
-    ]
+    let install = || {
+        action(
+            t!("ext.install").into_owned(),
+            Action::Install(TEMPLATES.into()),
+        )
+        .style(theme::ButtonClass::Primary.style())
+    };
+    if azur && state.templates == Status::Absent {
+        title = title.push(install());
+    }
+    let version = text(if let Some(p) = state.packages.get(TEMPLATES) {
+        t!("ext.version", version = p.current.manifest.version.as_str()).into_owned()
+    } else if state.migrate {
+        t!("ext.migrate").into_owned()
+    } else {
+        t!("ext.download").into_owned()
+    })
+    .size(TEXT_SM);
+    let permissions = text(t!("ext.permissions")).size(TEXT_SM);
+    let mut list = if azur {
+        column![
+            container(column![title, version, permissions].spacing(SPACE_SM))
+                .width(Length::Fill)
+                .padding(SPACE_LG)
+                .style(theme::azur::feature),
+        ]
+    } else {
+        column![
+            title,
+            text(t!("ext.description")).size(TEXT_LG),
+            permissions,
+            version
+        ]
+    }
     .spacing(SPACE_SM)
     .width(Length::Fill);
     if settings.extension_save_failed {
         list = list.push(text(t!("ext.save_failed")));
     }
     if state.templates == Status::Absent {
-        list = list.push(
-            action(
-                t!("ext.install").into_owned(),
-                Action::Install(TEMPLATES.into()),
-            )
-            .style(theme::ButtonClass::Primary.style()),
-        );
+        if !azur {
+            list = list.push(install());
+        }
     } else {
         list = list.push(toggle(t!("ext.enabled"), state.enabled(), Change::Enable));
         if state.enabled() {

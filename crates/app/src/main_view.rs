@@ -232,6 +232,7 @@ impl ReadyApp {
         if self.side_panel.library_open {
             return ui::side_panel::extensions::library(
                 &self.settings,
+                ui::theme::azur::active(&self.theme()),
                 self.inline_compose_for_selected_thread().is_some(),
             );
         }

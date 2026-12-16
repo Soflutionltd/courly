@@ -246,7 +246,7 @@ pub(super) fn folder_row_content<'a>(
     }
 
     let lbl_style: fn(&iced::Theme) -> text::Style = if active {
-        text::primary
+        theme::TextClass::Accent.style()
     } else {
         theme::TextClass::Muted.style()
     };
