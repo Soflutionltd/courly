@@ -77,6 +77,7 @@ pub enum Action {
     Format(Box<Format>),
     Source(text_editor::Action),
     Select(usize),
+    Deselect,
     Edit,
     EndEdit,
     Block(Operation),
@@ -104,6 +105,7 @@ pub enum Action {
 }
 #[derive(Debug)]
 pub struct Painting {
+    pub scale: f32,
     pub tiles: Vec<(Handle, f32)>,
     pub areas: Vec<(usize, Rectangle)>,
     pub width: f32,
@@ -171,6 +173,7 @@ pub(super) struct Workspace {
     pub cursor: Point,
     revision: u64,
     render_id: u64,
+    pending_photo: Option<(usize, Rectangle)>,
     after_save: Option<bool>,
     pub replace: bool,
     owns_recovery: bool,
@@ -215,6 +218,10 @@ fn paint(html: &str, width: f32, zoom: f32) -> Painting {
         quote_only: false,
     });
     Painting {
+        scale: mail
+            .tiles
+            .first()
+            .map_or(1., |tile| tile.px_width as f32 / mail.width.max(1.)),
         width: mail.width,
         height: mail.height,
         tiles: mail
@@ -245,6 +252,7 @@ fn paint(html: &str, width: f32, zoom: f32) -> Painting {
 }
 impl Workspace {
     pub(super) fn render_now(&mut self) {
+        self.pending_photo = None;
         let html = document::mark(&self.draft.html, &self.nodes);
         self.painting = Some(Arc::new(paint(
             &html,
@@ -311,6 +319,7 @@ impl Workspace {
             cursor: Point::ORIGIN,
             revision: generation(),
             render_id: generation(),
+            pending_photo: None,
             after_save: None,
             replace: false,
             owns_recovery: false,
@@ -415,6 +424,7 @@ impl Workspace {
         if self.mobile { 375. } else { 640. }
     }
     fn render(&mut self) -> Task<Message> {
+        self.pending_photo = None;
         self.render_id = generation();
         if self.mode == Mode::Visual || self.preview {
             self.nodes = document::nodes(&self.draft.html);
@@ -444,7 +454,7 @@ impl Workspace {
                 self.editor = editor(&self.draft.html);
             } else if self.editing {
                 self.editing = false;
-                self.edit();
+                self.prepare_text(true);
             }
             return self.reject_oversize();
         }
@@ -622,8 +632,9 @@ impl Workspace {
         if self.mode == Mode::Rich {
             return self.change(html);
         }
-        if self.editing
+        if self.mode == Mode::Visual
             && let Some(n) = self.current()
+            && n.editable(&self.draft.html)
         {
             let mut body = self.draft.html.to_string();
             let replacement = if matches!(n.tag.as_str(), "a" | "span" | "td" | "th") {
@@ -649,7 +660,7 @@ impl Workspace {
         }
         Task::none()
     }
-    fn edit(&mut self) {
+    fn prepare_text(&mut self, editing: bool) {
         if self.mode != Mode::Visual || self.editing {
             return;
         }
@@ -662,12 +673,19 @@ impl Workspace {
                 node.range.clone()
             };
             self.editor = editor(&self.draft.html[range]);
-            self.editing = true;
+            self.editing = editing;
         }
     }
     fn format(&mut self, action: Format) -> Task<Message> {
         match action {
             Format::Body(change) => {
+                // A property edit may have replaced the selected node since the last click.
+                if self.mode == Mode::Visual && !self.editing {
+                    self.prepare_text(true);
+                    if !self.editing {
+                        return Task::none();
+                    }
+                }
                 let before = self.editor.body.to_html();
                 if matches!(change, rte::Action::Edit(_)) {
                     self.editor.format_bar.close();
@@ -706,9 +724,22 @@ impl Workspace {
             (height / zoom).clamp(8., 3000.).round(),
         ))
     }
+    pub fn resize_preview(&self) -> Option<Rectangle> {
+        if let Some((width, height)) = self.resized() {
+            let zoom = f32::from(self.zoom) / 100.;
+            return Some(Rectangle {
+                width: width * zoom,
+                height: height * zoom,
+                ..self.area()?
+            });
+        }
+        let (index, rect) = self.pending_photo?;
+        (self.selected == Some(index)).then_some(rect)
+    }
     fn release(&mut self) -> Task<Message> {
         self.drag = None;
         let size = self.resized();
+        let preview = self.selected.zip(self.resize_preview());
         let Some((horizontal, vertical, start, _)) = self.sizing.take() else {
             return Task::none();
         };
@@ -736,7 +767,13 @@ impl Workspace {
                     }
                 }
             }
-            return self.patch(&pairs);
+            let before = self.render_id;
+            let task = self.patch(&pairs);
+            // Keep the scaled image in place until the matching document arrives.
+            if photo && before != self.render_id {
+                self.pending_photo = preview;
+            }
+            return task;
         }
         Task::none()
     }
@@ -983,13 +1020,22 @@ impl Workspace {
                 if index >= self.nodes.len() {
                     return Task::none();
                 }
+                // A first click keeps the original typography and inline layout on screen.
+                let edit_text = self.selected == Some(index);
                 self.selected = Some(index);
                 self.editing = false;
                 self.model = false;
                 self.link = self.nodes[index].attr("href").into();
-                self.edit();
+                self.prepare_text(edit_text);
             }
-            Action::Edit => self.edit(),
+            Action::Deselect => {
+                self.selected = None;
+                self.editing = false;
+                self.sizing = None;
+                self.link.clear();
+                self.editor.format_bar.close();
+            }
+            Action::Edit => self.prepare_text(true),
             Action::EndEdit => self.editing = false,
             Action::Block(op) => return self.block(op),
             Action::Field(key, value) => {
@@ -1093,7 +1139,7 @@ impl Workspace {
                 }
             }
             Action::Resize(h, v) => {
-                if let Some(area) = self.area() {
+                if let Some(area) = self.resize_preview().or_else(|| self.area()) {
                     self.sizing = Some((h, v, self.cursor, area));
                 }
             }
@@ -1177,10 +1223,13 @@ impl Workspace {
                     move |reply| dispatch(Action::Rendered(id, reply)),
                 );
             }
-            Action::Rendered(id, painting) if id == self.render_id => match painting {
-                Ok(p) => self.painting = Some(p),
-                Err(_) => return self.error(),
-            },
+            Action::Rendered(id, painting) if id == self.render_id => {
+                self.pending_photo = None;
+                match painting {
+                    Ok(p) => self.painting = Some(p),
+                    Err(_) => return self.error(),
+                }
+            }
             Action::Picked(..) | Action::Recover(_) | Action::Render(_) | Action::Rendered(..) => {}
         }
         Task::none()
@@ -1376,6 +1425,28 @@ mod tests {
         assert!(state.draft.html.contains("Lise"));
     }
     #[test]
+    fn selecting_the_masthead_preserves_the_render_until_editing() {
+        let mut state = studio();
+        let _ = state.update(Action::Open(1, 0));
+        let original = Arc::clone(&state.draft.html);
+        let title = state
+            .nodes
+            .iter()
+            .position(|node| {
+                node.tag == "div" && state.draft.html[node.inner.clone()].starts_with("Rivages")
+            })
+            .expect("masthead");
+        let _ = state.update(Action::Select(title));
+        assert_eq!(state.selected, Some(title));
+        assert!(!state.editing);
+        let _ = state.update(Action::Select(title));
+        assert!(state.editing);
+        let _ = state.update(Action::Deselect);
+        assert!(state.selected.is_none() && !state.editing);
+        assert_eq!(state.draft.html, original);
+        assert!(state.history.is_empty());
+    }
+    #[test]
     fn resize_and_restore_photo_and_text() {
         let mut state = studio();
         let _ = state.update(Action::Open(1, 0));
@@ -1386,9 +1457,16 @@ mod tests {
         assert!((rect.width - 640.).abs() < 1.1);
         assert!(rect.height > 100.);
         let _ = state.update(Action::Resize(1, 1));
+        let previous = state.history.len();
         let _ = state.update(Action::Pointer(Point::new(-120., -40.)));
+        let live = state.resize_preview().expect("live photo");
+        assert!((live.width - 520.).abs() < 1.1);
+        assert_eq!(state.history.len(), previous);
         let _ = state.update(Action::Release);
+        assert_eq!(state.history.len(), previous + 1);
+        assert_eq!(state.resize_preview(), Some(live));
         state.render_now();
+        assert!(state.resize_preview().is_none());
         let small = state.area().unwrap();
         assert!(small.width < rect.width - 50.);
         assert!((small.width / small.height - rect.width / rect.height).abs() < 0.05);

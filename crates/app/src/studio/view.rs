@@ -20,6 +20,37 @@ const GRAY: Color = Color::from_rgb8(85, 104, 134);
 const LIGHT: Color = Color::from_rgb8(247, 249, 253);
 const LINE: Color = Color::from_rgb8(219, 227, 239);
 const PALE: Color = Color::from_rgb8(236, 241, 249);
+// Crop the existing rendered tiles on the GPU. A photo may cross tile boundaries.
+fn rendered_slice(page: &Painting, source: Rectangle, target: Rectangle) -> View<'static> {
+    let mut pieces = column![].width(target.width);
+    let mut top = 0.;
+    for (handle, height) in &page.tiles {
+        let tile = Rectangle {
+            x: 0.,
+            y: top,
+            width: page.width,
+            height: *height,
+        };
+        if let Some(mut region) = source.intersection(&tile) {
+            region.y -= top;
+            if let Some(crop) = (region * page.scale).snap() {
+                pieces = pieces.push(
+                    image(handle.clone())
+                        .crop(crop)
+                        .width(target.width)
+                        .height(target.height * region.height / source.height)
+                        .content_fit(ContentFit::Fill),
+                );
+            }
+        }
+        top += height;
+        if top >= source.y + source.height {
+            break;
+        }
+    }
+    pieces.into()
+}
+
 fn edge(color: Color, width: f32, radius: f32) -> Border {
     Border {
         color,
@@ -879,11 +910,16 @@ impl Workspace {
         ];
         let mut controls = column![tabs].spacing(16);
         if let Some(n) = self.current().filter(|_| !self.model) {
+            let dimensions = self
+                .resized()
+                .map(|(width, height)| (format!("{width}px"), format!("{height}px")));
             let field = |key: &'static str, title: &str| {
-                let value = if let Some(attr) = key.strip_prefix('@') {
-                    n.attr(attr)
-                } else {
-                    n.css(key)
+                let value = match (key, &dimensions) {
+                    ("width", Some((width, _))) => width.as_str(),
+                    ("height", Some((_, height))) => height.as_str(),
+                    _ => key
+                        .strip_prefix('@')
+                        .map_or_else(|| n.css(key), |attr| n.attr(attr)),
                 };
                 column![
                     caption(title),
@@ -1090,10 +1126,23 @@ impl Workspace {
             })
             .height(Fill)
             .width(Fill);
-        stack![iced::widget::canvas(Grid).width(Fill).height(Fill), area]
+        let canvas = stack![iced::widget::canvas(Grid).width(Fill).height(Fill), area]
             .width(Fill)
-            .height(Fill)
-            .into()
+            .height(Fill);
+        if self.mode != Mode::Visual || self.preview {
+            return canvas.into();
+        }
+        // Blocks and tools capture their own presses. Include the margins in the
+        // gesture surface so a resize can also finish outside the paper.
+        let surface = mouse_area(canvas)
+            .on_press(Action::Deselect)
+            .on_move(Action::Pointer)
+            .on_release(Action::Release);
+        if self.sizing.is_some() {
+            surface.on_exit(Action::Release).into()
+        } else {
+            surface.into()
+        }
     }
     fn paper(&self) -> View<'_> {
         let width = self.width() * f32::from(self.zoom) / 100.;
@@ -1104,15 +1153,52 @@ impl Workspace {
                 .into();
         };
         let width = page.width.max(width);
-        let height = page.height.max(600.);
+        let mut height = page.height.max(600.);
         let mut content = column![].width(width);
-        for (handle, h) in &page.tiles {
-            content = content.push(
-                image(handle.clone())
-                    .width(width)
-                    .height(*h)
-                    .content_fit(ContentFit::Fill),
-            );
+        let photo = self
+            .area()
+            .zip(self.resize_preview())
+            .filter(|_| !self.preview && self.current().is_some_and(super::document::Node::image));
+        // Only move the following rows if the picture occupies a row of its own.
+        let row_photo = photo.filter(|(source, _)| {
+            source.x.abs() < 0.5
+                && page.areas.iter().all(|(_, other)| {
+                    other.x < 0.5
+                        || other.y + other.height <= source.y + 0.5
+                        || other.y >= source.y + source.height - 0.5
+                })
+        });
+        if let Some((source, target)) = row_photo {
+            let below = source.y + source.height;
+            height = (page.height + target.height - source.height).max(600.);
+            let top = Rectangle {
+                x: 0.,
+                y: 0.,
+                width,
+                height: source.y,
+            };
+            let bottom = Rectangle {
+                x: 0.,
+                y: below,
+                width,
+                height: page.height - below,
+            };
+            if top.height > 0. {
+                content = content.push(rendered_slice(page, top, top));
+            }
+            content = content.push(rendered_slice(page, source, target));
+            if bottom.height > 0. {
+                content = content.push(rendered_slice(page, bottom, bottom));
+            }
+        } else {
+            for (handle, h) in &page.tiles {
+                content = content.push(
+                    image(handle.clone())
+                        .width(width)
+                        .height(*h)
+                        .content_fit(ContentFit::Fill),
+                );
+            }
         }
         let mut layers = stack![
             container(content)
@@ -1140,6 +1226,25 @@ impl Workspace {
             if rect.width < 1. || rect.height < 1. || index >= self.nodes.len() {
                 continue;
             }
+            let node = &self.nodes[index];
+            if node.tag == "div"
+                && self.nodes.get(index + 1).is_some_and(|child| {
+                    child.image()
+                        && self.draft.html[node.inner.clone()].trim()
+                            == &self.draft.html[child.range.clone()]
+                })
+            {
+                // The blank space beside a resized image belongs to its layout wrapper.
+                continue;
+            }
+            let mut rect = rect;
+            if let Some((source, target)) = photo {
+                if Some(index) == self.selected {
+                    rect = target;
+                } else if row_photo.is_some() && rect.y >= source.y + source.height - 0.5 {
+                    rect.y += target.height - source.height;
+                }
+            }
             layers = layers.push(
                 pin(
                     mouse_area(Space::new().width(rect.width).height(rect.height))
@@ -1151,9 +1256,18 @@ impl Workspace {
             );
         }
         if let Some(mut rect) = self.area() {
-            if let Some((w, h)) = self.resized() {
-                rect.width = w * f32::from(self.zoom) / 100.;
-                rect.height = h * f32::from(self.zoom) / 100.;
+            if let Some(target) = self.resize_preview() {
+                if photo.is_some() && row_photo.is_none() {
+                    let picture = container(rendered_slice(page, rect, target))
+                        .width(rect.width.max(target.width))
+                        .height(rect.height.max(target.height))
+                        .style(|_| container::Style {
+                            background: Some(WHITE.into()),
+                            ..Default::default()
+                        });
+                    layers = layers.push(pin(picture).position(rect.position()));
+                }
+                rect = target;
             }
             let frame = container(Space::new())
                 .width(rect.width)
@@ -1203,18 +1317,24 @@ impl Workspace {
             } else {
                 panel(block_tools(), WHITE, 8.)
             };
-            layers = layers.push(
-                pin(opaque(toolbar)).position(Point::new(
-                    (rect.x + rect.width
-                        - if self.current().is_some_and(super::document::Node::image) {
-                            380.
+            if self.sizing.is_none() {
+                layers = layers.push(
+                    pin(opaque(toolbar)).position(Point::new(
+                        (rect.x + rect.width
+                            - if self.current().is_some_and(super::document::Node::image) {
+                                380.
+                            } else {
+                                139.
+                            })
+                        .max(0.),
+                        if rect.y < 34. {
+                            rect.y + rect.height + 5.
                         } else {
-                            139.
-                        })
-                    .max(0.),
-                    (rect.y - 34.).max(0.),
-                )),
-            );
+                            rect.y - 34.
+                        },
+                    )),
+                );
+            }
             for (h, v) in [
                 (-1, -1),
                 (0, -1),
@@ -1246,10 +1366,7 @@ impl Workspace {
                 );
             }
         }
-        mouse_area(layers)
-            .on_move(Action::Pointer)
-            .on_release(Action::Release)
-            .into()
+        layers.into()
     }
     fn dialog(&self) -> View<'_> {
         let mut body = column![].spacing(15);

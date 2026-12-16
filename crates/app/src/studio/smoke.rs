@@ -66,7 +66,10 @@ pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> 
             Task::batch([
                 task.map(|_| Tick::Ready),
                 Task::perform(
-                    async { tokio::time::sleep(std::time::Duration::from_secs(30)).await },
+                    async {
+                        // Same per-frame budget as the original nine-frame sequence.
+                        tokio::time::sleep(std::time::Duration::from_secs(30) * 14 / 9).await;
+                    },
                     |_| Tick::Timeout,
                 ),
             ]),
@@ -99,7 +102,20 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
         Tick::Timeout => panic!("Native editor timeout"),
         Tick::Frame(frame) => {
             let names = [
-                "library", "studio", "image", "rich", "mobile", "exit", "folders", "inside", "edge",
+                "library",
+                "studio",
+                "image",
+                "shrinking",
+                "enlarging",
+                "released",
+                "masthead",
+                "deselected",
+                "rich",
+                "mobile",
+                "exit",
+                "folders",
+                "inside",
+                "edge",
             ];
             assert!(
                 frame
@@ -119,7 +135,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
             pixels
                 .save(state.folder.join(format!("{}.png", names[state.step])))
                 .expect("capture");
-            if matches!(state.step, 1 | 2 | 4) {
+            if matches!(state.step, 1 | 2 | 3 | 4 | 5 | 6 | 7 | 9) {
                 let artwork = pixels.crop_imm(650, 310, 120, 55).to_rgb8();
                 assert!(
                     artwork
@@ -130,6 +146,27 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     "Missing artwork in {}",
                     names[state.step]
                 );
+            }
+            if matches!(state.step, 3 | 4) {
+                let edge = if state.step == 3 { 840 } else { 985 };
+                let sample = pixels.crop_imm(edge, 330, 42, 75).to_rgb8();
+                assert!(
+                    sample
+                        .pixels()
+                        .filter(|pixel| pixel[0].abs_diff(pixel[2]) > 25)
+                        .count()
+                        > 900,
+                    "Blank image inside the moving right handle"
+                );
+                if state.step == 3 {
+                    let outside = pixels.crop_imm(930, 330, 70, 75).to_rgb8();
+                    assert!(
+                        outside
+                            .pixels()
+                            .all(|p| p[0] > 245 && p[1] > 245 && p[2] > 245),
+                        "Old image still visible outside the shrinking frame"
+                    );
+                }
             }
             let editor = &mut state.editor;
             match state.step {
@@ -157,21 +194,52 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     assert!(editor.area().is_some_and(|area| area.width >= 639.));
                 }
                 2 => {
-                    let _task = editor.update(Action::Mode(Mode::Rich));
+                    let _ = editor.update(Action::Pointer(iced::Point::new(640., 240.)));
+                    let _ = editor.update(Action::Resize(1, 1));
+                    let _ = editor.update(Action::Pointer(iced::Point::new(480., 180.)));
                 }
                 3 => {
+                    let _ = editor.update(Action::Release);
+                    editor.render_now();
+                    let _ = editor.update(Action::Resize(1, 1));
+                    let _ = editor.update(Action::Pointer(iced::Point::new(630., 236.)));
+                }
+                4 => {
+                    let _ = editor.update(Action::Release);
+                    editor.render_now();
+                }
+                5 => {
+                    let title = editor
+                        .nodes
+                        .iter()
+                        .position(|node| {
+                            node.tag == "div"
+                                && editor.draft.html[node.inner.clone()].starts_with("Rivages")
+                        })
+                        .expect("masthead");
+                    let _ = editor.update(Action::Select(title));
+                    assert!(!editor.editing);
+                }
+                6 => {
+                    let _ = editor.update(Action::Deselect);
+                    assert!(editor.selected.is_none());
+                }
+                7 => {
+                    let _task = editor.update(Action::Mode(Mode::Rich));
+                }
+                8 => {
                     let _task = editor.update(Action::Mobile(true));
                     let _task = editor.update(Action::Preview);
                     editor.render_now();
                 }
-                4 => {
+                9 => {
                     let _task = editor.update(Action::Preview);
                     let _task = editor.update(Action::Name("Essai".into()));
                     let _task = editor.update(Action::Exit(true));
                     assert!(editor.exit == Some(true));
                 }
-                5 => {}
-                6 => {
+                10 => {}
+                11 => {
                     let scope = state.sidebar.selected_scope.clone();
                     let _ = state.sidebar.update(SidebarMessage::RowPress(
                         scope.clone(),
@@ -183,7 +251,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                         FolderZone::Inside,
                     ));
                 }
-                7 => {
+                12 => {
                     let _ = state.sidebar.update(SidebarMessage::FolderZoneEnter(
                         state.sidebar.selected_scope.clone(),
                         "b".into(),
@@ -224,13 +292,13 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         crate::app::AppMode::Mail,
         false,
         ("Courrier", false),
-        Some((state.step < 6, "Studio Azur")),
+        Some((state.step < 11, "Studio Azur")),
         search,
         Some("Demo"),
         None,
     )
     .map(|_| Tick::Ready);
-    if state.step >= 6 {
+    if state.step >= 11 {
         let sidebar = chrome::folders(
             state.sidebar.account_switcher().map(Message::Sidebar),
             state.sidebar.folder_content(true).map(Message::Sidebar),
