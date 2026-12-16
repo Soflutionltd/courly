@@ -25,7 +25,7 @@
       html: "<table width='100%' cellpadding='18'><tr><td style='background-color:#edf6f5'><h2>Bonjour Alex</h2><p>Votre chambre est prête.</p><a style='color:white;padding:10px;background-color:#057b72' href='https://example.org'>Découvrir</a></td></tr></table>",
     }
     const payload = {
-      community: [require("./community/atelier.json")],
+      community: [require("../community/atelier.json")],
       templates: [item],
       accounts: [],
       locale: "fr",

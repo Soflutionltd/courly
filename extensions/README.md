@@ -6,8 +6,9 @@ Browsing downloads metadata. Install fetches an individual package. The
 desktop client verifies its signature, digest, identity, host API and grants
 before activation, and verifies the local file again before opening it.
 
-The application keeps only a host adapter for Templates. The editor and
-community designs are independent of Courly releases. A previous opt-in
+Courly provides native Iced components. The signed Templates package selects
+the workspace and carries its localized blocks, illustrations, and example
+documents. The editor state is created on demand and released on exit. A previous opt-in
 migrates on the first successful download. New profiles start with no
 extensions. Disabling Templates stops its scheduled mailbox work and
 assistant access. Removing it also deletes its installed program versions
@@ -25,25 +26,25 @@ installed editor and the last verified catalog.
 ## Adding an extension
 
 Submit a reviewed source directory under `extensions/<name>/` with
-`index.html`, `LICENSE` and `manifest.json`. Use a unique reverse-domain
+`studio.json`, `LICENSE` and `manifest.json`. Use a unique reverse-domain
 id, a three-part numeric version and the same metadata keys as Templates.
 The public API 1 workspace profile requires `host: "workspace"`,
 `surfaces: ["workspace"]`, empty `permissions` and empty `optional` arrays.
-These packages open from Settings in a sandboxed workspace without mail,
-draft, filesystem or assistant commands. Use a restrictive content security
-policy and inline assets. Privileged surfaces require a reviewed host
-adapter and an application release. Only the reserved Templates identity
-can use the existing template adapter.
+The native workspace accepts a data-only description. For example,
 
-Templates uses a local child view and a narrow JSON bridge. It cannot
-send messages. The editor and community examples are MIT licensed.
+    {"component":"workspace-v1","screens":[{"title":"Notes","text":"Local notes"}]}
+
+Each screen is rendered as text by Iced. No scripts, remote navigation or
+access to messages, drafts, files or assistants are exposed. New component
+types require a host release. The privileged studio-azur-v1 component is
+reserved for Templates. Its HTML is email content only. Template insertion
+always targets a draft and cannot send mail. The package is MIT licensed.
 The Courly application and its Rust host keep their existing license.
 
 ## Channel maintenance
 
 Review every package and bump its manifest version for any content change.
-Run the package checks on the signing Mac. The two Playwright development
-dependencies are only used by the headless checks and never distributed.
+Run the package checks on the signing Mac. The legacy browser tests are historical regression fixtures only. Run the native tests and invisible Iced example before signing.
 The signing script requires the local Courly updater key, the cached Tauri
 signer and minisign. Run from the repository root with a strictly increasing
 catalog version and a new output directory. For example, for catalog 1.0.1.

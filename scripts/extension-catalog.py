@@ -112,11 +112,12 @@ def package(folder):
         if not all(isinstance(data[k], str) for k in ("name", "subject", "html")):
             raise ValueError("Invalid template fields")
         examples.append(data)
-    html = (folder / "index.html").read_text()
-    if "Content-Security-Policy" not in html or "default-src 'none'" not in html:
-        raise ValueError("Missing restrictive content policy")
+    ui = json.loads((folder / "studio.json").read_text())
+    component = "studio-azur-v1" if meta["host"] == "templates" else "workspace-v1"
+    if ui.get("component") != component or not ui.get("screens"):
+        raise ValueError("Invalid native workspace")
     body = dict(kind="courly.package.v1", version=meta["version"], manifest=meta,
-                html=html, community=examples, license=(folder / "LICENSE").read_text())
+                ui=ui, community=examples, license=(folder / "LICENSE").read_text())
     return meta, body
 
 

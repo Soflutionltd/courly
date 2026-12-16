@@ -146,7 +146,10 @@ pub struct Package {
     kind: String,
     version: String,
     manifest: Manifest,
+    #[serde(default)]
     pub html: String,
+    #[serde(default)]
+    pub ui: serde_json::Value,
     pub community: Vec<serde_json::Value>,
 }
 
@@ -190,6 +193,48 @@ fn digest(bytes: &[u8]) -> String {
         .collect()
 }
 
+fn valid_workspace(body: &Package) -> bool {
+    let ui = &body.ui;
+    if ui.is_null() {
+        // Old signatures remain verifiable for migration. Never run their contents.
+        return body.html.contains("default-src 'none'")
+            && body.html.contains("Content-Security-Policy");
+    }
+    if !body.html.is_empty() {
+        return false;
+    }
+    if body.manifest.id == TEMPLATES {
+        return ui["component"] == "studio-azur-v1"
+            && ui["screens"]
+                == serde_json::json!([
+                    "library",
+                    "visual",
+                    "rich",
+                    "source",
+                    "preview",
+                    "variables"
+                ])
+            && ui["assets"].as_array().is_some_and(|items| {
+                items.len() <= 32
+                    && items.iter().all(|item| {
+                        item.as_str()
+                            .is_some_and(|url| url.starts_with("data:image/"))
+                    })
+            })
+            && ["en", "fr"].iter().all(|lang| {
+                ["blocks", "community", "photos", "replies"]
+                    .iter()
+                    .all(|key| ui[*lang][*key].is_array())
+            });
+    }
+    ui["component"] == "workspace-v1"
+        && ui["screens"].as_array().is_some_and(|items| {
+            !items.is_empty()
+                && items
+                    .iter()
+                    .all(|item| item["title"].is_string() && item["text"].is_string())
+        })
+}
 fn package(raw: &[u8], expected: &Entry) -> Result<Package, String> {
     let doc = verify(raw)?;
     if digest(doc.signed.as_bytes()) != expected.sha256 {
@@ -201,9 +246,7 @@ fn package(raw: &[u8], expected: &Entry) -> Result<Package, String> {
         || body.manifest.version != doc.version
         || body.manifest != expected.manifest
         || !body.manifest.compatible()
-        || body.html.is_empty()
-        || !body.html.contains("default-src 'none'")
-        || !body.html.contains("Content-Security-Policy")
+        || !valid_workspace(&body)
         || body.community.iter().any(|m| {
             m["format"] != 1
                 || m.get("id").is_some()
@@ -727,7 +770,12 @@ pub async fn verify_template_channel(channel: Option<PathBuf>) -> Result<String,
         }
         entry
     };
-    Ok(load(root, TEMPLATES, &p)?.html)
+    let package = load(root, TEMPLATES, &p)?;
+    Ok(if package.ui.is_null() {
+        package.html
+    } else {
+        package.ui.to_string()
+    })
 }
 
 #[cfg(test)]
