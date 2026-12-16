@@ -19,8 +19,8 @@ use db::db::queries_extra::{
     ExtensionDataRow, GLOBAL_SCOPE, NS_EXTENSIONS, NS_FILTER_RULES, NS_SMART_FOLDERS, NS_TEMPLATES,
     SyncExtensionDataWrite, SyncRuleRow, SyncRuleWrite, SyncSmartFolderRow, SyncSmartFolderWrite,
     SyncTemplateRow, SyncTemplateWrite, apply_extension_data_sync_sync, apply_rule_sync_sync,
-    apply_smart_folder_sync_sync, apply_template_sync_sync, extension_sync_key,
-    explicit_template_vault_sync, sync_entry_hashes_sync, is_vault_account_sync,
+    apply_smart_folder_sync_sync, apply_template_sync_sync, explicit_template_vault_sync,
+    extension_sync_key, is_vault_account_sync, sync_entry_hashes_sync,
     sync_extension_data_for_scope_sync, sync_rules_for_account_sync,
     sync_smart_folders_for_scope_sync, sync_templates_for_scope_sync, sync_tombstones_sync,
 };
@@ -103,6 +103,15 @@ fn merge_entries<T: SyncEntry>(
     local: &[LocalItem<T>],
     tombstones: &[String],
 ) -> GenericMerge<T> {
+    merge_entries_with(remote, local, tombstones, |_, _| None)
+}
+
+fn merge_entries_with<T: SyncEntry>(
+    remote: Option<&DocumentEnvelope<T>>,
+    local: &[LocalItem<T>],
+    tombstones: &[String],
+    prefer_local: impl Fn(&T, &T) -> Option<bool>,
+) -> GenericMerge<T> {
     let deleted_here: HashSet<&str> = tombstones.iter().map(String::as_str).collect();
     let local_by_id: HashMap<String, &LocalItem<T>> = local
         .iter()
@@ -121,8 +130,10 @@ fn merge_entries<T: SyncEntry>(
         let kept = match local_by_id.get(&id) {
             // Edited locally since both sides last agreed, untouched remotely.
             Some(local_item)
-                if local_item.synced_hash.as_deref() == Some(remote_hash.as_str())
-                    && local_item.entry != *remote_entry =>
+                if local_item.entry != *remote_entry
+                    && prefer_local(&local_item.entry, remote_entry).unwrap_or(
+                        local_item.synced_hash.as_deref() == Some(remote_hash.as_str()),
+                    ) =>
             {
                 local_item.entry.clone()
             }
@@ -378,7 +389,6 @@ impl AccountSnapshot {
     fn settings_pending(&self) -> bool {
         has_local_pending(&self.acct_rules.0, &self.acct_rules.1)
             || has_local_pending(&self.acct_smart_folders.0, &self.acct_smart_folders.1)
-            || has_local_pending(&self.acct_extensions.0, &self.acct_extensions.1)
             || self
                 .global_smart_folders
                 .as_ref()
@@ -606,23 +616,59 @@ struct SyncContext<'a> {
     engine: &'a SyncEngine,
     account: &'a AccountId,
     write_db: &'a WriteDbState,
+    read_db: &'a ReadDbState,
 }
 
-/// Poll template metadata independently of the slower full settings pass.
+/// Owned by one attached account, dropped on disconnect. Never reuse across mailboxes.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(crate) struct SignatureRevisions {
+    signatures: Option<String>,
+    extensions: Option<String>,
+}
+
+impl SignatureRevisions {
+    fn changes_since(&self, seen: Option<&Self>) -> (bool, bool) {
+        (
+            seen.is_none_or(|old| old.signatures != self.signatures),
+            seen.is_none_or(|old| old.extensions != self.extensions),
+        )
+    }
+
+    fn from_index(index: &BTreeMap<String, String>) -> Self {
+        Self {
+            signatures: index.get(SIGNATURES_DOCUMENT_KEY).cloned(),
+            extensions: index.get(KEY_EXTENSIONS).cloned(),
+        }
+    }
+}
+
+pub(crate) struct Poll {
+    pub(crate) only_if_pending: bool,
+    pub(crate) metadata: bool,
+    pub(crate) templates: bool,
+}
+
+/// Signatures and their editable extension data share the template metadata poll.
 pub(crate) async fn sync_account_app_data(
     engine: &SyncEngine,
     account_id: &str,
     read_db: &ReadDbState,
     write_db: &WriteDbState,
-    only_if_pending: bool,
-    poll_templates: bool,
-    templates: bool,
+    poll: Poll,
+    seen: &mut Option<SignatureRevisions>,
 ) -> Result<AppDataSyncOutcome, String> {
+    let templates = poll.templates;
     let snapshot = read_snapshot(account_id, read_db, templates).await?;
-    let settings = !only_if_pending
-        || snapshot.settings_pending()
-        || signatures_have_pending(account_id, read_db).await?;
-    if !settings && !(templates && (poll_templates || snapshot.templates_pending())) {
+    let settings = !poll.only_if_pending || snapshot.settings_pending();
+    let extension_pending =
+        has_local_pending(&snapshot.acct_extensions.0, &snapshot.acct_extensions.1);
+    let pending = signatures_have_pending(account_id, read_db).await?;
+    if !(settings
+        || pending
+        || extension_pending
+        || poll.metadata
+        || (templates && snapshot.templates_pending()))
+    {
         return Ok(AppDataSyncOutcome::default());
     }
 
@@ -631,6 +677,7 @@ pub(crate) async fn sync_account_app_data(
         engine,
         account: &account,
         write_db,
+        read_db,
     };
     let index = engine
         .app_data_index(&account)
@@ -649,7 +696,11 @@ pub(crate) async fn sync_account_app_data(
         local_changed |=
             delta::sync(&ctx, None, &index, personal, &snapshot.personal_state).await?;
     }
-    if !settings {
+    let current = SignatureRevisions::from_index(&index);
+    let (signature_changed, extension_changed) = current.changes_since(seen.as_ref());
+    let signatures = pending || signature_changed;
+    let extensions = extension_pending || extension_changed;
+    if !settings && !signatures && !extensions {
         return Ok(AppDataSyncOutcome { local_changed });
     }
 
@@ -662,7 +713,14 @@ pub(crate) async fn sync_account_app_data(
         KEY_GLOBAL_EXTENSIONS,
     ]
     .into_iter()
-    .filter(|key| index.contains_key(*key) && (snapshot.is_vault || !key.starts_with("global.")))
+    .filter(|key| {
+        index.contains_key(*key)
+            && match *key {
+                SIGNATURES_DOCUMENT_KEY => signatures,
+                KEY_EXTENSIONS => extensions,
+                _ => settings && (snapshot.is_vault || !key.starts_with("global.")),
+            }
+    })
     .map(str::to_owned)
     .collect();
     let expected = keys.len();
@@ -674,17 +732,36 @@ pub(crate) async fn sync_account_app_data(
         return Err("Mailbox settings changed during sync".into());
     }
 
-    // 1. Signatures (preserves exact v1 wire compatibility with older builds).
-    let sig_outcome = sync_mailbox_signatures_with_stored(
-        engine,
-        account_id,
-        read_db,
-        write_db,
-        remote_docs.get(SIGNATURES_DOCUMENT_KEY).map(String::as_str),
-    )
-    .await?;
-    local_changed |= sig_outcome.local_changed;
-
+    if signatures {
+        // Preserve the v1 signature document for existing installations.
+        let sig_outcome = sync_mailbox_signatures_with_stored(
+            engine,
+            account_id,
+            read_db,
+            write_db,
+            remote_docs.get(SIGNATURES_DOCUMENT_KEY).map(String::as_str),
+            current.signatures.as_ref(),
+        )
+        .await?;
+        local_changed |= sig_outcome.local_changed;
+    }
+    if extensions {
+        // Editable designs stay in this mailbox's extension scope.
+        local_changed |= sync_extensions_scope(
+            &ctx,
+            account_id,
+            KEY_EXTENSIONS,
+            index.get(KEY_EXTENSIONS),
+            remote_docs.get(KEY_EXTENSIONS).map(String::as_str),
+            &snapshot.acct_extensions.0,
+            &snapshot.acct_extensions.1,
+        )
+        .await?;
+    }
+    *seen = Some(current);
+    if !settings {
+        return Ok(AppDataSyncOutcome { local_changed });
+    }
     // 3. Mailbox-scoped mail rules.
     local_changed |= sync_rules_scope(
         &ctx,
@@ -703,17 +780,6 @@ pub(crate) async fn sync_account_app_data(
         remote_docs.get(KEY_SMART_FOLDERS).map(String::as_str),
         &snapshot.acct_smart_folders.0,
         &snapshot.acct_smart_folders.1,
-    )
-    .await?;
-
-    // 5. Mailbox-scoped extension data.
-    local_changed |= sync_extensions_scope(
-        &ctx,
-        account_id,
-        KEY_EXTENSIONS,
-        remote_docs.get(KEY_EXTENSIONS).map(String::as_str),
-        &snapshot.acct_extensions.0,
-        &snapshot.acct_extensions.1,
     )
     .await?;
 
@@ -737,6 +803,7 @@ pub(crate) async fn sync_account_app_data(
                 &ctx,
                 GLOBAL_SCOPE,
                 KEY_GLOBAL_EXTENSIONS,
+                index.get(KEY_GLOBAL_EXTENSIONS),
                 remote_docs.get(KEY_GLOBAL_EXTENSIONS).map(String::as_str),
                 local,
                 tombstones,
@@ -843,20 +910,77 @@ async fn sync_smart_folders_scope(
     Ok(changed)
 }
 
+const SIGNATURE_DESIGNS: &str = "org.soflution.signatures";
+
+// When two editors wrote the same slot, follow the HTML that won the mailbox
+// merge, even if the two documents arrived in a different order.
+fn prefer_matching_design(
+    local: &ExtensionEntry,
+    remote: &ExtensionEntry,
+    active: &HashSet<String>,
+) -> Option<bool> {
+    if local.namespace != SIGNATURE_DESIGNS || active.is_empty() {
+        return None;
+    }
+    let matches = |entry: &ExtensionEntry| {
+        serde_json::from_str::<serde_json::Value>(&entry.payload_json)
+            .ok()
+            .is_some_and(|doc| {
+                doc["fingerprint"]
+                    .as_str()
+                    .is_some_and(|id| active.contains(id))
+            })
+    };
+    let here = matches(local);
+    (here != matches(remote)).then_some(here)
+}
+
 async fn sync_extensions_scope(
     ctx: &SyncContext<'_>,
     scope_id: &str,
     document_key: &str,
+    revision: Option<&String>,
     stored: Option<&str>,
     local: &[LocalItem<ExtensionEntry>],
     tombstones: &[String],
 ) -> Result<bool, String> {
     let remote = stored.map(decode_document::<ExtensionEntry>).transpose()?;
-    let merged = merge_entries(remote.as_ref(), local, tombstones);
+    let active = if document_key == KEY_EXTENSIONS
+        && remote.is_some()
+        && local
+            .iter()
+            .any(|item| item.entry.namespace == SIGNATURE_DESIGNS)
+    {
+        let scope = scope_id.to_owned();
+        ctx.read_db
+            .with_read(move |conn| {
+                let signatures = db::db::queries_extra::mailbox_signature_rows_sync(conn, &scope)?;
+                Ok(signatures
+                    .iter()
+                    .map(|row| {
+                        Sha256::digest(row.body_html.as_bytes())
+                            .iter()
+                            .map(|byte| format!("{byte:02x}"))
+                            .collect::<String>()
+                    })
+                    .collect::<HashSet<_>>())
+            })
+            .await?
+    } else {
+        HashSet::new()
+    };
+    let merged = merge_entries_with(remote.as_ref(), local, tombstones, |here, there| {
+        prefer_matching_design(here, there, &active)
+    });
     if let Some(doc) = &merged.document {
         let encoded = encode_document(doc)?;
         ctx.engine
-            .app_data_set(ctx.account, document_key.to_owned(), Some(encoded))
+            .app_data_replace(
+                ctx.account,
+                document_key.to_owned(),
+                encoded,
+                revision.cloned(),
+            )
             .await
             .map_err(|e| format!("write {document_key}: {e}"))?;
     }
@@ -881,8 +1005,32 @@ async fn sync_extensions_scope(
             deleted: merged.deleted,
             cleared_tombstones: merged.cleared_tombstones,
         };
+        let baseline = local
+            .iter()
+            .map(|item| (item.entry.sync_id(), item.entry.content_hash()))
+            .collect::<BTreeMap<_, _>>();
+        let deleted = tombstones.to_vec();
         ctx.write_db
-            .with_write(move |conn| apply_extension_data_sync_sync(conn, &scope_owned, &write, now))
+            .with_write(move |conn| {
+                let read = conn.as_read();
+                let current = sync_extension_data_for_scope_sync(&read, &scope_owned)?
+                    .into_iter()
+                    .map(|row| {
+                        let entry = ExtensionEntry {
+                            namespace: row.namespace,
+                            entry_id: row.entry_id,
+                            payload_json: row.payload_json,
+                        };
+                        (entry.sync_id(), entry.content_hash())
+                    })
+                    .collect::<BTreeMap<_, _>>();
+                if current != baseline
+                    || sync_tombstones_sync(&read, &scope_owned, NS_EXTENSIONS)? != deleted
+                {
+                    return Err("Extension data changed during mailbox sync".into());
+                }
+                apply_extension_data_sync_sync(conn, &scope_owned, &write, now)
+            })
             .await?;
     }
     Ok(changed)
@@ -891,6 +1039,67 @@ async fn sync_extensions_scope(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signature_fields_follow_the_winning_html_in_either_arrival_order() {
+        let design = |fingerprint: &str| ExtensionEntry {
+            namespace: SIGNATURE_DESIGNS.to_owned(),
+            entry_id: "same-slot".into(),
+            payload_json: serde_json::json!({"fingerprint":fingerprint}).to_string(),
+        };
+        let active = HashSet::from(["winner".to_owned()]);
+        let choose = |here: &ExtensionEntry, there: &ExtensionEntry| {
+            prefer_matching_design(here, there, &active)
+        };
+        let document = |name| DocumentEnvelope {
+            version: 1,
+            entries: vec![design(name)],
+        };
+        let here = merge_entries_with(
+            Some(&document("other")),
+            &[unsynced_item(design("winner"))],
+            &[],
+            choose,
+        );
+        assert!(here.pulled.is_empty());
+        assert_eq!(
+            here.document.expect("repair design").entries,
+            [design("winner")]
+        );
+        let there = merge_entries_with(
+            Some(&document("winner")),
+            &[LocalItem {
+                entry: design("other"),
+                synced_hash: Some(design("winner").content_hash()),
+            }],
+            &[],
+            choose,
+        );
+        assert!(there.document.is_none());
+        assert_eq!(there.pulled[0].0, design("winner"));
+    }
+
+    #[test]
+    fn signature_polls_compare_only_the_current_mailbox_and_changed_documents() {
+        let mut index = BTreeMap::from([
+            (SIGNATURES_DOCUMENT_KEY.to_owned(), "first".to_owned()),
+            (KEY_EXTENSIONS.to_owned(), "design".to_owned()),
+        ]);
+        let original = SignatureRevisions::from_index(&index);
+        let changes = |index: &BTreeMap<String, String>| {
+            SignatureRevisions::from_index(index).changes_since(Some(&original))
+        };
+        assert_eq!(original.changes_since(None), (true, true));
+        index.insert(KEY_TEMPLATES.to_owned(), "unrelated".to_owned());
+        assert_eq!(changes(&index), (false, false));
+        index.insert(SIGNATURES_DOCUMENT_KEY.to_owned(), "second".to_owned());
+        assert_eq!(changes(&index), (true, false));
+        index.insert(SIGNATURES_DOCUMENT_KEY.to_owned(), "first".to_owned());
+        index.remove(KEY_EXTENSIONS);
+        assert_eq!(changes(&index), (false, true));
+        index.clear();
+        assert_eq!(changes(&index), (true, true));
+    }
 
     fn tpl(id: &str, name: &str, body: &str) -> TemplateEntry {
         TemplateEntry {

@@ -32,6 +32,20 @@ struct Document {
     signatures: Vec<Entry>,
 }
 
+impl Document {
+    fn validate_ids(&self) -> Result<(), String> {
+        let mut ids = HashSet::new();
+        if self
+            .signatures
+            .iter()
+            .any(|entry| entry.id.trim().is_empty() || !ids.insert(&entry.id))
+        {
+            return Err("Invalid or duplicate mailbox signature ID".into());
+        }
+        Ok(())
+    }
+}
+
 /// One signature in the mailbox document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Entry {
@@ -242,6 +256,7 @@ pub(crate) async fn sync_mailbox_signatures_with_stored(
     read_db: &ReadDbState,
     write_db: &WriteDbState,
     stored: Option<&str>,
+    revision: Option<&String>,
 ) -> Result<SignatureSyncOutcome, String> {
     let aid = account_id.to_owned();
     let (local, tombstones) = read_db
@@ -268,12 +283,15 @@ pub(crate) async fn sync_mailbox_signatures_with_stored(
         ));
     }
 
+    if let Some(document) = &remote {
+        document.validate_ids()?;
+    }
     let merged = merge(remote.as_ref(), &local, &tombstones);
     if let Some(document) = &merged.document {
         let text = serde_json::to_string(document)
             .map_err(|e| format!("encode the signatures document: {e}"))?;
         engine
-            .app_data_set(&account, DOCUMENT_KEY.to_owned(), Some(text))
+            .app_data_replace(&account, DOCUMENT_KEY.to_owned(), text, revision.cloned())
             .await
             .map_err(|e| format!("write the signatures document: {e}"))?;
     }
@@ -283,6 +301,13 @@ pub(crate) async fn sync_mailbox_signatures_with_stored(
         let now = jiff::Timestamp::now().as_second();
         write_db
             .with_write(move |conn| {
+                // A network round trip must not undo an edit or resurrect a deletion.
+                let current = conn.as_read();
+                if mailbox_signature_rows_sync(&current, &aid)? != local
+                    || signature_tombstones_sync(&current, &aid)? != tombstones
+                {
+                    return Err("Signatures changed during mailbox sync".into());
+                }
                 apply_mailbox_signature_sync_sync(conn, &aid, &merged.write, now)
             })
             .await?;
@@ -327,6 +352,54 @@ mod tests {
             version: DOCUMENT_VERSION,
             signatures,
         }
+    }
+
+    #[test]
+    fn signatures_round_trip_with_different_device_ids_and_both_default_rules() {
+        let mut first = row("source", "Shared");
+        first.body_html = "<p>Example</p>".into();
+        first.is_default = true;
+        let initial = merge(None, &[first], &[]).document.expect("publish");
+        let mut second = merge(Some(&initial), &[], &[]).write.pulled.remove(0);
+        second.id = "different-local-id".into();
+        assert!(!local_changes_pending(std::slice::from_ref(&second), &[]));
+        second.is_reply_default = true;
+        second.body_html = "<p>Revised</p>".into();
+        assert!(local_changes_pending(std::slice::from_ref(&second), &[]));
+        let updated = merge(Some(&initial), &[second], &[])
+            .document
+            .expect("edit");
+        let original = merge(Some(&initial), &[], &[]).write.pulled;
+        let refreshed = merge(Some(&updated), &original, &[]);
+        let received = &refreshed.write.pulled[0];
+        assert_eq!(received.id, "source");
+        assert!(received.is_default && received.is_reply_default);
+        assert_eq!(received.body_html, "<p>Revised</p>");
+        assert!(refreshed.document.is_none());
+        let cleared = merge(Some(&updated), &[], &["source".to_owned()])
+            .document
+            .expect("delete");
+        assert_eq!(
+            merge(Some(&cleared), &refreshed.write.pulled, &[])
+                .write
+                .deleted,
+            ["source"]
+        );
+    }
+
+    #[test]
+    fn ambiguous_mailbox_ids_are_rejected_before_merging() {
+        assert!(
+            document(vec![entry("same", "First"), entry("same", "Second")])
+                .validate_ids()
+                .is_err()
+        );
+        assert!(document(vec![entry(" ", "First")]).validate_ids().is_err());
+        assert!(
+            document(vec![entry("first", "First"), entry("second", "Second")])
+                .validate_ids()
+                .is_ok()
+        );
     }
 
     #[test]

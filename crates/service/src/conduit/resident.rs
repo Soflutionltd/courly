@@ -1566,7 +1566,7 @@ const APP_DATA_PUSH_INTERVAL: Duration = Duration::from_secs(20);
 
 /// Every this many checks the hidden mailbox folder is listed in one batched
 /// call whatever the local tables hold, to pick up edits written by another
-/// Courly: once every five minutes. Template metadata is checked once a minute.
+/// Courly: once every five minutes. Template and signature metadata is checked once a minute.
 const APP_DATA_PULL_EVERY: u32 = 15;
 
 async fn app_data_sync_loop(
@@ -1574,6 +1574,7 @@ async fn app_data_sync_loop(
     slot: Arc<ResidentSlot>,
     account_id: String,
 ) {
+    let mut signature_revisions = None;
     let mut checks: u32 = 0;
     // After a failure the mailbox is left alone until the next full pass,
     // so a store that refuses writes is not asked again every few seconds.
@@ -1595,9 +1596,12 @@ async fn app_data_sync_loop(
             &account_id,
             &inner.read_db,
             &inner.write_db,
-            only_if_pending,
-            checks % 3 == 1,
-            super::mailbox_sync::template_access(&inner.app_data_dir, false).await,
+            super::mailbox_sync::Poll {
+                only_if_pending,
+                metadata: checks % 3 == 1,
+                templates: super::mailbox_sync::template_access(&inner.app_data_dir, false).await,
+            },
+            &mut signature_revisions,
         )
         .await
         {

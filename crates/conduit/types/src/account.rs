@@ -219,6 +219,16 @@ pub trait Account: Send + Sync {
         Box::pin(async { Err(unsupported_error(AccountOperation::AppDataGet)) })
     }
 
+    /// Write only if the document still has the expected revision (None means absent).
+    fn app_data_replace(
+        &self,
+        _key: String,
+        _value: String,
+        _expected: Option<String>,
+    ) -> AccountFuture<Result<(), AccountError>> {
+        Box::pin(async { Err(unsupported_error(AccountOperation::AppDataSet)) })
+    }
+
     /// Replace the application document stored under `key`, or remove it
     /// when `value` is `None`. The value comes back byte for byte.
     fn app_data_set(

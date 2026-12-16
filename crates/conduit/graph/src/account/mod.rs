@@ -1216,6 +1216,16 @@ impl Account for GraphAccount {
         Box::pin(async move { app_data::app_data_get(account, key).await })
     }
 
+    fn app_data_replace(
+        &self,
+        key: String,
+        value: String,
+        expected: Option<String>,
+    ) -> AccountFuture<Result<(), AccountError>> {
+        let account = self.clone();
+        Box::pin(async move { app_data::app_data_replace(account, key, value, expected).await })
+    }
+
     fn app_data_set(
         &self,
         key: String,

@@ -67,6 +67,8 @@ struct Document {
     last_modified_date_time: String,
     #[serde(default)]
     change_key: String,
+    #[serde(rename = "@odata.etag")]
+    etag: Option<String>,
     body: Option<DocumentBody>,
 }
 
@@ -158,7 +160,7 @@ async fn read_documents(
             .map(|key| {
                 format!(
                     "subject%20eq%20%27{}%27",
-                    conduit_net::url::encode_path_component(&key.replace("'", "''"))
+                    conduit_net::url::encode_query_value(&key.replace("'", "''"))
                 )
             })
             .collect::<Vec<_>>()
@@ -295,7 +297,17 @@ async fn delete_document(account: &GraphAccount, id: &str) -> Result<(), GraphEr
         .await
 }
 
-async fn set(account: &GraphAccount, key: &str, value: Option<&str>) -> Result<(), GraphError> {
+enum Condition<'a> {
+    Any,
+    Revision(Option<&'a str>),
+}
+
+async fn set(
+    account: &GraphAccount,
+    key: &str,
+    value: Option<&str>,
+    condition: Condition<'_>,
+) -> Result<(), GraphError> {
     if let Some(value) = value
         && value.len() > MAX_DOCUMENT_BYTES
     {
@@ -314,18 +326,34 @@ async fn set(account: &GraphAccount, key: &str, value: Option<&str>) -> Result<(
     let mut existing = documents(account, &folder, key, false).await?.into_iter();
     let prefix = account.client.api_path_prefix();
     let kept = existing.next();
+    if let Condition::Revision(expected) = &condition {
+        let observed = kept.as_ref().map(|doc| {
+            format!(
+                "{}:{}:{}",
+                doc.id, doc.change_key, doc.last_modified_date_time
+            )
+        });
+        if observed.as_deref() != *expected {
+            return Err(malformed("Mailbox document changed during sync".to_owned()));
+        }
+    }
     match (value, kept) {
         (Some(value), Some(document)) => {
-            account
-                .client
-                .patch(
-                    &format!(
-                        "{prefix}/messages/{}",
-                        conduit_net::url::encode_path_component(&document.id)
-                    ),
-                    &json!({ "body": body_of(value) }),
-                )
-                .await?;
+            let path = format!(
+                "{prefix}/messages/{}",
+                conduit_net::url::encode_path_component(&document.id)
+            );
+            let body = json!({ "body": body_of(value) });
+            match condition {
+                Condition::Any => account.client.patch(&path, &body).await?,
+                Condition::Revision(_) => {
+                    let etag = document
+                        .etag
+                        .filter(|tag| !tag.is_empty())
+                        .ok_or_else(|| malformed("Missing mailbox document ETag".to_owned()))?;
+                    account.client.patch_if_match(&path, &etag, &body).await?;
+                }
+            }
         }
         (Some(value), None) => {
             account
@@ -362,12 +390,28 @@ pub(crate) async fn app_data_get(
         .map_err(|e| into_account_error(e, GraphErrorContext::graph(AccountOperation::AppDataGet)))
 }
 
+pub(crate) async fn app_data_replace(
+    account: GraphAccount,
+    key: String,
+    value: String,
+    expected: Option<String>,
+) -> Result<(), AccountError> {
+    set(
+        &account,
+        &key,
+        Some(&value),
+        Condition::Revision(expected.as_deref()),
+    )
+    .await
+    .map_err(|e| into_account_error(e, GraphErrorContext::graph(AccountOperation::AppDataSet)))
+}
+
 pub(crate) async fn app_data_set(
     account: GraphAccount,
     key: String,
     value: Option<String>,
 ) -> Result<(), AccountError> {
-    set(&account, &key, value.as_deref())
+    set(&account, &key, value.as_deref(), Condition::Any)
         .await
         .map_err(|e| into_account_error(e, GraphErrorContext::graph(AccountOperation::AppDataSet)))
 }
@@ -598,6 +642,46 @@ mod tests {
             .await
             .expect_err("an oversized document is refused");
         assert!(script.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn signature_writes_check_the_snapshot_then_send_if_match() {
+        let listing = json!({ "value": [{
+            "id": "item", "subject": "signatures", "changeKey": "revision",
+            "@odata.etag": "W/\"revision\"", "lastModifiedDateTime": "now"
+        }] });
+        let (account, script) = scripted(vec![
+            ok(folders_with_store()),
+            ok(listing.clone()),
+            ok(folders_with_store()),
+            ok(listing),
+            no_content(),
+        ]);
+        app_data_replace(
+            account.clone(),
+            "signatures".into(),
+            "stale".into(),
+            Some("old".into()),
+        )
+        .await
+        .expect_err("changed since initial read");
+        assert_eq!(script.requests().len(), 2);
+        app_data_replace(
+            account,
+            "signatures".into(),
+            "new".into(),
+            Some("item:revision:now".into()),
+        )
+        .await
+        .expect("current revision");
+        let requests = script.requests();
+        assert_eq!(
+            requests[4]
+                .headers
+                .get("if-match")
+                .expect("conditional patch"),
+            "W/\"revision\""
+        );
     }
 
     #[tokio::test]

@@ -582,6 +582,20 @@ impl SyncEngine {
         Ok(self.live_account(account_id)?.app_data_get(key).await?)
     }
 
+    /// Replace an application document after checking the previously read revision.
+    pub async fn app_data_replace(
+        &self,
+        account_id: &AccountId,
+        key: String,
+        value: String,
+        expected: Option<String>,
+    ) -> Result<(), Error> {
+        Ok(self
+            .live_account(account_id)?
+            .app_data_replace(key, value, expected)
+            .await?)
+    }
+
     /// Forwards to the account's application document write.
     pub async fn app_data_set(
         &self,
