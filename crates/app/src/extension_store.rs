@@ -118,7 +118,29 @@ pub struct Catalog {
     kind: String,
     pub version: String,
     pub entries: Vec<Entry>,
+    #[serde(default)]
+    pub ratings: BTreeMap<String, Rating>,
 }
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct Rating {
+    pub discussion: u32,
+    pub votes: [u32; 5],
+}
+
+impl Rating {
+    pub fn score(&self) -> Option<(f64, u64)> {
+        let total: u64 = self.votes.iter().copied().map(u64::from).sum();
+        let weighted: u64 = self
+            .votes
+            .iter()
+            .enumerate()
+            .map(|(index, count)| (index as u64 + 1) * u64::from(*count))
+            .sum();
+        (total > 0).then(|| (weighted as f64 / total as f64, total))
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Package {
     kind: String,
@@ -149,6 +171,13 @@ fn catalog(raw: &[u8]) -> Result<Catalog, String> {
             .all(|e| valid_digest(&e.sha256) && seen.insert(e.manifest.id.clone()))
     {
         return Err("Invalid extension catalog".into());
+    }
+    if list
+        .ratings
+        .iter()
+        .any(|(id, rating)| !seen.contains(id) || rating.discussion == 0)
+    {
+        return Err("Invalid extension rating".into());
     }
     list.entries.retain(|entry| entry.manifest.compatible());
     Ok(list)
@@ -263,6 +292,7 @@ pub enum Action {
     Remove(String),
     Toggle(String, bool),
     Launch(String),
+    Rate(String),
 }
 #[derive(Debug, Clone)]
 pub struct Download {
@@ -309,7 +339,8 @@ pub async fn refresh(
         let next = catalog(&raw)?;
         if let Some(previous) = &cached
             && (is_newer(&previous.version, &next.version)
-                || (previous.version == next.version && previous.entries != next.entries))
+                || (previous.version == next.version
+                    && (previous.entries != next.entries || previous.ratings != next.ratings)))
         {
             return Err("Catalog rollback or reused version".to_owned());
         }
@@ -430,6 +461,19 @@ impl ReadyApp {
         }
         let registry = &self.window.extensions;
         match &action {
+            Action::Rate(id) => {
+                if let Some(rating) = market
+                    .catalog
+                    .as_ref()
+                    .and_then(|catalog| catalog.ratings.get(id))
+                {
+                    crate::ui::reading_pane::open_url_in_browser(&format!(
+                        "https://github.com/Soflutionltd/courly/discussions/{}",
+                        rating.discussion
+                    ));
+                }
+                return Task::none();
+            }
             Action::Page(page) => {
                 market.page = *page;
                 return Task::none();
@@ -695,6 +739,26 @@ mod tests {
             .expect("signed test catalog")
             .entries
             .remove(0)
+    }
+
+    #[test]
+    fn poll_scores_are_weighted_and_legacy_catalogs_still_load() {
+        assert!(catalog(SIGNED).expect("legacy catalog").ratings.is_empty());
+        let mut rating = Rating {
+            discussion: 15,
+            votes: [0; 5],
+        };
+        assert_eq!(rating.score(), None);
+        rating.votes = [1, 0, 0, 0, 3];
+        assert_eq!(rating.score(), Some((4.0, 4)));
+        rating.votes = [u32::MAX; 5];
+        assert_eq!(rating.score(), Some((3.0, 5 * u64::from(u32::MAX))));
+        for votes in ["[1,2]", "[0,0,-1,0,0]", "[0,0,0,0,0,0]"] {
+            assert!(
+                serde_json::from_str::<Rating>(&format!(r#"{{"discussion":15,"votes":{votes}}}"#))
+                    .is_err()
+            );
+        }
     }
 
     #[test]

@@ -20,6 +20,30 @@ def run(*args, cwd=ROOT, stdin=None):
                           stdout=subprocess.PIPE).stdout
 
 
+POLLS = {"org.soflution.templates": 15}
+POLL_QUERY = 'query($number:Int!){repository(owner:"Soflutionltd", name:"courly"){discussion(number:$number){number url poll{question totalVoteCount options(first:6){nodes{option totalVoteCount}}}}}}'
+
+
+def poll_snapshot(number):
+    response = json.loads(run("gh", "api", "graphql", "-f", "query=" + POLL_QUERY,
+                              "-F", f"number={number}"))
+    if response.get("errors"):
+        raise ValueError("GitHub returned an incomplete poll")
+    discussion = response["data"]["repository"]["discussion"]
+    poll = discussion["poll"]
+    options = poll["options"]["nodes"]
+    labels = ["1 star", "2 stars", "3 stars", "4 stars", "5 stars"]
+    if (discussion["number"] != number
+            or discussion["url"] != f"https://github.com/Soflutionltd/courly/discussions/{number}"
+            or [option["option"] for option in options] != labels):
+        raise ValueError("Unexpected GitHub rating poll")
+    votes = [option["totalVoteCount"] for option in options]
+    if (any(type(count) is not int or not 0 <= count < 2**32 for count in votes)
+            or type(poll["totalVoteCount"]) is not int or sum(votes) != poll["totalVoteCount"]):
+        raise ValueError("Invalid GitHub poll counts")
+    return dict(discussion=number, votes=votes)
+
+
 def compact(data):
     return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
@@ -150,7 +174,9 @@ def main():
             raise ValueError("Package too large")
         (folder / "packages" / (digest + ".json")).write_bytes(blob)
         entries.append(dict(manifest=meta, sha256=digest))
-    catalog = sign(dict(kind="courly.catalog.v1", version=args.version, entries=entries))
+    ratings = {key: poll_snapshot(POLLS[key]) for key in sorted(seen)}
+    catalog = sign(dict(kind="courly.catalog.v1", version=args.version,
+                        entries=entries, ratings=ratings))
     if not entries or len(catalog) > 2 * 1024 * 1024:
         raise ValueError("Invalid catalog size")
     (folder / "catalog.json").write_bytes(catalog)

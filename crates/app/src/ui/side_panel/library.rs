@@ -205,6 +205,84 @@ fn sidebar<'a>(
     .style(azur::sidebar)
     .into()
 }
+fn rating<'a>(settings: &Settings, id: &str) -> Element<'a, Message> {
+    let poll = settings
+        .marketplace
+        .catalog
+        .as_ref()
+        .and_then(|catalog| catalog.ratings.get(id));
+    let score = poll.and_then(crate::extension_store::Rating::score);
+    let filled = score.map_or(0.0, |(mean, _)| mean.round());
+    let stars = (0..5).fold(row![].spacing(SPACE_XXS), |line, index| {
+        if f64::from(index) < filled {
+            line.push(
+                svg(svg::Handle::from_memory(include_bytes!(
+                    "../../../../../assets/azur/star.svg"
+                )))
+                .width(ICON_MD)
+                .height(ICON_MD)
+                .style(|_, _| svg::Style {
+                    color: Some(iced::Color::from_rgb8(241, 155, 15)),
+                }),
+            )
+        } else {
+            line.push(icon::star().size(ICON_MD).style(text::secondary))
+        }
+    });
+    let label = match score {
+        Some((mean, total)) => {
+            let number = format!("{mean:.1}");
+            let localized = if rust_i18n::locale().starts_with("fr") {
+                number.replace('.', ",")
+            } else {
+                number
+            };
+            format!("{localized}/5 ({total})")
+        }
+        None if poll.is_some() => t!("azur.no_reviews").into_owned(),
+        None => t!("azur.unrated").into_owned(),
+    };
+    let mut line = row![stars, text(label).size(TEXT_SM).style(text::secondary)]
+        .align_y(Alignment::Center)
+        .spacing(SPACE_XS);
+    if poll.is_some() {
+        line = line.push(
+            button(small_label(t!("azur.vote")))
+                .style(ButtonClass::Action.style())
+                .on_press_maybe(
+                    (!settings.marketplace.busy).then(|| market(Action::Rate(id.to_owned()))),
+                ),
+        );
+    }
+    line.into()
+}
+
+fn studio_preview<'a>() -> Element<'a, Message> {
+    use iced::widget::image::Handle;
+    use std::sync::LazyLock;
+    // Keep each RGBA thumbnail below Iced's synchronous upload limit (2 MiB).
+    fn decode(bytes: &[u8]) -> Handle {
+        let pixels = image::load_from_memory(bytes)
+            .expect("bundled Studio preview must be a valid PNG")
+            .into_rgba8();
+        Handle::from_rgba(pixels.width(), pixels.height(), pixels.into_raw())
+    }
+    static EN: LazyLock<Handle> =
+        LazyLock::new(|| decode(include_bytes!("../../../../../assets/azur/studio.png")));
+    static FR: LazyLock<Handle> =
+        LazyLock::new(|| decode(include_bytes!("../../../../../assets/azur/studio-fr.png")));
+    let preview = if rust_i18n::locale().starts_with("fr") {
+        &*FR
+    } else {
+        &*EN
+    };
+    iced::widget::image(preview.clone())
+        .width(Length::Fill)
+        .height(AZUR_FEATURE * 2.0)
+        .content_fit(iced::ContentFit::Contain)
+        .into()
+}
+
 fn feature<'a>(
     settings: &'a Settings,
     state: &'a Browser,
@@ -259,6 +337,7 @@ fn feature<'a>(
             .spacing(SPACE_SM)
             .align_y(Alignment::Center),
             text(t!("azur.summary")).size(TEXT_XL),
+            rating(settings, TEMPLATES),
             actions
         ]
         .spacing(SPACE_MD);
@@ -339,7 +418,7 @@ fn card<'a>(settings: &'a Settings, meta: &'a Manifest, list: bool) -> Element<'
                 ),
         );
     }
-    let mut body = column![heading].spacing(SPACE_SM);
+    let mut body = column![heading, rating(settings, &meta.id)].spacing(SPACE_SM);
     if !list {
         body = body.push(text(description(meta)).size(TEXT_LG));
     }
@@ -429,6 +508,7 @@ pub fn view<'a>(
             text(&meta.name)
                 .size(TEXT_HEADING)
                 .font(crate::font::text_bold()),
+            rating(settings, id),
             text(description(meta)).size(TEXT_LG),
             text(format!("{} · v{}", meta.publisher, meta.version)).size(TEXT_MD),
             text(t!("ext.isolated")).size(TEXT_MD)
@@ -466,6 +546,12 @@ pub fn view<'a>(
                 .style(azur::tile),
         );
     } else if state.details.as_deref() == Some(TEMPLATES) {
+        body = body.push(
+            container(studio_preview())
+                .padding(SPACE_XS)
+                .width(Length::Fill)
+                .style(azur::tile),
+        );
         body = body.push(
             container(
                 extensions::catalog_content(settings, extensions::Surface::TemplateDetails)
@@ -619,6 +705,7 @@ pub fn view<'a>(
             };
             let tile = column![
                 heading,
+                rating(settings, TEMPLATES),
                 text(t!("ext.description")).size(TEXT_LG),
                 text(version).size(TEXT_MD).style(text::secondary)
             ]

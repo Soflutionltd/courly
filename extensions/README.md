@@ -82,3 +82,18 @@ Explicitly enable assistant access in Extensions as well as the desired
 mailbox permissions. list_templates and preview_template use the read grant.
 save_template uses the draft grant and requires an account_id. To update,
 also supply a template_id owned by that account. There is no send action.
+
+## Ratings
+
+[Rate Templates on GitHub](https://github.com/Soflutionltd/courly/discussions/15).
+Voting requires a GitHub account. Courly only opens the discussion when
+you ask to vote. The extension catalog contains five aggregate counts per
+extension, never voter identities. Scores reflect the last signed catalog,
+so a new vote is not immediately visible in Courly.
+
+For each new extension, create a public poll in this repository with
+options `1 star`, `2 stars`, `3 stars`, `4 stars`, `5 stars` in order. Map
+the extension ID to its discussion number in `scripts/extension-catalog.py`.
+Catalog generation requires authenticated GitHub CLI access and stops on
+missing or invalid poll data. Increment the catalog version for a new
+snapshot. A rating change does not require an extension update.
