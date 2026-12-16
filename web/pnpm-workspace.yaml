@@ -2,3 +2,6 @@ allowBuilds:
   workerd: true
   esbuild: true
 engineStrict: true
+
+overrides:
+  "ws@>=8.0.0 <8.23.0": 8.23.0
