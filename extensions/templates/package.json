@@ -1,0 +1,11 @@
+{
+  "name": "@soflution/courly-templates",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "test": "node check.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0"
+  }
+}

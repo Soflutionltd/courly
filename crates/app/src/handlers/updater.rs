@@ -29,7 +29,10 @@ fn ready_banner(version: &str) -> DesktopNotification {
 impl ReadyApp {
     pub(crate) fn handle_updater(&mut self, msg: UpdaterMessage) -> Task<Message> {
         match msg {
-            UpdaterMessage::Check { forced } => self.start_update_check(forced),
+            UpdaterMessage::Check { forced } => Task::batch([
+                self.start_update_check(forced),
+                self.market(crate::extension_store::Action::Automatic),
+            ]),
             UpdaterMessage::CheckRequestedByUser => {
                 if updater::installed_bundle().is_none() {
                     self.settings.update_check_note =

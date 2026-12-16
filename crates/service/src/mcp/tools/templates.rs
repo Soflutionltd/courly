@@ -22,14 +22,7 @@ struct Preview {
 }
 
 pub(super) async fn require_installed(boot: &Arc<BootSharedState>) -> Result<(), ToolError> {
-    let installed = tokio::fs::read(boot.app_data_dir().join("window.json"))
-        .await
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .is_some_and(|prefs| {
-            prefs["extensions"]["templates"] == "enabled"
-                && prefs["extensions"]["assistants"] == true
-        });
+    let installed = crate::conduit::mailbox_sync::template_access(boot.app_data_dir(), true).await;
     if installed {
         Ok(())
     } else {

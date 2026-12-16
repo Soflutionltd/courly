@@ -23,6 +23,8 @@ pub enum Event {
 }
 #[derive(Default)]
 pub struct Studio {
+    extension: String,
+    digest: String,
     account: Option<String>,
     pub open: bool,
     starting: Option<std::time::Instant>,
@@ -50,7 +52,10 @@ impl ReadyApp {
     }
     pub(crate) fn refresh_studio_templates(&self) -> Task<Message> {
         let studio = &self.side_panel.studio;
-        if !studio.open || studio.starting.is_some() {
+        if !studio.open
+            || studio.extension != crate::extension_store::TEMPLATES
+            || studio.starting.is_some()
+        {
             return Task::none();
         }
         surface::reply(
@@ -60,7 +65,12 @@ impl ReadyApp {
     }
 
     pub(crate) fn handle_studio(&mut self, event: Event) -> Task<Message> {
-        if !self.window.extensions.enabled() && !matches!(event, Event::Close | Event::Failed(_)) {
+        let isolated = self.side_panel.studio.open
+            && self.side_panel.studio.extension != crate::extension_store::TEMPLATES;
+        if !isolated
+            && !self.window.extensions.enabled()
+            && !matches!(event, Event::Close | Event::Failed(_))
+        {
             return Task::none();
         }
         match event {
@@ -82,9 +92,19 @@ impl ReadyApp {
             }
             Event::Failed(error) => {
                 log::error!("Template studio: {error}");
-                self.status = t!("ext.failed").into_owned();
-                self.side_panel.studio = Studio::default();
-                surface::close(self.main_window_id)
+                self.status = if isolated {
+                    t!("ext.workspace_failed")
+                } else {
+                    t!("ext.failed")
+                }
+                .into_owned();
+                let failed = std::mem::take(&mut self.side_panel.studio);
+                let rollback = if failed.starting.is_some() {
+                    self.rollback_extension(&failed.extension, &failed.digest)
+                } else {
+                    Task::none()
+                };
+                Task::batch([surface::close(self.main_window_id), rollback])
             }
             Event::Saved(answer) => {
                 self.side_panel.studio.saving = false;
@@ -118,6 +138,9 @@ impl ReadyApp {
                 let Ok(req) = serde_json::from_str::<Request>(&raw) else {
                     return error();
                 };
+                if isolated && !matches!(req.action.as_str(), "loaded" | "close") {
+                    return Task::none();
+                }
                 if matches!(req.action.as_str(), "replace" | "insert" | "save")
                     && !rtsk::supported_template(&req.html)
                 {
@@ -249,6 +272,73 @@ impl ReadyApp {
         }
     }
 
+    fn verified_extension(&self, id: &str) -> Option<(crate::extension_store::Package, String)> {
+        let installed = self.window.extensions.packages.get(id)?;
+        if !installed.enabled {
+            return None;
+        }
+        match crate::extension_store::load(crate::APP_DATA_DIR.get()?, id, &installed.current) {
+            Ok(package) => Some((package, installed.current.sha256.clone())),
+            Err(error) => {
+                log::error!("Extension verification: {error}");
+                None
+            }
+        }
+    }
+
+    fn handle_unavailable_extension(&mut self, id: &str) -> Task<Message> {
+        self.status = if id == crate::extension_store::TEMPLATES {
+            t!("ext.failed")
+        } else {
+            t!("ext.workspace_failed")
+        }
+        .into_owned();
+        if let Some(pkg) = self.window.extensions.packages.get(id) {
+            return self.rollback_extension(id, &pkg.current.sha256.clone());
+        }
+        Task::none()
+    }
+
+    pub(crate) fn open_workspace(&mut self, id: &str) -> Task<Message> {
+        if self.side_panel.studio.open || id == crate::extension_store::TEMPLATES {
+            return Task::none();
+        }
+        let Some((package, digest)) = self.verified_extension(id) else {
+            return self.handle_unavailable_extension(id);
+        };
+        let started = std::time::Instant::now();
+        self.side_panel.studio = Studio {
+            open: true,
+            extension: id.into(),
+            digest,
+            starting: Some(started),
+            ..Default::default()
+        };
+        let content = package
+            .html
+            .replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        let html = format!(
+            r#"<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-src about:; form-action 'none'; base-uri 'none'">
+            <style>body{{margin:0;display:flex;flex-direction:column;height:100vh}}button{{align-self:flex-end;margin:12px;padding:8px}}iframe{{flex:1;border:0}}</style>
+            <button onclick='window.ipc.postMessage(JSON.stringify({{action:"close"}}))'>{}</button>
+            <iframe sandbox="allow-scripts" onload='window.ipc.postMessage(JSON.stringify({{action:"loaded"}}))' srcdoc="{}"></iframe>"#,
+            t!("ext.close"),
+            content
+        );
+        Task::batch([
+            surface::open(self.main_window_id, Value::Null, html, true),
+            Task::perform(
+                async {
+                    tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                },
+                move |()| message(Event::Timeout(started)),
+            ),
+        ])
+    }
+
     fn launch_studio(&mut self, event: Event) -> Task<Message> {
         if self.side_panel.studio.open {
             return Task::none();
@@ -302,13 +392,17 @@ impl ReadyApp {
                     .as_str()
                     .is_none_or(|id| Some(id) == account.as_deref())
             });
-        let community: Vec<Value> =
-            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/templates.json")))
-                .expect("validated community catalog");
+        let id = crate::extension_store::TEMPLATES;
+        let Some((package, digest)) = self.verified_extension(id) else {
+            return self.handle_unavailable_extension(id);
+        };
+        let community = package.community;
         let payload = json!({"defaultAccount":account,"recovery":recovery,"community":community,"locale":rust_i18n::locale().to_string(),"mode":mode,"selected":selected,"accounts":accounts,"templates":templates,
             "favorites":self.window.extensions.favorites,"recipient":recipient,"draft":snapshot.as_ref().map(|(html,subject)|json!({"html":html,"subject":subject}))});
         let started = std::time::Instant::now();
         self.side_panel.studio = Studio {
+            extension: id.into(),
+            digest,
             account,
             starting: Some(started),
             open: true,
@@ -317,7 +411,7 @@ impl ReadyApp {
             snapshot,
         };
         Task::batch([
-            surface::open(self.main_window_id, payload),
+            surface::open(self.main_window_id, payload, package.html, false),
             Task::perform(
                 async {
                     tokio::time::sleep(std::time::Duration::from_secs(15)).await;
@@ -406,7 +500,7 @@ pub(crate) mod surface;
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub(crate) mod surface {
     use super::*;
-    pub fn open(_: window::Id, _: Value) -> Task<Message> {
+    pub fn open(_: window::Id, _: Value, _: String, _: bool) -> Task<Message> {
         Task::done(message(Event::Failed("Unsupported host".into())))
     }
     pub fn close(_: window::Id) -> Task<Message> {

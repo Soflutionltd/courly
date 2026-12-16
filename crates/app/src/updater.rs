@@ -443,7 +443,7 @@ fn decode_base64_text(value: &str) -> Result<String, String> {
 /// Check the minisign signature and that its trusted comment (covered by
 /// the signature) names the announced version, so a tampered manifest
 /// cannot pass an older signed archive off as a newer release.
-fn verify_signature(archive: &[u8], signature: &str, version: &str) -> Result<(), String> {
+pub(crate) fn verify_signature(archive: &[u8], signature: &str, version: &str) -> Result<(), String> {
     let public_key = decode_base64_text(PUBLIC_KEY)
         .and_then(|text| minisign_verify::PublicKey::decode(&text).map_err(|e| e.to_string()))
         .map_err(|error| t!("updater.error.public_key", error = error).into_owned())?;

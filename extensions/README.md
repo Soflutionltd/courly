@@ -1,25 +1,64 @@
 # Courly desktop extensions
 
-Open Settings > Extensions or use the plus in the right panel. Templates is an
-optional, offline package for macOS and Windows. Installation enables a reviewed
-package already shipped in Courly. Checking for updates uses the signed Courly
-updater. Uninstalling revokes assistant access and removes the UI while retaining
-the personal library. The calendar can be hidden independently.
+Open Settings > Extensions or use the plus in the right panel. The catalog
+comes from the [signed GitHub channel](https://github.com/Soflutionltd/courly/tree/courly-extensions).
+Browsing downloads metadata. Install fetches an individual package. The
+desktop client verifies its signature, digest, identity, host API and grants
+before activation, and verifies the local file again before opening it.
 
-## Authoring
+The application keeps only a host adapter for Templates. The editor and
+community designs are independent of Courly releases. A previous opt-in
+migrates on the first successful download. New profiles start with no
+extensions. Disabling Templates stops its scheduled mailbox work and
+assistant access. Removing it also deletes its installed program versions
+and revokes the assistant grant. User models and favorites remain available
+for a future installation. The calendar remains independent.
 
-Each trusted package declares its stable id, API version, surfaces and permissions
-in a manifest. Courly is the host. A new interactive extension needs a reviewed
-host adapter, panel registration, state and localized permissions. It ships with a
-Courly release. A contributed email design never installs native code or scripts.
+With automatic updates enabled, Courly checks enabled packages on startup
+and at six-hour intervals while running. The check button runs a manual
+check and repairs a missing or damaged current package when available.
+A new version takes effect on the next launch of that extension.
+If it fails verification or startup, Courly can revert to the previous
+signed package and skip the failed version. An offline device keeps its
+installed editor and the last verified catalog.
 
-The Templates editor and community examples in this directory are MIT licensed.
+## Adding an extension
+
+Submit a reviewed source directory under `extensions/<name>/` with
+`index.html`, `LICENSE` and `manifest.json`. Use a unique reverse-domain
+id, a three-part numeric version and the same metadata keys as Templates.
+The public API 1 workspace profile requires `host: "workspace"`,
+`surfaces: ["workspace"]`, empty `permissions` and empty `optional` arrays.
+These packages open from Settings in a sandboxed workspace without mail,
+draft, filesystem or assistant commands. Use a restrictive content security
+policy and inline assets. Privileged surfaces require a reviewed host
+adapter and an application release. Only the reserved Templates identity
+can use the existing template adapter.
+
+Templates uses a local child view and a narrow JSON bridge. It cannot
+send messages. The editor and community examples are MIT licensed.
 The Courly application and its Rust host keep their existing license.
-The host loads the editor locally in a child view. It receives JSON via
-window.receive and posts JSON through window.ipc.postMessage. The editor cannot
-send mail. Automatic recovery uses the last unsaved template on this device.
-The original is changed only by the explicit save command. Compose works on a
-copy and checks that the active draft is still the one that was opened.
+
+## Channel maintenance
+
+Review every package and bump its manifest version for any content change.
+Run the package checks on the signing Mac. The two Playwright development
+dependencies are only used by the headless checks and never distributed.
+The signing script requires the local Courly updater key, the cached Tauri
+signer and minisign. Run from the repository root with a strictly increasing
+catalog version and a new output directory. For example, for catalog 1.0.1.
+
+```sh
+python3 scripts/extension-catalog.py 1.0.1 target/channel-review
+cargo run --locked -p app --example templates_smoke -- --channel target/channel-review
+```
+
+After approval, use the same command with a fresh directory and
+`--publish`. The script signs the catalog and packages separately and
+fast-forwards only the dedicated distribution branch. Keep old content
+addresses for clients with a cached catalog. Verify the public download
+using the invisible `templates_smoke` example with `--github`. No application
+release, build runner or server-side signing key is needed.
 
 ## Share a template
 
@@ -29,7 +68,7 @@ copy and checks that the active draft is still the one that was opened.
    templates/community via a pull request. Only submit material you may
    redistribute under the MIT license. Never include a mailbox id or template id.
 3. Reviewers check the source, preview, variables, images and destinations.
-   After approval the next signed release includes the file in Community.
+   After approval the next signed Templates update includes the file in Community.
 
 Use inline CSS and a body fragment. Visual editing supports email layout
 tables and inline formatting, not arbitrary web pages. External images do

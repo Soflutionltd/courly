@@ -186,6 +186,7 @@ impl SyncRuntime {
             ingress,
             notification_tx.clone(),
             service_generation,
+            app_data_dir.clone(),
         );
         // New mail wakes the action worker, so the blocked sender and mail
         // rule sweeps handle it within a second instead of at the UI's next

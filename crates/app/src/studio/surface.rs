@@ -9,8 +9,9 @@ fn bounds(size: iced::Size) -> Rect {
         ..Default::default()
     }
 }
-pub fn open(id: window::Id, payload: Value) -> Task<Message> {
+pub fn open(id: window::Id, payload: Value, html: String, isolated: bool) -> Task<Message> {
     window::size(id).then(move |size| {
+        let html = html.clone();
         let payload = payload.clone();
         window::run(id, move |host| {
             let (tx, rx) = mpsc::unbounded();
@@ -21,13 +22,21 @@ pub fn open(id: window::Id, payload: Value) -> Task<Message> {
                 .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
                 .with_ipc_handler(move |req| {
                     let body = req.body();
+                    if isolated
+                        && !matches!(
+                            body.as_str(),
+                            r#"{"action":"loaded"}"# | r#"{"action":"close"}"#
+                        )
+                    {
+                        return;
+                    }
                     if body.len() < MAX_SIZE * 3 {
                         let _ = tx.unbounded_send(body.clone());
                     } else {
                         let _ = tx.unbounded_send(String::new());
                     }
                 })
-                .with_html(include_str!("../../../../extensions/templates/index.html"))
+                .with_html(html)
                 .build_as_child(&host)
                 .map_err(|e| e.to_string())?;
             VIEW.with(|cell| cell.replace(Some(view)));

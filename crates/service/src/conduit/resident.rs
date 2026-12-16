@@ -62,6 +62,7 @@ pub struct ResidentEngine {
 }
 
 struct ResidentEngineInner {
+    app_data_dir: std::path::PathBuf,
     engine: ConduitSyncEngine,
     stores: ConduitConsumerStores,
     read_db: ReadDbState,
@@ -172,10 +173,12 @@ impl ResidentEngine {
         ingress: Arc<PushIngress>,
         notification_tx: NotificationSender,
         service_generation: u32,
+        app_data_dir: std::path::PathBuf,
     ) -> Self {
         super::subscription_watch::set_notifier(notification_tx.clone(), service_generation);
         Self {
             inner: Arc::new(ResidentEngineInner {
+                app_data_dir,
                 engine,
                 stores,
                 read_db,
@@ -1594,6 +1597,7 @@ async fn app_data_sync_loop(
             &inner.write_db,
             only_if_pending,
             checks % 3 == 1,
+            super::mailbox_sync::template_access(&inner.app_data_dir, false).await,
         )
         .await
         {

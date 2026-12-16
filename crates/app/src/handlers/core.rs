@@ -718,10 +718,16 @@ impl ReadyApp {
             .sheet_anim
             .go_mut(false, iced::time::Instant::now());
         self.settings.active_tab = tab;
+        let extensions = if tab == crate::ui::settings::Tab::Extensions {
+            self.market(crate::extension_store::Action::Browse)
+        } else {
+            Task::none()
+        };
         #[cfg(target_os = "macos")]
         self.settings.default_mail.refresh();
         self.settings.begin_editing();
         Task::batch([
+            extensions,
             self.refresh_managed_accounts(),
             self.load_agent_server_status(),
             self.load_subscriptions(),
@@ -1256,22 +1262,26 @@ impl ReadyApp {
     }
 
     pub(crate) fn handle_settings(&mut self, msg: SettingsMessage) -> Task<Message> {
+        match msg {
+            SettingsMessage::Market(action) => return self.market(action),
+            SettingsMessage::MarketReady(result) => return self.market_ready(result),
+            SettingsMessage::Extension(_) if self.settings.marketplace.busy => return Task::none(),
+            _ => {}
+        }
+        let browse = matches!(
+            msg,
+            SettingsMessage::SelectTab(crate::ui::settings::Tab::Extensions)
+        );
         let extension_change = matches!(msg, SettingsMessage::Extension(_));
         let (task, event) = self.settings.update(msg);
         if extension_change {
-            let mut next = self.window.clone();
-            next.extensions.clone_from(&self.settings.extensions);
-            if !crate::APP_DATA_DIR
-                .get()
-                .is_some_and(|dir| next.try_save(dir).is_ok())
-            {
-                self.settings.extensions.clone_from(&self.window.extensions);
-                self.settings.extension_save_failed = true;
-                return Task::none();
-            }
-            self.settings.extension_save_failed = false;
-            self.window = next;
-            return self.refresh_extensions();
+            return self.commit_extensions(self.settings.extensions.clone());
+        }
+        if browse {
+            return Task::batch([
+                task.map(Message::Settings),
+                self.market(crate::extension_store::Action::Browse),
+            ]);
         }
         self.reading_pane.phishing_detection = self.settings.phishing_detection;
         self.reading_pane.auto_translate = self.settings.auto_translate;

@@ -66,6 +66,17 @@ impl WindowState {
             return Self::default();
         };
         state.sanitize();
+        use crate::ui::side_panel::extensions::Status;
+        if !state
+            .extensions
+            .packages
+            .contains_key(crate::extension_store::TEMPLATES)
+        {
+            if state.extensions.templates == Status::Enabled {
+                state.extensions.migrate = true;
+            }
+            state.extensions.templates = Status::Absent;
+        }
         state
     }
 
@@ -155,6 +166,22 @@ mod tests {
         };
         state.sanitize();
         state
+    }
+
+    #[test]
+    fn only_a_previous_opt_in_migrates_to_an_independent_download() {
+        use crate::ui::side_panel::extensions::Status;
+        for previous in [Status::Absent, Status::Disabled, Status::Enabled] {
+            let profile = tempfile::tempdir().expect("profile");
+            let mut state = WindowState::default();
+            state.extensions.templates = previous;
+            state.extensions.favorites.push("my-template".into());
+            state.try_save(profile.path()).expect("legacy state");
+            let loaded = WindowState::load(profile.path());
+            assert!(!loaded.extensions.enabled());
+            assert_eq!(loaded.extensions.migrate, previous == Status::Enabled);
+            assert_eq!(loaded.extensions.favorites, ["my-template"]);
+        }
     }
 
     #[test]

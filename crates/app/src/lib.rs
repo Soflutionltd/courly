@@ -90,6 +90,9 @@ mod service_subscription;
 mod sidebar_sections;
 mod signature_html;
 mod subject;
+mod extension_store;
+#[doc(hidden)]
+pub use extension_store::verify_template_channel;
 mod studio;
 mod subscription;
 mod translate;

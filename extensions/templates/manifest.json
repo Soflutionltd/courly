@@ -2,9 +2,22 @@
   "id": "org.soflution.templates",
   "api": 1,
   "publisher": "Soflution",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "license": "MIT",
-  "surfaces": ["panel", "workspace", "compose"],
-  "permissions": ["templates", "active-draft"],
-  "optional": ["assistants"]
+  "surfaces": [
+    "panel",
+    "workspace",
+    "compose"
+  ],
+  "permissions": [
+    "templates",
+    "active-draft"
+  ],
+  "optional": [
+    "assistants"
+  ],
+  "name": "Templates",
+  "description": "Reusable HTML and plain-text messages",
+  "description_fr": "Modèles de courriers HTML et texte",
+  "host": "templates"
 }

@@ -28,6 +28,7 @@ impl Component for Settings {
         message: SettingsMessage,
     ) -> (Task<SettingsMessage>, Option<SettingsEvent>) {
         match message {
+            SettingsMessage::Market(_) | SettingsMessage::MarketReady(_) => {}
             SettingsMessage::Extension(change) => self.extensions.apply(change),
             #[cfg(target_os = "macos")]
             SettingsMessage::SetDefaultMail => return (self.default_mail.request(), None),

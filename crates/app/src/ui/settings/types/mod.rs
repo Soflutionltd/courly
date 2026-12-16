@@ -386,6 +386,7 @@ pub struct Subscription {
 
 pub struct Settings {
     pub extension_save_failed: bool,
+    pub marketplace:crate::extension_store::Market,
     pub extensions: crate::ui::side_panel::extensions::Registry,
     pub active_tab: Tab,
     #[cfg(target_os = "macos")]
@@ -918,6 +919,7 @@ impl Default for Settings {
         };
         Self {
             extension_save_failed: false,
+            marketplace:Default::default(),
             extensions: Default::default(),
             active_tab: Tab::Accounts,
             #[cfg(target_os = "macos")]

@@ -13,6 +13,8 @@ use crate::db::DateDisplay;
 
 #[derive(Debug, Clone)]
 pub enum SettingsMessage {
+    Market(crate::extension_store::Action),
+    MarketReady(Result<std::sync::Arc<crate::extension_store::Download>,String>),
     Extension(crate::ui::side_panel::extensions::Change),
     Close,
     SelectTab(Tab),

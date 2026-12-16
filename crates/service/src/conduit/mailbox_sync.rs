@@ -390,27 +390,89 @@ impl AccountSnapshot {
     }
 }
 
-async fn read_snapshot(account_id: &str, read_db: &ReadDbState) -> Result<AccountSnapshot, String> {
+/// A legacy preference, an interrupted install or an absent package does
+/// not enable mailbox processing. The UI verifies the signed content before
+/// committing this pointer and before creating a webview.
+pub(crate) async fn template_access(root: &std::path::Path, assistant: bool) -> bool {
+    let Ok(bytes) = tokio::fs::read(root.join("window.json")).await else {
+        return false;
+    };
+    let Ok(prefs) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return false;
+    };
+    let ext = &prefs["extensions"];
+    let package = &ext["packages"]["org.soflution.templates"];
+    if ext["templates"] != "enabled"
+        || package["enabled"] != true
+        || (assistant && ext["assistants"] != true)
+        || package["current"]["manifest"]["id"] != "org.soflution.templates"
+    {
+        return false;
+    }
+    let Some(hash) = package["current"]["sha256"].as_str() else {
+        return false;
+    };
+    let Some(expected) = package["file_sha256"].as_str() else {
+        return false;
+    };
+    if hash.len() != 64 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return false;
+    }
+    // Compare the entire file against the fingerprint committed by the
+    // desktop after signature validation. The service never executes it.
+    use tokio::io::AsyncReadExt as _;
+    let path = root.join("extensions").join(format!("{hash}.json"));
+    let Ok(file) = tokio::fs::File::open(path).await else {
+        return false;
+    };
+    const LIMIT: usize = 4 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    if file
+        .take(LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .is_err()
+        || bytes.is_empty()
+        || bytes.len() > LIMIT
+    {
+        return false;
+    }
+    Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>()
+        == expected
+}
+
+async fn read_snapshot(
+    account_id: &str,
+    read_db: &ReadDbState,
+    templates: bool,
+) -> Result<AccountSnapshot, String> {
     let aid = account_id.to_owned();
     read_db
         .with_read(move |conn| {
             let is_vault = is_vault_account_sync(conn, &aid)?;
 
-            let acct_templates = (
-                sync_templates_for_scope_sync(conn, Some(&aid))?
-                    .into_iter()
-                    .map(|row| LocalItem {
-                        entry: TemplateEntry {
-                            id: row.id,
-                            name: row.name,
-                            subject: row.subject,
-                            body_html: row.body_html,
-                        },
-                        synced_hash: row.synced_hash,
-                    })
-                    .collect(),
-                sync_tombstones_sync(conn, &aid, NS_TEMPLATES)?,
-            );
+            let acct_templates = if templates {
+                (
+                    sync_templates_for_scope_sync(conn, Some(&aid))?
+                        .into_iter()
+                        .map(|row| LocalItem {
+                            entry: TemplateEntry {
+                                id: row.id,
+                                name: row.name,
+                                subject: row.subject,
+                                body_html: row.body_html,
+                            },
+                            synced_hash: row.synced_hash,
+                        })
+                        .collect(),
+                    sync_tombstones_sync(conn, &aid, NS_TEMPLATES)?,
+                )
+            } else {
+                Default::default()
+            };
             let acct_rules = (
                 sync_rules_for_account_sync(conn, &aid)?
                     .into_iter()
@@ -461,21 +523,25 @@ async fn read_snapshot(account_id: &str, read_db: &ReadDbState) -> Result<Accoun
             );
 
             let (global_templates, global_smart_folders, global_extensions) = if is_vault {
-                let g_tpl = (
-                    sync_templates_for_scope_sync(conn, None)?
-                        .into_iter()
-                        .map(|row| LocalItem {
-                            entry: TemplateEntry {
-                                id: row.id,
-                                name: row.name,
-                                subject: row.subject,
-                                body_html: row.body_html,
-                            },
-                            synced_hash: row.synced_hash,
-                        })
-                        .collect(),
-                    sync_tombstones_sync(conn, GLOBAL_SCOPE, NS_TEMPLATES)?,
-                );
+                let g_tpl = if templates && explicit_template_vault_sync(conn, &aid)? {
+                    Some((
+                        sync_templates_for_scope_sync(conn, None)?
+                            .into_iter()
+                            .map(|row| LocalItem {
+                                entry: TemplateEntry {
+                                    id: row.id,
+                                    name: row.name,
+                                    subject: row.subject,
+                                    body_html: row.body_html,
+                                },
+                                synced_hash: row.synced_hash,
+                            })
+                            .collect(),
+                        sync_tombstones_sync(conn, GLOBAL_SCOPE, NS_TEMPLATES)?,
+                    ))
+                } else {
+                    None
+                };
                 let g_sf = (
                     sync_smart_folders_for_scope_sync(conn, None)?
                         .into_iter()
@@ -507,17 +573,17 @@ async fn read_snapshot(account_id: &str, read_db: &ReadDbState) -> Result<Accoun
                         .collect(),
                     sync_tombstones_sync(conn, GLOBAL_SCOPE, NS_EXTENSIONS)?,
                 );
-                (
-                    explicit_template_vault_sync(conn, &aid)?.then_some(g_tpl),
-                    Some(g_sf),
-                    Some(g_ext),
-                )
+                (g_tpl, Some(g_sf), Some(g_ext))
             } else {
                 (None, None, None)
             };
 
             Ok(AccountSnapshot {
-                mailbox_state: sync_entry_hashes_sync(conn, &aid, NS_TEMPLATES)?,
+                mailbox_state: if templates {
+                    sync_entry_hashes_sync(conn, &aid, NS_TEMPLATES)?
+                } else {
+                    HashMap::new()
+                },
                 personal_state: if global_templates.is_some() {
                     sync_entry_hashes_sync(conn, GLOBAL_SCOPE, NS_TEMPLATES)?
                 } else {
@@ -550,12 +616,13 @@ pub(crate) async fn sync_account_app_data(
     write_db: &WriteDbState,
     only_if_pending: bool,
     poll_templates: bool,
+    templates: bool,
 ) -> Result<AppDataSyncOutcome, String> {
-    let snapshot = read_snapshot(account_id, read_db).await?;
+    let snapshot = read_snapshot(account_id, read_db, templates).await?;
     let settings = !only_if_pending
         || snapshot.settings_pending()
         || signatures_have_pending(account_id, read_db).await?;
-    if !settings && !poll_templates && !snapshot.templates_pending() {
+    if !settings && !(templates && (poll_templates || snapshot.templates_pending())) {
         return Ok(AppDataSyncOutcome::default());
     }
 
@@ -569,14 +636,15 @@ pub(crate) async fn sync_account_app_data(
         .app_data_index(&account)
         .await
         .map_err(|e| format!("index mailbox documents: {e}"))?;
-    let mut local_changed = delta::sync(
-        &ctx,
-        Some(account_id),
-        &index,
-        &snapshot.acct_templates,
-        &snapshot.mailbox_state,
-    )
-    .await?;
+    let mut local_changed = templates
+        && delta::sync(
+            &ctx,
+            Some(account_id),
+            &index,
+            &snapshot.acct_templates,
+            &snapshot.mailbox_state,
+        )
+        .await?;
     if let Some(personal) = &snapshot.global_templates {
         local_changed |=
             delta::sync(&ctx, None, &index, personal, &snapshot.personal_state).await?;
@@ -933,5 +1001,55 @@ mod tests {
         let merged = merge_entries(None, &[unsynced_item(e1), unsynced_item(e2)], &[]);
         let doc = merged.document.expect("pushed");
         assert_eq!(doc.entries.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod activation_tests {
+    use super::template_access;
+    #[tokio::test]
+    async fn templates_require_installed_files_and_explicit_grants() {
+        let dir = tempfile::tempdir().expect("profile");
+        let root = dir.path();
+        let id = "org.soflution.templates";
+        let hash = "a".repeat(64);
+        use sha2::{Digest, Sha256};
+        let verified = Sha256::digest(b"fixture")
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let set = |enabled: bool, assistant: bool| {
+            let registry = serde_json::json!({"templates":if enabled {"enabled"}else{"disabled"},"assistants":assistant,
+                "packages":{(id):{"enabled":enabled,"file_sha256":verified,"current":{"manifest":{"id":id},"sha256":hash}}}});
+            std::fs::write(
+                root.join("window.json"),
+                serde_json::json!({"extensions":registry}).to_string(),
+            )
+            .expect("preferences");
+        };
+        assert!(!template_access(root, false).await);
+        set(true, true);
+        assert!(!template_access(root, false).await);
+        std::fs::create_dir(root.join("extensions")).expect("packages");
+        std::fs::write(
+            root.join("extensions").join(format!("{hash}.json")),
+            b"fixture",
+        )
+        .expect("package");
+        set(false, true);
+        assert!(!template_access(root, false).await);
+        assert!(!template_access(root, true).await);
+        set(true, false);
+        assert!(template_access(root, false).await);
+        assert!(!template_access(root, true).await);
+        set(true, true);
+        assert!(template_access(root, true).await);
+        std::fs::write(
+            root.join("extensions").join(format!("{hash}.json")),
+            b"changed",
+        )
+        .expect("corrupt");
+        assert!(!template_access(root, false).await);
+        assert!(!template_access(root, true).await);
     }
 }

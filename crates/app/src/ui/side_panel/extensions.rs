@@ -1,4 +1,4 @@
-//! Offline catalog. Only modules shipped in Courly's signed bundle can run.
+//! Installed packages and the verified catalog shown in Settings.
 //! Installation grants access to the named surfaces, never to arbitrary code.
 use super::Module;
 use crate::ui::{layout::*, settings::SettingsMessage, theme};
@@ -19,7 +19,9 @@ pub enum Status {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Registry {
+    pub packages: crate::extension_store::Packages,
     pub templates: Status,
+    pub migrate: bool,
     pub calendar: bool,
     pub pinned: bool,
     pub compose: bool,
@@ -33,6 +35,8 @@ impl Default for Registry {
     fn default() -> Self {
         Self {
             templates: Status::Absent,
+            migrate: false,
+            packages: Default::default(),
             calendar: true,
             pinned: true,
             compose: true,
@@ -77,6 +81,11 @@ impl Registry {
         }
     }
     pub fn apply(&mut self, change: Change) {
+        if let Change::Enable(enabled) = change
+            && let Some(pkg) = self.packages.get_mut(crate::extension_store::TEMPLATES)
+        {
+            pkg.enabled = enabled;
+        }
         match change {
             Change::Install => {
                 self.templates = Status::Enabled;
@@ -84,7 +93,9 @@ impl Registry {
                 self.compose = true;
             }
             Change::Uninstall => {
+                self.packages.remove(crate::extension_store::TEMPLATES);
                 self.templates = Status::Absent;
+                self.migrate = false;
                 self.assistants = false;
             }
             Change::Assistants(allow) => self.assistants = allow,
@@ -116,6 +127,12 @@ impl Registry {
     }
 }
 pub fn settings(settings: &crate::ui::settings::Settings) -> Element<'_, SettingsMessage> {
+    use crate::extension_store::{Action, TEMPLATES};
+    let market = &settings.marketplace;
+    let action = |label: String, action: Action| {
+        button(text(label))
+            .on_press_maybe((!market.busy).then_some(SettingsMessage::Market(action)))
+    };
     let state = &settings.extensions;
     let toggle =
         |label: std::borrow::Cow<'static, str>, value: bool, change: fn(bool) -> Change| {
@@ -137,7 +154,14 @@ pub fn settings(settings: &crate::ui::settings::Settings) -> Element<'_, Setting
             .font(crate::font::text_semibold()),
         text(t!("ext.description")),
         text(t!("ext.permissions")).size(TEXT_SM),
-        text(t!("ext.version", version = env!("TEMPLATES_VERSION"))).size(TEXT_SM)
+        text(if let Some(p) = state.packages.get(TEMPLATES) {
+            t!("ext.version", version = p.current.manifest.version.as_str()).into_owned()
+        } else if state.migrate {
+            t!("ext.migrate").into_owned()
+        } else {
+            t!("ext.download").into_owned()
+        })
+        .size(TEXT_SM)
     ]
     .spacing(SPACE_MD)
     .width(Length::Fill);
@@ -146,9 +170,11 @@ pub fn settings(settings: &crate::ui::settings::Settings) -> Element<'_, Setting
     }
     if state.templates == Status::Absent {
         list = list.push(
-            button(text(t!("ext.install")))
-                .style(theme::ButtonClass::Primary.style())
-                .on_press(SettingsMessage::Extension(Change::Install)),
+            action(
+                t!("ext.install").into_owned(),
+                Action::Install(TEMPLATES.into()),
+            )
+            .style(theme::ButtonClass::Primary.style()),
         );
     } else {
         list = list.push(toggle(t!("ext.enabled"), state.enabled(), Change::Enable));
@@ -177,13 +203,93 @@ pub fn settings(settings: &crate::ui::settings::Settings) -> Element<'_, Setting
                 .on_press(SettingsMessage::Extension(Change::Uninstall)),
         );
     }
-    list.push(
-        button(text(settings.update_check_note.clone().unwrap_or_else(
-            || t!("settings.reference.check_for_updates").into_owned(),
-        )))
-        .on_press(SettingsMessage::CheckForUpdates),
-    )
-    .into()
+    if state.migrate {
+        list = list.push(
+            button(text(t!("ext.cancel_migration")))
+                .on_press(SettingsMessage::Extension(Change::Uninstall)),
+        );
+    }
+    for (id, local) in state
+        .packages
+        .iter()
+        .filter(|(id, _)| id.as_str() != TEMPLATES)
+    {
+        let meta = &local.current.manifest;
+        let key = id.clone();
+        list = list
+            .push(crate::ui::widgets::divider())
+            .push(text(format!(
+                "{} · {} · v{}",
+                meta.name, meta.publisher, meta.version
+            )))
+            .push(row![
+                text(t!("ext.active")),
+                Space::new().width(Length::Fill),
+                toggler(local.enabled)
+                    .on_toggle(move |on| SettingsMessage::Market(Action::Toggle(key.clone(), on)))
+            ]);
+        if local.enabled {
+            list = list.push(action(
+                t!("ext.open").into_owned(),
+                Action::Launch(id.clone()),
+            ));
+        }
+        list = list.push(action(
+            t!("ext.remove").into_owned(),
+            Action::Remove(id.clone()),
+        ));
+    }
+    list = list.push(crate::ui::widgets::divider()).push(action(
+        if market.busy {
+            t!("ext.checking")
+        } else {
+            t!("ext.check")
+        }
+        .into_owned(),
+        Action::Check,
+    ));
+    if let Some(note) = &market.note {
+        list = list.push(text(note).size(TEXT_SM));
+    }
+    if let Some(catalog) = &market.catalog {
+        let results: Vec<_> = catalog
+            .entries
+            .iter()
+            .filter(|e| e.manifest.id != TEMPLATES && !state.packages.contains_key(&e.manifest.id))
+            .collect();
+        if !results.is_empty() {
+            let page = market.page.min((results.len() - 1) / 20);
+            for entry in results.iter().skip(page * 20).take(20) {
+                let meta = &entry.manifest;
+                list = list
+                    .push(crate::ui::widgets::divider())
+                    .push(text(format!(
+                        "{} · {} · v{}",
+                        meta.name, meta.publisher, meta.version
+                    )))
+                    .push(text(if rust_i18n::locale().starts_with("fr") {
+                        &meta.description_fr
+                    } else {
+                        &meta.description
+                    }))
+                    .push(text(t!("ext.isolated")).size(TEXT_SM))
+                    .push(action(
+                        t!("ext.add").into_owned(),
+                        Action::Install(meta.id.clone()),
+                    ));
+            }
+            if page > 0 {
+                list = list.push(action(
+                    t!("ext.previous").into_owned(),
+                    Action::Page(page - 1),
+                ));
+            }
+            if (page + 1) * 20 < results.len() {
+                list = list.push(action(t!("ext.next").into_owned(), Action::Page(page + 1)));
+            }
+        }
+    }
+    list.into()
 }
 
 #[cfg(test)]

@@ -24,6 +24,31 @@ fn message(evt: Event) -> Message {
 }
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn main() -> iced::Result {
+    fn editor_html() -> String {
+        let mut args = std::env::args_os().skip(1);
+        let source = match args.next().as_deref().and_then(|v| v.to_str()) {
+            Some("--github") => None,
+            Some("--channel") => Some(std::path::PathBuf::from(
+                args.next().expect("signed channel directory"),
+            )),
+            None => {
+                return std::fs::read_to_string(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../extensions/templates/index.html"
+                ))
+                .expect("local editor");
+            }
+            _ => panic!("Use --channel <directory> or --github"),
+        };
+        std::thread::spawn(move || {
+            tokio::runtime::Runtime::new()
+                .expect("runtime")
+                .block_on(app::verify_template_channel(source))
+        })
+        .join()
+        .expect("channel check")
+        .expect("signed package")
+    }
     fn boot() -> (window::Id, Task<Message>) {
         let (id, task) = window::open(window::Settings {
             visible: false,
@@ -45,6 +70,8 @@ fn main() -> iced::Result {
             Event::Launch(host) => surface::open(
                 host,
                 json!({"locale":"fr","mode":"new","accounts":[],"templates":[],"favorites":[]}),
+                editor_html(),
+                false,
             ),
             Event::Request(body) => {
                 assert_eq!(body, "{\"action\":\"loaded\"}");
