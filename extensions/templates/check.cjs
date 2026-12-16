@@ -8,7 +8,7 @@
     const errors = []
     p.on("pageerror", (e) => errors.push(e.message))
     p.on("console", (m) => {
-      if (m.type() === "error") console.log(m.text().slice(0, 170))
+      if (m.type() === "error") errors.push(m.text().slice(0, 200))
     })
     const file = require("node:url").pathToFileURL(
       require("node:path").join(__dirname, "index.html"),
@@ -174,6 +174,7 @@
     assert.equal(newsletter.account, "reservations")
     assert.equal(newsletter.id, null)
     assert(newsletter.html.includes("data:image/webp"))
+    assert(newsletter.html.includes('class="courly-newsletter"'))
     assert(!newsletter.html.includes("contenteditable"))
     assert(Buffer.byteLength(newsletter.html) < 2097152)
     await p.evaluate(() => window.receive({ saved: "example", version: "rev" }))
@@ -242,6 +243,105 @@
     await click("text")
     await click("plain")
     assert.equal(await p.inputValue("#source"), "Title\nFirst\nSecond\nText")
+    await p.setViewportSize({ width: 1500, height: 960 })
+    await start({ ...mailbox, templates: [], locale: "en" })
+    await click("newRich")
+    await p.fill("#name", "Welcome")
+    const editableBody = frame.locator("body")
+    await editableBody.click()
+    await p.keyboard.type("Hello everyone")
+    const selectWord = () => editableBody.evaluate(el => {
+      const current = el.ownerDocument
+      const walker = current.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+      const word = walker.nextNode()
+      current.getSelection().setBaseAndExtent(word, 0, word, 5)
+    })
+    await selectWord()
+    await click("bold")
+    await click("italic")
+    await p.selectOption("#family", "Georgia")
+    await p.fill("#points", "26")
+    await p.locator("#points").press("Tab")
+    const computedWord = () => editableBody.evaluate(el => {
+      const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+      const info = []
+      while (walker.nextNode()) {
+        const word = walker.currentNode
+        const style = getComputedStyle(word.parentElement)
+        info.push([word.nodeValue, style.fontWeight, style.fontStyle, style.fontFamily, style.fontSize])
+      }
+      return info
+    })
+    const richRuns = await computedWord()
+    assert.equal(richRuns[0][0], "Hello")
+    assert.equal(richRuns[0][1], "700")
+    assert.equal(richRuns[0][2], "italic")
+    assert.match(richRuns[0][3], /Georgia/)
+    assert.equal(richRuns[0][4], "26px")
+    assert.equal(richRuns.at(-1)[1], "400")
+    await selectWord()
+    await click("link")
+    await p.fill("#linkForm input", "https://example.test/hello")
+    await p.click("#linkForm button[type=submit]")
+    await click("visual")
+    assert.equal(await frame.locator("a").innerText(), "Hello")
+    await click("save")
+    const formatted = await p.evaluate(() => window.sent.at(-1))
+    assert(formatted.html.includes("26px"))
+    assert(formatted.html.includes("https://example.test/hello"))
+    await start({ ...mailbox, templates: [] })
+    await click("edit0")
+    const hero = frame.locator("img").first()
+    await p.locator("#canvas").evaluate(canvas => canvas.contentDocument.querySelector("img").decode())
+    const size = () => p.locator("#canvas").evaluate(canvas => {
+      const img = canvas.contentDocument.querySelector("img")
+      return [img.offsetWidth, img.offsetHeight]
+    })
+    const original = await size()
+    assert.equal(original[0], 640)
+    await hero.click()
+    assert.equal(await p.locator(".resizePoint").count(), 8)
+    await screenshot("image-edit")
+    const drag = async (direction, dx, dy) => {
+      const handle = p.locator('[data-edge="' + direction + '"]')
+      const box = await handle.boundingBox()
+      const startX = box.x + box.width / 2, startY = box.y + box.height / 2
+      await p.mouse.move(startX, startY)
+      await p.mouse.down()
+      await p.mouse.move(startX + dx, startY + dy, { steps: 6 })
+      await p.mouse.up()
+    }
+    await drag("se", -120, -40)
+    const shrunk = await size()
+    assert(shrunk[0] < original[0] - 50)
+    assert(Math.abs(shrunk[0] / shrunk[1] - original[0] / original[1]) < 0.04)
+    await drag("s", 0, 35)
+    assert((await size())[1] > shrunk[1] + 15)
+    await p.click(".photoTools [data-do=fullImage]")
+    assert.deepEqual(await size(), original)
+    await p.fill('[data-field="imageLink"]', "https://example.test/cover")
+    await p.fill('[data-field="alt"]', "Coastal view")
+    await click("device")
+    await p.locator("#canvas").evaluate(canvas => canvas.contentDocument.querySelector("img").decode())
+    assert.equal((await size())[0], 375)
+    await hero.click()
+    const files = p.waitForEvent("filechooser")
+    await p.click(".photoTools [data-do=replaceImage]")
+    await (await files).setFiles({
+      name: "test.png",
+      mimeType: "image/png",
+      buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4//8/AwAI/AL+KDvXAAAAAElFTkSuQmCC", "base64"),
+    })
+    await frame.locator('a img[src^="data:image/png"]').waitFor()
+    await click("device")
+    await frame.locator("h1").click()
+    await drag("e", -100, 0)
+    assert(await frame.locator("h1").evaluate(el => el.offsetWidth < 610))
+    await click("export")
+    const modified = await p.evaluate(() => window.sent.at(-1).html)
+    assert(modified.includes('alt="Coastal view"'))
+    assert(modified.includes("https://example.test/cover"))
+    assert(!/resizePoint|photoTools|contenteditable|id="highlight"/.test(modified))
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

@@ -1872,6 +1872,80 @@
           color: var(--text);
         }
       }
+      #format, #linkForm {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        flex: none;
+        gap: 3px;
+        padding: 6px 8px;
+        background: var(--surface, Canvas);
+        border-bottom: 1px solid var(--line);
+      }
+      #format :is(select,input,button,label) {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        height: 28px;
+        min-height: 28px;
+        min-width: 27px;
+        padding: 3px;
+        font-size: 12px;
+        border-radius: 6px;
+      }
+      #format select { width: 108px }
+      #format #points { width: 52px; padding-left: 6px }
+      #format button[aria-pressed=true] { color: var(--accent); background: #3685ef20 }
+      #format label { position: relative; padding-bottom: 8px; cursor: pointer }
+      #format input[type=color] { position: absolute; inset: auto 3px 1px; min-width: 0; width: 21px; height: 6px; min-height: 0; padding: 0; border: 0; cursor: pointer }
+      #format input[type=color]::-webkit-color-swatch-wrapper { padding: 0 }
+      #format .plainChoice { color: var(--muted); padding: 3px 6px }
+      #linkForm input { width: min(390px,46vw) }
+      #canvas { overflow: hidden }
+      .starter { flex-wrap: wrap }
+      @media (max-width: 1140px) {
+        #top .modes button { padding: 0 7px }
+        #top .modes svg { display: none }
+      }
+      #props .area > label, #props .area > .outline { margin-bottom: 8px }
+      #highlight .resizePoint {
+        position: absolute;
+        z-index: 3;
+        width: 11px;
+        min-width: 11px;
+        min-height: 11px;
+        height: 11px;
+        padding: 0;
+        border: 1.5px solid var(--accent);
+        background: white;
+        border-radius: 3px;
+        transform: translate(-50%, -50%);
+        pointer-events: auto;
+        touch-action: none;
+      }
+      #highlight .resizePoint:hover, #highlight .resizePoint:focus-visible { background: var(--accent) }
+      #highlight > div { left: calc(100% + 8px); background: var(--surface, Canvas) }
+      #highlight .photoTools {
+        pointer-events: auto;
+        position: absolute;
+        display: flex;
+        align-items: center;
+        left: 50%;
+        transform: translateX(-50%);
+        top: -46px;
+        white-space: nowrap;
+        padding: 3px;
+        gap: 2px;
+        color: var(--text);
+        background: var(--surface, Canvas);
+        border: 1px solid var(--line);
+        box-shadow: 0 3px 14px #17305024;
+        border-radius: 10px;
+      }
+      #highlight .photoAction { display: flex; padding: 0 8px; min-height: 27px; align-items: center; gap: 5px; font-size: 12px }
+      #highlight .photoTools button:hover { color: var(--accent); background: #3685ef20 }
     </style>
   </head>
   <body>
@@ -1974,30 +2048,39 @@
           const d = f.contentDocument
           d.open()
           d.write(
-            '<!doctype html><meta charset="utf-8"><style>html{background:white;color:#1c2330}body{margin:0;padding:0;display:flow-root;min-height:360px;font:16px/1.53 -apple-system,Segoe UI,sans-serif;overflow-wrap:anywhere;outline:none}img,table{max-width:100%}img{height:auto}td{min-width:16px}a{cursor:pointer}body>*{box-sizing:border-box}body>p:not([style]),body>h2:not([style]){padding:10px 24px}body[contenteditable=true]>*:hover{outline:1px solid #77aff7;outline-offset:-1px}</style><body></body>',
+            '<!doctype html><meta charset="utf-8"><style>html{background:white;color:#1c2330;overflow:hidden}body{width:100%;box-sizing:border-box;margin:0;padding:0;display:flow-root;min-height:360px;font:16px/1.53 -apple-system,Segoe UI,sans-serif;overflow-wrap:anywhere;outline:none}img,table{max-width:100%}img{height:auto;box-sizing:border-box;-webkit-user-drag:none}td{min-width:16px}a{cursor:pointer}body>*{box-sizing:border-box}body>p:not([style]),body>h2:not([style]){padding:10px 24px}body[contenteditable=true]>*:hover{outline:1px solid #77aff7;outline-offset:-1px}</style><body></body>',
           )
           d.close()
           d.body.innerHTML = clean(html).html
           d.addEventListener("click", stopNavigation)
           if (!edit) return
-          d.body.contentEditable = String(mode === "visual")
+          d.body.contentEditable = String(editable())
           d.addEventListener("keydown", (event) => document.onkeydown(event))
           d.addEventListener("selectionchange", () => {
-            const sel = d.getSelection()
-            if (sel.rangeCount) savedSelection = sel.getRangeAt(0).cloneRange()
+            if (f.isConnected && d === doc()) captureRange()
           })
           d.addEventListener("paste", (e) => {
             e.preventDefault()
             d.execCommand("insertText", false, e.clipboardData.getData("text/plain"))
           })
           d.addEventListener("input", () => {
-            if (mode === "visual") {
+            if (editable()) {
               touch()
               select(d.getSelection().anchorNode?.parentElement)
             }
           })
+          d.addEventListener("mousedown", event => {
+            // Keep WebKit's native object selection and drag ghost out of the editor.
+            if (mode === "visual" && event.target.matches("img")) event.preventDefault()
+          })
           d.addEventListener("click", (e) => {
-            if (mode === "visual") select(e.target)
+            if (mode === "visual") {
+              if (e.target.matches("img") && innerWidth > 870 && document.body.classList.contains("noRight")) {
+                document.body.classList.remove("noRight")
+                fit()
+              }
+              select(e.target)
+            }
           })
           d.addEventListener("dragstart", (e) => {
             if (mode !== "visual" || !d.getSelection().isCollapsed) return
@@ -2017,7 +2100,7 @@
           })
           const resize = () => {
             if (f.isConnected) {
-              f.style.height = Math.max(360, d.body.offsetHeight) + "px"
+              f.style.height = Math.max(360, d.body.offsetHeight, d.body.scrollHeight) + "px"
             }
           }
           new ResizeObserver(resize).observe(d.body)
@@ -2319,7 +2402,7 @@
             name,
             subject,
             cover: i,
-            html: `<div style="font:bold 30px Georgia;color:#142f53;padding:16px 32px">Rivages <span style="float:right;font:11px Arial;letter-spacing:2px;padding:12px 0">${t("NEWSLETTER", "LA LETTRE")} / N° 08</span></div><div><img width="640" style="width:100%;display:block" alt="${t("Calvi Bay", "Baie de Calvi")}" src="${art[i]}"></div><h1 style="margin:0;padding:24px 12px 12px;text-align:center;color:#102b48;font:46px Georgia">${title}</h1><p style="margin:0;padding:14px 46px 16px;text-align:center;font-size:16px;line-height:1.65;color:#34465c">${t("Hello {{first_name}},", "Bonjour {{first_name}},")}<br>${line}</p><div style="padding:21px 16px 26px;text-align:center"><a style="display:inline-block;padding:17px 26px;background-color:#126ae7;color:#fff;text-decoration:none;border-radius:32px" href="https://example.com/">${cta}　→</a></div><table role="presentation" width="100%" cellpadding="8" style="padding:0 20px"><tbody><tr>${[2, 1].map((n, j) => `<td width="50%"><img style="width:100%;border-radius:8px" src="${art[n]}" alt="${t("Seascape", "Paysage marin")}"><p><b>${j ? t("Golden hour", "À l’heure dorée") : t("By the water", "Les pieds dans l’eau")}</b></p></td>`).join("")}</tr></tbody></table>`,
+            html: `<div class="courly-newsletter" style="font:bold 30px Georgia;color:#142f53;padding:16px 32px">Rivages <span style="float:right;font:11px Arial;letter-spacing:2px;padding:12px 0">${t("NEWSLETTER", "LA LETTRE")} / N° 08</span></div><div><img width="640" style="width:100%;max-width:100%;height:auto;display:block;border:0" alt="${t("Calvi Bay", "Baie de Calvi")}" src="${art[i]}"></div><h1 style="margin:0;padding:24px 12px 12px;text-align:center;color:#102b48;font:46px Georgia">${title}</h1><p style="margin:0;padding:14px 46px 16px;text-align:center;font-size:16px;line-height:1.65;color:#34465c">${t("Hello {{first_name}},", "Bonjour {{first_name}},")}<br>${line}</p><div style="padding:21px 16px 26px;text-align:center"><a style="display:inline-block;padding:17px 26px;background-color:#126ae7;color:#fff;text-decoration:none;border-radius:32px" href="https://example.com/">${cta}　→</a></div><table role="presentation" width="100%" cellspacing="0" border="0" cellpadding="8" style="width:100%;padding:0 20px;table-layout:fixed"><tbody><tr>${[2, 1].map((n, j) => `<td width="50%"><img width="284" style="display:block;width:100%;max-width:100%;height:auto;border-radius:8px" src="${art[n]}" alt="${t("Seascape", "Paysage marin")}"><p><b>${j ? t("Golden hour", "À l’heure dorée") : t("By the water", "Les pieds dans l’eau")}</b></p></td>`).join("")}</tr></tbody></table>`,
           }))
         function replies() {
           return [
@@ -2418,6 +2501,12 @@
             ],
             [
               t("Write text", "Écrire un texte"),
+              t("Fonts, styles and lists", "Polices, styles et listes"),
+              "type",
+              "newRich",
+            ],
+            [
+              t("Plain text", "Texte brut"),
               t("No formatting", "Commencer sans mise en forme"),
               "type",
               "newText",
@@ -2554,7 +2643,7 @@
             [
               "intro",
               "Introduction",
-              `<div><img src="${art[3]}" alt="${t("Bay", "Baie")}" style="width:100%"><h2>${t("Welcome", "Bienvenue")}</h2></div>`,
+              `<div class="courly-newsletter"><img width="640" src="${art[3]}" alt="${t("Bay", "Baie")}" style="display:block;width:100%;max-width:100%;height:auto"><h2>${t("Welcome", "Bienvenue")}</h2></div>`,
             ],
             ...[[1], [1, 1], [1, 1, 1], [1, 2]].map((cols, i) => [
               "layout" + i,
@@ -2564,7 +2653,7 @@
             ...art.map((photo, i) => [
               "photo" + i,
               t("Image", "Image"),
-              `<div><img src="${photo}" alt="${t("Seascape", "Paysage marin")}" style="display:block;width:100%"></div>`,
+              `<div class="courly-newsletter"><img src="${photo}" alt="${t("Seascape", "Paysage marin")}" width="640" style="display:block;width:100%;max-width:100%;height:auto;border:0"></div>`,
             ]),
           )
           return pairs.sort(
@@ -2739,13 +2828,150 @@
           $("#percent").textContent = Math.round(ratio * 100) + " %"
         }
         window.addEventListener("resize", fit)
+        const fonts = ["Arial", "Helvetica", "Verdana", "Tahoma", "Trebuchet MS", "Georgia", "Times New Roman", "Courier New", "Inter"]
+        const editable = () => mode === "visual" || mode === "rich"
+        function formatBar() {
+          const control = (id, label, options) =>
+            '<select id="' + id + '" aria-label="' + label + '" title="' + label + '">' +
+            options.map(([value, name]) => '<option value="' + value + '">' + name + '</option>').join("") + '</select>'
+          const buttons = [
+            ["bold", "bold", t("Bold", "Gras")],
+            ["italic", "italic", t("Italic", "Italique")],
+            ["underline", "underline", t("Underline", "Souligner")],
+            ["strikeThrough", "strikethrough", t("Strikethrough", "Barrer")],
+            ["justifyLeft", "align-left", t("Align left", "Aligner à gauche")],
+            ["justifyCenter", "align-center", t("Center", "Centrer")],
+            ["justifyRight", "align-right", t("Align right", "Aligner à droite")],
+            ["justifyFull", "align-justify", t("Justify", "Justifier")],
+            ["insertUnorderedList", "list", t("Bullets", "Puces")],
+            ["link", "link", t("Edit link", "Modifier le lien")],
+          ]
+          const small = (key, name, glyph) => '<button data-do="' + key + '" title="' + name + '" aria-label="' + name + '">' + glyph + '</button>'
+          const paint = (key, name) => '<label title="' + name + '">' + (key === "foreColor" ? "A" : "ab") + '<input aria-label="' + name + '" type="color" data-ink="' + key + '"></label>'
+          return '<div id="format" role="group" aria-label="' + t("Formatting", "Mise en forme") + '">' +
+            control("paragraph", t("Style", "Style"), [["p", t("Paragraph", "Paragraphe")], ["h1", t("Title", "Titre")], ["h2", t("Subtitle", "Sous-titre")], ["h3", t("Heading", "Intertitre")], ["blockquote", t("Block quote", "Citation")]]) +
+            control("family", t("Font family", "Police de caractères"), fonts.map(font => [font, font])) +
+            '<input aria-label="' + t("Size in pixels", "Taille en pixels") + '" type="number" id="points" min="8" max="120" value="16">' +
+            buttons.slice(0,4).map(action => iconButton(...action)).join("") +
+            paint("foreColor", t("Text color", "Couleur du texte")) + paint("hiliteColor", t("Highlight", "Surligner")) +
+            buttons.slice(4).map(action => iconButton(...action)).join("") +
+            small("insertOrderedList", t("Numbered list", "Liste numérotée"), "1.") +
+            small("outdent", t("Decrease indent", "Diminuer le retrait"), "⇤") +
+            small("indent", t("Increase indent", "Augmenter le retrait"), "⇥") +
+            small("removeFormat", t("Clear formatting", "Effacer la mise en forme"), "Tₓ") +
+            button("text", t("Plain text", "Texte brut"), "plainChoice") + '</div>'
+        }
+        function captureRange() {
+          const selection = doc().getSelection()
+          if (selection.rangeCount && body().contains(selection.anchorNode)) {
+            savedSelection = selection.getRangeAt(0).cloneRange()
+            refreshBar()
+          }
+        }
+        function restoreRange() {
+          if (document.activeElement === $("#canvas")) captureRange()
+          const range = savedSelection
+          focus()
+          if (range?.startContainer.isConnected && range.startContainer.ownerDocument === doc()) {
+            const sel = doc().getSelection()
+            sel.removeAllRanges()
+            sel.addRange(range)
+          }
+        }
+        function refreshBar() {
+          if (!$("#format") || !savedSelection || savedSelection.startContainer.ownerDocument !== doc()) return
+          const el = savedSelection.startContainer
+          const current = el.nodeType === 1 ? el : el.parentElement
+          if (!current || !body().contains(current)) return
+          const style = doc().defaultView.getComputedStyle(current)
+          for (const btn of $("#format").querySelectorAll("button.icon")) {
+            btn.setAttribute("aria-pressed", String(doc().queryCommandState(btn.dataset.do)))
+          }
+          if ($("#format").contains(document.activeElement)) return
+          const family = style.fontFamily.split(",")[0].replace(/['"]/g, "").trim()
+          $("#family").value = fonts.includes(family) ? family : ""
+          $("#points").value = Math.round(parseFloat(style.fontSize))
+          $("#paragraph").value = current.closest("p,h1,h2,h3,blockquote")?.localName || "p"
+          $('[data-ink="foreColor"]').value = styleColor(style.color)
+          $('[data-ink="hiliteColor"]').value = style.backgroundColor.endsWith(", 0)") ? "#ffffff" : styleColor(style.backgroundColor)
+        }
+        function changeSize(value) {
+          if (!Number.isInteger(value) || value < 8 || value > 120) return
+          restoreRange()
+          const selection = doc().getSelection()
+          if (selection.isCollapsed) {
+            const el = selection.anchorNode
+            const current = el?.nodeType === 1 ? el : el?.parentElement
+            const target = current?.closest("span,p,h1,h2,h3,h4,h5,h6,li,blockquote,td,div") || picked || body().firstElementChild
+            if (!target || target.matches("img,br,hr")) return
+            remember(read())
+            target.style.fontSize = value + "px"
+          } else {
+            const existing = new Set(body().querySelectorAll('font[size="7"]'))
+            doc().execCommand("styleWithCSS", false, false)
+            doc().execCommand("fontSize", false, "7")
+            for (const el of body().querySelectorAll('font[size="7"]')) {
+              if (existing.has(el)) continue
+              el.removeAttribute("size")
+              el.style.fontSize = value + "px"
+            }
+          }
+          touch()
+          captureRange()
+        }
+        function bindBar() {
+          $("#format").onmousedown = e => {
+            captureRange()
+            if (e.target.closest("button")) e.preventDefault()
+          }
+          $("#paragraph").onchange = e => cmd("formatBlock", e.target.value)
+          $("#family").onchange = e => cmd("fontName", e.target.value)
+          $("#points").onchange = e => changeSize(Number(e.target.value))
+          for (const ink of $("#format").querySelectorAll("[data-ink]"))
+            ink.onchange = () => cmd(ink.dataset.ink, ink.value)
+        }
+        function linkEditor() {
+          captureRange()
+          const active = savedSelection?.startContainer
+          const link = (active?.nodeType === 1 ? active : active?.parentElement)?.closest("a") || picked?.closest("a")
+          $("#notice").innerHTML = '<form id="linkForm"><input type="text" required aria-label="URL" placeholder="https://" value="' +
+            esc(link?.getAttribute("href") || "") + '"><button type="submit" class="primary">' + t("Apply", "Appliquer") +
+            '</button>' + (link ? button("unlinkHere", t("Unlink", "Retirer le lien")) : "") + button("cancel", t("Cancel", "Annuler")) + '</form>'
+          const input = $("#linkForm input")
+          input.oninput = () => input.setCustomValidity("")
+          $("#linkForm").onsubmit = e => {
+            e.preventDefault()
+            const url = input.value.trim()
+            if (!validLink(url)) {
+              input.setCustomValidity(t("Enter a valid link.", "Saisissez un lien valide."))
+              input.reportValidity()
+              return
+            }
+            if (link) {
+              remember(read())
+              link.setAttribute("href", url)
+              touch()
+            } else if (savedSelection && !savedSelection.collapsed) cmd("createLink", url)
+            else cmd("insertHTML", '<a href="' + esc(url) + '">' + esc(url) + '</a>')
+          }
+          const remove = $("#linkForm [data-do=unlinkHere]")
+          if (remove) remove.onclick = e => {
+            e.preventDefault()
+            e.stopPropagation()
+            remember(read())
+            link.replaceWith(...link.childNodes)
+            touch()
+            select(null)
+          }
+          input.focus()
+        }
         function shell(compose) {
           highlightObserver?.disconnect()
           const visual = mode === "visual",
             preview = mode === "preview"
           const header = `<header id="top"><div class="crumb">${iconButton("back", "chevron-left", t("Templates", "Modèles"), "nav")}${I("chevron-right", 13)}${compose ? t("Draft", "Brouillon") : `<input id="name" aria-label="${t("Template name", "Nom du modèle")}" placeholder="${t("Template name", "Nom du modèle")}" value="${esc(draft.name)}">`}<span id="back" class="blue" ${dirty ? "" : "hidden"}>●</span></div>
- <div class="segment modes">${["visual", "text", "code"].map((k, i) => iconButton(k, ["layout-template", "type", "code-xml"][i], [t("Visual", "Visuel"), t("Plain text", "Texte brut"), "HTML"][i], mode === k ? "on" : "mode")).join("")}</div>
- <div class="bar">${visual ? iconButton("undo", "undo-2", t("Undo", "Annuler")) + iconButton("redo", "redo-2", t("Redo", "Rétablir")) : ""}${iconButton("preview", preview ? "arrow-left" : "eye", preview ? t("Edit", "Modifier") : t("Preview", "Aperçu"), "outline")}${compose ? "" : iconButton("save", "check", t("Save", "Enregistrer"), "primary")}${iconButton("apply", "send", compose ? t("Apply to draft", "Appliquer au brouillon") : t("Insert", "Insérer"), compose ? "primary" : "icon")}</div></header>`
+ <div class="segment modes">${["visual", "rich", "code"].map((k, i) => iconButton(k, ["layout-template", "type", "code-xml"][i], [t("Visual", "Visuel"), t("Rich text", "Texte enrichi"), "HTML"][i], mode === k ? "on" : "mode")).join("")}</div>
+ <div class="bar">${editable() ? iconButton("undo", "undo-2", t("Undo", "Annuler")) + iconButton("redo", "redo-2", t("Redo", "Rétablir")) : ""}${iconButton("preview", preview ? "arrow-left" : "eye", preview ? t("Edit", "Modifier") : t("Preview", "Aperçu"), "outline")}${compose ? "" : iconButton("save", "check", t("Save", "Enregistrer"), "primary")}${iconButton("apply", "send", compose ? t("Apply to draft", "Appliquer au brouillon") : t("Insert", "Insérer"), compose ? "primary" : "icon")}</div></header>`
           const device = (id, icon, label) =>
             iconButton(view === id ? "keepDevice" : "device", icon, label).replace(
               'class="icon"',
@@ -2756,8 +2982,9 @@
             ? `<textarea aria-label="${mode === "code" ? "HTML" : t("Text", "Texte")}" id="source" spellcheck="${mode === "text"}"></textarea>`
             : `<iframe id="canvas" sandbox="allow-same-origin" title="${t("Email", "Courriel")}"></iframe>`
           const meta = `<div class="metadata"><input id="subject" class="grow" value="${esc(draft.subject)}" placeholder="${t("Subject", "Objet")}">${compose ? "" : `<select id="account" aria-label="${t("Account", "Compte")}"><option value="">${t("Personal", "Personnel")}</option>${db.accounts.map((a) => `<option value="${esc(a.id)}" ${a.id === draft.account ? "selected" : ""}>${esc(a.label)}</option>`).join("")}</select>${draft.id ? iconButton("duplicate", "copy", t("Save a copy", "Copier")) : ""}${iconButton("export", "download", t("Export HTML", "Exporter le HTML"))}${iconButton("share", "share-2", t("Share", "Partager"))}`}</div>`
-          root.innerHTML = `<div id="app" class="${visual ? "visual" : "solo"}">${header}<div id="notice"></div><main id="workspace">${visual ? '<aside id="left"></aside>' : ""}<section id="center">${controls}<div id="work"><div id="stage"><div id="zoom"><article id="paper">${pageContent}</article></div></div></div>${meta}</section>${visual ? '<aside id="right"><div id="props"></div></aside>' : ""}</main></div>`
+          root.innerHTML = `<div id="app" class="${visual ? "visual" : "solo"}">${header}<div id="notice"></div><main id="workspace">${visual ? '<aside id="left"></aside>' : ""}<section id="center">${controls}${editable() ? formatBar() : mode === "text" ? '<div id="format">' + button("rich", t("Format this text", "Mettre en forme ce texte"), "blue") + "</div>" : ""}<div id="work"><div id="stage"><div id="zoom"><article id="paper">${pageContent}</article></div></div></div>${meta}</section>${visual ? '<aside id="right"><div id="props"></div></aside>' : ""}</main></div>`
           if (visual) toolbox()
+          if (editable()) bindBar()
           fit()
         }
         function styleColor(value) {
@@ -2771,9 +2998,116 @@
                   .join("")
             : "#ffffff"
         }
+        function addHandles(overlay, target, align) {
+          const image = target.matches("img")
+          const directions = {
+            nw: t("Top left", "En haut à gauche"), n: t("Top", "En haut"),
+            ne: t("Top right", "En haut à droite"), e: t("Right", "À droite"),
+            se: t("Bottom right", "En bas à droite"), s: t("Bottom", "En bas"),
+            sw: t("Bottom left", "En bas à gauche"), w: t("Left", "À gauche"),
+          }
+          if (image) {
+            const menu = document.createElement("section")
+            menu.className = "photoTools"
+            menu.innerHTML = iconButton("replaceImage", "image-plus", t("Replace", "Remplacer"), "photoAction") +
+              iconButton("fullImage", "monitor", t("Full width", "Pleine largeur"), "photoAction") +
+              iconButton("imageProps", "panel-right", t("Image settings", "Réglages de l’image"))
+            overlay.append(menu)
+          }
+          for (const [direction, name] of Object.entries(directions)) {
+            const handle = document.createElement("button")
+            handle.type = "button"
+            handle.className = "resizePoint"
+            handle.dataset.edge = direction
+            handle.title = t("Resize", "Redimensionner") + " · " + name
+            handle.setAttribute("aria-label", handle.title)
+            const right = direction.includes("e"), left = direction.includes("w")
+            const bottom = direction.includes("s"), top = direction.includes("n")
+            handle.style.left = right ? "100%" : left ? "0" : "50%"
+            handle.style.top = bottom ? "100%" : top ? "0" : "50%"
+            handle.style.cursor = direction + "-resize"
+            overlay.append(handle)
+            function begin() {
+              const old = read()
+              const scale = $("#paper").getBoundingClientRect().width / $("#paper").offsetWidth
+              const initial = target.getBoundingClientRect()
+              const initialStyle = target.getAttribute("style")
+              const oldWidth = target.getAttribute("width"), oldHeight = target.getAttribute("height")
+              const parent = target.parentElement.closest("td,th,div,p,body") || body()
+              const computed = doc().defaultView.getComputedStyle(parent)
+              const max = Math.max(1, parent.clientWidth - parseFloat(computed.paddingLeft) - parseFloat(computed.paddingRight))
+              const font = parseFloat(doc().defaultView.getComputedStyle(target).fontSize)
+              let changed = false
+              const resize = (dx, dy) => {
+                const dw = (left ? -dx : right ? dx : 0) / scale
+                const dh = (top ? -dy : bottom ? dy : 0) / scale
+                const diagonal = direction.length === 2
+                if (!dw && !dh) return
+                changed = true
+                const change = diagonal && image && Math.abs(dh) > Math.abs(dw) ? dh * initial.width / Math.max(1, initial.height) : dw
+                const width = Math.min(max, Math.max(Math.min(32, max), initial.width + change))
+                const percent = Math.round(width / max * 10000) / 100
+                if (image) {
+                  if (left || right) resizeImage(target, percent)
+                  else {
+                    const height = Math.round(Math.max(16, Math.min(1800, initial.height + dh)))
+                    target.height = height
+                    target.style.height = height + "px"
+                    target.style.objectFit = "cover"
+                  }
+                } else {
+                  target.style.boxSizing = "border-box"
+                  if (left || right) target.style.width = percent + "%"
+                  if (top || bottom) target.style.minHeight = Math.round(Math.max(0, Math.min(2400, initial.height + dh))) + "px"
+                  if (diagonal) target.style.fontSize = Math.round(Math.min(120, Math.max(8, font * (1 + dh / Math.max(1, initial.height))))) + "px"
+                }
+                if (left || right) {
+                  target.style.marginLeft = left ? "auto" : "0"
+                  target.style.marginRight = right ? "auto" : "0"
+                }
+                align()
+              }
+              const finish = cancelled => {
+                if (!changed) return
+                if (cancelled) {
+                  for (const [key, value] of [["style", initialStyle], ["width", oldWidth], ["height", oldHeight]])
+                    if (value === null) target.removeAttribute(key)
+                    else target.setAttribute(key, value)
+                  align()
+                  return
+                }
+                remember(old)
+                touch()
+                select(target)
+              }
+              return { resize, finish }
+            }
+            handle.onpointerdown = event => {
+              if (event.button !== 0 || !event.isPrimary) return
+              event.preventDefault()
+              const drag = begin()
+              handle.setPointerCapture(event.pointerId)
+              handle.onpointermove = move => drag.resize(move.clientX - event.clientX, move.clientY - event.clientY)
+              handle.onpointerup = handle.onpointercancel = handle.onlostpointercapture = end => {
+                handle.onpointermove = handle.onpointerup = handle.onpointercancel = handle.onlostpointercapture = null
+                drag.finish(end.type !== "pointerup")
+              }
+            }
+            handle.onkeydown = event => {
+              if (!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(event.key)) return
+              event.preventDefault()
+              const step = event.shiftKey ? 10 : 1
+              const drag = begin()
+              drag.resize(event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0,
+                event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0)
+              drag.finish(false)
+              document.querySelector('[data-edge="' + direction + '"]')?.focus()
+            }
+          }
+        }
         function select(el) {
+          picked = el && el !== body() && body().contains(el) ? el.closest("img") || el.closest("a") || el : null
           if (!$("#props")) return
-          picked = el && el !== body() && body().contains(el) ? el.closest("a,img") || el : null
           const block = topBlock(picked),
             item = picked || body(),
             style = doc().defaultView.getComputedStyle(item)
@@ -2788,15 +3122,7 @@
                 : t("Text", "Texte")
           const tools = (actions) =>
             `<div class="stylebar">${actions.map((a) => iconButton(...a)).join("")}</div>`
-          const fontNames = [
-            "Inter",
-            "Arial",
-            "Georgia",
-            "Verdana",
-            "Helvetica",
-            "Times New Roman",
-            "Courier New",
-          ]
+          const fontNames = fonts
           const font = style.fontFamily.split(",")[0].replace(/['"]/g, "")
           const numeric = (key, name, value, min, max, step = 1) =>
             `<label>${name}<input type="number" min="${min}" max="${max}" step="${step}" data-field="${key}" value="${value}"></label>`
@@ -2813,7 +3139,13 @@
      ? area(
          t("Image", "Image"),
          field("alt", t("Alternative text", "Texte alternatif"), item.alt) +
-           button("replaceImage", t("Replace image", "Remplacer l’image"), "blue"),
+           field("imageLink", t("Image link", "Lien de l’image"), item.closest("a")?.getAttribute("href")) +
+           button("replaceImage", t("Replace image", "Remplacer l’image"), "blue") +
+           button("fullImage", t("Full width", "Pleine largeur"), "outline") +
+           numeric("imageHeight", t("Height (px)", "Hauteur (px)"), item.offsetHeight, 16, 1800) +
+           button("naturalRatio", t("Original proportions", "Proportions d’origine"), "blue") +
+           numeric("imageWidth", t("Width (%)", "Largeur (%)"), item.style.width.endsWith("%") ? parseFloat(item.style.width) : Math.round(item.offsetWidth * 100 / Math.max(1,item.parentElement.clientWidth)), 1, 100) +
+           tools([["imageLeft", "align-left", t("Left", "Gauche")], ["imageCenter", "align-center", t("Center", "Centre")], ["imageRight", "align-right", t("Right", "Droite")]]),
        )
      : area(
          t("Typography", "Typographie"),
@@ -2847,7 +3179,7 @@
        area(
          t("Appearance", "Apparence"),
          color("backgroundColor", t("Background", "Arrière-plan")) +
-           `<div class="field">${field("width", t("Width", "Largeur"), item.style.width || item.getAttribute("width") || "")}${field("borderRadius", t("Radius", "Arrondis"), item.style.borderRadius)}</div>` +
+           `<div class="field">${isImage ? "" : field("width", t("Width", "Largeur"), item.style.width || item.getAttribute("width") || "")}${field("borderRadius", t("Radius", "Arrondis"), item.style.borderRadius)}</div>` +
            field("margin", t("Margins", "Marges"), item.style.margin) +
            tools([
              ["up", "arrow-up", t("Move up", "Monter")],
@@ -2864,30 +3196,36 @@
                 touch()
               } else cmd("fontName", e.target.value)
             }
-            $("#size").onchange = (e) => {
-              if (!e.target.checkValidity() || !e.target.value || !picked) return
-              remember(read())
-              picked.style.fontSize = e.target.value + "px"
-              touch()
-            }
+            $("#size").onchange = (e) => changeSize(Number(e.target.value))
           }
 
           highlightObserver?.disconnect()
           const previous = $("#highlight")
           if (previous) previous.remove()
           if (block) {
+            const target = isImage ? item : item.closest("p,h1,h2,h3,h4,h5,h6,blockquote,li") || block
             const highlight = document.createElement("div")
             highlight.id = "highlight"
             $("#paper").append(highlight)
             const alignHighlight = () => {
-              const box = block.getBoundingClientRect()
+              const box = target.getBoundingClientRect()
               highlight.style.cssText = `top:${box.top}px;left:${box.left}px;width:${box.width}px;height:${box.height}px`
+              const menu = highlight.querySelector(".photoTools")
+              if (menu) {
+                const offset = Math.min(Math.max(box.left + box.width / 2, menu.offsetWidth / 2), body().clientWidth - menu.offsetWidth / 2)
+                menu.style.left = (offset - box.left) + "px"
+                menu.style.top = box.top < 48 ? "9px" : "-46px"
+              }
             }
             alignHighlight()
             highlightObserver = new ResizeObserver(alignHighlight)
-            highlightObserver.observe(block)
+            highlightObserver.observe(target)
             highlightObserver.observe(body())
             highlight.innerHTML = `<div>${iconButton("up", "arrow-up", t("Move up", "Monter"))}${iconButton("down", "arrow-down", t("Move down", "Descendre"))}${iconButton("clone", "copy", t("Duplicate", "Dupliquer"))}${iconButton("remove", "trash-2", t("Delete block", "Supprimer le bloc"))}</div>`
+            if (isImage || target.matches("p,h1,h2,h3,h4,h5,h6,blockquote,div,li")) {
+              addHandles(highlight, target, alignHighlight)
+              alignHighlight()
+            }
           }
         }
         function editor(next) {
@@ -2895,7 +3233,7 @@
           picked = null
           savedSelection = null
           const warnings = clean(source)
-          if (warnings.removed && mode === "visual") mode = "preview"
+          if (warnings.removed && editable()) mode = "preview"
           const compose = db.mode === "compose"
           shell(compose)
           if (warnings.removed)
@@ -2953,12 +3291,7 @@
         }
 
         function cmd(key, value) {
-          focus()
-          if (savedSelection && savedSelection.startContainer.isConnected) {
-            const sel = doc().getSelection()
-            sel.removeAllRanges()
-            sel.addRange(savedSelection)
-          }
+          restoreRange()
           if (
             key === "insertText" &&
             (!savedSelection || !savedSelection.startContainer.isConnected)
@@ -2971,6 +3304,7 @@
             selection.addRange(range)
           }
           doc().execCommand(key, false, value)
+          captureRange()
           touch()
         }
         function add(key, at = null) {
@@ -2993,6 +3327,16 @@
           select(node.querySelector("img,a") || node)
           node.scrollIntoView({ block: "nearest" })
           touch()
+        }
+        function resizeImage(img, percent) {
+          const parent = img.parentElement.closest("td,th,p,div") || body()
+          const scale = 640 / body().clientWidth
+          const style = doc().defaultView.getComputedStyle(parent)
+          const space = parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+          img.width = Math.max(1, Math.round(space * scale * percent / 100))
+          img.removeAttribute("height")
+          img.style.removeProperty("object-fit")
+          Object.assign(img.style, {width: percent + "%", maxWidth: "100%", height: "auto", display: "block"})
         }
         function images(kind, at) {
           const file = document.createElement("input")
@@ -3022,13 +3366,20 @@
             if (kind === "replace") {
               remember(read())
               picked.src = list[0]
+              picked.removeAttribute("height")
+              picked.style.height = "auto"
+              picked.style.removeProperty("object-fit")
+              picked.addEventListener("load", (event) => {
+                if (event.target === picked && picked.isConnected) select(picked)
+              }, { once: true })
               touch()
               return
             }
-            insert(
-              `<p>${list.map((src) => `<img alt="" src="${src}" style="width:${kind === "logo" ? "140px" : Math.floor(100 / files.length) + "%"}">`).join("")}</p>`,
-              at,
-            )
+            const width = kind === "logo" ? 140 : Math.floor(640 / list.length)
+            const items = list.map(src => `<img alt="" src="${src}" width="${width}" style="display:block;width:${kind === "logo" ? "140px" : "100%"};max-width:100%;height:auto;border:0">`)
+            insert(items.length === 1
+              ? `<div class="courly-newsletter" style="padding:0;margin:0">${items[0]}</div>`
+              : `<table class="courly-newsletter" role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;table-layout:fixed;border-collapse:collapse"><tbody><tr>${items.map(img => `<td valign="top" width="${100 / items.length}%">${img}</td>`).join("")}</tr></tbody></table>`, at)
           }
           file.click()
         }
@@ -3100,7 +3451,27 @@
           if (!k || !picked || !$("#props")?.contains(e.target)) return
           const value = e.target.value
           remember(read())
-          if (k === "href") {
+          if (k === "imageHeight") {
+            if (!e.target.checkValidity() || !value) return
+            picked.height = Number(value)
+            picked.style.height = value + "px"
+            picked.style.objectFit = "cover"
+          } else if (k === "imageWidth") {
+            if (!e.target.checkValidity() || !value) return
+            resizeImage(picked, Number(value))
+          } else if (k === "imageLink") {
+            const link = picked.closest("a")
+            if (!value) {
+              if (link) link.replaceWith(...link.childNodes)
+            } else if (validLink(value)) {
+              const anchor = link || doc().createElement("a")
+              if (!link) {
+                picked.replaceWith(anchor)
+                anchor.append(picked)
+              }
+              anchor.setAttribute("href", value)
+            } else return notice(t("Enter a valid link.", "Saisissez un lien valide."))
+          } else if (k === "href") {
             if (!validLink(value))
               return notice(
                 t("Use a valid email or web link.", "Utilisez une adresse ou un lien valide."),
@@ -3121,7 +3492,7 @@
             remember(source)
             source = value
           }
-          if (mode === "visual") before = body().innerHTML
+          if (editable()) before = body().innerHTML
         }
         document.onkeydown = (e) => {
           if (
@@ -3137,6 +3508,12 @@
         document.onclick = (e) => {
           const act = e.target.closest("[data-do]")?.dataset.do
           if (!act || pending) return
+          if (act === "newRich") {
+            start()
+            editor("rich")
+            body().focus()
+            return
+          }
           if (act === "newText" || act === "newCode") {
             start()
             editor(act === "newText" ? "text" : "code")
@@ -3234,6 +3611,37 @@
             return add(act.slice(4))
           }
 
+          if (act === "naturalRatio") {
+            remember(read())
+            picked.removeAttribute("height")
+            picked.style.height = "auto"
+            picked.style.removeProperty("object-fit")
+            touch()
+            return select(picked)
+          }
+          if (act === "imageProps") {
+            document.body.classList.remove("noRight", "showLeft")
+            if (innerWidth <= 870) document.body.classList.add("showRight")
+            fit()
+            return select(picked)
+          }
+          if (act === "fullImage" || ["imageLeft", "imageCenter", "imageRight"].includes(act)) {
+            if (!picked?.matches("img")) return
+            remember(read())
+            if (act === "fullImage") {
+              const parent = picked.parentElement.closest("p,div")
+              if (parent && parent.childElementCount === 1 && !parent.textContent.trim() && parent.querySelectorAll("img").length === 1) {
+                parent.style.margin = "0"
+                parent.style.padding = "0"
+              }
+              resizeImage(picked, 100)
+              picked.style.padding = "0"
+            }
+            picked.style.display = "block"
+            picked.style.margin = act === "imageRight" ? "0 0 0 auto" : act === "imageCenter" ? "0 auto" : "0 auto 0 0"
+            touch()
+            return select(picked)
+          }
           if (act === "replaceImage") return images("replace")
           if (act === "variable") {
             const key = $("#variable").value.trim()
@@ -3241,11 +3649,7 @@
             else error()
             return
           }
-          if (act === "link") {
-            cmd("createLink", "https://example.com")
-            select(doc().getSelection().anchorNode?.parentElement)
-            return
-          }
+          if (act === "link") return linkEditor()
           if (
             [
               "bold",
@@ -3256,6 +3660,10 @@
               "justifyCenter",
               "strikeThrough",
               "insertUnorderedList",
+              "insertOrderedList",
+              "outdent",
+              "indent",
+              "removeFormat",
               "justifyFull",
             ].includes(act)
           )
@@ -3286,7 +3694,7 @@
             return
           }
           snapshot()
-          if (["visual", "code", "preview", "text"].includes(act)) {
+          if (["visual", "rich", "code", "preview", "text"].includes(act)) {
             if (act === "text" && mode !== "text" && source !== "<p><br></p>") {
               $("#notice").innerHTML =
                 t("Remove formatting? ", "Supprimer la mise en forme ? ") +
