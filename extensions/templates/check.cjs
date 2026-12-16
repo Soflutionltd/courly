@@ -57,7 +57,12 @@
     await p.fill("#name", "Keep this edit")
     await p.evaluate(() => window.receive({ updatedTemplates: [] }))
     assert.equal(await p.inputValue("#name"), "Keep this edit")
-    await start({ ...mailbox, mode: "edit", selected: "demo", templates: [{ ...item, version: "older" }] })
+    await start({
+      ...mailbox,
+      mode: "edit",
+      selected: "demo",
+      templates: [{ ...item, version: "older" }],
+    })
     await p.fill("#name", "Edited")
     await click("save")
     assert.equal(await p.evaluate(() => window.sent.at(-1).version), "older")
@@ -112,7 +117,12 @@
     await click("convert")
     await click("code")
     assert(!(await p.inputValue("#source")).includes("<script>"))
-    await start({ ...payload, mode: "edit", selected: "demo", templates: [{ ...item, subject: null }] })
+    await start({
+      ...payload,
+      mode: "edit",
+      selected: "demo",
+      templates: [{ ...item, subject: null }],
+    })
     await click("save")
     assert.equal(await p.evaluate(() => window.sent.at(-1).subject), "")
     await start({ ...payload, mode: "new" })
@@ -130,13 +140,82 @@
     await p.evaluate(() => {
       const dt = new DataTransfer()
       const fire = (node, type) =>
-        node.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }))
+        node.dispatchEvent(
+          new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }),
+        )
       fire(document.querySelector("#drag-current"), "dragstart")
       fire(document.querySelector("#canvas").contentDocument.querySelector("td"), "drop")
     })
     assert.equal(await frame.locator("body > :first-child").innerText(), "Titre")
     await click("undo")
     assert.equal(await frame.locator("body > table:first-child").count(), 1)
+    await p.setViewportSize({ width: 1500, height: 960 })
+    await start({ ...mailbox, templates: [] })
+    await screenshot("library-azur")
+    assert.equal(await p.locator(".card").count(), 8)
+    await click("edit0")
+    await frame
+      .locator("img")
+      .first()
+      .evaluate((img) => img.decode())
+    await screenshot("studio-azur")
+    assert.equal(await p.locator("#canvas").evaluate((node) => node.clientWidth), 640)
+    await click("clone")
+    assert.equal(await frame.locator("body > p").count(), 2)
+    await click("remove")
+    assert.equal(await frame.locator("body > p").count(), 1)
+    await click("add-layout2")
+    assert.equal(await frame.locator("table:last-child td").count(), 3)
+    await click("tool2")
+    await click("add-photo3")
+    await click("save")
+    const newsletter = await p.evaluate(() => window.sent.at(-1))
+    assert.equal(newsletter.action, "save")
+    assert.equal(newsletter.account, "reservations")
+    assert.equal(newsletter.id, null)
+    assert(newsletter.html.includes("data:image/webp"))
+    assert(!newsletter.html.includes("contenteditable"))
+    assert(Buffer.byteLength(newsletter.html) < 2097152)
+    await p.evaluate(() => window.receive({ saved: "example", version: "rev" }))
+    await click("apply")
+    await p.locator("form button").click()
+    assert.equal(await p.evaluate(() => window.sent.at(-1).action), "insert")
+    await start({ ...payload, locale: "en", templates: [] })
+    await click("edit0")
+    await frame
+      .locator("img")
+      .first()
+      .evaluate((img) => img.decode())
+    await screenshot("studio-preview")
+    await start({ ...payload, locale: "en", templates: [] })
+    await click("newText")
+    await p.fill("#name", "Message")
+    await p.fill("#source", "Hello <team>\nSecond line")
+    await click("save")
+    assert.equal(
+      await p.evaluate(() => window.sent.at(-1).html),
+      "<p>Hello &lt;team&gt;<br>Second line</p>",
+    )
+    await start({ ...payload, locale: "en", templates: [] })
+    await click("newCode")
+    await p.fill("#source", "<h2>News</h2>")
+    await click("visual")
+    assert.equal(await frame.locator("h2").innerText(), "News")
+    await click("device")
+    assert.equal(await p.locator("#canvas").evaluate((node) => node.clientWidth), 375)
+    await p.setViewportSize({ width: 990, height: 720 })
+    await p.waitForTimeout(100)
+    assert(await p.locator("#top").evaluate((node) => node.scrollWidth <= node.clientWidth))
+    await start({
+      ...payload,
+      templates: [{ ...item, subject: "{{prenom}}", html: "<p>Hello {{first_name}}</p>" }],
+    })
+    await click("use0")
+    assert.equal(await p.locator("form input").count(), 1)
+    await p.locator("form button").click()
+    const personalized = await p.evaluate(() => window.sent.at(-1))
+    assert.equal(personalized.subject, "Alex")
+    assert.equal(personalized.html, "<p>Hello Alex</p>")
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
