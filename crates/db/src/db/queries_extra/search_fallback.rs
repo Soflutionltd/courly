@@ -48,9 +48,15 @@ pub fn search_threads_freetext_sync(
         "SELECT t.id, t.account_id, t.subject, t.snippet,
                 t.last_message_at, t.message_count,
                 t.is_read, t.is_starred, t.has_attachments,
-                t.from_name, t.from_address
+                m.from_name, m.from_address
          FROM threads t
+         LEFT JOIN messages m ON m.rowid = (
+             SELECT latest.rowid FROM messages latest
+             WHERE latest.account_id = t.account_id AND latest.thread_id = t.id
+             ORDER BY latest.date DESC, latest.rowid DESC LIMIT 1
+         )
          WHERE (t.subject LIKE ?1 OR t.snippet LIKE ?1)
+           AND t.namespace_kind IS NULL AND t.is_chat_thread = 0
          {scope_clause}
          ORDER BY t.last_message_at DESC
          LIMIT {limit}"

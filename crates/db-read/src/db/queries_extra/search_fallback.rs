@@ -48,9 +48,15 @@ pub fn search_threads_freetext_sync(
         "SELECT t.id, t.account_id, t.subject, t.snippet,
                 t.last_message_at, t.message_count,
                 t.is_read, t.is_starred, t.has_attachments,
-                t.from_name, t.from_address
+                m.from_name, m.from_address
          FROM threads t
+         LEFT JOIN messages m ON m.rowid = (
+             SELECT latest.rowid FROM messages latest
+             WHERE latest.account_id = t.account_id AND latest.thread_id = t.id
+             ORDER BY latest.date DESC, latest.rowid DESC LIMIT 1
+         )
          WHERE (t.subject LIKE ?1 OR t.snippet LIKE ?1)
+           AND t.namespace_kind IS NULL AND t.is_chat_thread = 0
          {scope_clause}
          ORDER BY t.last_message_at DESC
          LIMIT {limit}"
@@ -84,4 +90,47 @@ pub fn search_threads_freetext_sync(
 
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("search row: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallback_uses_each_accounts_latest_sender_and_keeps_empty_threads() {
+        let conn = rusqlite::Connection::open_in_memory().expect("memory database");
+        conn.execute_batch("PRAGMA foreign_keys = OFF;")
+            .expect("isolated mail schema");
+        conn.execute_batch(include_str!("../../../../db/src/db/schema/02_mail.sql"))
+            .expect("mail schema");
+        conn.execute_batch(
+            "
+            INSERT INTO threads (account_id,id,subject,last_message_at) VALUES
+                ('a','t','Example',3), ('b','t','Example',2), ('a','empty','Example',1);
+            INSERT INTO threads (account_id,id,subject,namespace_kind,is_chat_thread) VALUES
+                ('a','chat','Example',NULL,1), ('a','private','Example','shared',0),
+                ('b','forum','Example','public',0);
+            INSERT INTO messages (account_id,id,thread_id,date,from_name,from_address) VALUES
+                ('a','1','t',1,'Earlier','old@example.invalid'),
+                ('a','2','t',3,'Latest','last@example.invalid'),
+                ('b','2','t',2,'Other','other@example.invalid');
+        ",
+        )
+        .expect("mail fixtures");
+        let read = ReadConn::from_raw(&conn);
+        let rows = search_threads_freetext_sync(&read, "%Example%", &AccountScope::All, 10)
+            .expect("search all");
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].from_name.as_deref(), Some("Latest"));
+        assert_eq!(
+            rows[1].from_address.as_deref(),
+            Some("other@example.invalid")
+        );
+        assert!(rows[2].from_name.is_none());
+        let rows =
+            search_threads_freetext_sync(&read, "%Example%", &AccountScope::Single("b".into()), 10)
+                .expect("search single");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].account_id, "b");
+    }
 }
