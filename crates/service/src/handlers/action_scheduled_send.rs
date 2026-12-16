@@ -167,14 +167,16 @@ pub(super) async fn handle_reschedule(
     }
 }
 
-/// `action.delete_draft`: drop the saved draft, then its server copy when it
-/// was synced (best effort, the next sync cleans up a leftover).
+/// `action.delete_draft`: wait for a push to record the provider handle.
+/// A later background push will find no local row after a successful delete.
 pub(super) async fn handle_delete_draft(
     state: &Arc<BootSharedState>,
     params: DeleteDraftParams,
 ) -> Result<Value, ServiceError> {
     let ctx = action_context(state)?;
     let sync_runtime = state.sync_runtime();
+    let lock = state.draft_sync().lock_for(&params.draft_id);
+    let _guard = lock.lock().await;
     match crate::actions::delete_draft(
         &ctx,
         sync_runtime.as_deref(),

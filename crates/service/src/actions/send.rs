@@ -567,11 +567,8 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
-/// Delete a local draft. If it has a `remote_draft_id`, also deletes
-/// the server-side draft (best-effort).
-///
-/// Reached through `action.delete_draft`: the trash button of a draft row
-/// and the Discard button of the compose.
+/// Keep the remote handle until discard is confirmed, so a failed
+/// deletion can be retried instead of being reported as successful.
 pub async fn delete_draft(
     ctx: &ActionContext,
     sync_runtime: Option<&SyncRuntime>,
@@ -579,64 +576,68 @@ pub async fn delete_draft(
     draft_id: &str,
 ) -> ActionOutcome {
     let mlog = MutationLog::begin("delete_draft", account_id, draft_id);
-
-    // 1. Look up remote_draft_id and delete locally in one spawn_blocking call
-    let db = ctx.write_db.clone();
-    let did = draft_id.to_string();
-    let local_result = db
-        .with_write_mapped(
-            move |conn| {
-                let remote_id =
-                    db::db::queries_extra::draft_lifecycle::get_remote_draft_id_sync(conn, &did)
-                        .map_err(ActionError::db)?;
-
-                db::db::queries_extra::draft_lifecycle::delete_draft_sync(conn, &did)
-                    .map_err(ActionError::db)?;
-
-                Ok(remote_id)
-            },
-            ActionError::db,
-        )
-        .await;
-
-    let remote_id = match local_result {
-        Ok(id) => id,
-        Err(e) => {
-            let outcome = ActionOutcome::Failed { error: e };
-            mlog.emit(&outcome);
-            return outcome;
-        }
+    let outcome = match discard_saved_draft(ctx, sync_runtime, account_id, draft_id).await {
+        Ok(()) => ActionOutcome::Success,
+        Err(error) => ActionOutcome::Failed { error },
     };
+    mlog.emit(&outcome);
+    outcome
+}
 
-    // 2. Provider delete (best-effort, only if remote_draft_id exists)
-    if let Some(remote_draft_id) = remote_id
-        && let Some(sync_runtime) = sync_runtime
-    {
-        let remote = async {
-            let action_account = sync_runtime
-                .resident_action_account(account_id)
-                .await
-                .map_err(ActionError::remote)?;
-            action_account
-                .engine
-                .draft_discard(
-                    &AccountId(account_id.to_string()),
-                    DraftHandle(remote_draft_id.clone()),
-                )
-                .await
-                .map_err(engine_error_to_action_error)
-        }
-        .await;
-        // Best-effort: don't fail if remote delete fails.
-        // The orphaned server draft will be cleaned up by sync.
-        if let Err(e) = remote {
-            log::warn!("Remote draft delete failed for {account_id}/{draft_id}: {e}");
+async fn discard_saved_draft(
+    ctx: &ActionContext,
+    sync_runtime: Option<&SyncRuntime>,
+    account_id: &str,
+    draft_id: &str,
+) -> Result<(), ActionError> {
+    use db::db::queries_extra::{db_get_local_draft_sync, delete_draft_sync};
+
+    let id = draft_id.to_owned();
+    let Some(draft) = ctx
+        .write_db
+        .with_write(move |conn| db_get_local_draft_sync(conn, &id))
+        .await
+        .map_err(ActionError::db)?
+    else {
+        return Ok(());
+    };
+    if draft.account_id != account_id {
+        return Err(ActionError::db("draft account mismatch".to_owned()));
+    }
+    if let Some(handle) = &draft.remote_draft_id {
+        let account = sync_runtime
+            .ok_or_else(|| ActionError::remote("resident engine unavailable"))?
+            .resident_action_account(account_id)
+            .await
+            .map_err(ActionError::remote)?;
+        match account
+            .engine
+            .draft_discard(
+                &AccountId(account_id.to_owned()),
+                DraftHandle(handle.clone()),
+            )
+            .await
+        {
+            Ok(()) => {}
+            Err(conduit_sync::Error::Account(error))
+                if matches!(error.kind(), conduit_types::AccountErrorKind::NotFound(_)) => {}
+            Err(error) => return Err(engine_error_to_action_error(error)),
         }
     }
 
-    let outcome = ActionOutcome::Success;
-    mlog.emit(&outcome);
-    outcome
+    ctx.write_db
+        .with_write(move |conn| {
+            let Some(current) = db_get_local_draft_sync(conn, &draft.id)? else {
+                return Ok(());
+            };
+            // Timestamps have second precision. Compare the content as well.
+            if current != draft {
+                return Err("draft changed during deletion".to_owned());
+            }
+            delete_draft_sync(conn, &draft.id)
+        })
+        .await
+        .map_err(ActionError::db)
 }
 
 async fn mark_scheduled_delegated(

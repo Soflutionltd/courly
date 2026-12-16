@@ -1334,3 +1334,103 @@ async fn retry_budget_only_for_retryable() {
         assert_eq!(stored_max, max_retries, "{op_type} retry ceiling");
     }
 }
+
+#[tokio::test]
+async fn draft_delete_keeps_the_handle_on_failure_and_checks_the_account() {
+    let (ctx, _dir) = make_test_ctx();
+    insert_test_account(&ctx, "owner");
+    with_test_conn(&ctx, |conn| {
+        conn.execute(
+            "INSERT INTO local_drafts (id, account_id, remote_draft_id) VALUES ('draft', 'owner', 'handle')",
+            [],
+        ).expect("draft");
+    });
+    let outcome = super::delete_draft(&ctx, None, "owner", "draft").await;
+    assert!(matches!(outcome, ActionOutcome::Failed { .. }));
+    with_test_conn(&ctx, |conn| {
+        let handle =
+            db::db::queries_extra::get_remote_draft_id_sync(conn, "draft").expect("lookup");
+        assert_eq!(handle.as_deref(), Some("handle"));
+        conn.execute(
+            "UPDATE local_drafts SET remote_draft_id = NULL WHERE id = 'draft'",
+            [],
+        )
+        .expect("unlink");
+    });
+    let outcome = super::delete_draft(&ctx, None, "other", "draft").await;
+    assert!(matches!(outcome, ActionOutcome::Failed { .. }));
+    for _ in 0..2 {
+        let outcome = super::delete_draft(&ctx, None, "owner", "draft").await;
+        assert!(matches!(outcome, ActionOutcome::Success));
+    }
+    with_test_conn(&ctx, |conn| {
+        assert!(
+            db::db::queries_extra::db_get_local_draft_sync(conn, "draft")
+                .expect("lookup")
+                .is_none()
+        );
+    });
+}
+
+#[tokio::test]
+async fn trash_only_retires_uploads_for_the_exact_draft_messages() {
+    let (ctx, _dir) = make_test_ctx();
+    insert_test_account(&ctx, "owner");
+    insert_test_account(&ctx, "other");
+    insert_test_thread(&ctx, "owner", "thread");
+    insert_two_sent_mails(&ctx, "owner", "thread");
+    with_test_conn(&ctx, |conn| {
+        conn.execute(
+            "INSERT INTO folders (account_id, id, name) VALUES ('owner', 'DRAFT', 'Drafts')",
+            [],
+        )
+        .expect("draft folder");
+        conn.execute("UPDATE message_folders SET folder_id = 'DRAFT' WHERE account_id = 'owner' AND message_id = 's1'", []).expect("draft message");
+        conn.execute("INSERT INTO local_drafts (id, account_id, remote_draft_id) VALUES
+          ('linked', 'owner', 's1'), ('unlinked', 'owner', NULL), ('sent', 'owner', 's2'), ('different', 'other', 's1')", []).expect("local copies");
+    });
+    insert_thread_folder(&ctx, "owner", "thread", "DRAFT");
+    let uploading = with_test_conn(&ctx, |conn| {
+        db::db::queries_extra::db_get_local_draft_sync(conn, "linked")
+            .expect("read")
+            .expect("draft")
+    });
+    super::move_to_folder::move_local(
+        &ctx,
+        "owner",
+        "thread",
+        &"TRASH".into(),
+        Some(&"DRAFT".into()),
+    )
+    .await
+    .expect("trash");
+    assert_eq!(message_folders(&ctx, "owner", "s1"), ["TRASH"]);
+    assert_eq!(message_folders(&ctx, "owner", "s2"), ["SENT"]);
+    with_test_conn(&ctx, |conn| {
+        let discard =
+            crate::draft_sync::finish_push(conn, &uploading, "late".into(), Some("s1".into()))
+                .expect("late upload");
+        assert_eq!(discard.as_deref(), Some("late"));
+        assert_eq!(
+            db::db::queries_extra::get_remote_draft_id_sync(conn, "linked")
+                .expect("handle")
+                .as_deref(),
+            Some("s1")
+        );
+        assert_eq!(
+            crate::draft_sync::finish_push(conn, &uploading, "s1".into(), None).expect("in-place"),
+            None
+        );
+        let mut pending =
+            db::db::queries_extra::get_all_pending_draft_ids_sync(conn).expect("pending");
+        pending.sort();
+        assert_eq!(
+            pending,
+            [
+                ("other".into(), "different".into()),
+                ("owner".into(), "sent".into()),
+                ("owner".into(), "unlinked".into())
+            ]
+        );
+    });
+}

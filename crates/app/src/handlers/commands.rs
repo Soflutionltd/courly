@@ -163,10 +163,29 @@ impl ReadyApp {
                 selected_threads.push(key);
             }
         }
-        let mut tasks: Vec<Task<Message>> = local_drafts
-            .into_iter()
-            .map(|(account_id, draft_id)| self.delete_local_draft(account_id, draft_id))
-            .collect();
+        // Advancing the selection usually saves the editor we leave. For a
+        // server draft being trashed that would create a new local copy.
+        // Match the source row, never the conversation a reply belongs to.
+        let mut tasks = Vec::new();
+        if deletes
+            && self
+                .sidebar
+                .selection
+                .folder_id_for_thread_query()
+                .as_deref()
+                == Some("DRAFT")
+            && let Some(id) = self.inline_compose
+            && let Some(crate::pop_out::PopOutWindow::Compose(compose)) =
+                self.pop_out_windows.get(&id)
+            && !compose.sending
+            && let Some(source) = &compose.source_draft_thread
+            && selected_threads.contains(source)
+        {
+            tasks.push(self.close_compose(id));
+        }
+        for (account_id, draft_id) in local_drafts {
+            tasks.push(self.delete_local_draft(account_id, draft_id));
+        }
         for (account_id, handle_id) in scheduled_cancels {
             if let Some(client) = self.service_client.clone() {
                 tasks.push(Task::perform(
@@ -231,8 +250,6 @@ impl ReadyApp {
             .into_iter()
             .map(|id| self.close_compose(id))
             .collect();
-        // A save of it still queued for the Service would bring it back.
-        self.drafts_to_save.retain(|params| params.id != draft_id);
         tasks.push(self.hide_local_draft(account_id.clone(), draft_id.clone()));
         tasks.push(self.delete_draft(account_id, draft_id));
         Task::batch(tasks)

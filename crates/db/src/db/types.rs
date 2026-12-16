@@ -594,7 +594,7 @@ pub struct DbSendAsAlias {
 
 // ── Local Draft ────────────────────────────────────────────
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DbLocalDraft {
     pub id: String,
     pub account_id: String,

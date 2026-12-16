@@ -140,6 +140,9 @@ pub struct ReadyApp {
     /// Drafts written to the draft WAL and not yet handed to the Service,
     /// which saves them into `local_drafts` for the Drafts folder to show.
     pub(crate) drafts_to_save: Vec<rtsk::db::queries_extra::SaveLocalDraftParams>,
+    /// Last batch of local saves dispatched to the Service. A delete must
+    /// follow those writes even if iced polls its task first.
+    pub(crate) draft_save_barrier: Option<tokio::sync::watch::Receiver<()>>,
     pub(crate) legacy_draft_files: Vec<crate::pop_out::session::ComposeSessionEntry>,
     /// An undo or failed send whose editor is blocked by a failed save.
     pub(crate) waiting_composes:
@@ -597,6 +600,7 @@ impl ReadyApp {
             pending_chord: None,
             pending_permanent_delete: None,
             drafts_to_save: Vec::new(),
+            draft_save_barrier: None,
             legacy_draft_files: session.legacy_draft_files(),
             waiting_composes: Default::default(),
             folder_dialog: None,

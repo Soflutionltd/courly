@@ -46,6 +46,29 @@ pub fn remove_inbox_folder(
     remove_folder(conn, account_id, thread_id, "INBOX")
 }
 
+// A synchronized message can also have a local editor snapshot. Retain
+// its contents for undo, but never upload it again on a startup sweep.
+// Only match exact provider ids in this account and in the moved subset.
+fn retire_draft_pushes(
+    conn: &impl WriteTarget,
+    account_id: &str,
+    thread_id: &str,
+    message_ids: Option<&str>,
+) -> Result<(), String> {
+    conn.execute(
+        "UPDATE local_drafts SET sync_status = 'synced'
+         WHERE account_id = ?1 AND sync_status = 'pending'
+           AND remote_draft_id IN (
+              SELECT m.id FROM messages m
+              JOIN message_folders mf ON mf.account_id = m.account_id AND mf.message_id = m.id
+              WHERE m.account_id = ?1 AND m.thread_id = ?2 AND mf.folder_id = 'DRAFT'
+                AND (?3 IS NULL OR m.id IN (SELECT value FROM json_each(?3))))",
+        params![account_id, thread_id, message_ids],
+    )
+    .map_err(|error| format!("retire trashed draft uploads: {error}"))?;
+    Ok(())
+}
+
 /// Carry a thread-level folder move over to the thread's messages: every
 /// message filed in `from` is filed in `to` instead, or in no folder when
 /// `to` is `None` (archive). Sync recomputes a thread's folders from its
@@ -58,6 +81,9 @@ pub fn move_thread_messages(
     from: &str,
     to: Option<&str>,
 ) -> Result<(), String> {
+    if from == "DRAFT" && to == Some("TRASH") {
+        retire_draft_pushes(conn, account_id, thread_id, None)?;
+    }
     if let Some(to) = to {
         conn.execute(
             "INSERT OR IGNORE INTO message_folders (account_id, message_id, folder_id) \
@@ -95,6 +121,9 @@ pub fn move_some_thread_messages(
         .transaction()
         .map_err(|e| format!("begin message move: {e}"))?;
     let mut changed = 0;
+    if from == Some("DRAFT") && to == Some("TRASH") {
+        retire_draft_pushes(&tx, account_id, thread_id, Some(message_ids))?;
+    }
     if let Some(to) = to {
         changed += tx
             .execute(

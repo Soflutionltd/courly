@@ -37,7 +37,7 @@ impl DraftSyncCoordinator {
         Self::default()
     }
 
-    fn lock_for(&self, draft_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    pub(crate) fn lock_for(&self, draft_id: &str) -> Arc<tokio::sync::Mutex<()>> {
         let mut map = self.locks.lock().expect("draft_sync locks poisoned");
         Arc::clone(
             map.entry(draft_id.to_string())
@@ -105,11 +105,7 @@ async fn sync_draft_once(state: &Arc<BootSharedState>, account_id: &str, draft_i
     let draft_id_lookup = draft_id.to_string();
     let draft = match write_db
         .with_write(move |conn| {
-            db::db::query_one::<DbLocalDraft>(
-                conn,
-                "SELECT * FROM local_drafts WHERE id = ?1",
-                &[&draft_id_lookup],
-            )
+            db::db::queries_extra::db_get_local_draft_sync(conn, &draft_id_lookup)
         })
         .await
     {
@@ -121,7 +117,7 @@ async fn sync_draft_once(state: &Arc<BootSharedState>, account_id: &str, draft_i
         }
     };
 
-    if draft.sync_status != "pending" {
+    if draft.account_id != account_id || draft.sync_status != "pending" {
         return;
     }
 
@@ -152,34 +148,24 @@ async fn sync_draft_once(state: &Arc<BootSharedState>, account_id: &str, draft_i
     }
 
     let patch = build_draft_patch(&draft);
-    let expected_updated_at = draft.updated_at;
 
     let pushed_remote_id: Option<(String, Option<String>)> = match draft.remote_draft_id.as_deref()
     {
         Some(existing_id) if caps.pim_methods.draft_update => {
             match action_account
                 .engine
-                .draft_update(
-                    &account,
-                    DraftHandle(existing_id.to_string()),
-                    patch.clone(),
-                )
+                .draft_update(&account, DraftHandle(existing_id.to_string()), patch)
                 .await
             {
                 Ok(()) => Some((existing_id.to_string(), None)),
                 Err(conduit_sync::Error::Account(err))
                     if matches!(err.kind(), AccountErrorKind::NotFound(_)) =>
                 {
-                    // Draft was removed on another device: recreate on server.
-                    match action_account.engine.draft_create(&account, patch).await {
-                        Ok(handle) => Some((handle.0, None)),
-                        Err(e) => {
-                            log::warn!(
-                                "draft_sync: recreate draft {draft_id} on {account_id} failed: {e}"
-                            );
-                            None
-                        }
-                    }
+                    // A concurrent move to Trash can invalidate this handle.
+                    // Never turn a failed update into a new server message.
+                    // A genuine unsynced edit stays available in local_drafts.
+                    log::debug!("draft_sync: missing provider draft during update of {draft_id}");
+                    None
                 }
                 Err(e) => {
                     log::warn!("draft_sync: update draft {draft_id} on {account_id} failed: {e}");
@@ -212,34 +198,49 @@ async fn sync_draft_once(state: &Arc<BootSharedState>, account_id: &str, draft_i
         return;
     };
 
-    let draft_id_owned = draft_id.to_string();
-    let remote_id_owned = remote_id.clone();
-    if let Err(e) = write_db
-        .with_write(move |conn| {
-            db::db::queries_extra::draft_lifecycle::mark_draft_synced_if_unmodified_sync(
-                conn,
-                &draft_id_owned,
-                &remote_id_owned,
-                expected_updated_at,
-            )
-        })
+    let discard = match write_db
+        .with_write(move |conn| finish_push(conn, &draft, remote_id, old_to_discard))
         .await
     {
-        log::warn!("draft_sync: persist remote_draft_id for {draft_id} failed: {e}");
-        return;
-    }
+        Ok(discard) => discard,
+        Err(e) => {
+            log::warn!("draft_sync: persist remote_draft_id for {draft_id} failed: {e}");
+            return;
+        }
+    };
 
-    if let Some(old_id) = old_to_discard
-        && old_id != remote_id
+    if let Some(handle) = discard
         && let Err(e) = action_account
             .engine
-            .draft_discard(&account, DraftHandle(old_id))
+            .draft_discard(&account, DraftHandle(handle))
             .await
     {
-        log::warn!("draft_sync: discard previous IMAP draft for {draft_id} failed: {e}");
+        log::warn!("draft_sync: discard superseded draft for {draft_id} failed: {e}");
     }
 
     crate::mcp::notify_mailbox_changed(state, account_id).await;
+}
+
+/// A trash move can retire a pending draft while IMAP is creating its
+/// replacement. Decide which handle to discard on the same writer turn
+/// as recording the new handle. Never discard an in-place update.
+pub(crate) fn finish_push(
+    conn: &impl db::db::WriteTarget,
+    draft: &DbLocalDraft,
+    remote_id: String,
+    replaced: Option<String>,
+) -> Result<Option<String>, String> {
+    use db::db::queries_extra::{db_get_local_draft_sync, mark_draft_synced_if_unmodified_sync};
+    let current = db_get_local_draft_sync(conn, &draft.id)?;
+    if !current.as_ref().is_some_and(|row| {
+        row.account_id == draft.account_id
+            && row.sync_status == "pending"
+            && row.remote_draft_id == draft.remote_draft_id
+    }) {
+        return Ok((draft.remote_draft_id.as_deref() != Some(&remote_id)).then_some(remote_id));
+    }
+    mark_draft_synced_if_unmodified_sync(conn, &draft.id, &remote_id, draft.updated_at)?;
+    Ok(replaced.filter(|old| *old != remote_id))
 }
 
 fn is_empty_draft(draft: &DbLocalDraft) -> bool {

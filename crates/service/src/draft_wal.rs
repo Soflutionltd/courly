@@ -12,11 +12,9 @@
 //!   process kill mid-write leaves at most one partial trailing
 //!   line on disk. The drainer skips any unparseable line (logs a
 //!   warning) and continues.
-//! - SQLite's `ON CONFLICT(id) DO UPDATE` (in `db_save_local_draft_sync`)
-//!   makes a duplicate replay a no-op. A crash mid-drain that left
-//!   N rows persisted and the rest unprocessed is safe to re-run -
-//!   the persisted rows update with the same payload, the
-//!   unprocessed rows insert.
+//! - Each entry is a complete snapshot. Only the last valid snapshot per
+//!   draft matters. Replaying a saved snapshot as pending would recreate
+//!   a synchronized draft after its message was moved to Trash.
 //! - On successful drain the active WAL is renamed aside to
 //!   `drafts.wal.replayed.<epoch_ms>`. A repeat boot finds no
 //!   active WAL (the rename target is ignored on subsequent
@@ -66,6 +64,26 @@ pub(crate) fn persist(
     db_save_local_draft_sync(conn, params)
 }
 
+// The provider assigns its handle after saving. Its absence from a UI
+// snapshot is not a user edit, and timestamps alone cannot order same-second edits.
+fn matches_saved_content(
+    draft: &SaveLocalDraftParams,
+    saved: &db::db::types::DbLocalDraft,
+) -> bool {
+    draft.to_addresses == saved.to_addresses
+        && draft.cc_addresses == saved.cc_addresses
+        && draft.bcc_addresses == saved.bcc_addresses
+        && draft.subject == saved.subject
+        && draft.body_html == saved.body_html
+        && draft.reply_to_message_id == saved.reply_to_message_id
+        && draft.thread_id == saved.thread_id
+        && draft.from_email == saved.from_email
+        && draft.signature_id == saved.signature_id
+        && draft.attachments == saved.attachments
+        && draft.signature_separator_index == saved.signature_separator_index
+        && (draft.remote_draft_id.is_none() || draft.remote_draft_id == saved.remote_draft_id)
+}
+
 /// Drain the WAL, replaying entries into `local_drafts`.
 ///
 /// Returns the count of entries persisted (excluding skipped
@@ -81,7 +99,7 @@ pub(crate) fn drain(conn: &impl WriteTarget, data_dir: &Path) -> Result<usize, S
         Err(e) => return Err(format!("open {}: {e}", path.display())),
     };
     let reader = BufReader::new(file);
-    let mut replayed: usize = 0;
+    let mut latest = std::collections::HashMap::new();
     for (idx, line_result) in reader.lines().enumerate() {
         let line = match line_result {
             Ok(l) => l,
@@ -103,10 +121,31 @@ pub(crate) fn drain(conn: &impl WriteTarget, data_dir: &Path) -> Result<usize, S
                 continue;
             }
         };
-        if let Err(e) = persist(conn, &entry.params) {
+        latest.insert(
+            (entry.params.account_id.clone(), entry.params.id.clone()),
+            (idx, entry.params),
+        );
+    }
+    let mut snapshots: Vec<_> = latest.into_values().collect();
+    snapshots.sort_unstable_by_key(|(index, _)| *index);
+    let mut replayed = 0;
+    for (_, draft) in snapshots {
+        if let Some(saved) = db::db::queries_extra::db_get_local_draft_sync(conn, &draft.id)? {
+            if saved.account_id != draft.account_id {
+                log::warn!(
+                    "drafts.wal: skipping mismatched account for draft {}",
+                    draft.id
+                );
+                continue;
+            }
+            if saved.sync_status == "synced" && matches_saved_content(&draft, &saved) {
+                continue;
+            }
+        }
+        if let Err(e) = persist(conn, &draft) {
             log::warn!(
                 "drafts.wal: replay of draft {} failed: {e}; continuing",
-                entry.params.id,
+                draft.id,
             );
             continue;
         }
@@ -338,5 +377,78 @@ mod tests {
         assert_eq!(subject_of(&pool, "dup").as_deref(), Some("second"));
         assert_eq!(subject_of(&pool, "new").as_deref(), Some("first-new"));
         assert_eq!(subject_of(&pool, "third").as_deref(), Some("third-new"));
+    }
+
+    #[test]
+    fn restart_does_not_republish_a_synced_draft_after_trash() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pool = fresh_pool(dir.path());
+        let entries = [
+            WalEntry {
+                epoch_ms: 10,
+                params: fresh_params("draft", "first edit"),
+            },
+            WalEntry {
+                epoch_ms: 11,
+                params: fresh_params("draft", "final edit"),
+            },
+        ];
+        write_wal_lines(dir.path(), &entries);
+        pool.with_write_sync(|conn| {
+            persist(conn, &entries[1].params)?;
+            conn.execute(
+                "UPDATE local_drafts SET remote_draft_id = 'remote', sync_status = 'synced' WHERE id = 'draft'",
+                [],
+            ).map_err(|error| error.to_string())?;
+            // Trashing the synchronized message does not edit the local shadow.
+            drain(conn, dir.path())?;
+            let pending = db::db::queries_extra::get_all_pending_draft_ids_sync(conn)?;
+            assert!(pending.is_empty(), "a startup push would recreate the trashed draft");
+            Ok(())
+        }).expect("replay saved draft");
+        let mut edited = fresh_params("draft", "final edit");
+        edited.body_html = Some("<p>unsaved change</p>".into());
+        write_wal_lines(
+            dir.path(),
+            &[WalEntry {
+                epoch_ms: 12,
+                params: edited,
+            }],
+        );
+        pool.with_write_sync(|conn| {
+            drain(conn, dir.path())?;
+            let pending = db::db::queries_extra::get_all_pending_draft_ids_sync(conn)?;
+            assert_eq!(pending, vec![("acct-1".to_string(), "draft".to_string())]);
+            Ok(())
+        })
+        .expect("recover new edit");
+    }
+
+    #[test]
+    fn a_mismatched_account_does_not_block_recovery_of_other_drafts() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pool = fresh_pool(dir.path());
+        let mut wrong = fresh_params("original", "wrong");
+        wrong.account_id = "other".into();
+        write_wal_lines(
+            dir.path(),
+            &[
+                WalEntry {
+                    epoch_ms: 1,
+                    params: wrong,
+                },
+                WalEntry {
+                    epoch_ms: 2,
+                    params: fresh_params("second", "keep"),
+                },
+            ],
+        );
+        pool.with_write_sync(|conn| {
+            persist(conn, &fresh_params("original", "first"))?;
+            drain(conn, dir.path())
+        })
+        .expect("recover independent edits");
+        assert_eq!(subject_of(&pool, "original").as_deref(), Some("first"));
+        assert_eq!(subject_of(&pool, "second").as_deref(), Some("keep"));
     }
 }

@@ -6,6 +6,14 @@ use crate::{Message, ReadyApp};
 
 use rtsk::db::queries_extra::SaveLocalDraftParams;
 
+// Only local persistence is serialized. The Service uploads in the background.
+// Dropping the sender also unblocks waiters on a failed or cancelled save.
+async fn after_saves(previous: Option<tokio::sync::watch::Receiver<()>>) {
+    if let Some(mut pending) = previous {
+        let _ = pending.changed().await;
+    }
+}
+
 /// Convert token input tokens into a comma-separated string of email addresses.
 fn tokens_to_csv(tokens: &[crate::ui::token_input::Token]) -> Option<String> {
     let emails = crate::ui::token_input::recipient_addresses(tokens);
@@ -220,8 +228,12 @@ impl ReadyApp {
             latest.retain(|kept| kept.id != params.id);
             latest.push(params);
         }
+        let (done, pending) = tokio::sync::watch::channel(());
+        let previous = self.draft_save_barrier.replace(pending);
         Task::perform(
             async move {
+                let _done = done;
+                after_saves(previous).await;
                 for params in latest {
                     let draft_json = serde_json::to_string(&params).map_err(|e| e.to_string())?;
                     client
@@ -244,6 +256,7 @@ impl ReadyApp {
                 "APP_DATA_DIR not set".to_string()
             )));
         };
+        self.drafts_to_save.retain(|params| params.id != draft_id);
         self.legacy_draft_files
             .retain(|entry| entry.draft_id != draft_id);
         if let Err(error) = draft_wal::forget(data_dir, &draft_id) {
@@ -254,8 +267,10 @@ impl ReadyApp {
                 Err("service unavailable".to_string()),
             ));
         };
+        let previous = self.draft_save_barrier.clone();
         Task::perform(
             async move {
+                after_saves(previous).await;
                 client
                     .delete_draft(account_id, draft_id.clone())
                     .await
@@ -292,5 +307,18 @@ impl ReadyApp {
             tasks.push(self.save_compose_draft(win_id));
         }
         Task::batch(tasks)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn draft_delete_waits_for_dispatched_saves_even_if_polled_first() {
+        let (done, pending) = tokio::sync::watch::channel(());
+        let mut deletion = std::pin::pin!(super::after_saves(Some(pending)));
+        assert!(iced::futures::poll!(&mut deletion).is_pending());
+        drop(done);
+        assert!(iced::futures::poll!(&mut deletion).is_ready());
+        super::after_saves(None).await;
     }
 }

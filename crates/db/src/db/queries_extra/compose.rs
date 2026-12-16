@@ -501,10 +501,21 @@ pub async fn db_get_local_draft(
     db: &WriterPool,
     id: String,
 ) -> Result<Option<DbLocalDraft>, String> {
-    db.with_write(move |conn| {
-        query_one::<DbLocalDraft>(conn, "SELECT * FROM local_drafts WHERE id = ?1", &[&id])
-    })
-    .await
+    db.with_write(move |conn| db_get_local_draft_sync(conn, &id))
+        .await
+}
+
+pub fn db_get_local_draft_sync(
+    conn: &impl WriteTarget,
+    id: &str,
+) -> Result<Option<DbLocalDraft>, String> {
+    conn.query_row(
+        "SELECT * FROM local_drafts WHERE id = ?1",
+        params![id],
+        DbLocalDraft::from_row,
+    )
+    .optional()
+    .map_err(|error| error.to_string())
 }
 
 pub async fn db_get_unsynced_drafts(
