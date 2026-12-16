@@ -74,14 +74,31 @@ pub fn db_pending_ops_enqueue_sync(
     params_json: &str,
     max_retries: i64,
 ) -> Result<(), String> {
+    // A mixed conversation can have opposite junk moves waiting for
+    // different messages. Supersede only the ids in the newer request.
+    let scoped_junk = operation_type == "spam"
+        && serde_json::from_str::<serde_json::Value>(params_json)
+            .is_ok_and(|params| params["messageIds"].is_array());
+    if scoped_junk {
+        conn.execute(
+            "UPDATE pending_operations SET params = json_set(params, '$.messageIds',
+               (SELECT json_group_array(value) FROM json_each(params,'$.messageIds')
+                WHERE value NOT IN (SELECT value FROM json_each(?3,'$.messageIds'))))
+             WHERE account_id=?1 AND resource_id=?2 AND operation_type='spam'
+               AND status IN ('pending','executing') AND json_type(params,'$.messageIds')='array'",
+            params![account_id, resource_id, params_json],
+        )
+        .map_err(|e| format!("update pending spam messages: {e}"))?;
+    }
     // Replace any existing pending/executing op for this resource+type.
     // This prevents duplicates AND ensures directional actions (spam,
     // star, markRead) get their params updated to the latest intent.
     conn.execute(
         "DELETE FROM pending_operations \
          WHERE account_id = ?1 AND resource_id = ?2 AND operation_type = ?3 \
-           AND status IN ('pending', 'executing')",
-        params![account_id, resource_id, operation_type],
+           AND status IN ('pending', 'executing') \
+           AND (?4 = 0 OR coalesce(json_array_length(params, '$.messageIds'), 0) = 0)",
+        params![account_id, resource_id, operation_type, scoped_junk],
     )
     .map_err(|e| format!("replace pending op: {e}"))?;
 
@@ -371,6 +388,40 @@ mod boot_recovery_tests {
 
     fn write(conn: &Connection) -> crate::db::WriteConn<'_> {
         crate::db::WriteConn::from_raw(conn)
+    }
+
+    #[test]
+    fn separate_junk_moves_in_one_conversation_survive_offline() {
+        let conn = make_conn();
+        let db = write(&conn);
+        for (id, params) in [
+            ("first", r#"{"isSpam":true,"messageIds":["a","b"]}"#),
+            ("second", r#"{"isSpam":false,"messageIds":["a"]}"#),
+            ("last", r#"{"isSpam":false,"messageIds":["a"]}"#),
+        ] {
+            db_pending_ops_enqueue_sync(&db, id, "acc", "spam", "mixed", params, 10)
+                .expect("queue");
+        }
+        let rows: Vec<_> = conn
+            .prepare("SELECT id,params FROM pending_operations ORDER BY id")
+            .expect("statement")
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .expect("rows")
+            .collect::<Result<_, _>>()
+            .expect("collect");
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    "first".into(),
+                    r#"{"isSpam":true,"messageIds":["b"]}"#.into()
+                ),
+                (
+                    "last".into(),
+                    r#"{"isSpam":false,"messageIds":["a"]}"#.into()
+                )
+            ]
+        );
     }
 
     #[test]

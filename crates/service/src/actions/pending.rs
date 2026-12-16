@@ -22,7 +22,8 @@ const MESSAGE_IDS_PARAM: &str = "messageIds";
 
 /// `params_json` with the messages the op is aimed at added to it.
 ///
-/// The queue keeps one op per (thread, type): a second op of the same type
+/// Except for scoped junk moves, the queue keeps one op per (thread, type):
+/// a second op of the same type
 /// aimed at other messages of the same thread replaces the first. The next
 /// sync then brings back what the first did not reach on the server.
 fn with_message_ids(params_json: &str, message_ids: &[String]) -> String {

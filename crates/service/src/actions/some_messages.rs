@@ -66,6 +66,11 @@ pub(crate) async fn write(
     message_ids: &[String],
 ) -> Result<bool, ActionError> {
     ctx.verify_thread_exists(account_id, thread_id)?;
+    // A queued junk move has already committed the local change. Returning
+    // NoOp on a retry would drop it before the provider ever received it.
+    if ctx.suppress_pending_enqueue && matches!(op, MailOperation::SetSpam { .. }) {
+        return Ok(true);
+    }
     let change = message_change(op)?;
     let ids = serde_json::to_string(message_ids)
         .map_err(|e| ActionError::db(format!("serialize message ids: {e}")))?;
