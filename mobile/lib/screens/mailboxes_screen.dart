@@ -4,8 +4,10 @@ import 'package:courly_mobile/screens/inbox_screen.dart';
 import 'package:courly_mobile/src/rust/api/mailbox.dart';
 import 'package:courly_mobile/widgets/account_avatar.dart';
 import 'package:courly_mobile/widgets/glass.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 /// The mailboxes page, as in Apple Mail: every inbox together and each
 /// account's own, then one section per account with its other folders,
@@ -187,6 +189,15 @@ class _MailboxesScreenState extends State<MailboxesScreen> {
                 onTap: _addAccount,
                 showChevron: false,
               ),
+              _MailboxRow(
+                key: const Key('courly-privacy'),
+                leading: _RoundIcon(
+                  icon: LucideIcons.shieldCheck,
+                  color: scheme.onSurfaceVariant,
+                ),
+                title: _PrivacyLabels.of(context).title,
+                onTap: () => _openPrivacyPolicy(context),
+              ),
             ],
           ),
         ],
@@ -327,4 +338,43 @@ class _RoundIcon extends StatelessWidget {
       child: Icon(icon, size: 17, color: color),
     );
   }
+}
+
+const _policyUrl =
+    'https://github.com/Soflutionltd/privacy/blob/wip/courly-mobile/courly-mobile.md';
+
+enum _PrivacyLabels {
+  en('Privacy policy', 'Could not open the privacy policy.'),
+  fr(
+    'Politique de confidentialité',
+    'Impossible d’ouvrir la politique de confidentialité.',
+  );
+
+  const _PrivacyLabels(this.title, this.failure);
+  final String title;
+  final String failure;
+
+  static _PrivacyLabels of(BuildContext context) {
+    final language = View.of(context).platformDispatcher.locale.languageCode;
+    return language == 'fr' ? fr : en;
+  }
+}
+
+Future<void> _openPrivacyPolicy(BuildContext context) async {
+  try {
+    if (await launchUrl(
+      Uri.parse(_policyUrl),
+      mode: LaunchMode.externalApplication,
+    )) {
+      return;
+    }
+  } on PlatformException {
+    // The operating system could not hand the URL to a browser.
+  }
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text('${_PrivacyLabels.of(context).failure} $_policyUrl'),
+    ),
+  );
 }
