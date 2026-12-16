@@ -296,8 +296,10 @@ pub async fn db_resolve_signature_for_compose(
                 )
                 .ok();
             if let Some(sig_id) = alias_sig_id {
-                let sql = format!("SELECT {SIG_COLS} FROM signatures WHERE id = ?1 LIMIT 1");
-                if let Some(sig) = query_one::<DbSignature>(conn, &sql, &[&sig_id])? {
+                let sql = format!(
+                    "SELECT {SIG_COLS} FROM signatures WHERE id = ?1 AND account_id = ?2 LIMIT 1"
+                );
+                if let Some(sig) = query_one::<DbSignature>(conn, &sql, &[&sig_id, &account_id])? {
                     return Ok(Some(sig));
                 }
             }
