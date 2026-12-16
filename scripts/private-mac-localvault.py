@@ -24,7 +24,7 @@ def require(condition, reason):
 
 
 def receive():
-    with tempfile.TemporaryDirectory(dir=Path("target").resolve(), prefix="lv-") as directory:
+    with tempfile.TemporaryDirectory(dir=(Path.home() / "Library/Caches").resolve(), prefix="lv-") as directory:
         path = str(Path(directory) / "attachment.sock")
         with socket.socket(socket.AF_UNIX) as server:
             require(len(os.fsencode(path)) < 104, "The project path is too long for a private socket")
