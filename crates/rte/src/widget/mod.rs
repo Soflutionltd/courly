@@ -793,8 +793,7 @@ impl<Message> RichTextEditor<'_, Message> {
 
         let entry = placed.cache.get(focus.block_index)?;
         let paragraph = entry.paragraph()?;
-        let caret = grapheme_pixel_position(paragraph, focus.offset);
-        let line_height = paragraph_line_height_px(paragraph);
+        let (caret, line_height) = caret_geometry(paragraph, focus.offset);
         let x = match widget_state.vertical_x {
             Some((at, x)) if at == focus => x,
             _ => caret.x + x_offset(focus.block_index)?,
@@ -1293,14 +1292,7 @@ impl<Message> RichTextEditor<'_, Message> {
                 let Some(background) = run.format.background else {
                     continue;
                 };
-                let rects = compute_selection_rects(
-                    paragraph,
-                    start,
-                    offset,
-                    origin_x,
-                    origin_y,
-                    text_bounds.width,
-                );
+                let rects = compute_selection_rects(paragraph, start, offset, origin_x, origin_y);
                 for rect in &rects {
                     renderer.fill_quad(
                         renderer::Quad {
@@ -1345,7 +1337,6 @@ impl<Message> RichTextEditor<'_, Message> {
                 end,
                 text_bounds.x + block_content_x_offset(block) + entry.x_shift(),
                 text_bounds.y + entry.y_offset(),
-                text_bounds.width,
             );
             for rect in &rects {
                 let y = rect.y + rect.height - MARK_DOT;
@@ -1642,6 +1633,13 @@ impl<Message> RichTextEditor<'_, Message> {
             }
 
             let sel_rects: Vec<SelectionRect> = match (kind, entry.paragraph()) {
+                (BlockSelectionKind::Full, Some(paragraph))
+                    if document
+                        .block(*block_idx)
+                        .is_some_and(|block| block.char_len() > 0) =>
+                {
+                    compute_selection_rects(paragraph, 0, usize::MAX, para_origin_x, block_y)
+                }
                 (BlockSelectionKind::Full, _) => {
                     vec![SelectionRect {
                         x: text_bounds.x,
@@ -1662,7 +1660,6 @@ impl<Message> RichTextEditor<'_, Message> {
                     *end_offset,
                     para_origin_x,
                     block_y,
-                    text_bounds.width,
                 ),
                 (BlockSelectionKind::First { start_offset }, Some(paragraph)) => {
                     compute_selection_rects(
@@ -1671,18 +1668,10 @@ impl<Message> RichTextEditor<'_, Message> {
                         usize::MAX,
                         para_origin_x,
                         block_y,
-                        text_bounds.width,
                     )
                 }
                 (BlockSelectionKind::Last { end_offset }, Some(paragraph)) => {
-                    compute_selection_rects(
-                        paragraph,
-                        0,
-                        *end_offset,
-                        para_origin_x,
-                        block_y,
-                        text_bounds.width,
-                    )
+                    compute_selection_rects(paragraph, 0, *end_offset, para_origin_x, block_y)
                 }
                 (_, None) => {
                     vec![SelectionRect {
@@ -1752,8 +1741,7 @@ impl<Message> RichTextEditor<'_, Message> {
             let x = if pos.offset == 0 { 0.0 } else { size.width };
             (para_origin_x + x, para_origin_y, size.height)
         } else if let Some(paragraph) = entry.paragraph() {
-            let gp = grapheme_pixel_position(paragraph, pos.offset);
-            let lh = paragraph_line_height_px(paragraph);
+            let (gp, lh) = caret_geometry(paragraph, pos.offset);
             (para_origin_x + gp.x, para_origin_y + gp.y, lh)
         } else {
             let lh = render::body_font_size() * render::LINE_HEIGHT_MULTIPLIER;
@@ -1881,8 +1869,8 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for RichTextEditor<'_
                     let lh = writing_line_height();
                     (total_height - entry.y_offset() - lh, lh)
                 } else if let Some(para) = entry.paragraph() {
-                    let glyph_pos = grapheme_pixel_position(para, focus_pos.offset);
-                    (glyph_pos.y, paragraph_line_height_px(para))
+                    let (glyph_pos, height) = caret_geometry(para, focus_pos.offset);
+                    (glyph_pos.y, height)
                 } else {
                     (
                         0.0,
@@ -2127,13 +2115,21 @@ fn find_line_for_offset(paragraph: &IcedParagraph, char_offset: usize) -> LineIn
     best
 }
 
-/// Compute the pixel position of a character offset within a paragraph.
-/// Returns a point relative to the paragraph origin, or `(0, 0)` as fallback.
-fn grapheme_pixel_position(paragraph: &IcedParagraph, char_offset: usize) -> Point {
+/// Caret position and height in the shaped line, in logical pixels.
+fn caret_geometry(paragraph: &IcedParagraph, char_offset: usize) -> (Point, f32) {
     let line_info = find_line_for_offset(paragraph, char_offset);
     let within_line = char_offset.saturating_sub(line_info.start_offset);
 
-    grapheme_position(paragraph, line_info.line, within_line).unwrap_or(Point::ORIGIN)
+    let point = grapheme_position(paragraph, line_info.line, within_line).unwrap_or(Point::ORIGIN);
+    let height = paragraph
+        .buffer()
+        .layout_runs()
+        .nth(line_info.line)
+        .map_or_else(
+            || paragraph_line_height_px(paragraph),
+            |run| run.line_height / paragraph.hint_factor().unwrap_or(1.),
+        );
+    (point, height)
 }
 
 /// Pixel position of the `index`-th grapheme on visual line `line`.
@@ -2191,78 +2187,45 @@ fn grapheme_position(paragraph: &IcedParagraph, line: usize, index: usize) -> Op
 
 // ── Selection rectangle computation ─────────────────────
 
-/// Compute per-line selection rectangles for a partial selection within a block.
-///
-/// `start_offset` and `end_offset` are character offsets within the block.
-/// `para_origin_x` / `para_origin_y` are the absolute pixel positions of the
-/// paragraph origin. `available_width` is the full text area width.
-///
-/// Returns a list of `SelectionRect`s, one per visual line that intersects the
-/// selection range.
+/// Convert document graphemes to byte offsets once per logical line. Use the
+/// same shaped runs as the renderer for wraps, alignment and mixed font sizes.
 fn compute_selection_rects(
     paragraph: &IcedParagraph,
     start_offset: usize,
     end_offset: usize,
     para_origin_x: f32,
     para_origin_y: f32,
-    available_width: f32,
 ) -> Vec<SelectionRect> {
-    let line_height_px = paragraph_line_height_px(paragraph);
-    let line_starts = build_line_starts(paragraph);
-    let line_count = line_starts.len();
+    use crate::document::{text_len, text_to_byte_offset};
+    use iced::advanced::graphics::text::cosmic_text::Cursor;
+
+    let scale = paragraph.hint_factor().unwrap_or(1.);
     let mut rects = Vec::new();
-
-    for (i, &(line_idx, line_start)) in line_starts.iter().enumerate() {
-        // Determine the character range for this line.
-        let line_end = if i + 1 < line_count {
-            line_starts[i + 1].1
-        } else {
-            usize::MAX // last line extends to end of block
-        };
-
-        // Skip lines that don't overlap the selection.
-        if line_start >= end_offset || line_end <= start_offset {
-            continue;
+    let mut offsets = None;
+    let mut line_start = 0;
+    for run in paragraph.buffer().layout_runs() {
+        if offsets.is_none_or(|(line, _, _)| line != run.line_i) {
+            if line_start >= end_offset {
+                break;
+            }
+            let start = text_to_byte_offset(run.text, start_offset.saturating_sub(line_start));
+            let end = text_to_byte_offset(run.text, end_offset.saturating_sub(line_start));
+            offsets = Some((run.line_i, start, end));
+            line_start += text_len(run.text) + 1;
         }
-
-        let line_y = para_origin_y + line_idx as f32 * line_height_px;
-
-        // Determine x-coordinates for this line's selection portion.
-        let sel_start_in_line = start_offset.max(line_start);
-        let sel_end_in_line = end_offset.min(line_end);
-
-        let x_start = if sel_start_in_line <= line_start {
-            // Selection starts at or before this line - use left edge.
-            para_origin_x
-        } else {
-            let within_line = sel_start_in_line.saturating_sub(line_start);
-            let pos = grapheme_position(paragraph, line_idx, within_line).unwrap_or(Point::ORIGIN);
-            para_origin_x + pos.x
-        };
-
-        let x_end = if sel_end_in_line >= line_end {
-            // Selection extends to or past the end of this line - use right edge.
-            // This covers both middle lines (where line_end is the next line's
-            // start) and the last line when end_offset >= the block's char count
-            // (or is usize::MAX, as used by BlockSelectionKind::First).
-            para_origin_x + available_width
-        } else {
-            let within_line = sel_end_in_line.saturating_sub(line_start);
-            let pos = grapheme_position(paragraph, line_idx, within_line).unwrap_or(Point::ORIGIN);
-            para_origin_x + pos.x
-        };
-
-        let width = (x_end - x_start).max(0.0);
-        if width > 0.0 {
-            rects.push(SelectionRect {
-                x: x_start,
-                y: line_y,
-                width,
-                height: line_height_px,
-            });
+        if let Some((line, start, end)) = offsets
+            && start < end
+        {
+            for (left, width) in run.highlight(Cursor::new(line, start), Cursor::new(line, end)) {
+                rects.push(SelectionRect {
+                    x: para_origin_x + left / scale,
+                    y: para_origin_y + run.line_top / scale,
+                    width: width / scale,
+                    height: run.line_height / scale,
+                });
+            }
         }
     }
-
     rects
 }
 
@@ -2503,6 +2466,43 @@ impl<'a, Message: 'a> From<RichTextEditor<'a, Message>>
 mod tests {
     use super::{is_content_sized, scrolled_offset};
     use iced::Length;
+
+    #[test]
+    fn selection_and_caret_follow_the_shaped_lines() {
+        use super::*;
+        let state = EditorState::from_html(
+            r#"<h1 style="text-align:center;font:46px Georgia">Un été à Calvi</h1><p>Été<br><span style="font-size:38px">Évasion à la mer</span></p>"#,
+        );
+        let mut cache = ParagraphCache::<IcedParagraph>::default();
+        cache.layout(
+            &state.document.blocks,
+            190.,
+            Font::DEFAULT,
+            Color::BLACK,
+            Color::BLACK,
+            &|_| None,
+        );
+        let mut large = false;
+        for index in 0..2 {
+            let paragraph = cache.get(index).expect("block").paragraph().expect("text");
+            let rects = compute_selection_rects(paragraph, 0, usize::MAX, 10., 17.);
+            let scale = paragraph.hint_factor().unwrap_or(1.);
+            let lines = paragraph.buffer().layout_runs().collect::<Vec<_>>();
+            assert_eq!(rects.len(), lines.len());
+            assert!(lines.len() > 1);
+            for (rect, line) in rects.iter().zip(lines) {
+                large |= rect.height > paragraph_line_height_px(paragraph) + 5.;
+                assert!((rect.y - 17. - line.line_top / scale).abs() < 0.1);
+                assert!((rect.height - line.line_height / scale).abs() < 0.1);
+                assert!((rect.width - line.line_w / scale).abs() < 1.);
+                let offset = offset_of_byte(paragraph, line.line_i, line.glyphs[0].start);
+                let (point, height) = caret_geometry(paragraph, offset);
+                assert!((point.y + 17. - rect.y).abs() < 0.1);
+                assert!((height - rect.height).abs() < 0.1);
+            }
+        }
+        assert!(large);
+    }
 
     #[test]
     fn blank_rows_after_a_wrapped_paragraph_work_by_mouse_and_keyboard() {
