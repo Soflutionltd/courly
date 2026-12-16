@@ -216,6 +216,23 @@
     const personalized = await p.evaluate(() => window.sent.at(-1))
     assert.equal(personalized.subject, "Alex")
     assert.equal(personalized.html, "<p>Hello Alex</p>")
+    await start({
+      ...payload,
+      mode: "edit",
+      selected: "demo",
+      templates: [{ ...item, html: "<p>First</p>" }],
+    })
+    const updateText = (label) =>
+      frame.locator("p").evaluate((paragraph, value) => {
+        paragraph.textContent = value
+        paragraph.dispatchEvent(new Event("input", { bubbles: true }))
+      }, label)
+    await updateText("Changed")
+    await click("export")
+    assert.equal(await p.evaluate(() => window.sent.at(-1).html), "<p>Changed</p>")
+    await updateText("First")
+    await click("save")
+    assert.equal(await p.evaluate(() => window.sent.at(-1).html), "<p>First</p>")
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
