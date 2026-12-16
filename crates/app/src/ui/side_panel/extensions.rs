@@ -307,16 +307,6 @@ fn catalog_content(
             .style(theme::ButtonClass::Primary.style()),
         );
     }
-    let install = || {
-        action(
-            t!("ext.install").into_owned(),
-            Action::Install(TEMPLATES.into()),
-        )
-        .style(theme::ButtonClass::Primary.style())
-    };
-    if azur && state.templates == Status::Absent {
-        title = title.push(install());
-    }
     let version = text(if let Some(p) = state.packages.get(TEMPLATES) {
         t!("ext.version", version = p.current.manifest.version.as_str()).into_owned()
     } else if state.migrate {
@@ -347,9 +337,13 @@ fn catalog_content(
         list = list.push(text(t!("ext.save_failed")));
     }
     if state.templates == Status::Absent {
-        if !azur {
-            list = list.push(install());
-        }
+        list = list.push(
+            action(
+                t!("ext.install").into_owned(),
+                Action::Install(TEMPLATES.into()),
+            )
+            .style(theme::ButtonClass::Primary.style()),
+        );
     } else {
         list = list.push(toggle(t!("ext.enabled"), state.enabled(), Change::Enable));
         if state.enabled() {
