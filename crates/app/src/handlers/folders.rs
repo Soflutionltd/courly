@@ -147,6 +147,37 @@ impl ReadyApp {
                 folder_id,
                 old_name: name,
             },
+            FolderCommand::MoveInto {
+                account_id,
+                folder_id,
+                parent_id,
+            } => {
+                let Some(client) = self.service_client.clone() else {
+                    self.status_bar.show_confirmation(
+                        t!("main.folder_dialog.service_not_connected").into_owned(),
+                    );
+                    return Task::none();
+                };
+                let params = FolderMoveParams {
+                    account_id,
+                    folder_id,
+                    parent_id: Some(parent_id.clone()),
+                };
+                return Task::perform(
+                    async move {
+                        client
+                            .move_folder(params)
+                            .await
+                            .map_err(|error| error.to_string())
+                    },
+                    move |outcome| {
+                        Message::FolderDialog(FolderDialogMessage::DropDone {
+                            parent_id: parent_id.clone(),
+                            outcome,
+                        })
+                    },
+                );
+            }
             FolderCommand::Move {
                 account_id,
                 folder_id,
@@ -197,28 +228,33 @@ impl ReadyApp {
     }
 
     pub(crate) fn handle_folder_dialog(&mut self, msg: FolderDialogMessage) -> Task<Message> {
-        let Some(dialog) = self.folder_dialog.as_mut() else {
-            return Task::none();
-        };
-        match msg {
-            FolderDialogMessage::NameChanged(name) => {
+        match (self.folder_dialog.as_mut(), msg) {
+            (_, FolderDialogMessage::DropDone { parent_id, outcome }) => match outcome {
+                Ok(()) => {
+                    self.sidebar.collapsed_folders.remove(&parent_id);
+                    return self.load_navigation_and_threads();
+                }
+                Err(error) => self.status_bar.show_confirmation(error),
+            },
+            (None, _) => return Task::none(),
+            (Some(dialog), FolderDialogMessage::NameChanged(name)) => {
                 if !dialog.pending {
                     dialog.name = name;
                 }
             }
-            FolderDialogMessage::Pick(index) => {
+            (Some(dialog), FolderDialogMessage::Pick(index)) => {
                 if let FolderDialogKind::Move { picked, .. } = &mut dialog.kind
                     && !dialog.pending
                 {
                     *picked = Some(index);
                 }
             }
-            FolderDialogMessage::Cancel => {
+            (Some(dialog), FolderDialogMessage::Cancel) => {
                 if !dialog.pending {
                     self.folder_dialog = None;
                 }
             }
-            FolderDialogMessage::Submit => {
+            (Some(dialog), FolderDialogMessage::Submit) => {
                 if !dialog.can_submit() {
                     return Task::none();
                 }
@@ -236,11 +272,11 @@ impl ReadyApp {
                     Message::FolderDialog(FolderDialogMessage::Done(result))
                 });
             }
-            FolderDialogMessage::Done(Err(error)) => {
+            (Some(dialog), FolderDialogMessage::Done(Err(error))) => {
                 dialog.pending = false;
                 dialog.error = Some(error);
             }
-            FolderDialogMessage::Done(Ok(done)) => {
+            (Some(_), FolderDialogMessage::Done(Ok(done))) => {
                 let Some(dialog) = self.folder_dialog.take() else {
                     return Task::none();
                 };
@@ -264,6 +300,21 @@ impl ReadyApp {
                 if selected(folder_id) =>
             {
                 self.sidebar.selection = SidebarSelection::ProviderFolder(FolderId::from(new_id));
+            }
+            (
+                FolderDialogKind::Move {
+                    targets,
+                    picked: Some(index),
+                    ..
+                },
+                _,
+            ) => {
+                if let Some(parent) = targets
+                    .get(*index)
+                    .and_then(|target| target.parent_id.as_ref())
+                {
+                    self.sidebar.collapsed_folders.remove(parent);
+                }
             }
             (FolderDialogKind::Delete { folder_id, .. }, _) if selected(folder_id) => {
                 self.sidebar.selection = SidebarSelection::Inbox;

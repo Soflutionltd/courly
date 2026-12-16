@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use iced::widget::{Space, button, container, mouse_area, row, text};
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Element, Length, Task};
 
 use crate::icon;
 use crate::ui::layout::*;
@@ -13,8 +13,12 @@ use rtsk::scope::ViewScope;
 use types::{FolderId, SidebarSelection};
 
 use super::nav::{FolderMenu, MenuFolder};
+use super::order::{self, SidebarEntry};
 use super::search_here::build_search_here_user_folder_prefix;
-use super::{MoveTarget, RowMenuAnchor, Sidebar, SidebarMessage, SidebarTextSize};
+use super::{
+    FolderCommand, FolderZone, MoveTarget, RowMenuAnchor, Sidebar, SidebarEvent, SidebarMessage,
+    SidebarTextSize,
+};
 
 /// A node in the depth-first tree traversal.
 struct TreeNode<'a> {
@@ -284,7 +288,8 @@ fn folder_row<'a>(
     tree_state: Option<(bool, bool)>,
 ) -> Element<'a, SidebarMessage> {
     let active = is_folder_active(sidebar, scope, folder);
-    let label_btn: Element<'_, SidebarMessage> = button(folder_row_content(
+    let entry = SidebarEntry::Folder(folder.id.clone());
+    let hit = mouse_area(folder_row_content(
         folder,
         indent,
         tree_state,
@@ -292,14 +297,17 @@ fn folder_row<'a>(
         sidebar.text_size,
         sidebar.density,
     ))
-    .on_press(SidebarMessage::SelectIn(
-        scope.clone(),
-        SidebarSelection::ProviderFolder(FolderId::from(folder.id.clone())),
-    ))
-    .padding(0)
-    .style(theme::ButtonClass::Nav { active }.style())
-    .width(Length::Fill)
-    .into();
+    .on_press(SidebarMessage::RowPress(scope.clone(), entry.clone()))
+    .on_release(SidebarMessage::RowRelease(scope.clone(), entry));
+    let label_btn: Element<'_, SidebarMessage> = button(hit)
+        .on_press(SidebarMessage::SelectIn(
+            scope.clone(),
+            SidebarSelection::ProviderFolder(FolderId::from(folder.id.clone())),
+        ))
+        .padding(0)
+        .style(theme::ButtonClass::Nav { active }.style())
+        .width(Length::Fill)
+        .into();
 
     let query_prefix = build_search_here_user_folder_prefix(&folder.name, sidebar, scope);
     let mut row_el: Element<'a, SidebarMessage> = mouse_area(label_btn)
@@ -320,6 +328,7 @@ fn folder_row<'a>(
             .width(Length::Fill)
             .into();
     }
+    row_el = drop_zones(sidebar, scope, &folder.id, false, row_el);
     let menu_open = matches!(
         &sidebar.row_menu,
         Some(RowMenuAnchor::Child { scope: menu_scope, folder_id, .. })
@@ -377,6 +386,88 @@ pub(crate) fn message_destinations(
 }
 
 impl Sidebar {
+    pub(super) fn personal_folder(&self, scope: &ViewScope, id: &str) -> Option<&NavigationFolder> {
+        let ViewScope::Account(account) = scope else {
+            return None;
+        };
+        self.section_nav(scope)?.folders.iter().find(|f| {
+            f.id == id
+                && matches!(f.folder_kind, FolderKind::AccountFolder)
+                && f.account_id.as_ref().is_none_or(|owner| owner == account)
+                && !order::is_outbox_name(&f.name)
+        })
+    }
+
+    fn can_nest(&self, scope: &ViewScope, source: &str, target: &str) -> bool {
+        let (Some(folder), Some(parent)) = (
+            self.personal_folder(scope, source),
+            self.personal_folder(scope, target),
+        ) else {
+            return false;
+        };
+        if folder.parent_id.as_deref() == Some(target)
+            || folder.rights.as_ref().and_then(|r| r.may_rename) == Some(false)
+            || parent.rights.as_ref().and_then(|r| r.may_create_child) == Some(false)
+        {
+            return false;
+        }
+        let Some(nav) = self.section_nav(scope) else {
+            return false;
+        };
+        let parents: HashMap<_, _> = nav
+            .folders
+            .iter()
+            .map(|f| (f.id.as_str(), f.parent_id.as_deref()))
+            .collect();
+        let mut next = Some(target);
+        for _ in 0..=parents.len() {
+            let Some(id) = next else { return true };
+            if id == source {
+                return false;
+            }
+            next = parents.get(id).copied().flatten();
+        }
+        false
+    }
+
+    pub(super) fn finish_personal_drag(
+        &mut self,
+        scope: &ViewScope,
+        from: &SidebarEntry,
+        target: &str,
+        zone: FolderZone,
+    ) -> (Task<SidebarMessage>, Option<SidebarEvent>) {
+        let (ViewScope::Account(account), SidebarEntry::Folder(source)) = (scope, from) else {
+            return (Task::none(), None);
+        };
+        if zone == FolderZone::Inside {
+            let event = self.can_nest(scope, source, target).then(|| {
+                SidebarEvent::Folder(FolderCommand::MoveInto {
+                    account_id: account.clone(),
+                    folder_id: source.clone(),
+                    parent_id: target.to_owned(),
+                })
+            });
+            return (Task::none(), event);
+        }
+        let mut order = super::nav::current_order(self, scope);
+        let Some(index) = order.iter().position(|e| e == from) else {
+            return (Task::none(), None);
+        };
+        let Some(dest) = order
+            .iter()
+            .position(|e| matches!(e, SidebarEntry::Folder(id) if id == target))
+        else {
+            return (Task::none(), None);
+        };
+        let to = dest + usize::from(zone == FolderZone::After) - usize::from(index < dest);
+        if index == to || source == target {
+            return (Task::none(), None);
+        }
+        order::move_entry(&mut order, index, to);
+        self.save_order(scope, order)
+    }
+
     /// Where `folder_id` can move: the top level, then every folder of the
     /// account outside its own subtree, in tree order.
     pub fn move_targets(&self, account_id: &str, folder_id: &str) -> Vec<MoveTarget> {
@@ -413,4 +504,62 @@ impl Sidebar {
         }
         targets
     }
+}
+
+/// The middle targets the provider folder. The narrow edges only arrange
+/// top-level rows locally. Use the actual row height at every density.
+pub(super) fn drop_zones<'a>(
+    sidebar: &Sidebar,
+    scope: &ViewScope,
+    id: &str,
+    root: bool,
+    base: Element<'a, SidebarMessage>,
+) -> Element<'a, SidebarMessage> {
+    let Some(drag) = sidebar
+        .drag
+        .as_ref()
+        .filter(|d| d.personal && d.scope == *scope)
+    else {
+        return base;
+    };
+    let SidebarEntry::Folder(source) = &drag.from else {
+        return base;
+    };
+    if id == source {
+        return base;
+    }
+    let edges = root && drag.top_level;
+    let zone = |part, height| {
+        let active = drag
+            .zone
+            .as_ref()
+            .is_some_and(|(target, current)| target == id && *current == part);
+        let mut area = container(Space::new()).width(Length::Fill).height(height);
+        if active && (part != FolderZone::Inside || sidebar.can_nest(scope, source, id)) {
+            area = area.style(theme::ContainerClass::DropTarget.style());
+        }
+        mouse_area(area)
+            .on_enter(SidebarMessage::FolderZoneEnter(
+                scope.clone(),
+                id.to_owned(),
+                part,
+            ))
+            .on_exit(SidebarMessage::FolderZoneExit(
+                scope.clone(),
+                id.to_owned(),
+                part,
+            ))
+    };
+    let overlay: Element<'a, SidebarMessage> = if edges {
+        iced::widget::column![
+            zone(FolderZone::Before, Length::Fixed(SPACE_XXS)),
+            zone(FolderZone::Inside, Length::Fill),
+            zone(FolderZone::After, Length::Fixed(SPACE_XXS)),
+        ]
+        .height(Length::Fill)
+        .into()
+    } else {
+        zone(FolderZone::Inside, Length::Fill).into()
+    };
+    iced::widget::stack![base, overlay].into()
 }

@@ -423,6 +423,16 @@ fn reorderable_row<'a>(
             .into();
     }
 
+    if let RowMenu::Folder(FolderMenu {
+        folder: MenuFolder::Own {
+            folder_id, name, ..
+        },
+        ..
+    }) = &menu
+        && !super::order::is_outbox_name(name)
+    {
+        row_el = super::folders::drop_zones(sidebar, scope, folder_id, true, row_el);
+    }
     if sidebar.row_menu != Some(RowMenuAnchor::Entry(scope.clone(), index)) {
         return row_el;
     }

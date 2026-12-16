@@ -100,6 +100,10 @@ pub enum FolderDialogMessage {
     Submit,
     Cancel,
     Done(Result<FolderDone, String>),
+    DropDone {
+        parent_id: String,
+        outcome: Result<(), String>,
+    },
 }
 
 impl FolderDialog {

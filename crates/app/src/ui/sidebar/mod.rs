@@ -85,6 +85,8 @@ pub enum SidebarMessage {
     RowPress(ViewScope, SidebarEntry),
     RowRelease(ViewScope, SidebarEntry),
     RowHover(ViewScope, usize),
+    FolderZoneEnter(ViewScope, String, FolderZone),
+    FolderZoneExit(ViewScope, String, FolderZone),
     RowExit(ViewScope, usize),
     /// The pointer entered or left a subfolder row, for dropping messages.
     FolderEnter(ViewScope, String),
@@ -157,6 +159,11 @@ pub enum FolderCommand {
         folder_id: String,
         name: String,
     },
+    MoveInto {
+        account_id: String,
+        folder_id: String,
+        parent_id: String,
+    },
     MarkAllRead {
         account_ids: Vec<String>,
         folder_id: String,
@@ -201,9 +208,19 @@ pub struct MoveTarget {
     pub depth: u16,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderZone {
+    Before,
+    Inside,
+    After,
+}
+
 /// A press on a folder-section row, tracked until release.
 #[derive(Debug, Clone)]
 pub struct SidebarDrag {
+    personal: bool,
+    top_level: bool,
+    zone: Option<(String, FolderZone)>,
     pub scope: ViewScope,
     pub from: SidebarEntry,
     /// The place the row is shown in while it moves, the rows in between
@@ -795,7 +812,12 @@ impl Component for Sidebar {
             }
             SidebarMessage::RowPress(scope, from) => {
                 self.row_menu = None;
+                let personal = matches!(&from, SidebarEntry::Folder(id)
+                    if self.personal_folder(&scope, id).is_some());
                 self.drag = Some(SidebarDrag {
+                    personal,
+                    top_level: personal && nav::current_order(self, &scope).contains(&from),
+                    zone: None,
                     scope,
                     from,
                     to: None,
@@ -803,13 +825,48 @@ impl Component for Sidebar {
                 });
                 (Task::none(), None)
             }
+            SidebarMessage::FolderZoneEnter(scope, id, zone) => {
+                if let Some(drag) = self
+                    .drag
+                    .as_mut()
+                    .filter(|drag| drag.personal && drag.scope == scope)
+                {
+                    drag.moved = true;
+                    drag.to = None;
+                    drag.zone = Some((id, zone));
+                }
+                (Task::none(), None)
+            }
+            SidebarMessage::FolderZoneExit(scope, id, zone) => {
+                if let Some(drag) = self.drag.as_mut()
+                    && drag.scope == scope
+                    && drag
+                        .zone
+                        .as_ref()
+                        .is_some_and(|(target, part)| target == &id && *part == zone)
+                {
+                    drag.zone = None;
+                }
+                (Task::none(), None)
+            }
             SidebarMessage::RowHover(scope, index) => {
                 let order = nav::current_order(self, &scope);
+                // Keep both rows still while choosing the middle or the edge.
+                if self
+                    .drag
+                    .as_ref()
+                    .is_some_and(|d| d.personal && d.scope == scope)
+                    && let Some(SidebarEntry::Folder(id)) = order.get(index)
+                    && self.personal_folder(&scope, id).is_some()
+                {
+                    return (Task::none(), None);
+                }
                 if let Some(drag) = self.drag.as_mut().filter(|drag| drag.scope == scope)
                     && let Some(from) = order.iter().position(|entry| *entry == drag.from)
                     && index < order.len()
                     && index != drag.to.unwrap_or(from)
                 {
+                    drag.zone = None;
                     drag.to = Some(index);
                     drag.moved = true;
                 }
@@ -852,6 +909,9 @@ impl Component for Sidebar {
                 let Some(drag) = self.drag.take() else {
                     return (Task::none(), None);
                 };
+                if let Some((id, zone)) = drag.zone {
+                    return self.finish_personal_drag(&drag.scope, &drag.from, &id, zone);
+                }
                 let Some(to) = drag.to.filter(|_| drag.moved) else {
                     return (Task::none(), None);
                 };
@@ -1509,6 +1569,106 @@ mod tests {
         let (_, bottom) = sidebar.update(shift(3, false));
         assert!(top.is_none() && bottom.is_none());
         assert_eq!(ids(&sidebar), ["SENT", "INBOX", "g-devis", "TRASH"]);
+    }
+
+    fn nested_sidebar() -> Sidebar {
+        let mut sidebar = sidebar();
+        let mut child = folder("child", "Child", "AccountFolder");
+        child.parent_id = Some("g-devis".to_owned());
+        sidebar
+            .nav_state
+            .as_mut()
+            .expect("test sidebar has a navigation state")
+            .folders
+            .extend([child, folder("other", "Other", "AccountFolder")]);
+        sidebar
+    }
+
+    #[test]
+    fn personal_folder_centers_move_subtrees_and_children_without_reordering() {
+        for (from, target) in [("g-devis", "other"), ("child", "other"), ("other", "child")] {
+            let mut sidebar = nested_sidebar();
+            let initial = ids(&sidebar);
+            let _ = sidebar.update(SidebarMessage::RowPress(acc(), row(from)));
+            let _ = sidebar.update(SidebarMessage::FolderZoneEnter(
+                acc(),
+                target.into(),
+                FolderZone::Inside,
+            ));
+            let _ = sidebar.update(SidebarMessage::RowHover(acc(), 4));
+            let (_, event) = sidebar.update(SidebarMessage::DragEnd);
+            assert!(
+                matches!(event, Some(SidebarEvent::Folder(FolderCommand::MoveInto {account_id,folder_id,parent_id}))
+                if account_id == "acc" && folder_id == from && parent_id == target)
+            );
+            assert_eq!(ids(&sidebar), initial);
+            assert!(sidebar.drag.is_none());
+        }
+    }
+
+    #[test]
+    fn personal_folder_edges_only_change_the_layout() {
+        for (from, target, zone) in [
+            ("other", "g-devis", FolderZone::Before),
+            ("g-devis", "other", FolderZone::After),
+        ] {
+            let mut sidebar = nested_sidebar();
+            let _ = sidebar.update(SidebarMessage::RowPress(acc(), row(from)));
+            let _ = sidebar.update(SidebarMessage::FolderZoneEnter(acc(), target.into(), zone));
+            let (_, event) = sidebar.update(SidebarMessage::DragEnd);
+            assert!(matches!(event, Some(SidebarEvent::LayoutChanged(_))));
+            assert_eq!(
+                ids(&sidebar),
+                ["INBOX", "SENT", "TRASH", "other", "g-devis"]
+            );
+        }
+    }
+
+    #[test]
+    fn personal_folder_drop_rejects_cycles_system_folders_and_other_accounts() {
+        for (from, target) in [
+            ("g-devis", "child"),
+            ("child", "g-devis"),
+            ("other", "other"),
+            ("INBOX", "other"),
+            ("other", "TRASH"),
+            ("child", "gone"),
+        ] {
+            let mut sidebar = nested_sidebar();
+            let _ = sidebar.update(SidebarMessage::RowPress(acc(), row(from)));
+            let _ = sidebar.update(SidebarMessage::FolderZoneEnter(
+                acc(),
+                target.into(),
+                FolderZone::Inside,
+            ));
+            assert!(sidebar.update(SidebarMessage::DragEnd).1.is_none());
+        }
+        let mut sidebar = nested_sidebar();
+        let _ = sidebar.update(SidebarMessage::RowPress(acc(), row("g-devis")));
+        let _ = sidebar.update(SidebarMessage::FolderZoneEnter(
+            ViewScope::Account("second".into()),
+            "other".into(),
+            FolderZone::Inside,
+        ));
+        assert!(sidebar.update(SidebarMessage::DragEnd).1.is_none());
+    }
+
+    #[test]
+    fn leaving_a_target_or_canceling_does_not_move_a_folder() {
+        for end in [
+            SidebarMessage::DragCancel,
+            SidebarMessage::FolderZoneExit(acc(), "other".to_owned(), FolderZone::Inside),
+        ] {
+            let mut sidebar = nested_sidebar();
+            let _ = sidebar.update(SidebarMessage::RowPress(acc(), row("g-devis")));
+            let _ = sidebar.update(SidebarMessage::FolderZoneEnter(
+                acc(),
+                "other".to_owned(),
+                FolderZone::Inside,
+            ));
+            let _ = sidebar.update(end);
+            assert!(sidebar.update(SidebarMessage::DragEnd).1.is_none());
+        }
     }
 
     #[test]
