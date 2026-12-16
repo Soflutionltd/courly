@@ -15,6 +15,9 @@ impl EditorState {
         state
     }
     pub(super) fn remember(&mut self, html: &str) {
+        // Edits normalize their dirty blocks. Normalize the baseline too, so
+        // merging equal styles on either side of a line break is not an edit.
+        crate::normalize::normalize(&mut self.document);
         self.source = Some(Source {
             html: html.strip_prefix(MARK).unwrap_or(html).to_owned(),
             projected: to_html(&self.document),
@@ -57,7 +60,8 @@ impl EditorState {
             return None;
         }
         let text_runs = runs(&source.html)?;
-        let mut remaining = text_runs.into_iter().map(|(_, text)| text);
+        let mut remaining = text_runs.as_slice();
+        let mut verify_projection = false;
         let mut position = 0;
         let mut output = MARK.to_owned();
         let mut changed = false;
@@ -71,21 +75,79 @@ impl EditorState {
                 }
                 continue;
             }
-            let text = remaining.find(|text| text.trim() == was.trim())?;
-            let start = text.as_ptr() as usize - source.html.as_ptr() as usize + text.find(was)?;
-            let end = start + was.len();
+            // Adjacent runs in a masthead can coalesce in the native editor.
+            // Never discard an untouched layout because that heading is not
+            // present verbatim. Check the entire projection after remapping.
+            let Some((index, count)) = matching_runs(remaining, was) else {
+                if was != now {
+                    return None;
+                }
+                verify_projection = true;
+                continue;
+            };
+            let matched = &remaining[index..index + count];
+            remaining = &remaining[index + count..];
+            verify_projection |= count > 1;
+            if was == now {
+                continue;
+            }
+            // Update only the run containing the changed text. Do not
+            // flatten the intervening markup or split a UTF-8 character.
+            let (mut leading, mut trailing) = ("", was);
+            let mut replacement = None;
+            for &(_, text) in matched {
+                let part = if count == 1 { was } else { text };
+                let rest = trailing.strip_prefix(part)?;
+                if let Some(value) = now.strip_prefix(leading).and_then(|v| v.strip_suffix(rest)) {
+                    replacement = Some((text, part, value));
+                    break;
+                }
+                trailing = rest;
+                leading = &was[..was.len() - rest.len()];
+            }
+            let (text, part, value) = replacement?;
+            let start = text.as_ptr() as usize - source.html.as_ptr() as usize + text.find(part)?;
             output.push_str(&source.html[position..start]);
-            output.push_str(now);
-            position = end;
-            changed |= now != was;
+            output.push_str(value);
+            position = start + part.len();
+            changed = true;
         }
         if !changed {
             return None;
         }
         output.push_str(&source.html[position..]);
+        if verify_projection {
+            let mut rebuilt = crate::html_parse::from_html(&output[MARK.len()..]);
+            crate::normalize::normalize(&mut rebuilt);
+            if to_html(&rebuilt) != current {
+                return None;
+            }
+        }
         Some(output)
     }
 }
+fn matching_runs(parts: &[(&str, &str)], projected: &str) -> Option<(usize, usize)> {
+    for (start, &(_, first)) in parts.iter().enumerate() {
+        if first.trim() == projected.trim() {
+            return Some((start, 1));
+        }
+        if first.is_empty() || !projected.starts_with(first) {
+            continue;
+        }
+        let mut rest = &projected[first.len()..];
+        for (offset, &(_, next)) in parts[start + 1..].iter().enumerate() {
+            let Some(tail) = rest.strip_prefix(next) else {
+                break;
+            };
+            if tail.is_empty() {
+                return Some((start, offset + 2));
+            }
+            rest = tail;
+        }
+    }
+    None
+}
+
 fn runs(mut html: &str) -> Option<Vec<(&str, &str)>> {
     let mut parts = vec![];
     while !html.is_empty() {
@@ -121,6 +183,68 @@ fn runs(mut html: &str) -> Option<Vec<(&str, &str)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn edit_an_azur_newsletter_with_a_split_masthead_and_gallery() {
+        let template = concat!(
+            r#"<div class="courly-newsletter" style="font:bold 30px Georgia;color:#142f53;padding:16px 32px">Rivages <span style="float:right;font:11px Arial;letter-spacing:2px;padding:12px 0">NEWSLETTER / N° 08</span></div>"#,
+            r#"<div><img width="640" style="width:100%;max-width:100%;height:auto;display:block;border:0" alt="Bay" src="https://example.test/sea.png"></div>"#,
+            r#"<h1 style="margin:0;padding:24px 12px 12px;text-align:center;color:#102b48;font:46px Georgia">Summer</h1>"#,
+            r#"<p style="margin:0;padding:14px 46px 16px;text-align:center;font-size:16px;line-height:1.65;color:#34465c">Hello Alex,<br>Enjoy the coast.</p>"#,
+            r#"<div style="padding:21px 16px 26px;text-align:center"><a style="display:inline-block;padding:17px 26px;background-color:#126ae7;color:#fff;text-decoration:none;border-radius:32px" href="https://example.test/">The guide　→</a></div>"#,
+            r#"<table role="presentation" width="100%" cellspacing="0" border="0" cellpadding="8" style="width:100%;padding:0 20px;table-layout:fixed"><tbody><tr><td width="50%"><img width="284" style="width:100%;height:auto" src="https://example.test/sunset.png" alt="Sunset"><p><b>Golden hour</b></p></td></tr></tbody></table>"#
+        );
+        for (start, original, replacement) in
+            [(0, "Rivages", "Évasion"), (8, "NEWSLETTER", "JOURNAL")]
+        {
+            let mut masthead = EditorState::from_template(template);
+            assert!(masthead.replace_range(
+                0,
+                start..start + original.chars().count(),
+                replacement
+            ));
+            assert_eq!(
+                masthead.to_html(),
+                format!("{MARK}{}", template.replace(original, replacement))
+            );
+        }
+        let mut editor = EditorState::from_template(template);
+        let index = editor
+            .document
+            .blocks
+            .iter()
+            .position(|block| block.flattened_text().starts_with("Hello Alex,"))
+            .expect("editable greeting");
+        assert!(editor.replace_range(index, 6..10, "Chloé & Sam"));
+        let edited = editor.to_html();
+        assert_eq!(
+            edited,
+            format!("{MARK}{}", template.replace("Alex", "Chloé &amp; Sam"))
+        );
+        let reopened = EditorState::from_template(&edited);
+        assert_eq!(reopened.to_html(), edited);
+    }
+
+    #[test]
+    fn edit_a_newsletter_after_inserting_into_an_empty_draft() {
+        let template = r#"<div><img width="640" style="width:100%" src="https://example.test/sea.png" alt="Sea"></div><h1>Summer</h1><p style="color:#334455">Hello Alex</p><p><a href="https://example.test/visit">Read more</a></p>"#;
+        let mut editor = EditorState::from_html("<p></p>");
+        editor.insert_template(template);
+        let index = editor
+            .document
+            .blocks
+            .iter()
+            .position(|block| block.flattened_text() == "Hello Alex")
+            .expect("editable paragraph");
+        assert!(editor.replace_range(index, 6..10, "Chloé & Sam"));
+        let edited = editor.to_html();
+        assert_eq!(
+            edited,
+            format!("{MARK}{}", template.replace("Alex", "Chloé &amp; Sam"))
+        );
+        let reopened = EditorState::from_template(&edited);
+        assert_eq!(reopened.to_html(), edited);
+    }
+
     #[test]
     fn keeps_layout_when_renaming_a_guest() {
         let html = "<div style='padding:14px'><p>Bonjour Alex</p></div>";
