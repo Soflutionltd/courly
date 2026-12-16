@@ -37,6 +37,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
+use bytes::Bytes;
 use conduit_types::{
     Account, AccountCapabilities, AccountError, AccountFactory, AccountFuture, AccountStream,
     AddressBook, AddressBookId, BlobHandle, ByteRange, Calendar, CalendarEvent, Change,
@@ -51,7 +52,6 @@ use conduit_types::{
     ServerFilterId, ServerFilterPatch, SkippedScope, SubscriptionHandle, SyncEvent, SyncStrategy,
     ThreadHydration, ThreadId, VacationConfig, WatchEvent,
 };
-use bytes::Bytes;
 use futures::{StreamExt, stream};
 use tokio::sync::{RwLock, broadcast, watch};
 use tokio_util::sync::CancellationToken;
@@ -1214,6 +1214,24 @@ impl Account for GraphAccount {
     fn app_data_get(&self, key: String) -> AccountFuture<Result<Option<String>, AccountError>> {
         let account = self.clone();
         Box::pin(async move { app_data::app_data_get(account, key).await })
+    }
+
+    fn app_data_revision(
+        &self,
+        key: String,
+    ) -> AccountFuture<Result<Option<String>, AccountError>> {
+        let account = self.clone();
+        Box::pin(async move { app_data::app_data_revision(account, key).await })
+    }
+
+    fn app_data_replace(
+        &self,
+        key: String,
+        value: String,
+        expected: Option<String>,
+    ) -> AccountFuture<Result<(), AccountError>> {
+        let account = self.clone();
+        Box::pin(async move { app_data::app_data_replace(account, key, value, expected).await })
     }
 
     fn app_data_set(

@@ -194,13 +194,21 @@ pub trait Account: Send + Sync {
         &self,
         _definition: CategoryDefinition,
     ) -> AccountFuture<Result<(), AccountError>> {
-        Box::pin(async { Err(unsupported_error(AccountOperation::CategoryDefinitionUpsert)) })
+        Box::pin(async {
+            Err(unsupported_error(
+                AccountOperation::CategoryDefinitionUpsert,
+            ))
+        })
     }
 
     /// Delete the category named `name`. Messages keep the name in their
     /// own category list; only the definition (and its colour) goes.
     fn category_definition_delete(&self, _name: String) -> AccountFuture<Result<(), AccountError>> {
-        Box::pin(async { Err(unsupported_error(AccountOperation::CategoryDefinitionDelete)) })
+        Box::pin(async {
+            Err(unsupported_error(
+                AccountOperation::CategoryDefinitionDelete,
+            ))
+        })
     }
 
     /// Read the application document stored in the mailbox under `key`,
@@ -209,6 +217,24 @@ pub trait Account: Send + Sync {
     /// attached to the account reads what another one wrote.
     fn app_data_get(&self, _key: String) -> AccountFuture<Result<Option<String>, AccountError>> {
         Box::pin(async { Err(unsupported_error(AccountOperation::AppDataGet)) })
+    }
+
+    /// Read a mailbox-specific revision without transferring the document body.
+    fn app_data_revision(
+        &self,
+        _key: String,
+    ) -> AccountFuture<Result<Option<String>, AccountError>> {
+        Box::pin(async { Err(unsupported_error(AccountOperation::AppDataGet)) })
+    }
+
+    /// Write only if the document still has the expected revision (None means absent).
+    fn app_data_replace(
+        &self,
+        _key: String,
+        _value: String,
+        _expected: Option<String>,
+    ) -> AccountFuture<Result<(), AccountError>> {
+        Box::pin(async { Err(unsupported_error(AccountOperation::AppDataSet)) })
     }
 
     /// Replace the application document stored under `key`, or remove it

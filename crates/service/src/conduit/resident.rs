@@ -4,12 +4,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
+use common::types::{FolderKind, NamespaceAttribution, SystemFolderId};
 use conduit_sync::SyncEngine;
 use conduit_types::{
     AccountControl, AccountId, CursorScope, FolderId, FolderRole, HintPayload, InvalidationHint,
     ObjectType, PauseReason, PushSource, WatchEvent,
 };
-use common::types::{FolderKind, NamespaceAttribution, SystemFolderId};
 use db::db::ReadDbState;
 use service_api::{
     AccountPausedNotification, MailboxChanged, Notification, OperationResult, PushEvent,
@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 use super::containers::{self, ContainerIndex};
 use super::error_map;
 use super::{
-    ConduitConsumerStores, ConduitProviderKind, ConduitSyncEngine, ChangeStreamConsumer,
+    ChangeStreamConsumer, ConduitConsumerStores, ConduitProviderKind, ConduitSyncEngine,
     PushIngress, RoutingKey, build_account_factory,
 };
 use crate::boot_progress::NotificationSender;
@@ -1514,15 +1514,16 @@ async fn category_refresh_loop(
 const SIGNATURE_PUSH_INTERVAL: Duration = Duration::from_secs(20);
 
 /// Every this many checks the mailbox document is read whatever the table
-/// holds, to pick up what another Courly wrote: once every five minutes,
-/// two requests each.
-const SIGNATURE_PULL_EVERY: u32 = 15;
+/// holds, to pick up what another Courly wrote: once a minute,
+/// with only metadata transferred for unchanged signatures.
+const SIGNATURE_PULL_EVERY: u32 = 3;
 
 async fn signature_sync_loop(
     inner: Arc<ResidentEngineInner>,
     slot: Arc<ResidentSlot>,
     account_id: String,
 ) {
+    let mut last_revision = None;
     let mut checks: u32 = 0;
     // After a failure the mailbox is left alone until the next full pass,
     // so a store that refuses writes is not asked again every few seconds.
@@ -1545,6 +1546,7 @@ async fn signature_sync_loop(
             &inner.read_db,
             &inner.write_db,
             only_if_pending,
+            &mut last_revision,
         )
         .await
         {
@@ -1552,7 +1554,9 @@ async fn signature_sync_loop(
             Ok(_) => {}
             Err(error) => {
                 failed = true;
-                log::warn!("Signature sync with the mailbox failed for account {account_id}: {error}");
+                log::warn!(
+                    "Signature sync with the mailbox failed for account {account_id}: {error}"
+                );
             }
         }
         tokio::select! {
