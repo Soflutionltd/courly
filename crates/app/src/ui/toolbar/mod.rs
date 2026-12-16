@@ -140,6 +140,7 @@ impl ToolbarItem {
 #[serde(rename_all = "snake_case")]
 pub enum LabelMode {
     #[default]
+    Adaptive,
     Always,
     Never,
 }
@@ -166,7 +167,7 @@ impl Default for ToolbarLayout {
                 ToolbarItem::ReplyAll,
                 ToolbarItem::Forward,
             ],
-            labels: LabelMode::Always,
+            labels: LabelMode::Adaptive,
         }
     }
 }

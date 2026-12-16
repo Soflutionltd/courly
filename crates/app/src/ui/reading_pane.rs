@@ -2434,7 +2434,13 @@ fn thread_header<'a, M: Clone + 'a>(
     container(
         column![
             row![
-                container(text(subject).size(TEXT_HEADING).style(text::base)).width(Length::Fill),
+                container(
+                    text(subject)
+                        .size(AZUR_SUBJECT)
+                        .font(crate::font::text_bold())
+                        .style(text::base)
+                )
+                .width(Length::Fill),
                 star_btn,
             ]
             .align_y(Alignment::Center),
@@ -2460,9 +2466,9 @@ fn message_count_label(count: usize) -> String {
 
 #[cfg_attr(feature = "hotpath", hotpath::measure)]
 fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
-    let messages_pad = Padding::from([0.0, SPACE_SM]);
+    let messages_pad = Padding::from([SPACE_XS, SPACE_LG]);
     let first_message_date = pane.thread_messages.last().and_then(|m| m.date);
-    let mut msg_col = column![].spacing(SPACE_XS).padding(messages_pad);
+    let mut msg_col = column![].spacing(SPACE_SM).padding(messages_pad);
 
     // Every message of the conversation is shown in full: none is folded.
     for (i, msg) in pane.thread_messages.iter().enumerate() {
@@ -2595,6 +2601,61 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
         msg_col = msg_col.push(container(card).id(message_card_id(i)));
     }
 
+    if !pane.thread_messages.is_empty() {
+        let latest = pane
+            .thread_messages
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, m)| m.date)
+            .map_or(0, |(index, _)| index);
+        msg_col = msg_col.push(
+            iced::widget::responsive(move |size| {
+                let mut actions = row![].spacing(SPACE_XS);
+                for (glyph, label, event, primary) in [
+                    (
+                        icon::reply(),
+                        t!("compose.reply"),
+                        ReadingPaneMessage::Reply(latest),
+                        true,
+                    ),
+                    (
+                        icon::reply_all(),
+                        t!("compose.reply_all"),
+                        ReadingPaneMessage::ReplyAll(latest),
+                        false,
+                    ),
+                    (
+                        icon::forward(),
+                        t!("compose.forward"),
+                        ReadingPaneMessage::Forward(latest),
+                        false,
+                    ),
+                ] {
+                    let mut face = row![glyph.size(ICON_XL)]
+                        .spacing(SPACE_XS)
+                        .align_y(Alignment::Center);
+                    if size.width > THREAD_REPLY_LABELS || primary {
+                        face = face.push(text(label).size(TEXT_LG));
+                    }
+                    actions = actions.push(
+                        button(face)
+                            .padding(PAD_BUTTON)
+                            .style(
+                                if primary {
+                                    theme::ButtonClass::Primary
+                                } else {
+                                    theme::ButtonClass::Secondary
+                                }
+                                .style(),
+                            )
+                            .on_press(event),
+                    );
+                }
+                actions
+            })
+            .height(Length::Shrink),
+        );
+    }
     msg_col = msg_col.push(Space::new().height(SPACE_MD));
 
     scrollable(msg_col)

@@ -80,11 +80,44 @@ pub fn app_rail<'a>(
     settings_open: bool,
     commitments_open: bool,
 ) -> Element<'a, Message> {
-    let in_mail = mode == AppMode::Mail && !settings_open;
-    let in_calendar = mode == AppMode::Calendar && !settings_open;
+    rail(mode, settings_open, commitments_open, false, false)
+}
+pub fn rail<'a>(
+    mode: AppMode,
+    settings_open: bool,
+    commitments_open: bool,
+    library: bool,
+    azur: bool,
+) -> Element<'a, Message> {
+    let in_mail = mode == AppMode::Mail && !settings_open && !library;
+    let in_calendar = mode == AppMode::Calendar && !settings_open && !library;
+    let mail = Message::SetAppMode(AppMode::Mail);
+    let envelope = if azur {
+        use crate::ui::layout::{ICON_RAIL, RAIL_BUTTON_SIZE};
+        use iced::widget::{button, svg};
+        let glyph = svg(svg::Handle::from_memory(
+            include_bytes!("../../../../assets/azur/mail.svg").as_slice(),
+        ))
+        .width(ICON_RAIL)
+        .height(ICON_RAIL)
+        .style(move |_, _| svg::Style {
+            color: Some(if in_mail {
+                theme::azur::LINK
+            } else {
+                theme::azur::SUBTLE
+            }),
+        });
+        button(container(glyph).center(RAIL_BUTTON_SIZE))
+            .padding(0)
+            .style(theme::ButtonClass::Nav { active: in_mail }.style())
+            .on_press(mail)
+            .into()
+    } else {
+        widgets::rail_button(icon::mail(), in_mail, mail)
+    };
     container(
         column![
-            widgets::rail_button(icon::mail(), in_mail, Message::SetAppMode(AppMode::Mail)),
+            envelope,
             widgets::rail_button(
                 icon::calendar(),
                 in_calendar,
@@ -94,7 +127,7 @@ pub fn app_rail<'a>(
             iced::widget::tooltip(
                 widgets::rail_button(
                     icon::puzzle(),
-                    false,
+                    library,
                     Message::SidePanel(crate::ui::side_panel::SidePanelMessage::Manage)
                 ),
                 iced::widget::text(rust_i18n::t!("ext.library")).size(crate::ui::layout::TEXT_MD),
@@ -104,12 +137,205 @@ pub fn app_rail<'a>(
             Space::new().height(Length::Fill),
             widgets::rail_button(icon::settings(), settings_open, Message::ToggleSettings),
         ]
-        .spacing(SPACE_XXS)
+        .spacing(if azur {
+            crate::ui::layout::SPACE_MD
+        } else {
+            SPACE_XXS
+        })
         .align_x(Alignment::Center),
     )
-    .width(APP_RAIL_WIDTH)
+    .style(theme::azur::rail)
+    .width(if azur {
+        crate::ui::layout::AZUR_RAIL
+    } else {
+        APP_RAIL_WIDTH
+    })
     .height(Length::Fill)
-    .padding(Padding::from([PANE_GAP, 0.0]))
+    .padding(Padding::from([
+        if azur {
+            crate::ui::layout::SPACE_SM
+        } else {
+            PANE_GAP
+        },
+        0.0,
+    ]))
     .align_x(Alignment::Center)
     .into()
+}
+
+pub fn workspace_bar<'a>(
+    mode: AppMode,
+    library: bool,
+    mailbox: (&'a str, bool),
+    scope: Element<'a, Message>,
+    search: Element<'a, Message>,
+    account: Option<&str>,
+    trailing: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    use crate::ui::{layout::*, side_panel::SidePanelMessage as Panel};
+    use iced::widget::{button, responsive, text};
+    use rust_i18n::t;
+    let (folder, composing) = mailbox;
+    let tabs = responsive(move |size| -> Element<Message> {
+        let compact = size.width < AZUR_TABS;
+        let mut group = row![].align_y(Alignment::Center).spacing(SPACE_XXS);
+        for (glyph, label, active, event) in [
+            (
+                icon::mail(),
+                if composing {
+                    t!("azur.draft")
+                } else if folder.is_empty() {
+                    t!("main.folder.inbox")
+                } else {
+                    std::borrow::Cow::Borrowed(folder)
+                },
+                !library && mode == AppMode::Mail,
+                Message::SetAppMode(AppMode::Mail),
+            ),
+            (
+                icon::puzzle(),
+                t!("ext.title"),
+                library,
+                Message::SidePanel(Panel::Manage),
+            ),
+            (
+                icon::calendar(),
+                t!("main.menu_bar.calendar"),
+                !library && mode == AppMode::Calendar,
+                Message::SetAppMode(AppMode::Calendar),
+            ),
+        ] {
+            let mut face = row![glyph.size(ICON_XL).style(if active {
+                theme::TextClass::Accent.style()
+            } else {
+                theme::TextClass::Muted.style()
+            })]
+            .align_y(Alignment::Center)
+            .spacing(SPACE_XS);
+            if !compact || active && size.width > AZUR_ACTIVE_TAB_MIN {
+                face = face.push(
+                    container(
+                        text(label)
+                            .font(crate::font::text_semibold())
+                            .size(TEXT_LG)
+                            .wrapping(text::Wrapping::None)
+                            .ellipsis(text::Ellipsis::End),
+                    )
+                    .width(Length::Shrink.max(AZUR_TAB_LABEL))
+                    .clip(true),
+                );
+            }
+            let mut tab = row![
+                button(face)
+                    .on_press(event)
+                    .padding([SPACE_XS, SPACE_SM])
+                    .style(theme::ButtonClass::BareTransparent.style())
+            ]
+            .align_y(Alignment::Center);
+            if active && (library || composing || mode == AppMode::Calendar) {
+                let close = if composing && !library && mode == AppMode::Mail {
+                    Message::SidePanel(Panel::CloseEditor)
+                } else {
+                    Message::SidePanel(Panel::BackToMail)
+                };
+                tab = tab.push(widgets::nav_icon_button(icon::x(), false, close));
+            }
+            group = group.push(container(tab).style(move |theme| {
+                if active {
+                    theme::azur::tile(theme)
+                } else {
+                    Default::default()
+                }
+            }));
+        }
+        group
+            .push(drag_area(Length::Fill))
+            .height(Length::Fill)
+            .into()
+    })
+    .width(Length::FillPortion(3))
+    .height(Length::Fill);
+    let profile = account.map(|name| {
+        button(widgets::avatar_circle(name, AVATAR_THREAD_CARD))
+            .padding(0)
+            .on_press(Message::ToggleSettings)
+            .style(theme::ButtonClass::BareTransparent.style())
+    });
+    let bar = row![
+        drag_area(Length::Fixed(if cfg!(target_os = "macos") {
+            TRAFFIC_LIGHTS_INSET
+        } else {
+            SPACE_SM
+        })),
+        container(scope).width(Length::Shrink.max(AZUR_SCOPE_WIDTH)),
+        Space::new().width(SPACE_XS),
+        tabs,
+        container(search).width(Length::FillPortion(4).max(AZUR_SEARCH)),
+        drag_area(Length::Fixed(SPACE_MD))
+    ]
+    .extend(trailing)
+    .push(widgets::nav_icon_button(
+        icon::plus(),
+        false,
+        Message::SidePanel(Panel::NewMail),
+    ))
+    .push(Space::new().width(SPACE_XS))
+    .extend(profile.map(Element::from))
+    .push(drag_area(Length::Fixed(SPACE_MD)))
+    .height(Length::Fill)
+    .align_y(Alignment::Center);
+    container(bar)
+        .height(AZUR_HEADER)
+        .width(Length::Fill)
+        .style(theme::ContainerClass::TitleBar.style())
+        .into()
+}
+
+pub fn folders<'a>(content: Element<'a, Message>, query: &'a str) -> Element<'a, Message> {
+    use crate::ui::{layout::*, sidebar::SidebarMessage};
+    use iced::widget::{button, text, text_input};
+    use rust_i18n::t;
+    let new = button(
+        container(
+            row![
+                icon::pencil().size(ICON_XL),
+                text(t!("main.ribbon.new_mail"))
+                    .size(TEXT_LG)
+                    .font(crate::font::text_semibold())
+            ]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center),
+        )
+        .center(Length::Fill),
+    )
+    .style(theme::ButtonClass::Primary.style())
+    .on_press(Message::Compose)
+    .height(AZUR_BAR_BUTTON)
+    .width(Length::Fill);
+    let input = text_input(t!("azur.find_folder"), query)
+        .on_input(|value| Message::Sidebar(SidebarMessage::FilterFolders(value)))
+        .size(TEXT_MD)
+        .padding(PAD_INPUT)
+        .style(theme::TextInputClass::TitleSearch.style());
+    let mut field =
+        row![icon::search().size(ICON_LG).style(text::secondary), input].align_y(Alignment::Center);
+    if !query.is_empty() {
+        field = field.push(widgets::nav_icon_button(
+            icon::x(),
+            false,
+            Message::Sidebar(SidebarMessage::FilterFolders(String::new())),
+        ));
+    }
+    let head = container(
+        column![
+            new,
+            container(field)
+                .padding([0., SPACE_XS])
+                .style(theme::ContainerClass::TitleSearchField.style())
+        ]
+        .spacing(SPACE_SM),
+    )
+    .padding(AZUR_SECTION)
+    .style(theme::azur::sidebar);
+    column![head, content].height(Length::Fill).into()
 }

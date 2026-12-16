@@ -77,7 +77,7 @@ pub struct Thread {
     pub is_muted: bool,
     pub is_flag_complete: bool,
     pub has_attachments: bool,
-    pub label_paints: Vec<LabelPaint>,
+    pub label_paints: Vec<(String, LabelPaint)>,
     pub from_name: Option<String>,
     pub from_address: Option<String>,
     /// Recipients of the row's message, shown instead of the sender in Sent

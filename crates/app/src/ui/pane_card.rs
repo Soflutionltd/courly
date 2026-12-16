@@ -55,6 +55,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for CornerFrame {
         _cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
+        if theme::azur::active(theme) {
+            return;
+        }
         let bounds = layout.bounds();
         let (canvas, border) = theme::pane_frame_colors(theme);
         // A quad's border is its outline eroded by the border width, so a

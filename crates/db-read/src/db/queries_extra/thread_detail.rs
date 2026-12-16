@@ -83,6 +83,7 @@ pub struct ThreadLabel {
 
 #[derive(Debug, Clone)]
 pub struct ThreadListLabelColor {
+    pub name: String,
     pub color_bg: String,
     pub color_fg: String,
 }
@@ -315,6 +316,7 @@ fn query_thread_label_decorations(
         .query_map(params.as_slice(), |row| {
             Ok((
                 row.get::<_, String>("thread_id")?,
+                row.get::<_, String>("name")?,
                 row.get::<_, String>("color_bg")?,
                 row.get::<_, String>("color_fg")?,
             ))
@@ -322,12 +324,14 @@ fn query_thread_label_decorations(
         .map_err(|e| format!("query thread label decorations: {e}"))?;
 
     for row in rows {
-        let (thread_id, color_bg, color_fg) =
+        let (thread_id, name, color_bg, color_fg) =
             row.map_err(|e| format!("map thread label decorations: {e}"))?;
         if let Some(decoration) = by_key.get_mut(&(account_id.to_string(), thread_id)) {
-            decoration
-                .label_colors
-                .push(ThreadListLabelColor { color_bg, color_fg });
+            decoration.label_colors.push(ThreadListLabelColor {
+                name,
+                color_bg,
+                color_fg,
+            });
         }
     }
     Ok(())

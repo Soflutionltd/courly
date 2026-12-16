@@ -38,6 +38,18 @@ impl ReadyApp {
     pub(crate) fn handle_side_panel(&mut self, message: SidePanelMessage) -> Task<Message> {
         use crate::ui::side_panel::Module;
         match message {
+            SidePanelMessage::Browse(event) => {
+                self.side_panel.catalog_view.update(event);
+                Task::none()
+            }
+            SidePanelMessage::NewMail => {
+                let show = self.update(Message::SetAppMode(crate::app::AppMode::Mail));
+                Task::batch([show, self.update(Message::Compose)])
+            }
+            SidePanelMessage::CloseEditor => {
+                self.release_inline_compose();
+                Task::none()
+            }
             SidePanelMessage::Manage => {
                 self.toolbar
                     .update(crate::ui::toolbar::ToolbarMessage::Done);

@@ -28,6 +28,22 @@ pub(super) fn tree_view(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
         )
         .on_enter(SidebarMessage::PointerSection(None))
     ];
+    if !accounts.is_empty() {
+        sections = sections.push(
+            container(
+                row![
+                    text(t!("azur.accounts").to_uppercase())
+                        .size(TEXT_SM)
+                        .font(crate::font::text_semibold())
+                        .style(text::secondary),
+                    Space::new().width(Length::Fill),
+                    widgets::add_button(SidebarMessage::AddAccount)
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding([SPACE_XXS, SPACE_XS]),
+        );
+    }
     for (position, account) in accounts.iter().enumerate() {
         let is_last = position + 1 == accounts.len();
         sections = sections.push(account_section(sidebar, account, gap_below(is_last)));
@@ -41,13 +57,27 @@ pub(super) fn tree_view(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
 fn all_accounts_section(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
     let scope = ViewScope::AllAccounts;
     let key = scope_key(&scope);
-    let expanded = !sidebar.collapsed_sections.contains(&key);
-    let header = top_title_row(
-        expanded,
-        t!("main.sidebar.all_accounts"),
-        sidebar.text_size,
-        SidebarMessage::ToggleSection(key),
-    );
+    let expanded = !sidebar.folder_query.is_empty() || !sidebar.collapsed_sections.contains(&key);
+    let header = button(
+        row![
+            text(t!("main.sidebar.all_accounts").to_uppercase())
+                .size(TEXT_SM)
+                .font(crate::font::text_semibold())
+                .style(text::secondary),
+            Space::new().width(Length::Fill),
+            if expanded {
+                icon::chevron_down()
+            } else {
+                icon::chevron_right()
+            }
+            .size(ICON_SM)
+        ]
+        .align_y(Alignment::Center),
+    )
+    .padding(PAD_NAV_ITEM)
+    .width(Length::Fill)
+    .style(theme::ButtonClass::Ghost.style())
+    .on_press(SidebarMessage::ToggleSection(key));
     let mut section = column![header].spacing(SPACE_XXS);
     if expanded {
         section = section.push(nav_items(sidebar, &scope));
@@ -149,22 +179,39 @@ fn account_section<'a>(
     gap_below: f32,
 ) -> Element<'a, SidebarMessage> {
     let scope = ViewScope::Account(account.id.clone());
-    let expanded = !sidebar.collapsed_sections.contains(&account.id);
+    let expanded =
+        !sidebar.folder_query.is_empty() || !sidebar.collapsed_sections.contains(&account.id);
     let label = account_label(account);
 
-    let mut title = column![title_row(expanded, label, sidebar.text_size)].spacing(SPACE_XXXS);
-    if label != account.email {
-        title = title.push(
-            row![
-                Space::new().width(SIDEBAR_SECTION_CHEVRON_SLOT),
-                text(&account.email)
-                    .size(sidebar.text_size.scale(TEXT_SM))
-                    .style(theme::TextClass::Muted.style()),
-            ]
-            .align_y(Alignment::Center),
+    let mut details = column![
+        text(label)
+            .size(sidebar.text_size.scale(TEXT_LG))
+            .font(crate::font::text_bold())
+            .wrapping(text::Wrapping::None)
+            .ellipsis(text::Ellipsis::End)
+    ]
+    .width(Length::Fill);
+    if expanded && label != account.email {
+        details = details.push(
+            text(&account.email)
+                .size(sidebar.text_size.scale(TEXT_SM))
+                .style(theme::TextClass::Muted.style())
+                .wrapping(text::Wrapping::None)
+                .ellipsis(text::Ellipsis::End),
         );
     }
-
+    let title = row![
+        if expanded {
+            icon::chevron_down()
+        } else {
+            icon::chevron_right()
+        }
+        .size(ICON_SM),
+        widgets::avatar_circle(label, AVATAR_THREAD_CARD),
+        details
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center);
     let title: Element<'a, SidebarMessage> = match sidebar.account_issues.get(&account.id) {
         Some(issue) => row![container(title).width(Length::Fill), issue_mark(*issue)]
             .spacing(SPACE_XXS)

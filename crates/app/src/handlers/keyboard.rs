@@ -56,6 +56,9 @@ impl ReadyApp {
                 window_id,
             } => {
                 if self.side_panel.library_open && window_id == self.main_window_id {
+                    if modifiers.command() && key.as_ref() == iced::keyboard::Key::Character("k") {
+                        return iced::widget::operation::focus("extension-search");
+                    }
                     if key == iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape) {
                         return self.handle_side_panel(
                             crate::ui::side_panel::SidePanelMessage::BackToMail,

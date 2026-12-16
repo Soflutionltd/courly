@@ -35,24 +35,30 @@ pub fn view_compose_window<'a>(
     let header = compose_header(window_id, state);
     let toolbar = formatting_toolbar(window_id, state);
     let body = compose_body(window_id, state, answered_attachments);
-    let footer = compose_footer(window_id, state);
-    let toolbar: Element<'a, Message> = if templates {
-        use crate::ui::side_panel::{Module, SidePanelMessage};
-        row![
-            widgets::nav_icon_button(
-                icon::layout_template(),
-                false,
-                Message::SidePanel(SidePanelMessage::Show(Module::Templates))
-            ),
-            toolbar
+    let footer = compose_footer(window_id, state, templates);
+    let mut content = column![].spacing(SPACE_0);
+    if state.inline {
+        let mut heading = row![
+            text(t!("azur.draft"))
+                .size(TEXT_TITLE)
+                .font(crate::font::text_bold()),
+            Space::new().width(Length::Fill)
         ]
         .align_y(Alignment::Center)
-        .into()
-    } else {
-        toolbar
-    };
-
-    let mut content = column![header,].spacing(SPACE_0);
+        .spacing(SPACE_XS);
+        if !state.draft_dirty && state.send_draft_id.is_some() {
+            heading = heading.push(text(t!("azur.local")).size(TEXT_SM).style(text::secondary));
+        }
+        heading = heading.push(widgets::nav_icon_button(
+            icon::x(),
+            false,
+            Message::SidePanel(crate::ui::side_panel::SidePanelMessage::CloseEditor),
+        ));
+        content = content
+            .push(container(heading).padding(PAD_PANEL_HEADER))
+            .push(widgets::divider());
+    }
+    content = content.push(header);
 
     for nudge in &state.bcc_nudges {
         content = content.push(bcc_nudge_banner(window_id, nudge));
@@ -611,8 +617,6 @@ fn formatting_toolbar<'a>(
     // Most used first: the bar folds the last ones into its "more" panel
     // when the window is too narrow, so it always holds on one line.
     let mut tools = vec![
-        bar.font,
-        bar.size,
         style_tool(
             icon::bold,
             t!("compose.format.bold"),
@@ -631,8 +635,6 @@ fn formatting_toolbar<'a>(
             ComposeMessage::FormatUnderline,
             InlineStyle::UNDERLINE,
         ),
-        bar.color,
-        bar.highlight,
         tool(
             icon::list,
             t!("compose.format.bulleted_list"),
@@ -643,7 +645,6 @@ fn formatting_toolbar<'a>(
             t!("compose.format.numbered_list"),
             ComposeMessage::FormatOrderedList,
         ),
-        bar.alignment,
         tool(
             icon::link,
             t!("compose.format.link"),
@@ -655,6 +656,11 @@ fn formatting_toolbar<'a>(
             ComposeMessage::InsertImage,
         ),
         emoji_tool(window_id, state),
+        bar.font,
+        bar.size,
+        bar.color,
+        bar.highlight,
+        bar.alignment,
         bar.block,
         style_tool(
             icon::strikethrough,
@@ -912,8 +918,9 @@ fn quote_cards<'a>(
 fn compose_footer<'a>(
     window_id: iced::window::Id,
     state: &'a ComposeState,
+    templates: bool,
 ) -> Element<'a, Message> {
-    iced::widget::responsive(move |size| footer_actions(window_id, state, size.width))
+    iced::widget::responsive(move |size| footer_actions(window_id, state, size.width, templates))
         .height(Length::Shrink)
         .into()
 }
@@ -922,10 +929,23 @@ fn footer_actions<'a>(
     window_id: iced::window::Id,
     state: &'a ComposeState,
     width: f32,
+    templates: bool,
 ) -> Element<'a, Message> {
     use iced::widget::tooltip;
-    let full = width >= COMPOSE_FOOTER_ALL_LABELS;
-    let regular = width >= COMPOSE_FOOTER_MAIN_LABELS;
+    let full = width
+        >= COMPOSE_FOOTER_ALL_LABELS
+            + if templates {
+                COMPOSE_TEMPLATE_EXTRA
+            } else {
+                0.
+            };
+    let regular = width
+        >= COMPOSE_FOOTER_MAIN_LABELS
+            + if templates {
+                COMPOSE_TEMPLATE_EXTRA
+            } else {
+                0.
+            };
     let narrow = width < COMPOSE_FOOTER_COMPACT;
     let message = |action| Message::PopOut(window_id, PopOutMessage::Compose(action));
     let tool = |glyph: iced::widget::Text<'a>,
@@ -1001,7 +1021,7 @@ fn footer_actions<'a>(
         tool(
             icon::download(),
             t!("compose.save"),
-            regular,
+            regular || width >= COMPOSE_TEMPLATE_LABELS,
             false,
             ComposeMessage::SaveDraftNow
         ),
@@ -1014,6 +1034,24 @@ fn footer_actions<'a>(
         ),
     ]
     .align_y(Alignment::Center);
+    if templates {
+        let mut face = row![theme::azur::templates(ICON_RAIL)]
+            .align_y(Alignment::Center)
+            .spacing(SPACE_XS);
+        if width >= COMPOSE_TEMPLATE_LABELS {
+            face = face.push(text(t!("ext.name")).size(TEXT_MD));
+        }
+        actions = actions.push(
+            button(face)
+                .style(theme::ButtonClass::Secondary.style())
+                .padding(PAD_ICON_BTN)
+                .on_press(Message::SidePanel(
+                    crate::ui::side_panel::SidePanelMessage::Show(
+                        crate::ui::side_panel::Module::Templates,
+                    ),
+                )),
+        );
+    }
     if state.inline {
         actions = actions.push(tool(
             icon::external_link(),

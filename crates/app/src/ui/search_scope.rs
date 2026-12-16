@@ -161,16 +161,38 @@ pub fn search_field<'a>(
     input: Element<'a, Message>,
     clearable: bool,
 ) -> Element<'a, Message> {
+    let pill = scope_button(state, current, accounts, false);
+    field(pill, sender, input, clearable)
+}
+pub(crate) fn scope_button<'a>(
+    state: &SearchScopeState,
+    current: &SearchScopeChoice,
+    accounts: &'a [Account],
+    azur: bool,
+) -> Element<'a, Message> {
     let pill = button(
         row![
-            text(choice_label(current, accounts)).size(TEXT_SM),
+            text(
+                if azur && matches!(current, SearchScopeChoice::AllMailboxes) {
+                    t!("main.sidebar.all_accounts").into_owned()
+                } else {
+                    choice_label(current, accounts)
+                }
+            )
+            .size(if azur { TEXT_MD } else { TEXT_SM })
+            .wrapping(text::Wrapping::None)
+            .ellipsis(text::Ellipsis::End),
             icon::chevron_down().size(ICON_SM),
         ]
         .spacing(SPACE_XXS)
         .align_y(Alignment::Center),
     )
     .on_press(Message::SearchScope(SearchScopeMessage::ToggleMenu))
-    .padding(PAD_SEARCH_SCOPE_PILL)
+    .padding(if azur {
+        iced::Padding::from([crate::ui::layout::SPACE_XS, crate::ui::layout::SPACE_SM])
+    } else {
+        PAD_SEARCH_SCOPE_PILL
+    })
     .style(|theme, status| {
         if theme::azur::active(theme) {
             theme::ButtonClass::Nav { active: true }.style()(theme, status)
@@ -189,6 +211,14 @@ pub fn search_field<'a>(
         pill.into()
     };
 
+    pill
+}
+pub(crate) fn field<'a>(
+    pill: Element<'a, Message>,
+    sender: Option<&'a str>,
+    input: Element<'a, Message>,
+    clearable: bool,
+) -> Element<'a, Message> {
     // The slot is always present so the field keeps its place in the
     // widget tree, and with it the keyboard focus.
     let sender: Element<'a, Message> = match sender {

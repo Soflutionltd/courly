@@ -22,11 +22,23 @@ pub fn count_badge<'a, M: 'a>(count: i64) -> Element<'a, M> {
     if count == 0 {
         return Space::new().width(0).height(0).into();
     }
-    text(count.to_string())
-        .size(TEXT_SM)
-        .font(crate::font::text_semibold())
-        .style(theme::TextClass::Accent.style())
-        .into()
+    container(
+        text(count.to_string())
+            .size(TEXT_SM)
+            .font(crate::font::text_semibold())
+            .style(|theme| {
+                if theme::azur::active(theme) {
+                    text::Style {
+                        color: Some(theme::azur::INK),
+                    }
+                } else {
+                    theme::TextClass::Accent.style()(theme)
+                }
+            }),
+    )
+    .padding([crate::ui::layout::SPACE_XXXS, SPACE_XS])
+    .style(theme::azur::chip)
+    .into()
 }
 
 pub fn divider<'a, M: 'a>() -> Element<'a, M> {

@@ -98,7 +98,7 @@ pub enum ThreadRowAction {
 /// What a thread row shows beyond the thread itself.
 #[derive(Clone, Copy)]
 pub struct ThreadCardMarks<'b> {
-    pub label_paints: &'b [LabelPaint],
+    pub label_paints: &'b [(String, LabelPaint)],
     /// Query words to highlight; empty outside search results.
     pub highlight_terms: &'b [String],
     /// Name the row by its recipients, as Sent and Drafts do.
@@ -221,8 +221,13 @@ pub fn thread_card<'a, M: Clone + 'a>(
             .style(theme::ContainerClass::KeyBadge.style()),
         );
     }
-    for &paint in label_paints {
-        indicators = indicators.push(label_dot(paint));
+    let named = if snippet.is_empty() && attachment_match.is_none() {
+        label_paints.len().min(2)
+    } else {
+        0
+    };
+    for (_, paint) in &label_paints[named..] {
+        indicators = indicators.push(label_dot(*paint));
     }
     if thread.is_undelivered {
         indicators = indicators.push(icon::x().size(ICON_XS).style(text::danger));
@@ -270,16 +275,20 @@ pub fn thread_card<'a, M: Clone + 'a>(
         container(highlighted_line(
             sender.clone(),
             highlight_terms,
-            TEXT_MD,
-            emphasis_font,
+            TEXT_LG,
+            if thread.is_read {
+                font::text_semibold()
+            } else {
+                font::text_bold()
+            },
             text::base,
         ))
         .width(Length::Fill)
         .clip(true),
         container(
             text(date_str)
-                .size(TEXT_XS)
-                .font(emphasis_font)
+                .size(TEXT_SM)
+                .font(font::text())
                 .style(date_style)
         ),
     ]
@@ -327,7 +336,7 @@ pub fn thread_card<'a, M: Clone + 'a>(
         container(highlighted_line(
             subject,
             highlight_terms,
-            TEXT_MD,
+            TEXT_LG,
             emphasis_font,
             subject_style,
         ))
@@ -342,43 +351,67 @@ pub fn thread_card<'a, M: Clone + 'a>(
     // "in {filename}: {fragment}" (filename italicised, fragment plain)
     // so the user can connect the search hit to the matching file.
     // Other matches show the message snippet as before.
-    let snippet_slot: Element<'_, _> =
-        if let Some((filename, attachment_snippet)) = attachment_match {
-            container(
-                row![
-                    text(t!(
-                        "main.search.attachment_match",
-                        filename = short_filename(filename)
-                    ))
-                    .size(TEXT_SM)
-                    .style(text::secondary)
-                    .font(font::text_italic())
-                    .wrapping(text::Wrapping::None),
-                    highlighted_line(
-                        Cow::Borrowed(attachment_snippet),
-                        highlight_terms,
-                        TEXT_SM,
-                        font::text(),
-                        text::secondary,
-                    ),
-                ]
-                .align_y(Alignment::Center),
-            )
-            .width(Length::Fill)
-            .clip(true)
-            .into()
-        } else {
-            container(highlighted_line(
-                Cow::Borrowed(snippet),
-                highlight_terms,
-                TEXT_SM,
-                font::text(),
-                text::secondary,
-            ))
-            .width(Length::Fill)
-            .clip(true)
-            .into()
-        };
+    let snippet_slot: Element<'_, _> = if named > 0 {
+        let mut pills = row![].spacing(SPACE_XXS);
+        for (name, paint) in &label_paints[..named] {
+            let paint = *paint;
+            pills = pills.push(
+                container(
+                    row![
+                        icon::folder().size(ICON_XS).color(paint.fg()),
+                        text(name.clone())
+                            .size(TEXT_SM)
+                            .wrapping(text::Wrapping::None)
+                            .color(paint.fg())
+                    ]
+                    .align_y(Alignment::Center)
+                    .spacing(SPACE_XXS),
+                )
+                .padding(PAD_BADGE)
+                .style(move |_| container::Style {
+                    background: Some(paint.bg().into()),
+                    border: iced::border::rounded(crate::ui::layout::RADIUS_SM),
+                    ..Default::default()
+                }),
+            );
+        }
+        container(pills).width(Length::Fill).clip(true).into()
+    } else if let Some((filename, attachment_snippet)) = attachment_match {
+        container(
+            row![
+                text(t!(
+                    "main.search.attachment_match",
+                    filename = short_filename(filename)
+                ))
+                .size(TEXT_SM)
+                .style(text::secondary)
+                .font(font::text_italic())
+                .wrapping(text::Wrapping::None),
+                highlighted_line(
+                    Cow::Borrowed(attachment_snippet),
+                    highlight_terms,
+                    TEXT_SM,
+                    font::text(),
+                    text::secondary,
+                ),
+            ]
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .clip(true)
+        .into()
+    } else {
+        container(highlighted_line(
+            Cow::Borrowed(snippet),
+            highlight_terms,
+            TEXT_SM,
+            font::text(),
+            text::secondary,
+        ))
+        .width(Length::Fill)
+        .clip(true)
+        .into()
+    };
 
     let snippet_row = row![snippet_slot, indicators]
         .spacing(SPACE_XS)
@@ -455,7 +488,7 @@ pub fn thread_card<'a, M: Clone + 'a>(
     .on_press(on_press(index))
     .on_release(on_release(index))
     .on_exit(on_exit(index));
-    button(hit)
+    let tile = button(hit)
         .on_press(on_release(index))
         .padding(0)
         .style(
@@ -465,8 +498,23 @@ pub fn thread_card<'a, M: Clone + 'a>(
             }
             .style(),
         )
-        .width(Length::Fill)
-        .into()
+        .width(Length::Fill);
+    if selected {
+        let marker = container(
+            container(Space::new())
+                .width(crate::ui::layout::AZUR_MARK)
+                .height(density.thread_card_height() - crate::ui::layout::SPACE_LG)
+                .style(|t| iced::widget::container::Style {
+                    background: theme::azur::active(t).then_some(t.seed().primary.into()),
+                    border: iced::border::rounded(SPACE_XXXS),
+                    ..Default::default()
+                }),
+        )
+        .center_y(density.thread_card_height());
+        iced::widget::stack![tile, marker].into()
+    } else {
+        tile.into()
+    }
 }
 
 /// The date of a row of the mail list: the time today, the day this week,
@@ -791,6 +839,12 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
         );
     }
 
+    let to_row = recipients_row(
+        msg.to_addresses.as_deref(),
+        msg.cc_addresses.as_deref(),
+        Some(on_recipients(index, None)),
+        &on_write,
+    );
     let avatar_rows = row![
         avatar,
         column![
@@ -809,22 +863,20 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
             ]
             .align_y(Alignment::Center)
             .spacing(SPACE_XS),
-            sender_address(sender_email_str, &on_write),
+            row![
+                container(sender_address(sender_email_str, &on_write))
+                    .width(Length::FillPortion(2)),
+                container(to_row).width(Length::FillPortion(3))
+            ]
+            .align_y(Alignment::Center)
+            .spacing(SPACE_XS),
         ]
         .spacing(SPACE_XXXS)
         .width(Length::Fill),
     ]
     .spacing(SPACE_SM)
     .align_y(Alignment::Start);
-
-    let to_row = recipients_row(
-        msg.to_addresses.as_deref(),
-        msg.cc_addresses.as_deref(),
-        Some(on_recipients(index, None)),
-        &on_write,
-    );
-
-    let header = column![avatar_rows, to_row].spacing(SPACE_XXS);
+    let header = avatar_rows;
 
     let (html_message, quoted) = match html_body {
         Some(cards) => (Some(cards.message), cards.quoted),
@@ -868,13 +920,13 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     if let Some(verification_code) = verification_code {
         card_content = card_content.push(verification_code);
     }
-    if let Some(attachments) = attachments {
-        card_content = card_content.push(attachments);
-    }
     if let Some(invite) = invite {
         card_content = card_content.push(invite);
     }
     card_content = card_content.push(body);
+    if let Some(attachments) = attachments {
+        card_content = card_content.push(attachments);
+    }
 
     let card = message_card_frame(card_content.into());
     if quoted.is_empty() {

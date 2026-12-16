@@ -1312,6 +1312,9 @@ impl ReadyApp {
 
     pub(crate) fn handle_settings(&mut self, msg: SettingsMessage) -> Task<Message> {
         match msg {
+            SettingsMessage::ThemeChanged(_) | SettingsMessage::ThemeSelected(_) => {
+                self.sidebar.folder_query.clear();
+            }
             SettingsMessage::Market(action) => return self.market(action),
             SettingsMessage::MarketReady(result) => return self.market_ready(result),
             SettingsMessage::Extension(_) if self.settings.marketplace.busy => return Task::none(),

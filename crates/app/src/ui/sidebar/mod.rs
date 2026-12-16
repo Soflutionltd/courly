@@ -39,6 +39,7 @@ use smart::smart_folders;
 
 #[derive(Debug, Clone)]
 pub enum SidebarMessage {
+    FilterFolders(String),
     SelectAccount(usize),
     SelectAllAccounts,
     CycleAccount,
@@ -286,6 +287,7 @@ pub enum SidebarEvent {
 // ── State ──────────────────────────────────────────────
 
 pub struct Sidebar {
+    pub folder_query: String,
     pub accounts: Vec<Account>,
     pub nav_state: Option<NavigationState>,
     pub tree: Option<NavigationTree>,
@@ -370,8 +372,8 @@ impl SidebarTextSize {
     /// Folder rows, as `nav_button_content` draws them.
     pub fn nav(self, density: Density) -> widgets::NavSize {
         widgets::NavSize::Sized {
-            text: self.scale(TEXT_MD),
-            icon: self.scale(ICON_MD),
+            text: self.scale(TEXT_LG),
+            icon: self.scale(ICON_XL),
             pad: density.nav_item_padding(),
         }
     }
@@ -425,6 +427,7 @@ impl Sidebar {
     pub fn new() -> Self {
         Self {
             accounts: Vec::new(),
+            folder_query: String::new(),
             nav_state: None,
             tree: None,
             collapsed_sections: HashSet::new(),
@@ -698,6 +701,10 @@ impl Component for Sidebar {
                 self.scope_dropdown_open = false;
                 (Task::none(), Some(SidebarEvent::AccountSelected(idx)))
             }
+            SidebarMessage::FilterFolders(query) => {
+                self.folder_query = query;
+                (Task::none(), None)
+            }
             SidebarMessage::SelectAllAccounts => {
                 self.selected_scope = ViewScope::AllAccounts;
                 self.selection = SidebarSelection::Inbox;
@@ -782,7 +789,10 @@ impl Component for Sidebar {
                     Some(SidebarEvent::SearchHere { query_prefix }),
                 )
             }
-            SidebarMessage::SelectIn(scope, selection) => self.select_in(scope, selection),
+            SidebarMessage::SelectIn(scope, selection) => {
+                self.folder_query.clear();
+                self.select_in(scope, selection)
+            }
             SidebarMessage::RowPress(scope, from) => {
                 self.row_menu = None;
                 self.drag = Some(SidebarDrag {

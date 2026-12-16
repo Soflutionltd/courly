@@ -180,6 +180,21 @@ fn style_primary_button(theme: &Theme, status: button::Status) -> button::Style 
 }
 
 fn style_secondary_button(theme: &Theme, status: button::Status) -> button::Style {
+    if azur::active(theme) && status != button::Status::Disabled {
+        return button::Style {
+            background: Some(
+                if status == button::Status::Hovered {
+                    azur::HOVER
+                } else {
+                    Color::WHITE
+                }
+                .into(),
+            ),
+            text_color: azur::INK,
+            border: border::rounded(RADIUS_LG).color(azur::LINE).width(1),
+            ..Default::default()
+        };
+    }
     let mut style = button::secondary(theme, status);
     style.border = border::rounded(RADIUS_LG);
     style

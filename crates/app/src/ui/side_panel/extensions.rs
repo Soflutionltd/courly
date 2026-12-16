@@ -139,7 +139,6 @@ impl Registry {
 }
 pub fn library(
     settings_state: &crate::ui::settings::Settings,
-    azur: bool,
     composing: bool,
 ) -> Element<'_, crate::Message> {
     use crate::{Message, icon, ui::widgets};
@@ -156,58 +155,30 @@ pub fn library(
                 .align_y(Alignment::Center)
         )
         .on_press(Message::SidePanel(super::SidePanelMessage::BackToMail))
-        .style(
-            if azur {
-                theme::ButtonClass::Primary
-            } else {
-                theme::ButtonClass::Nav { active: true }
-            }
-            .style()
-        )
+        .style(theme::ButtonClass::Nav { active: true }.style())
         .padding(PAD_BUTTON),
         Space::new().width(Length::Fill),
     ]
     .padding(PAD_PANEL_HEADER);
-    let catalog = catalog_content(
-        settings_state,
-        if azur {
-            Surface::Azur
-        } else {
-            Surface::Library
-        },
-    )
-    .map(Message::Settings);
-    let list = if azur {
-        column![
+    let catalog = catalog_content(settings_state, Surface::Library).map(Message::Settings);
+    let list = column![
+        row![
+            icon::puzzle().size(ICON_RAIL),
             text(t!("ext.library"))
                 .font(crate::font::text_semibold())
-                .size(TEXT_LIBRARY_HEADING),
-            catalog,
+                .size(TEXT_HEADING)
         ]
-    } else {
-        column![
-            row![
-                icon::puzzle().size(ICON_RAIL),
-                text(t!("ext.library"))
-                    .font(crate::font::text_semibold())
-                    .size(TEXT_HEADING)
-            ]
-            .spacing(SPACE_XS)
-            .align_y(Alignment::Center),
-            container(catalog)
-                .padding(SPACE_LG)
-                .style(theme::ContainerClass::SettingsSection.style()),
-        ]
-    }
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center),
+        container(catalog)
+            .padding(SPACE_LG)
+            .style(theme::ContainerClass::SettingsSection.style()),
+    ]
     .spacing(SPACE_LG)
     .padding(PAD_SETTINGS_CONTENT);
     let page = scrollable(
-        container(container(list).width(Length::Fill.max(if azur {
-            LIBRARY_WIDTH
-        } else {
-            SETTINGS_CONTENT_MAX_WIDTH
-        })))
-        .center_x(Length::Fill),
+        container(container(list).width(Length::Fill.max(SETTINGS_CONTENT_MAX_WIDTH)))
+            .center_x(Length::Fill),
     )
     .height(Length::Fill);
     container(column![
@@ -218,14 +189,7 @@ pub fn library(
     ])
     .width(Length::Fill)
     .height(Length::Fill)
-    .style(
-        if azur {
-            theme::ContainerClass::Base
-        } else {
-            theme::ContainerClass::Content
-        }
-        .style(),
-    )
+    .style(theme::ContainerClass::Content.style())
     .into()
 }
 
@@ -241,13 +205,13 @@ pub fn settings(settings: &crate::ui::settings::Settings) -> Element<'_, Setting
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Surface {
+pub(super) enum Surface {
     Settings,
     Library,
-    Azur,
+    TemplateDetails,
 }
 
-fn catalog_content(
+pub(super) fn catalog_content(
     settings: &crate::ui::settings::Settings,
     surface: Surface,
 ) -> Element<'_, SettingsMessage> {
@@ -268,35 +232,16 @@ fn catalog_content(
             ]
             .align_y(Alignment::Center)
         };
-    let azur = surface == Surface::Azur;
-    let mut title = if azur {
-        row![
-            container(crate::icon::layout_template().size(ICON_HERO))
-                .center(SPACE_XXL)
-                .style(theme::azur::extension_icon),
-            column![
-                text(t!("ext.name"))
-                    .size(TEXT_HEADING)
-                    .font(crate::font::text_semibold()),
-                text(t!("ext.description"))
-                    .size(TEXT_LG)
-                    .style(theme::TextClass::Muted.style()),
-            ]
-            .spacing(SPACE_XXS)
-            .width(Length::Fill),
-        ]
-    } else {
-        row![
-            crate::icon::layout_template()
-                .size(ICON_RAIL)
-                .style(theme::TextClass::Accent.style()),
-            text(t!("ext.name"))
-                .size(TEXT_TITLE)
-                .font(crate::font::text_semibold()),
-            Space::new().width(Length::Fill),
-        ]
-    }
-    .spacing(if azur { SPACE_MD } else { SPACE_XS })
+    let mut title = row![
+        crate::icon::layout_template()
+            .size(ICON_RAIL)
+            .style(theme::TextClass::Accent.style()),
+        text(t!("ext.name"))
+            .size(TEXT_TITLE)
+            .font(crate::font::text_semibold()),
+        Space::new().width(Length::Fill),
+    ]
+    .spacing(SPACE_XS)
     .align_y(Alignment::Center);
     if surface != Surface::Settings && state.enabled() {
         title = title.push(
@@ -316,21 +261,12 @@ fn catalog_content(
     })
     .size(TEXT_SM);
     let permissions = text(t!("ext.permissions")).size(TEXT_SM);
-    let mut list = if azur {
-        column![
-            container(column![title, version, permissions].spacing(SPACE_SM))
-                .width(Length::Fill)
-                .padding(SPACE_LG)
-                .style(theme::azur::feature),
-        ]
-    } else {
-        column![
-            title,
-            text(t!("ext.description")).size(TEXT_LG),
-            permissions,
-            version
-        ]
-    }
+    let mut list = column![
+        title,
+        text(t!("ext.description")).size(TEXT_LG),
+        permissions,
+        version
+    ]
     .spacing(SPACE_SM)
     .width(Length::Fill);
     if settings.extension_save_failed {
@@ -383,6 +319,17 @@ fn catalog_content(
             button(text(t!("ext.cancel_migration")))
                 .on_press(SettingsMessage::Extension(Change::Uninstall)),
         );
+    }
+    if surface == Surface::TemplateDetails {
+        list = list.push(crate::ui::widgets::divider()).push(toggle(
+            t!("ext.calendar"),
+            state.calendar,
+            Change::Calendar,
+        ));
+        if let Some(note) = &market.note {
+            list = list.push(text(note).size(TEXT_SM));
+        }
+        return list.into();
     }
     for (id, local) in state
         .packages

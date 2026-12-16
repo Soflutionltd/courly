@@ -13,15 +13,15 @@ pub fn active(theme: &Theme) -> bool {
     theme.seed() == SEED
 }
 
-pub const TITLE: Color = Color::from_rgb8(237, 241, 246);
+pub const TITLE: Color = Color::from_rgb8(230, 235, 241);
 pub const LINE: Color = Color::from_rgb8(221, 228, 237);
 pub const SUBTLE: Color = Color::from_rgb8(96, 108, 125);
 pub const INK: Color = Color::from_rgb8(54, 65, 81);
 pub const LINK: Color = Color::from_rgb8(6, 87, 190);
 pub const HOVER: Color = Color::from_rgb8(238, 243, 249);
-pub const SELECTED: Color = Color::from_rgb8(230, 241, 255);
+pub const SELECTED: Color = Color::from_rgb8(225, 236, 252);
 pub const OUTLINE: Color = Color::from_rgb8(198, 223, 253);
-pub const PANEL: Color = Color::from_rgb8(246, 248, 251);
+pub const PANEL: Color = Color::from_rgb8(239, 242, 246);
 pub const READER: Color = Color::from_rgb8(244, 246, 249);
 
 fn surface(theme: &Theme, color: Color) -> container::Style {
@@ -60,23 +60,45 @@ pub fn initials(color: Color) -> (Color, Color) {
     )
 }
 
-pub fn extension_icon(_: &Theme) -> container::Style {
+pub fn feature(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(SEED.primary.into()),
-        text_color: Some(super::ON_AVATAR),
-        border: iced::border::rounded(crate::ui::layout::RADIUS_MESSAGE),
+        background: Some(Color::from_rgb8(235, 240, 247).into()),
+        border: iced::border::rounded(crate::ui::layout::RADIUS_MESSAGE)
+            .width(1)
+            .color(LINE),
         ..Default::default()
     }
 }
 
-pub fn feature(_: &Theme) -> container::Style {
+pub fn rail(theme: &Theme) -> container::Style {
+    surface(theme, Color::WHITE)
+}
+pub fn line(theme: &Theme) -> container::Style {
+    surface(theme, LINE)
+}
+pub fn chip(theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(SELECTED.into()),
+        border: iced::border::rounded(crate::ui::layout::SPACE_MD),
+        ..surface(theme, Color::from_rgb8(232, 235, 239))
+    }
+}
+pub fn tile(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Color::WHITE.into()),
         border: iced::border::rounded(crate::ui::layout::RADIUS_MESSAGE)
             .width(1)
-            .color(OUTLINE),
+            .color(LINE),
         ..Default::default()
     }
+}
+pub fn templates<'a, M: 'a>(size: f32) -> iced::Element<'a, M> {
+    use iced::widget::svg;
+    svg(svg::Handle::from_memory(
+        include_bytes!("../../../../../assets/azur/templates.svg").as_slice(),
+    ))
+    .width(size)
+    .height(size)
+    .into()
 }
 
 #[cfg(test)]

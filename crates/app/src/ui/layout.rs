@@ -45,7 +45,27 @@ pub const TEXT_TITLE: f32 = 16.0;
 /// 18px - Page titles, thread subject
 pub const TEXT_HEADING: f32 = 18.0;
 pub const TEXT_LIBRARY_HEADING: f32 = 28.0;
-pub const LIBRARY_WIDTH: u32 = 960;
+pub const AZUR_LIST_RATIO: f32 = 0.216;
+pub const AZUR_RAIL: f32 = 52.0;
+pub const AZUR_SIDEBAR: f32 = 222.0;
+pub const AZUR_HEADER: f32 = 49.0;
+pub const AZUR_SECTION: f32 = 10.0;
+pub const AZUR_MARK: f32 = 3.0;
+pub const AZUR_SMALL_ICON: f32 = 20.0;
+pub const AZUR_GUTTER: f32 = 44.0;
+pub const AZUR_FEATURE: f32 = 198.0;
+pub const AZUR_FEATURE_ART: u16 = 590;
+pub const AZUR_TAB_LABEL: u32 = 131;
+pub const AZUR_SCOPE_WIDTH: u32 = 180;
+pub const AZUR_ACTIVE_TAB_MIN: f32 = 350.;
+pub const THREAD_REPLY_LABELS: f32 = 414.;
+pub const COMPOSE_TEMPLATE_LABELS: f32 = 590.;
+pub const COMPOSE_TEMPLATE_EXTRA: f32 = 198.;
+pub const AZUR_TILE: u16 = 350;
+pub const AZUR_SEARCH: u32 = 680;
+pub const AZUR_TABS: f32 = 465.0;
+pub const AZUR_SUBJECT: f32 = 24.0;
+pub const AZUR_BAR_BUTTON: f32 = 37.0;
 
 // ── Icon sizes ─────────────────────────────────────────
 // Every icon .size() call must reference one of these.
@@ -88,7 +108,7 @@ pub const AVATAR_DROPDOWN_ITEM: f32 = 20.0;
 /// 24px - Dropdown trigger, compact inline
 pub const AVATAR_DROPDOWN_TRIGGER: f32 = 24.0;
 /// 28px - Thread list cards
-pub const AVATAR_THREAD_CARD: f32 = 28.0;
+pub const AVATAR_THREAD_CARD: f32 = 32.0;
 /// 24px - Thread list cards at compact density
 pub const AVATAR_THREAD_CARD_COMPACT: f32 = 24.0;
 /// 32px - Thread list cards at spacious density
@@ -182,8 +202,8 @@ pub const DROPDOWN_TRIGGER_HEIGHT: f32 = 40.0;
 // ── Panel widths ────────────────────────────────────────
 
 pub const SIDEBAR_WIDTH: f32 = 180.0;
-pub const THREAD_LIST_WIDTH: f32 = 400.0;
-pub const SIDE_PANEL_WIDTH: f32 = 280.0;
+pub const THREAD_LIST_WIDTH: f32 = 378.0;
+pub const SIDE_PANEL_WIDTH: f32 = 252.0;
 
 /// Label dot diameter on thread cards (line 3 indicators)
 pub const LABEL_DOT_SIZE: f32 = 6.0;
@@ -319,9 +339,9 @@ pub const PAD_ICON_BTN: Padding = Padding {
 
 /// Nav / sidebar item.
 pub const PAD_NAV_ITEM: Padding = Padding {
-    top: 4.0,
+    top: PANE_GAP,
     right: 8.0,
-    bottom: 4.0,
+    bottom: PANE_GAP,
     left: 8.0,
 };
 
@@ -349,10 +369,10 @@ pub const PAD_BUTTON: Padding = Padding {
 
 /// Sidebar wrapper.
 pub const PAD_SIDEBAR: Padding = Padding {
-    top: 8.0,
-    right: 4.0,
-    bottom: 8.0,
-    left: 4.0,
+    top: 0.0,
+    right: SPACE_XS,
+    bottom: SPACE_XS,
+    left: SPACE_XS,
 };
 
 /// Panel header area (search bar, title row).

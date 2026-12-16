@@ -92,7 +92,7 @@ pub fn toolbar<'a>(
     state: &'a Toolbar,
     registry: &CommandRegistry,
     ctx: &CommandContext,
-    (side_panel_open, extensions): (bool, &Registry),
+    (side_panel_open, extensions, azur): (bool, &Registry, bool),
     selection: &SidebarSelection,
     move_menu: Option<&'a MoveMenu>,
     category_menu: Option<&'a CategoryMenu>,
@@ -101,32 +101,73 @@ pub fn toolbar<'a>(
         .map(HangingMenu::Move)
         .or(category_menu.map(HangingMenu::Categorize));
     let buttons = resolve(state, registry, ctx, extensions);
-    let labels = state.layout.labels;
+    let labels = if state.layout.labels == LabelMode::Adaptive {
+        LabelMode::Always
+    } else {
+        state.layout.labels
+    };
     let bar = responsive(move |size| {
         if state.customizing {
             editable_bar(state, &buttons, labels, size)
         } else {
-            live_bar(state, &buttons, labels, size, hanging)
+            live_bar(state, &buttons, labels, size, hanging, azur)
         }
     })
     .height(Length::Shrink);
 
-    let mut content = row![
-        widgets::primary_icon_button(icon::pencil(), t!("main.ribbon.new_mail"), Message::Compose),
-        Space::new().width(SPACE_XS),
-    ]
+    let mut content = if azur {
+        row![]
+    } else {
+        row![
+            widgets::primary_icon_button(
+                icon::pencil(),
+                t!("main.ribbon.new_mail"),
+                Message::Compose
+            ),
+            Space::new().width(SPACE_XS),
+        ]
+    }
     .spacing(SPACE_XXS)
     .align_y(Alignment::Center);
     if super::shows_not_junk(selection, state.customizing) {
         content = content.push(not_junk_button(registry, ctx, labels));
     }
-    let content = content.push(bar).push(side_panel_toggle(side_panel_open));
+    content = content.push(bar);
+    if azur
+        && extensions.enabled()
+        && extensions.pinned
+        && !state.layout.items.contains(&ToolbarItem::Extension(
+            crate::extension_store::TEMPLATES.into(),
+        ))
+    {
+        content = content.push(
+            button(theme::azur::templates(AZUR_SMALL_ICON))
+                .on_press(Message::SidePanel(SidePanelMessage::Show(
+                    crate::ui::side_panel::Module::Templates,
+                )))
+                .style(theme::ButtonClass::BareIcon.style()),
+        );
+    }
+    let content = content.push(side_panel_toggle(side_panel_open));
 
     let mut ribbon = anchored_overlay(
         container(content)
             .padding(Padding::from([SPACE_XXS, SPACE_XS]))
             .width(Length::Fill)
-            .style(theme::ContainerClass::Pane.style()),
+            .height(if azur {
+                Length::Fixed(AZUR_HEADER)
+            } else {
+                Length::Shrink
+            })
+            .align_y(Alignment::Center)
+            .style(
+                if azur {
+                    theme::ContainerClass::Base
+                } else {
+                    theme::ContainerClass::Pane
+                }
+                .style(),
+            ),
     )
     .on_right_press(|point| toolbar_message(ToolbarMessage::OpenBackgroundMenu(point)));
     if state.customizing {
@@ -256,12 +297,21 @@ fn live_bar<'a>(
     labels: LabelMode,
     size: Size,
     hanging: Option<HangingMenu<'a>>,
+    azur: bool,
 ) -> Element<'a, Message> {
+    let labels_at = |index: usize| {
+        if azur && state.layout.labels == LabelMode::Adaptive && index >= 5 {
+            LabelMode::Never
+        } else {
+            labels
+        }
+    };
     let room = size.width - more_button_width() - SPACE_XXS;
     let mut used = 0.0;
     let mut shown = 0;
     for resolved in buttons {
-        let width = button_width(&resolved.label, labels) + if shown > 0 { SPACE_XXS } else { 0.0 };
+        let width = button_width(&resolved.label, labels_at(shown))
+            + if shown > 0 { SPACE_XXS } else { 0.0 };
         if used + width > room {
             break;
         }
@@ -275,9 +325,9 @@ fn live_bar<'a>(
             .any(|resolved| resolved.item == menu.item())
     });
     let mut bar = row![].spacing(SPACE_XXS).align_y(Alignment::Center);
-    for resolved in &buttons[..shown] {
+    for (slot, resolved) in buttons[..shown].iter().enumerate() {
         let menu = hanging.filter(|menu| resolved.item == menu.item());
-        bar = bar.push(bar_button(state, resolved, labels, menu));
+        bar = bar.push(bar_button(state, resolved, labels_at(slot), menu));
     }
     let menu = hanging.filter(|_| !owner_shown);
     bar.push(more_button(state, &buttons[shown..], menu)).into()
@@ -702,7 +752,9 @@ fn measure(content: &str, size: f32, font: iced::Font) -> f32 {
 fn button_width(label: &str, labels: LabelMode) -> f32 {
     let glyph = ICON_MD;
     let name = match labels {
-        LabelMode::Always => SPACE_XXS + measure(label, TEXT_SM, crate::font::text()),
+        LabelMode::Always | LabelMode::Adaptive => {
+            SPACE_XXS + measure(label, TEXT_SM, crate::font::text())
+        }
         LabelMode::Never => 0.0,
     };
     PAD_ICON_BTN.left + glyph + name + PAD_ICON_BTN.right + TOOLBAR_MEASURE_SLACK

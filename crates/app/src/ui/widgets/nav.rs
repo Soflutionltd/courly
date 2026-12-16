@@ -105,15 +105,20 @@ pub fn folder_button_content<'a, M: 'a>(
     size: NavSize,
     badge: Option<NavBadge>,
 ) -> Element<'a, M> {
-    nav_row(
-        Some(ico),
-        label,
-        None,
-        active,
-        size,
-        badge,
-        Some(theme::azur::folder(id)),
-    )
+    nav_row(Some(ico), label, None, active, size, badge, Some(id))
+}
+
+fn folder_asset(id: &str) -> Option<&'static [u8]> {
+    Some(match id {
+        "INBOX" => include_bytes!("../../../../../assets/azur/inbox.svg"),
+        "STARRED" => include_bytes!("../../../../../assets/azur/star.svg"),
+        "SENT" => include_bytes!("../../../../../assets/azur/send.svg"),
+        "archive" => include_bytes!("../../../../../assets/azur/archive.svg"),
+        "TRASH" => include_bytes!("../../../../../assets/azur/trash.svg"),
+        "SPAM" => include_bytes!("../../../../../assets/azur/alert.svg"),
+        "DRAFT" => include_bytes!("../../../../../assets/azur/draft.svg"),
+        _ => return None,
+    })
 }
 
 fn nav_row<'a, M: 'a>(
@@ -123,7 +128,7 @@ fn nav_row<'a, M: 'a>(
     active: bool,
     size: NavSize,
     badge: Option<NavBadge>,
-    tint: Option<iced::Color>,
+    folder: Option<&str>,
 ) -> Element<'a, M> {
     let label_style: fn(&Theme) -> text::Style = if active {
         theme::TextClass::Accent.style()
@@ -154,23 +159,53 @@ fn nav_row<'a, M: 'a>(
     let mut content = row![].spacing(SPACE_XS).align_y(Alignment::Center);
 
     if let Some(ico) = ico {
-        content = content.push(
-            container(ico.size(icon_size).style(move |theme: &Theme| {
-                if !active
-                    && theme::azur::active(theme)
-                    && let Some(color) = tint
-                {
-                    return text::Style { color: Some(color) };
+        let asset = folder.and_then(folder_asset);
+        let tint = folder.map(theme::azur::folder);
+        if let Some(bytes) = asset {
+            let filled = iced::widget::svg(iced::widget::svg::Handle::from_memory(bytes))
+                .width(icon_size)
+                .height(icon_size)
+                .style(move |theme, _| iced::widget::svg::Style {
+                    color: if theme::azur::active(theme) {
+                        tint
+                    } else {
+                        Some(
+                            icon_style(theme)
+                                .color
+                                .unwrap_or_else(|| theme.palette().background.base.text),
+                        )
+                    },
+                });
+            content = content.push(filled);
+        } else {
+            content = content.push(ico.size(icon_size).style(move |theme: &Theme| {
+                if theme::azur::active(theme) && !active && tint.is_some() {
+                    text::Style { color: tint }
+                } else {
+                    icon_style(theme)
                 }
-                icon_style(theme)
-            }))
-            .align_y(Alignment::Center),
-        );
+            }));
+        }
     }
 
-    let label = text(label).size(text_size).style(label_style);
+    let label = text(label)
+        .size(text_size)
+        .style(label_style)
+        .font(if active {
+            crate::font::text_semibold()
+        } else {
+            crate::font::text()
+        });
     content = match note {
-        None => content.push(container(label).align_y(Alignment::Center)),
+        None => content.push(
+            container(
+                label
+                    .wrapping(text::Wrapping::None)
+                    .ellipsis(text::Ellipsis::End),
+            )
+            .width(Length::Fill)
+            .align_y(Alignment::Center),
+        ),
         Some(note) => content.push(
             column![
                 label,
@@ -187,9 +222,7 @@ fn nav_row<'a, M: 'a>(
     if let Some(count) = badge.map(NavBadge::as_i64)
         && count > 0
     {
-        content = content
-            .push(Space::new().width(Length::Fill))
-            .push(count_badge(count));
+        content = content.push(count_badge(count));
     }
 
     container(content).padding(pad).width(Length::Fill).into()

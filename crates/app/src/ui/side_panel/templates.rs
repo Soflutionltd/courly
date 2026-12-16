@@ -22,6 +22,40 @@ pub struct Template {
     pub subject: Option<String>,
     pub body_html: String,
     preview: String,
+    thumbnail: Option<iced::widget::image::Handle>,
+}
+
+// Decode only the first small embedded raster, once at load. Never contact
+// an image host, follow a file URL or open an attachment for the sidebar.
+fn thumbnail(html: &str) -> Option<iced::widget::image::Handle> {
+    const MAX_SOURCE_BYTES: usize = 512 * 1024;
+    const MAX_PIXELS: u64 = 2_000_000;
+    const WIDTH: u32 = 104;
+    const HEIGHT: u32 = 52;
+    if html.len() > MAX_SOURCE_BYTES || !html.contains("data:image/") {
+        return None;
+    }
+    let img = rte::mail_html::extract_data_images(html, "preview")
+        .1
+        .into_iter()
+        .next()?;
+    let (width, height) = image::ImageReader::new(std::io::Cursor::new(&img.data))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return None;
+    }
+    let pixels = image::load_from_memory(&img.data)
+        .ok()?
+        .thumbnail(WIDTH, HEIGHT)
+        .to_rgba8();
+    Some(iced::widget::image::Handle::from_rgba(
+        pixels.width(),
+        pixels.height(),
+        pixels.into_raw(),
+    ))
 }
 
 impl Template {
@@ -58,6 +92,7 @@ impl Template {
             account_id,
             name,
             subject,
+            thumbnail: thumbnail(&body_html),
             body_html,
             preview,
         }
@@ -210,8 +245,10 @@ fn list_view<'a>(
     let search = text_input(t!("main.side_panel.templates.search"), &state.query)
         .on_input(TemplatesMessage::Query)
         .padding(PAD_INPUT)
-        .size(TEXT_SM);
+        .size(TEXT_MD)
+        .style(theme::TextInputClass::TitleSearch.style());
     let header = row![
+        icon::search().size(ICON_XL).style(text::secondary),
         search,
         widgets::nav_icon_button(icon::plus(), false, TemplatesMessage::New),
     ]
@@ -220,18 +257,21 @@ fn list_view<'a>(
 
     let manage = button(
         row![
-            text(t!("ext.manage")).size(TEXT_MD),
-            Space::new().width(Length::Fill),
-            icon::external_link()
+            icon::settings().size(ICON_XL),
+            Space::new().width(SPACE_XS),
+            text(t!("azur.tpl_settings"))
+                .size(TEXT_LG)
+                .style(theme::TextClass::Accent.style())
         ]
         .align_y(Alignment::Center),
     )
     .width(Length::Fill)
     .style(theme::ButtonClass::Action.style())
     .on_press(TemplatesMessage::Studio(crate::studio::Event::Library));
-    let mut list = column![manage, header].spacing(SPACE_XS);
+    let mut list = column![header].spacing(SPACE_SM);
     if !state.templates.iter().any(|m| m.visible_for(active)) {
         return list
+            .push(manage)
             .push(hint(t!("main.side_panel.templates.empty")))
             .push(
                 button(text(t!("main.side_panel.templates.new")).size(TEXT_SM))
@@ -241,7 +281,12 @@ fn list_view<'a>(
             )
             .into();
     }
-    list = list.push(hint(t!("main.side_panel.templates.insert_hint")));
+    list = list.push(
+        text(t!("azur.mine").to_uppercase())
+            .size(TEXT_SM)
+            .font(crate::font::text_semibold())
+            .style(text::secondary),
+    );
 
     let mut shown = 0_usize;
     let mut sorted: Vec<_> = state
@@ -279,7 +324,7 @@ fn list_view<'a>(
             query = state.query.trim()
         )));
     }
-    list.into()
+    list.push(manage).into()
 }
 
 fn hint<'a>(message: std::borrow::Cow<'a, str>) -> Element<'a, TemplatesMessage> {
@@ -316,31 +361,52 @@ fn template_row<'a>(
             .wrapping(text::Wrapping::None),
     ]
     .spacing(SPACE_XXXS);
-    let insert = button(container(summary).width(Length::Fill).clip(true))
-        .on_press(TemplatesMessage::Insert(template.id.clone()))
-        .padding(PAD_NAV_ITEM)
-        .style(theme::ButtonClass::Action.style())
-        .width(Length::Fill);
-    row![
+    let preview: Element<'_, TemplatesMessage> = match &template.thumbnail {
+        Some(handle) => iced::widget::image(handle.clone())
+            .width(SPACE_XXL)
+            .height(SPACE_LG)
+            .into(),
+        None => theme::azur::templates(AVATAR_THREAD_CARD),
+    };
+    let insert = button(
+        container(
+            row![preview, summary]
+                .spacing(SPACE_XS)
+                .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .clip(true),
+    )
+    .on_press(TemplatesMessage::Insert(template.id.clone()))
+    .padding(PAD_NAV_ITEM)
+    .style(theme::ButtonClass::Action.style())
+    .width(Length::Fill);
+    column![
         insert,
-        widgets::nav_icon_button(
-            icon::star(),
-            favorite,
-            TemplatesMessage::Favorite(template.id.clone())
-        ),
-        widgets::nav_icon_button(
-            icon::pencil(),
-            false,
-            TemplatesMessage::Edit(template.id.clone()),
-        ),
-        widgets::nav_icon_button(
-            icon::trash(),
-            false,
-            TemplatesMessage::Delete(template.id.clone()),
-        ),
+        row![
+            button(text(t!("azur.insert")).size(TEXT_SM))
+                .style(theme::ButtonClass::Action.style())
+                .on_press(TemplatesMessage::Insert(template.id.clone())),
+            Space::new().width(Length::Fill),
+            widgets::nav_icon_button(
+                icon::star(),
+                favorite,
+                TemplatesMessage::Favorite(template.id.clone())
+            ),
+            widgets::nav_icon_button(
+                icon::pencil(),
+                false,
+                TemplatesMessage::Edit(template.id.clone())
+            ),
+            widgets::nav_icon_button(
+                icon::trash(),
+                false,
+                TemplatesMessage::Delete(template.id.clone())
+            )
+        ]
+        .align_y(Alignment::Center),
+        widgets::divider()
     ]
-    .spacing(SPACE_XXXS)
-    .align_y(Alignment::Center)
     .into()
 }
 
@@ -581,6 +647,11 @@ mod tests {
         )
     }
 
+    #[test]
+    fn previews_ignore_remote_and_invalid_images() {
+        assert!(super::thumbnail("<img src='https://example.invalid/test.png'>").is_none());
+        assert!(super::thumbnail(r#"<img src="data:image/png;base64,AAAA">"#).is_none());
+    }
     #[test]
     fn preview_joins_the_body_lines() {
         let reply = template("Relance", None, "<p>Bonjour,</p><p></p><p>Merci</p>");

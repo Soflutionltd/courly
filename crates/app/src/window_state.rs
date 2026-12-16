@@ -35,7 +35,7 @@ fn default_sidebar_width() -> f32 {
     180.0
 }
 fn default_thread_list_width() -> f32 {
-    400.0
+    crate::ui::layout::THREAD_LIST_WIDTH
 }
 
 impl Default for WindowState {

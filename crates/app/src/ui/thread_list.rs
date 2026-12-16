@@ -441,7 +441,7 @@ impl ThreadList {
     /// target.
     pub fn search_bar(&self) -> Element<'_, ThreadListMessage> {
         crate::ui::widgets::press_through::press_through(
-            text_input(t!("main.search.placeholder"), &self.search_query)
+            text_input(t!("azur.find_mail"), &self.search_query)
                 .id("search-bar")
                 .on_input(ThreadListMessage::SearchInput)
                 .on_submit(ThreadListMessage::SearchSubmit)
@@ -1301,7 +1301,7 @@ fn thread_list_body(state: &ThreadList) -> Element<'_, ThreadListMessage> {
     } else {
         Vec::new()
     };
-    let mut list = column![].spacing(0);
+    let mut list = column![].spacing(0).padding([0., SPACE_XS]);
     for (i, thread) in state.threads.iter().enumerate() {
         match group_headers.get(i).copied().flatten() {
             Some(group) => {
@@ -1320,9 +1320,13 @@ fn thread_list_body(state: &ThreadList) -> Element<'_, ThreadListMessage> {
             None if is_folded(i) => {}
             None if i > 0 => {
                 list = list.push(
-                    container(
-                        iced::widget::rule::horizontal(1).style(theme::RuleClass::Subtle.style()),
-                    )
+                    container(iced::widget::rule::horizontal(1).style(|theme| {
+                        let mut rule = theme::RuleClass::Subtle.style()(theme);
+                        if theme::azur::active(theme) {
+                            rule.color = iced::Color::TRANSPARENT;
+                        }
+                        rule
+                    }))
                     .padding(PAD_THREAD_SEPARATOR),
                 );
             }
@@ -1411,8 +1415,13 @@ pub(crate) const THREAD_LIST_SCROLL_ID: &str = "thread-list-rows";
 /// The line above and below a date header.
 fn group_rule<'a>() -> Element<'a, ThreadListMessage> {
     container(
-        iced::widget::rule::horizontal(THREAD_GROUP_RULE)
-            .style(theme::RuleClass::SidebarDivider.style()),
+        iced::widget::rule::horizontal(THREAD_GROUP_RULE).style(|theme| {
+            let mut rule = theme::RuleClass::SidebarDivider.style()(theme);
+            if theme::azur::active(theme) {
+                rule.color = iced::Color::TRANSPARENT;
+            }
+            rule
+        }),
     )
     .padding(PAD_THREAD_GROUP_RULE)
     .into()
@@ -1434,7 +1443,7 @@ fn date_group_header<'a>(group: DateGroup, folded: bool) -> Element<'a, ThreadLi
             )
             .width(THREAD_GROUP_CHEVRON_SLOT)
             .align_x(iced::Alignment::Center),
-            text(group.label())
+            text(group.label().to_uppercase())
                 .size(TEXT_XS)
                 .font(crate::font::text_semibold())
                 .style(theme::TextClass::Tertiary.style()),

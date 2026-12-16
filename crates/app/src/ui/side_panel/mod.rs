@@ -2,6 +2,7 @@
 //! opens or closes only when the user asks: no window size folds it.
 
 pub mod extensions;
+pub mod library;
 pub mod my_day;
 pub mod templates;
 
@@ -38,6 +39,7 @@ impl Module {
 pub struct SidePanel {
     pub dragging: Option<Module>,
     pub library_open: bool,
+    pub catalog_view: library::Browser,
     pub workspace: Option<String>,
     pub studio: crate::studio::Studio,
     pub open: bool,
@@ -51,6 +53,7 @@ impl SidePanel {
         Self {
             dragging: None,
             library_open: false,
+            catalog_view: Default::default(),
             workspace: None,
             studio: Default::default(),
             open,
@@ -74,6 +77,9 @@ impl SidePanel {
 #[derive(Debug, Clone)]
 pub enum SidePanelMessage {
     Manage,
+    Browse(library::Event),
+    CloseEditor,
+    NewMail,
     BackToMail,
     Drag(Option<Module>),
     Move(Module),
@@ -101,12 +107,30 @@ pub fn view<'a>(
     let mut tabs = row![].spacing(SPACE_XXS).align_y(Alignment::Center);
     for module in registry.tabs() {
         let active = panel.workspace.is_none() && module == panel.module;
-        let cell = iced::widget::container(module.icon().size(ICON_XL).style(if active {
-            crate::ui::theme::TextClass::Accent.style()
-        } else {
-            text::secondary
-        }))
-        .padding(PAD_ICON_BTN);
+        let caption = match module {
+            Module::MyDay => rust_i18n::t!("main.menu_bar.calendar"),
+            Module::Templates => rust_i18n::t!("ext.name"),
+        };
+        let cell = container(
+            text(caption)
+                .size(TEXT_MD)
+                .font(crate::font::text_semibold())
+                .wrapping(text::Wrapping::None)
+                .ellipsis(text::Ellipsis::End),
+        )
+        .center_x(Length::Fill)
+        .padding([SPACE_XS, SPACE_XXS])
+        .style(move |theme| {
+            if active {
+                if crate::ui::theme::azur::active(theme) {
+                    crate::ui::theme::azur::tile(theme)
+                } else {
+                    crate::ui::theme::ContainerClass::Base.style()(theme)
+                }
+            } else {
+                Default::default()
+            }
+        });
         tabs = tabs.push(
             iced::widget::mouse_area(cell)
                 .interaction(iced::mouse::Interaction::Pointer)
@@ -116,18 +140,52 @@ pub fn view<'a>(
         );
     }
     let manage = panel_message(SidePanelMessage::Manage);
+    let heading: Element<'_, Message> = match panel
+        .workspace
+        .as_ref()
+        .and_then(|id| registry.packages.get(id))
+    {
+        Some(pkg) => text(&pkg.current.manifest.name)
+            .size(TEXT_TITLE)
+            .font(crate::font::text_bold())
+            .into(),
+        None => {
+            let caption = match panel.module {
+                Module::MyDay => rust_i18n::t!("main.menu_bar.calendar"),
+                Module::Templates => rust_i18n::t!("ext.name"),
+            };
+            let mark: Element<'_, Message> =
+                if panel.module == Module::Templates && registry.enabled() {
+                    crate::ui::theme::azur::templates(AVATAR_THREAD_CARD_COMPACT)
+                } else {
+                    panel.module.icon().size(ICON_RAIL).into()
+                };
+            row![
+                mark,
+                text(caption)
+                    .size(TEXT_TITLE)
+                    .font(crate::font::text_bold())
+            ]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center)
+            .into()
+        }
+    };
     let header = container(
-        row![
-            tabs,
-            widgets::nav_icon_button(icon::plus(), false, manage.clone()),
-            Space::new().width(Length::Fill),
-            widgets::nav_icon_button(
-                icon::panel_right_close(),
-                false,
-                panel_message(SidePanelMessage::Close),
-            ),
+        column![
+            row![
+                heading,
+                Space::new().width(Length::Fill),
+                widgets::nav_icon_button(icon::plus(), false, manage.clone()),
+                widgets::nav_icon_button(icon::x(), false, panel_message(SidePanelMessage::Close))
+            ]
+            .align_y(Alignment::Center),
+            container(tabs)
+                .padding(SPACE_XXXS)
+                .width(Length::Fill)
+                .style(crate::ui::theme::azur::chip)
         ]
-        .align_y(Alignment::Center),
+        .spacing(SPACE_SM),
     )
     .padding(PAD_SIDE_PANEL);
 
@@ -185,7 +243,9 @@ pub fn view<'a>(
             (rust_i18n::t!("ext.copy"), true),
         ] {
             content = content.push(
-                button(text(label).size(TEXT_SM))
+                button(text(label).size(TEXT_MD))
+                    .style(crate::ui::theme::ButtonClass::Action.style())
+                    .padding(PAD_NAV_ITEM)
                     .width(Length::Fill)
                     .on_press(crate::studio::message(crate::studio::Event::Compose(copy))),
             );

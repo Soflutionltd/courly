@@ -27,6 +27,9 @@ impl ReadyApp {
             // Appearance
             Message::AppearanceChanged(mode) => {
                 self.mode = mode;
+                if !ui::theme::azur::active(&self.theme()) {
+                    self.sidebar.folder_query.clear();
+                }
                 Task::none()
             }
 
@@ -158,6 +161,7 @@ impl ReadyApp {
 
             // Settings and UI toggles
             Message::ToggleSettings => {
+                self.side_panel.library_open = false;
                 if self.show_settings {
                     self.close_settings();
                 } else {
@@ -754,7 +758,10 @@ impl ReadyApp {
             Message::ConfirmPermanentDelete => self.confirm_permanent_delete(),
             Message::FolderDialog(msg) => self.handle_folder_dialog(msg),
             Message::CommitmentDialog(msg) => self.handle_commitment_dialog(msg),
-            Message::OpenCommitments => self.open_commitments(),
+            Message::OpenCommitments => {
+                self.side_panel.library_open = false;
+                self.open_commitments()
+            }
             Message::CommitmentList(msg) => self.handle_commitment_list(msg),
             Message::RecipientsDialog(msg) => {
                 use crate::ui::recipients::RecipientsMessage;

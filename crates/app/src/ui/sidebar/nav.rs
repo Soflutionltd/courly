@@ -116,6 +116,45 @@ pub(super) fn nav_items<'a>(
     sidebar: &'a Sidebar,
     scope: &ViewScope,
 ) -> Element<'a, SidebarMessage> {
+    if !sidebar.folder_query.trim().is_empty() {
+        let query = sidebar.folder_query.trim().to_lowercase();
+        let mut rows = column![].spacing(sidebar.density.nav_row_gap());
+        for folder in universal_folders(sidebar, scope)
+            .into_iter()
+            .chain(
+                sidebar
+                    .section_nav(scope)
+                    .into_iter()
+                    .flat_map(|nav| &nav.folders)
+                    .filter(|folder| matches!(folder.folder_kind, FolderKind::AccountFolder)),
+            )
+            .filter(|folder| folder_display_name(folder).to_lowercase().contains(&query))
+        {
+            let selected = universal_folder_selection(&folder.id);
+            let active = sidebar.selected_scope == *scope
+                && sidebar_nav_selection_is_active(sidebar, &selected);
+            let glyph = if matches!(folder.folder_kind, FolderKind::Universal) {
+                universal_folder_icon(&folder.id)
+            } else {
+                crate::icon::folder()
+            };
+            rows = rows.push(
+                iced::widget::button(widgets::folder_button_content(
+                    &folder.id,
+                    glyph,
+                    folder_display_name(folder),
+                    active,
+                    sidebar.text_size.nav(sidebar.density),
+                    None,
+                ))
+                .padding(0)
+                .width(iced::Length::Fill)
+                .style(crate::ui::theme::ButtonClass::Nav { active }.style())
+                .on_press(SidebarMessage::SelectIn(scope.clone(), selected)),
+            );
+        }
+        return rows.into();
+    }
     let universal = universal_folders(sidebar, scope);
     let forest = account_forest(sidebar, scope);
     let order = with_drag_preview(

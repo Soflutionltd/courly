@@ -604,7 +604,12 @@ pub(crate) fn apply_thread_decorations(
             thread.label_paints = decoration
                 .label_colors
                 .iter()
-                .map(|color| LabelPaint::from_hex_pair(&color.color_bg, &color.color_fg))
+                .map(|color| {
+                    (
+                        color.name.clone(),
+                        LabelPaint::from_hex_pair(&color.color_bg, &color.color_fg),
+                    )
+                })
                 .collect();
         }
     }

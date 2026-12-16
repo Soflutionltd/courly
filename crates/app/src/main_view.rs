@@ -229,21 +229,38 @@ impl ReadyApp {
     /// rail, and the floating panes for the current mode.
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub(crate) fn view_main_layout(&self) -> Element<'_, Message> {
-        if self.side_panel.library_open {
+        let azur = ui::theme::azur::active(&self.theme());
+        let composing = self.inline_compose_for_selected_thread().is_some();
+        let library = self.side_panel.library_open;
+        if library && !azur {
             return ui::side_panel::extensions::library(
                 &self.settings,
-                ui::theme::azur::active(&self.theme()),
                 self.inline_compose_for_selected_thread().is_some(),
             );
         }
-        let search = ui::search_scope::search_field(
-            &self.search_scope,
-            &self.search_scope_in_effect(),
-            &self.sidebar.accounts,
-            self.search_sender.as_deref(),
-            self.thread_list.search_bar().map(Message::ThreadList),
-            !self.search_query.text().is_empty() || self.search_sender.is_some(),
-        );
+        let search = if azur {
+            ui::search_scope::field(
+                container(
+                    crate::icon::search()
+                        .size(ui::layout::ICON_XL)
+                        .style(iced::widget::text::secondary),
+                )
+                .padding(ui::layout::SPACE_XXS)
+                .into(),
+                self.search_sender.as_deref(),
+                self.thread_list.search_bar().map(Message::ThreadList),
+                !self.search_query.text().is_empty() || self.search_sender.is_some(),
+            )
+        } else {
+            ui::search_scope::search_field(
+                &self.search_scope,
+                &self.search_scope_in_effect(),
+                &self.sidebar.accounts,
+                self.search_sender.as_deref(),
+                self.thread_list.search_bar().map(Message::ThreadList),
+                !self.search_query.text().is_empty() || self.search_sender.is_some(),
+            )
+        };
         // The field stays wrapped whether or not the menu shows: changing the
         // widget tree around it would rebuild the field and drop its focus.
         let mut search = ui::anchored_overlay::anchored_overlay(search)
@@ -256,14 +273,29 @@ impl ReadyApp {
         {
             search = search.popup(menu);
         }
-        let search: Element<'_, Message> = search.into();
-        let rail = ui::chrome::app_rail(
-            self.app_mode,
-            self.show_settings,
-            self.commitment_list.is_some(),
-        );
-
-        let body: Element<'_, Message> = if self.show_settings {
+        let search: Element<'_, Message> = if library {
+            ui::side_panel::library::search(&self.side_panel.catalog_view)
+        } else {
+            search.into()
+        };
+        let rail = if azur {
+            ui::chrome::rail(
+                self.app_mode,
+                self.show_settings,
+                self.commitment_list.is_some(),
+                library,
+                true,
+            )
+        } else {
+            ui::chrome::app_rail(
+                self.app_mode,
+                self.show_settings,
+                self.commitment_list.is_some(),
+            )
+        };
+        let body: Element<'_, Message> = if library {
+            ui::side_panel::library::view(&self.settings, &self.side_panel.catalog_view, composing)
+        } else if self.show_settings {
             pane(self.settings.view().map(Message::Settings))
         } else {
             match self.app_mode {
@@ -280,6 +312,46 @@ impl ReadyApp {
             }
         };
 
+        if azur {
+            let scope = ui::search_scope::scope_button(
+                &self.search_scope,
+                &self.search_scope_in_effect(),
+                &self.sidebar.accounts,
+                true,
+            );
+            let name = self
+                .sidebar
+                .selected_account_index()
+                .and_then(|index| self.sidebar.accounts.get(index))
+                .or_else(|| self.sidebar.accounts.first())
+                .map(ui::search_scope::mailbox_label);
+            let bar = ui::chrome::workspace_bar(
+                self.app_mode,
+                library,
+                (&self.thread_list.folder_name, composing),
+                scope,
+                search,
+                name,
+                ui::update_banner::pill(&self.updater).map(|pill| pill.map(Message::Updater)),
+            );
+            return column![
+                bar,
+                ui::widgets::divider(),
+                row![
+                    rail,
+                    container(Space::new())
+                        .width(1)
+                        .height(Length::Fill)
+                        .style(ui::theme::azur::line),
+                    body
+                ]
+                .height(Length::Fill),
+                self.status_bar_view()
+            ]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
+        }
         let workspace = container(row![rail, body].height(Length::Fill))
             .padding(Padding {
                 top: PANE_GAP,
@@ -308,21 +380,27 @@ impl ReadyApp {
     /// the chat timeline when a chat is open).
     fn view_mail_body(&self) -> Element<'_, Message> {
         let ctx = command_dispatch::build_context(self);
+        let azur = ui::theme::azur::active(&self.theme());
         let ribbon = ui::toolbar::toolbar(
             &self.toolbar,
             &self.registry,
             &ctx,
-            (self.side_panel.open, &self.window.extensions),
+            (self.side_panel.open, &self.window.extensions, azur),
             &self.sidebar.selection,
             self.move_menu.as_ref(),
             self.category_menu.as_ref(),
         );
-        let sidebar = container(pane(self.sidebar.view().map(Message::Sidebar)))
-            .width(self.sidebar_width)
-            .height(Length::Fill);
+        let folders = pane(self.sidebar.view().map(Message::Sidebar));
+        let sidebar = container(if azur {
+            ui::chrome::folders(folders, &self.sidebar.folder_query)
+        } else {
+            folders
+        })
+        .width(self.sidebar_width)
+        .height(Length::Fill);
         let divider_sidebar = self.build_divider(Divider::Sidebar);
 
-        let panes: Element<'_, Message> = if self.active_chat.is_some() {
+        let mut panes: Element<'_, Message> = if self.active_chat.is_some() {
             let chat_view: Element<'_, Message> = if let Some(ref timeline) = self.chat_timeline {
                 timeline.view().map(Message::ChatTimeline)
             } else {
@@ -334,9 +412,7 @@ impl ReadyApp {
                 .center_y(Length::Fill)
                 .into()
             };
-            row![sidebar, divider_sidebar, pane(chat_view)]
-                .height(Length::Fill)
-                .into()
+            row![pane(chat_view)].height(Length::Fill).into()
         } else {
             // The person whose mail is listed is named above the results.
             let results = self.thread_list.view().map(Message::ThreadList);
@@ -347,7 +423,17 @@ impl ReadyApp {
                 None => results,
             };
             let thread_list = container(pane(results))
-                .width(self.thread_list_width)
+                .width(
+                    if azur
+                        && self.side_panel.open
+                        && self.thread_list_width == ui::layout::THREAD_LIST_WIDTH
+                    {
+                        (self.window.width * ui::layout::AZUR_LIST_RATIO)
+                            .clamp(THREAD_LIST_MIN_WIDTH, self.thread_list_width)
+                    } else {
+                        self.thread_list_width
+                    },
+                )
                 .height(Length::Fill);
             let divider_thread = self.build_divider(Divider::ThreadList);
             let reading_pane = match self.inline_compose_for_selected_thread() {
@@ -372,16 +458,14 @@ impl ReadyApp {
                     &ctx,
                 )),
             };
-            row![
-                sidebar,
-                divider_sidebar,
-                thread_list,
-                divider_thread,
-                reading_pane
-            ]
-            .height(Length::Fill)
-            .into()
+            row![thread_list, divider_thread, reading_pane]
+                .height(Length::Fill)
+                .into()
         };
+        let mut sidebar = Some((sidebar, divider_sidebar));
+        if !azur && let Some((folders, divider)) = sidebar.take() {
+            panes = row![folders, divider, panes].height(Length::Fill).into();
+        }
         let panes: Element<'_, Message> = if self.side_panel.open {
             let accounts: Vec<(&str, &str)> = self
                 .sidebar
@@ -417,9 +501,22 @@ impl ReadyApp {
             panes
         };
 
-        let body = column![ribbon, panes]
-            .spacing(PANE_GAP)
-            .height(Length::Fill);
+        let body: Element<'_, Message> = if let Some((folders, divider)) = sidebar {
+            row![
+                folders,
+                divider,
+                column![ribbon, ui::widgets::divider(), panes]
+                    .height(Length::Fill)
+                    .width(Length::Fill)
+            ]
+            .height(Length::Fill)
+            .into()
+        } else {
+            column![ribbon, panes]
+                .spacing(PANE_GAP)
+                .height(Length::Fill)
+                .into()
+        };
         match self
             .thread_drag
             .as_ref()
@@ -430,7 +527,7 @@ impl ReadyApp {
                 .anchor_point(ghost.cursor + iced::Vector::new(SPACE_SM, SPACE_SM))
                 .popup_width(DRAG_GHOST_MAX_WIDTH)
                 .into(),
-            None => body.into(),
+            None => body,
         }
     }
 
@@ -585,10 +682,24 @@ impl ReadyApp {
             ui::theme::ContainerClass::Canvas
         };
         mouse_area(
-            container("")
-                .width(DIVIDER_WIDTH)
-                .height(Length::Fill)
-                .style(class.style()),
+            container(
+                container(Space::new())
+                    .width(1)
+                    .height(Length::Fill)
+                    .style(ui::theme::azur::line),
+            )
+            .align_x(iced::Alignment::Center)
+            .width(DIVIDER_WIDTH)
+            .height(Length::Fill)
+            .style(move |theme| {
+                if ui::theme::azur::active(theme)
+                    && matches!(class, ui::theme::ContainerClass::Canvas)
+                {
+                    ui::theme::azur::rail(theme)
+                } else {
+                    class.style()(theme)
+                }
+            }),
         )
         .on_press(Message::DividerDragStart(divider))
         .on_release(Message::DividerDragEnd)
