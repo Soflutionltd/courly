@@ -335,9 +335,9 @@ pub const PAD_ICON_BTN: Padding = Padding {
 
 /// Nav / sidebar item.
 pub const PAD_NAV_ITEM: Padding = Padding {
-    top: SPACE_XS,
+    top: SPACE_XS + SPACE_XXXS,
     right: 8.0,
-    bottom: SPACE_XS,
+    bottom: SPACE_XS + SPACE_XXXS,
     left: 8.0,
 };
 
