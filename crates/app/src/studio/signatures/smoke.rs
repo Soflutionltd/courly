@@ -211,7 +211,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
     let bar = chrome::workspace_bar(
         crate::app::AppMode::Mail,
         false,
-        ("Courrier", false),
+        ("", false),
         Some((true, "Signatures")),
         search,
         Some("Demo"),

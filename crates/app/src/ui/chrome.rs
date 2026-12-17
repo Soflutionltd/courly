@@ -283,6 +283,11 @@ pub fn workspace_bar<'a>(
             }));
         }
         group
+            .push(widgets::nav_icon_button(
+                icon::plus(),
+                false,
+                Message::SidePanel(Panel::NewMail),
+            ))
             .push(drag_area(Length::Fill))
             .height(Length::Fill)
             .into()
@@ -302,7 +307,6 @@ pub fn workspace_bar<'a>(
             SPACE_SM
         })),
         tabs,
-        widgets::nav_icon_button(icon::plus(), false, Message::SidePanel(Panel::NewMail)),
         drag_area(Length::Fixed(SPACE_SM)),
     ]
     .width(Length::FillPortion(3))

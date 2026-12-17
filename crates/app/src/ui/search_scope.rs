@@ -269,7 +269,15 @@ pub(crate) fn field<'a>(
     };
 
     container(
-        row![pill, sender, container(input).width(Length::Fill), clear].align_y(Alignment::Center),
+        row![
+            pill,
+            sender,
+            container(icon::search().size(ICON_SM).style(text::secondary))
+                .padding(iced::Padding::ZERO.left(crate::ui::layout::SPACE_XS)),
+            container(input).width(Length::Fill),
+            clear
+        ]
+        .align_y(Alignment::Center),
     )
     .padding(iced::Padding::from([0.0, SPACE_XXS]))
     .align_y(Alignment::Center)
