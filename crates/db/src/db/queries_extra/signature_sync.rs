@@ -290,11 +290,12 @@ mod tests {
         assert_eq!(rows("acc"), vec![pulled("same-id", "First")]);
         assert!(
             signature_tombstones_sync(&conn.as_read(), "acc")
-                .unwrap()
+                .expect("read first mailbox tombstones")
                 .is_empty()
         );
         assert_eq!(
-            signature_tombstones_sync(&conn.as_read(), "other").unwrap(),
+            signature_tombstones_sync(&conn.as_read(), "other")
+                .expect("read second mailbox tombstones"),
             ["same-id"]
         );
     }
