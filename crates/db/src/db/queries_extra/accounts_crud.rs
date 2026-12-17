@@ -573,7 +573,20 @@ pub fn update_account_tokens_sync(
     account_id: &str,
     params: ReauthAccountParams,
 ) -> Result<(), String> {
+    update_tokens_and_scopes_sync(conn, account_id, params, None)
+}
+
+/// Commit the verified grant and its token in one SQL statement.
+pub fn update_tokens_and_scopes_sync(
+    conn: &impl WriteTarget,
+    account_id: &str,
+    params: ReauthAccountParams,
+    scopes: Option<String>,
+) -> Result<(), String> {
     let mut sets: Vec<(&str, Box<dyn rusqlite::types::ToSql>)> = Vec::new();
+    if let Some(v) = scopes {
+        sets.push(("oauth_extra_scopes", Box::new(v)));
+    }
     if let Some(v) = params.access_token {
         sets.push(("access_token", Box::new(v)));
     }

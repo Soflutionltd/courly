@@ -71,7 +71,19 @@ impl AddAccountWizard {
                 scopes,
                 use_pkce,
                 ..
-            }) => Some((auth_url, token_url, scopes, use_pkce)),
+            }) => {
+                let scopes = if provider_id == "microsoft_graph" {
+                    graph_scopes(
+                        scopes,
+                        self.reauth_account_id.is_some(),
+                        &extras,
+                        self.graph_feature,
+                    )
+                } else {
+                    scopes
+                };
+                Some((auth_url, token_url, scopes, use_pkce))
+            }
             _ => None,
         };
 
@@ -512,6 +524,61 @@ impl AddAccountWizard {
     }
 }
 
+/// New accounts start with mail only. Previously granted features are
+/// requested together so the new Graph token keeps working for them all.
+pub(super) const MAIL: &[&str] = &[
+    "Mail.ReadWrite",
+    "Mail.Send",
+    "User.Read",
+    "openid",
+    "profile",
+    "email",
+    "offline_access",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphFeature {
+    Calendar,
+    Contacts,
+    Directory,
+    Shared,
+    Files,
+    Preferences,
+}
+
+impl GraphFeature {
+    pub fn scopes(self) -> &'static [&'static str] {
+        match self {
+            Self::Calendar => &["Calendars.ReadWrite"],
+            Self::Contacts => &["Contacts.ReadWrite"],
+            Self::Directory => &["User.ReadBasic.All"],
+            Self::Shared => &["Mail.ReadWrite.Shared", "Mail.Send.Shared"],
+            Self::Files => &["Files.ReadWrite"],
+            Self::Preferences => &["MailboxSettings.ReadWrite"],
+        }
+    }
+}
+
+fn graph_scopes(
+    configured: Vec<String>,
+    existing: bool,
+    saved: &[String],
+    feature: Option<GraphFeature>,
+) -> Vec<String> {
+    // Older accounts predate the per-account grant record.
+    let mut scopes = if existing && !saved.iter().any(|scope| scope == "Mail.ReadWrite") {
+        configured
+    } else {
+        MAIL.iter().map(|scope| (*scope).to_owned()).collect()
+    };
+    for permission in feature.into_iter().flat_map(GraphFeature::scopes) {
+        if !scopes.iter().any(|scope| scope == permission) {
+            scopes.push((*permission).to_owned());
+        }
+    }
+    merge_scopes(&scopes, saved)
+}
+
 /// The scopes a Microsoft sign-in asks the user to approve: `scopes`, plus
 /// Exchange's IMAP permission when `mailbox_access` is on. Only for the
 /// approval screen; the token is still requested for `scopes` alone.
@@ -816,6 +883,38 @@ mod tests {
                 ("login_hint".to_string(), "jo@example.org".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn progressive_consent_retains_prior_grants_and_legacy_accounts() {
+        let old = v(&[
+            "Mail.ReadWrite",
+            "Calendars.ReadWrite",
+            "Mail.Send.Shared",
+            "Files.ReadWrite",
+        ]);
+        let mail = super::graph_scopes(old.clone(), false, &[], None);
+        assert!(mail.iter().any(|s| s == "Mail.Send"));
+        assert!(
+            !mail.iter().any(|s| s.contains("Shared")
+                || s.starts_with("Files")
+                || s.starts_with("Calendars"))
+        );
+        let calendar = super::graph_scopes(
+            old.clone(),
+            true,
+            &mail,
+            Some(super::GraphFeature::Calendar),
+        );
+        let next = super::graph_scopes(
+            old.clone(),
+            true,
+            &calendar,
+            Some(super::GraphFeature::Files),
+        );
+        assert!(calendar.iter().all(|s| next.contains(s)));
+        assert_eq!(next.len(), mail.len() + 2);
+        assert_eq!(super::graph_scopes(old.clone(), true, &[], None), old);
     }
 
     #[test]

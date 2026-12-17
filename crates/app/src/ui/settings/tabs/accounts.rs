@@ -329,6 +329,35 @@ pub(super) fn account_editor_sheet(state: &Settings) -> Element<'_, SettingsMess
     )];
     // Only the explicit move action requests the additional IMAP permission.
     if provider == Some("graph") {
+        use crate::ui::add_account::GraphFeature;
+        for (feature, label) in [
+            (
+                GraphFeature::Calendar,
+                t!("settings.accounts.graph_calendar"),
+            ),
+            (GraphFeature::Shared, t!("settings.accounts.graph_shared")),
+            (
+                GraphFeature::Contacts,
+                t!("settings.accounts.graph_contacts"),
+            ),
+            (
+                GraphFeature::Directory,
+                t!("settings.accounts.graph_directory"),
+            ),
+            (GraphFeature::Files, t!("settings.accounts.graph_files")),
+            (
+                GraphFeature::Preferences,
+                t!("settings.accounts.graph_preferences"),
+            ),
+        ] {
+            authentication.push(action_row(
+                tr(label),
+                None,
+                None,
+                ActionKind::InApp,
+                SettingsMessage::AuthorizeGraph(editor.account_id.clone(), feature),
+            ));
+        }
         authentication.push(action_row(
             tr(t!("settings.accounts.mailbox_access")),
             Some(tr(t!("settings.accounts.mailbox_access_description"))),

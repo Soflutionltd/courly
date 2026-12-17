@@ -428,6 +428,7 @@ pub struct AddAccountWizard {
     /// Ask a Microsoft mailbox for IMAP access too at sign-in, so messages
     /// can be moved into it from the user's other accounts.
     pub(super) mailbox_access: bool,
+    pub(super) graph_feature: Option<super::GraphFeature>,
 }
 
 impl AddAccountWizard {
@@ -512,6 +513,7 @@ impl AddAccountWizard {
     pub fn new_reauth(
         account_id: String,
         mailbox_access: bool,
+        graph_feature: Option<super::GraphFeature>,
         email: String,
         db: Arc<Db>,
         service_client: Option<Arc<crate::service_client::ServiceClient>>,
@@ -522,6 +524,7 @@ impl AddAccountWizard {
         wizard.email = email;
         wizard.reauth_account_id = Some(account_id);
         wizard.mailbox_access = mailbox_access;
+        wizard.graph_feature = graph_feature;
         wizard.resolved_provider = auth_info.provider;
         wizard.resolved_auth_method = auth_info.auth_method.clone();
 
@@ -613,6 +616,7 @@ impl AddAccountWizard {
             show_microsoft_help: false,
             admin_consent_running: false,
             mailbox_access: false,
+            graph_feature: None,
         }
     }
 
@@ -865,6 +869,15 @@ impl AddAccountWizard {
         if matches!(option.protocol, rtsk::discovery::types::Protocol::GmailApi) {
             self.resolved_auth_method = "oauth2".to_owned();
             return (self.start_reauth_oauth(Some("google"), None, None), None);
+        }
+
+        if matches!(&option.auth.method, AuthMethod::OAuth2 { provider_id, .. } if provider_id == "microsoft_graph")
+        {
+            self.resolved_auth_method = "oauth2".to_owned();
+            return (
+                self.start_reauth_oauth(Some("microsoft_graph"), None, None),
+                None,
+            );
         }
 
         match &option.auth.method {

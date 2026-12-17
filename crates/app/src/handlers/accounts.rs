@@ -70,10 +70,20 @@ impl ReadyApp {
         account_id: String,
         mailbox_access: bool,
     ) -> Task<Message> {
+        self.open_feature_wizard(account_id, mailbox_access, None)
+    }
+
+    pub(crate) fn open_feature_wizard(
+        &mut self,
+        account_id: String,
+        mailbox_access: bool,
+        feature: Option<crate::ui::add_account::GraphFeature>,
+    ) -> Task<Message> {
         let email = self.email_for_account(&account_id);
         match AddAccountWizard::new_reauth(
             account_id,
             mailbox_access,
+            feature,
             email.clone(),
             Arc::clone(&self.db),
             self.service_client.clone(),

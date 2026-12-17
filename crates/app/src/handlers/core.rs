@@ -1506,6 +1506,9 @@ impl ReadyApp {
             SettingsEvent::ReauthenticateAccount(account_id) => {
                 self.handle_open_reauth_wizard(account_id, false)
             }
+            SettingsEvent::AuthorizeGraph(account_id, feature) => {
+                self.open_feature_wizard(account_id, false, Some(feature))
+            }
             SettingsEvent::AuthorizeMailboxMoves(account_id) => {
                 self.handle_open_reauth_wizard(account_id, true)
             }

@@ -157,6 +157,12 @@ impl Component for Settings {
             SettingsMessage::ReauthenticateAccount(id) => {
                 return (Task::none(), Some(SettingsEvent::ReauthenticateAccount(id)));
             }
+            SettingsMessage::AuthorizeGraph(id, feature) => {
+                return (
+                    Task::none(),
+                    Some(SettingsEvent::AuthorizeGraph(id, feature)),
+                );
+            }
             SettingsMessage::AuthorizeMailboxMoves(id) => {
                 return (Task::none(), Some(SettingsEvent::AuthorizeMailboxMoves(id)));
             }

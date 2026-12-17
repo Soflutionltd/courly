@@ -14,7 +14,7 @@ use crate::db::DateDisplay;
 #[derive(Debug, Clone)]
 pub enum SettingsMessage {
     Market(crate::extension_store::Action),
-    MarketReady(Result<std::sync::Arc<crate::extension_store::Download>,String>),
+    MarketReady(Result<std::sync::Arc<crate::extension_store::Download>, String>),
     Extension(crate::ui::side_panel::extensions::Change),
     Close,
     SelectTab(Tab),
@@ -170,6 +170,7 @@ pub enum SettingsMessage {
     CaldavPasswordChanged(String),
     ReauthenticateAccount(String),
     AuthorizeMailboxMoves(String),
+    AuthorizeGraph(String, crate::ui::add_account::GraphFeature),
     ResyncAccount(String),
     DeleteAccountRequested(String),
     DeleteAccountConfirmed(String),
@@ -481,6 +482,7 @@ pub enum SettingsEvent {
     /// Request the App to open the re-auth wizard for an account.
     ReauthenticateAccount(String),
     AuthorizeMailboxMoves(String),
+    AuthorizeGraph(String, crate::ui::add_account::GraphFeature),
     /// Request the App to walk every folder of an account again.
     ResyncAccount(String),
     /// Read every mailbox migration's state from the Service.

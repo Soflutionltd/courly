@@ -65,6 +65,7 @@ pub(crate) async fn handle_exchange_code(
     // trait impl Service-side. `provider_id` keys userinfo dispatch
     // (Microsoft hard-coded URL vs `user_info_url`) exactly as it
     // did pre-Phase-6b.
+    let graph_grant = (p.provider_id == "microsoft_graph").then(|| p.scopes.join(" "));
     let provider = rtsk::oauth::GenericOAuthProvider::from_request(
         rtsk::oauth::OAuthProviderAuthorizationRequest {
             provider_id: p.provider_id.clone(),
@@ -200,7 +201,12 @@ pub(crate) async fn handle_exchange_code(
         let account_id_write = account_id.clone();
         write_db
             .with_write(move |conn| {
-                db::db::queries_extra::update_account_tokens_sync(conn, &account_id_write, reauth)
+                db::db::queries_extra::update_tokens_and_scopes_sync(
+                    conn,
+                    &account_id_write,
+                    reauth,
+                    graph_grant,
+                )
             })
             .await
             .map_err(ServiceError::Internal)?;

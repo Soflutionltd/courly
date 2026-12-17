@@ -101,7 +101,9 @@ impl AddAccountWizard {
                 oauth_provider: Some(oauth.oauth_provider.clone()),
                 oauth_client_id: Some(oauth.oauth_client_id.clone()),
                 oauth_client_secret: oauth.oauth_client_secret.clone(),
-                oauth_extra_scopes: {
+                oauth_extra_scopes: if oauth.oauth_provider == "microsoft_graph" {
+                    Some(super::oauth::MAIL.join(" "))
+                } else {
                     let extras = self.manual_config.custom_oidc.extra_scopes.trim();
                     (!extras.is_empty()).then(|| extras.to_string())
                 },

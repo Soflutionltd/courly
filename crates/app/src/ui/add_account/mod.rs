@@ -13,7 +13,7 @@ mod state;
 mod views;
 mod welcome;
 
-pub(crate) use oauth::open_browser_url;
+pub(crate) use oauth::{GraphFeature, open_browser_url};
 pub use state::{AddAccountEvent, AddAccountMessage, AddAccountWizard};
 
 /// The text shown when `account.verify` could not open the mailbox.
