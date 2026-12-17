@@ -60,6 +60,7 @@ pub(super) fn account_forest<'a>(sidebar: &'a Sidebar, scope: &ViewScope) -> Acc
         .unwrap_or(&[])
         .iter()
         .filter(|f| matches!(f.folder_kind, FolderKind::AccountFolder))
+        .map(|folder| sidebar.projected_folder(scope, folder))
         .collect();
 
     let mut roots: Vec<AccountRoot<'_>> = Vec::new();
@@ -86,10 +87,11 @@ impl AccountForest<'_> {
     pub(super) fn root_tree_state(
         &self,
         sidebar: &Sidebar,
+        scope: &ViewScope,
         root: &AccountRoot<'_>,
     ) -> Option<(bool, bool)> {
         self.has_children(root.folder)
-            .then(|| (true, sidebar.collapsed_folders.contains(&root.folder.id)))
+            .then(|| (true, sidebar.folder_collapsed(scope, &root.folder.id)))
     }
 
     /// Rows for the subfolders of `root`, skipping collapsed branches.
@@ -106,16 +108,14 @@ impl AccountForest<'_> {
         root.descendants
             .iter()
             .filter(|node| {
-                !is_hidden_by_collapsed_ancestor(
-                    node.folder,
-                    &id_to_folder,
-                    &sidebar.collapsed_folders,
-                )
+                !is_hidden_by_collapsed_ancestor(node.folder, &id_to_folder, |id| {
+                    sidebar.folder_collapsed(scope, id)
+                })
             })
             .map(|node| {
                 let tree_state = Some((
                     self.has_children(node.folder),
-                    sidebar.collapsed_folders.contains(&node.folder.id),
+                    sidebar.folder_collapsed(scope, &node.folder.id),
                 ));
                 let indent = TREE_INDENT * f32::from(node.depth);
                 folder_row(
@@ -197,12 +197,12 @@ fn tree_sort<'a>(folders: &[&'a NavigationFolder]) -> Vec<TreeNode<'a>> {
 fn is_hidden_by_collapsed_ancestor(
     folder: &NavigationFolder,
     id_to_folder: &HashMap<&str, &NavigationFolder>,
-    collapsed: &HashSet<String>,
+    collapsed: impl Fn(&str) -> bool,
 ) -> bool {
     let mut current_parent = folder.parent_id.as_deref();
     let mut depth = 0u16;
     while let Some(pid) = current_parent {
-        if collapsed.contains(pid) {
+        if collapsed(pid) {
             return true;
         }
         if depth >= MAX_TREE_DEPTH {
@@ -388,6 +388,80 @@ pub(crate) fn message_destinations(
 }
 
 impl Sidebar {
+    pub(super) fn folder_collapsed(&self, scope: &ViewScope, id: &str) -> bool {
+        self.collapsed_folders.contains(id)
+            && !self.pending_folder_moves.iter().any(|pending| {
+                &pending.scope == scope && pending.folder.parent_id.as_deref() == Some(id)
+            })
+    }
+
+    pub(super) fn projected_folder<'a>(
+        &'a self,
+        scope: &ViewScope,
+        folder: &'a NavigationFolder,
+    ) -> &'a NavigationFolder {
+        self.pending_folder_moves
+            .iter()
+            .find(|pending| &pending.scope == scope && pending.folder.id == folder.id)
+            .map_or(folder, |pending| &pending.folder)
+    }
+
+    pub(crate) fn begin_folder_move(&mut self, account: &str, source: &str, parent: &str) -> bool {
+        let scope = ViewScope::Account(account.to_owned());
+        if !self.can_nest(&scope, source, parent) {
+            return false;
+        }
+        let Some(mut folder) = self.personal_folder(&scope, source).cloned() else {
+            return false;
+        };
+        folder.parent_id = Some(parent.to_owned());
+        let root_index = super::nav::current_order(self, &scope)
+            .iter()
+            .position(|entry| matches!(entry, SidebarEntry::Folder(id) if id == source));
+        self.pending_folder_moves.push(super::PendingFolderMove {
+            scope,
+            folder,
+            root_index,
+        });
+        true
+    }
+
+    pub(crate) fn finish_folder_move(&mut self, account: &str, source: &str, succeeded: bool) {
+        let scope = ViewScope::Account(account.to_owned());
+        let Some(index) = self
+            .pending_folder_moves
+            .iter()
+            .position(|pending| pending.scope == scope && pending.folder.id == source)
+        else {
+            return;
+        };
+        let pending = self.pending_folder_moves.remove(index).folder;
+        if !succeeded {
+            return;
+        }
+        if let Some(parent) = &pending.parent_id {
+            self.collapsed_folders.remove(parent);
+        }
+        // Keep both views consistent until the refreshed navigation arrives.
+        let commit = |nav: &mut NavigationState| {
+            if let Some(folder) = nav.folders.iter_mut().find(|f| f.id == source) {
+                folder.parent_id.clone_from(&pending.parent_id);
+            }
+        };
+        if let Some(nav) = self.nav_state.as_mut()
+            && matches!(&nav.scope, rtsk::db::types::AccountScope::Single(id) if id == account)
+        {
+            commit(nav);
+        }
+        if let Some((_, nav)) = self
+            .tree
+            .as_mut()
+            .and_then(|tree| tree.accounts.iter_mut().find(|(id, _)| id == account))
+        {
+            commit(nav);
+        }
+    }
+
     pub(super) fn personal_folder(&self, scope: &ViewScope, id: &str) -> Option<&NavigationFolder> {
         let ViewScope::Account(account) = scope else {
             return None;
@@ -407,7 +481,14 @@ impl Sidebar {
         ) else {
             return false;
         };
-        if folder.parent_id.as_deref() == Some(target)
+        // Do not build a second move on a branch that may still roll back.
+        let pending = |id: &str| {
+            self.pending_folder_moves
+                .iter()
+                .any(|moving| &moving.scope == scope && moving.folder.id == id)
+        };
+        if pending(source)
+            || folder.parent_id.as_deref() == Some(target)
             || folder.rights.as_ref().and_then(|r| r.may_rename) == Some(false)
             || parent.rights.as_ref().and_then(|r| r.may_create_child) == Some(false)
         {
@@ -424,7 +505,7 @@ impl Sidebar {
         let mut next = Some(target);
         for _ in 0..=parents.len() {
             let Some(id) = next else { return true };
-            if id == source {
+            if id == source || pending(id) {
                 return false;
             }
             next = parents.get(id).copied().flatten();
@@ -480,6 +561,7 @@ impl Sidebar {
             .unwrap_or(&[])
             .iter()
             .filter(|f| matches!(f.folder_kind, FolderKind::AccountFolder))
+            .map(|folder| self.projected_folder(&scope, folder))
             .collect();
         let mut targets = vec![MoveTarget {
             parent_id: None,
@@ -517,69 +599,63 @@ pub(super) fn drop_zones<'a>(
     root: bool,
     base: Element<'a, SidebarMessage>,
 ) -> Element<'a, SidebarMessage> {
-    let Some(drag) = sidebar
+    // A complete drag can arrive before Iced redraws. Keep release hit
+    // testing in place even at rest, including the two reorder edges.
+    let drag = sidebar
         .drag
         .as_ref()
-        .filter(|d| d.personal && d.scope == *scope)
-    else {
-        return base;
-    };
-    let SidebarEntry::Folder(source) = &drag.from else {
-        return base;
-    };
-    if id == source {
-        return base;
-    }
-    let edges = root && drag.top_level;
+        .filter(|drag| drag.personal && drag.scope == *scope);
+    let source = drag.and_then(|drag| match &drag.from {
+        SidebarEntry::Folder(source) if source != id => Some(source),
+        _ => None,
+    });
+    let edges = root && drag.is_none_or(|drag| drag.top_level);
+    let hovered = drag
+        .and_then(|drag| drag.zone.as_ref())
+        .filter(|(target, _)| target == id)
+        .map(|(_, part)| *part);
+    // Check ancestry only for the target under the pointer. Rebuilding
+    // the entire parent map for every visible row made drags stutter.
+    let inside = hovered == Some(FolderZone::Inside);
+    let allowed = !inside || source.is_some_and(|source| sidebar.can_nest(scope, source, id));
     let zone = |part, height| {
-        let active = drag
-            .zone
-            .as_ref()
-            .is_some_and(|(target, current)| target == id && *current == part);
-        let inside = part == FolderZone::Inside;
-        let allowed = !inside || sidebar.can_nest(scope, source, id);
         let mut area = container(Space::new()).width(Length::Fill).height(height);
-        if active && allowed {
-            area = area.style(move |theme: &iced::Theme| {
-                let color = theme.palette().primary.base.color;
-                iced::widget::container::Style {
-                    background: Some(color.scale_alpha(if inside { 0.15 } else { 1.0 }).into()),
-                    border: iced::Border {
-                        color,
-                        width: if inside { 1.5 } else { 0. },
-                        radius: if inside { 6.0.into() } else { 1.5.into() },
-                    },
-                    ..Default::default()
-                }
+        if hovered == Some(part) && !inside {
+            area = area.style(|theme: &iced::Theme| iced::widget::container::Style {
+                background: Some(theme.palette().primary.base.color.into()),
+                border: iced::Border::default().rounded(1),
+                ..Default::default()
             });
         }
-        mouse_area(area)
-            .interaction(if allowed {
-                iced::mouse::Interaction::Grabbing
-            } else {
-                iced::mouse::Interaction::NotAllowed
-            })
-            .on_release(SidebarMessage::FolderZoneRelease(
-                scope.clone(),
-                id.to_owned(),
-                part,
-            ))
-            .on_enter(SidebarMessage::FolderZoneEnter(
-                scope.clone(),
-                id.to_owned(),
-                part,
-            ))
-            .on_exit(SidebarMessage::FolderZoneExit(
-                scope.clone(),
-                id.to_owned(),
-                part,
-            ))
+        let hit = mouse_area(area).on_release(SidebarMessage::FolderZoneRelease(
+            scope.clone(),
+            id.to_owned(),
+            part,
+        ));
+        if source.is_none() {
+            return hit;
+        }
+        hit.interaction(if allowed {
+            iced::mouse::Interaction::Grabbing
+        } else {
+            iced::mouse::Interaction::NotAllowed
+        })
+        .on_enter(SidebarMessage::FolderZoneEnter(
+            scope.clone(),
+            id.to_owned(),
+            part,
+        ))
+        .on_exit(SidebarMessage::FolderZoneExit(
+            scope.clone(),
+            id.to_owned(),
+            part,
+        ))
     };
     let overlay: Element<'a, SidebarMessage> = if edges {
         iced::widget::column![
-            zone(FolderZone::Before, Length::Fixed(3.0)),
+            zone(FolderZone::Before, Length::Fixed(2.0)),
             zone(FolderZone::Inside, Length::Fill),
-            zone(FolderZone::After, Length::Fixed(3.0)),
+            zone(FolderZone::After, Length::Fixed(2.0)),
         ]
         .height(Length::Fill)
         .into()
@@ -587,48 +663,51 @@ pub(super) fn drop_zones<'a>(
         zone(FolderZone::Inside, Length::Fill).into()
     };
     let mut layers = iced::widget::stack![base, overlay];
-    if drag
-        .zone
-        .as_ref()
-        .is_some_and(|(target, part)| target == id && *part == FolderZone::Inside)
-        && let Some(target) = sidebar.personal_folder(scope, id)
-    {
-        let allowed = sidebar.can_nest(scope, source, id);
-        let glyph = if allowed {
+    if inside {
+        let indicator = if allowed {
             icon::arrow_right()
         } else {
             icon::lock()
         };
-        let hint = container(
-            row![
-                glyph.size(12),
-                icon::folder().size(13),
-                text(target.name.clone())
-                    .size(sidebar.text_size.scale(TEXT_MD))
-                    .wrapping(text::Wrapping::None)
-                    .ellipsis(text::Ellipsis::End)
-            ]
-            .spacing(4)
-            .align_y(Alignment::Center),
-        )
-        .center_y(Length::Fill)
-        .width(Length::Fill)
-        .padding([0, 8])
-        .style(move |theme: &iced::Theme| {
-            let palette = theme.palette();
-            let pair = if allowed {
-                palette.primary.base
-            } else {
-                palette.background.strong
-            };
-            iced::widget::container::Style {
-                background: Some(pair.color.into()),
-                text_color: Some(pair.text),
-                border: iced::Border::default().rounded(6),
-                ..Default::default()
-            }
-        });
-        layers = layers.push(hint);
+        let hint = container(indicator.size(12))
+            .center(Length::Fixed(18.0))
+            .style(move |theme: &iced::Theme| {
+                let palette = theme.palette();
+                let pair = if allowed {
+                    palette.primary.base
+                } else {
+                    palette.background.strong
+                };
+                iced::widget::container::Style {
+                    background: Some(pair.color.into()),
+                    text_color: Some(pair.text),
+                    border: iced::Border::default().rounded(9),
+                    ..Default::default()
+                }
+            });
+        layers = layers.push(
+            container(hint)
+                .align_right(Length::Fill)
+                .center_y(Length::Fill)
+                .padding([0, 4])
+                .style(move |theme: &iced::Theme| {
+                    let palette = theme.palette();
+                    let color = if allowed {
+                        palette.primary.base.color
+                    } else {
+                        palette.background.strong.color
+                    };
+                    iced::widget::container::Style {
+                        background: Some(color.scale_alpha(0.12).into()),
+                        border: iced::Border {
+                            color,
+                            width: 1.0,
+                            radius: RADIUS_SM.into(),
+                        },
+                        ..Default::default()
+                    }
+                }),
+        );
     }
     layers.into()
 }

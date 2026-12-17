@@ -101,7 +101,8 @@ pub enum FolderDialogMessage {
     Cancel,
     Done(Result<FolderDone, String>),
     DropDone {
-        parent_id: String,
+        account_id: String,
+        folder_id: String,
         outcome: Result<(), String>,
     },
 }

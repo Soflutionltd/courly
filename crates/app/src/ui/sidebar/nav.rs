@@ -100,7 +100,10 @@ fn with_drag_preview(
     scope: &ViewScope,
     mut order: Vec<SidebarEntry>,
 ) -> Vec<SidebarEntry> {
-    if let Some(drag) = sidebar.drag.as_ref().filter(|drag| drag.scope == *scope)
+    if let Some(drag) = sidebar
+        .drag
+        .as_ref()
+        .filter(|drag| drag.scope == *scope && !drag.personal)
         && let Some(to) = drag.to
         && let Some(from) = order.iter().position(|entry| *entry == drag.from)
     {
@@ -235,7 +238,7 @@ pub(super) fn nav_items<'a>(
                         folder_row_content(
                             root.folder,
                             0.0,
-                            forest.root_tree_state(sidebar, root),
+                            forest.root_tree_state(sidebar, scope, root),
                             active,
                             sidebar.text_size,
                             sidebar.density,
@@ -271,10 +274,57 @@ pub(super) fn nav_items<'a>(
         }
     }
 
-    mouse_area(col)
+    let list = mouse_area(col)
         .on_release(SidebarMessage::DragEnd)
-        .on_exit(SidebarMessage::DragCancel)
-        .into()
+        .on_exit(SidebarMessage::DragCancel);
+    let Some(drag) = sidebar
+        .drag
+        .as_ref()
+        .filter(|drag| drag.scope == *scope && drag.personal && drag.moved)
+    else {
+        return list.into();
+    };
+    let SidebarEntry::Folder(source) = &drag.from else {
+        return list.into();
+    };
+    let Some(folder) = sidebar.personal_folder(scope, source) else {
+        return list.into();
+    };
+
+    // The preview follows the pointer without changing row bounds. Leave
+    // the destination visible and keep all hit testing on the list.
+    let badge = container(
+        row![
+            icon::folder().size(13),
+            text(&folder.name)
+                .size(sidebar.text_size.scale(TEXT_MD))
+                .wrapping(text::Wrapping::None)
+                .ellipsis(text::Ellipsis::End)
+        ]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Shrink.max(190))
+    .padding([5, 9])
+    .style(|theme: &iced::Theme| {
+        let pair = theme.palette().background.base;
+        iced::widget::container::Style {
+            background: Some(pair.color.into()),
+            text_color: Some(pair.text),
+            border: iced::Border {
+                color: theme.palette().primary.base.color.scale_alpha(0.55),
+                width: 1.0,
+                radius: RADIUS_SM.into(),
+            },
+            ..Default::default()
+        }
+    });
+    iced::widget::tooltip(
+        list,
+        container(badge).padding(iced::Padding::ZERO.left(12).bottom(8)),
+        iced::widget::tooltip::Position::FollowCursor,
+    )
+    .into()
 }
 
 enum RowMenu {
@@ -406,7 +456,10 @@ fn reorderable_row<'a>(
         .into();
 
     if let SidebarEntry::Folder(id) = entry
-        && sidebar.is_drop_target(scope, id)
+        && (sidebar.is_drop_target(scope, id)
+            || sidebar.drag.as_ref().is_some_and(|drag| {
+                drag.personal && drag.scope == *scope && drag.to == Some(index)
+            }))
     {
         row_el = container(row_el)
             .style(theme::ContainerClass::DropTarget.style())

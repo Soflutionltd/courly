@@ -232,6 +232,13 @@ pub struct SidebarDrag {
     pub moved: bool,
 }
 
+#[derive(Debug, Clone)]
+struct PendingFolderMove {
+    scope: ViewScope,
+    folder: NavigationFolder,
+    root_index: Option<usize>,
+}
+
 /// A press on an account header, tracked until release.
 #[derive(Debug, Clone)]
 pub struct SectionDrag {
@@ -345,6 +352,8 @@ pub struct Sidebar {
     /// Saved folder arrangements per scope.
     pub layouts: SidebarLayouts,
     pub drag: Option<SidebarDrag>,
+    // Display pending moves over the latest navigation snapshot until the provider replies.
+    pending_folder_moves: Vec<PendingFolderMove>,
     /// Folder-section row whose right-click menu is open.
     pub row_menu: Option<RowMenuAnchor>,
     /// Messages dragged from the list, set by the App while they move.
@@ -471,6 +480,7 @@ impl Sidebar {
             pinned_public_folders: Vec::new(),
             layouts: SidebarLayouts::default(),
             drag: None,
+            pending_folder_moves: Vec::new(),
             row_menu: None,
             message_drop: None,
             hovered_folder: None,
@@ -585,9 +595,21 @@ impl Sidebar {
     fn save_order(
         &mut self,
         scope: &ViewScope,
-        order: Vec<SidebarEntry>,
+        mut order: Vec<SidebarEntry>,
     ) -> (Task<SidebarMessage>, Option<SidebarEvent>) {
         self.row_menu = None;
+        // A local reorder must not forget a temporarily hidden root. Resolve
+        // filters out confirmed children when this layout is read back.
+        for pending in self.pending_folder_moves.iter().rev() {
+            if pending.scope == *scope
+                && let Some(index) = pending.root_index
+            {
+                order.insert(
+                    index.min(order.len()),
+                    SidebarEntry::Folder(pending.folder.id.clone()),
+                );
+            }
+        }
         self.layouts.set(order::scope_key(scope), order);
         (
             Task::none(),
@@ -886,6 +908,14 @@ impl Component for Sidebar {
                     .as_mut()
                     .filter(|d| d.personal && d.scope == scope)
                 {
+                    if matches!(&drag.from, SidebarEntry::Folder(source) if *source == id) {
+                        return (Task::none(), None);
+                    }
+                    let zone = if drag.top_level {
+                        zone
+                    } else {
+                        FolderZone::Inside
+                    };
                     drag.zone = Some((id, zone));
                     drag.to = None;
                     return self.update(SidebarMessage::DragEnd);
@@ -905,6 +935,12 @@ impl Component for Sidebar {
                 (Task::none(), None)
             }
             SidebarMessage::RowHover(scope, index) => {
+                if self.drag.is_none() {
+                    if let Some(SidebarEntry::Folder(id)) = self.entry_at(&scope, index) {
+                        self.hover_folder(&scope, &id);
+                    }
+                    return (Task::none(), None);
+                }
                 let order = nav::current_order(self, &scope);
                 // Keep both rows still while choosing the middle or the edge.
                 if self
@@ -931,6 +967,13 @@ impl Component for Sidebar {
                 (Task::none(), None)
             }
             SidebarMessage::RowExit(scope, index) => {
+                if let Some(drag) = self.drag.as_mut()
+                    && drag.personal
+                    && drag.scope == scope
+                    && drag.to == Some(index)
+                {
+                    drag.to = None;
+                }
                 if let Some(SidebarEntry::Folder(id)) = self.entry_at(&scope, index) {
                     self.leave_folder(&scope, &id);
                 }
@@ -957,9 +1000,10 @@ impl Component for Sidebar {
                     SidebarEntry::Folder(id) => {
                         if let Some(folder) = self.personal_folder(&scope, &id)
                             && self.section_nav(&scope).is_some_and(|nav| {
-                                nav.folders
-                                    .iter()
-                                    .any(|child| child.parent_id.as_deref() == Some(id.as_str()))
+                                nav.folders.iter().any(|child| {
+                                    self.projected_folder(&scope, child).parent_id.as_deref()
+                                        == Some(id.as_str())
+                                })
                             })
                         {
                             let selected = folders::is_folder_active(self, &scope, folder);
@@ -1650,6 +1694,109 @@ mod tests {
         assert_eq!(ids(&sidebar), ["SENT", "INBOX", "g-devis", "TRASH"]);
     }
 
+    // Exercise Iced's event routing, including a fast mouse-up before a
+    // rebuilt view and the normal case with redraws during the drag.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn folder_pointer_release_moves_once_even_before_redraw() {
+        use iced::advanced::{Layout, layout, mouse, renderer, shell, widget};
+        use iced::{Event, Point, Rectangle, Renderer, Size};
+        let renderer =
+            <Renderer as renderer::Headless>::new(renderer::Settings::default(), Some("wgpu"))
+                .await
+                .expect("headless renderer");
+        let bounds = Rectangle::with_size(Size::new(220., 800.));
+        let limits = layout::Limits::new(Size::ZERO, bounds.size());
+        for (redraw, edge) in [(true, false), (false, false), (true, true), (false, true)] {
+            let mut sidebar = nested_sidebar();
+            sidebar
+                .nav_state
+                .as_mut()
+                .expect("navigation")
+                .folders
+                .retain(|f| f.id == "other" || f.id == "g-devis");
+            let scope = acc();
+            let mut tree = widget::Tree::empty();
+            let mut pressed = None;
+            let mut target = None;
+            let mut moves = Vec::new();
+            let initial = ids(&sidebar);
+            for frame in 0..3 {
+                let mut bus = shell::Bus::new();
+                {
+                    let mut view = nav::nav_items(&sidebar, &scope);
+                    tree.diff(view.as_widget_mut());
+                    view.as_widget_mut().layout(&mut tree, &renderer, &limits);
+                    let start = Point::new(85., tree.size.height * 0.75);
+                    let end = Point::new(85., if edge { 1. } else { tree.size.height * 0.25 });
+                    let mut send = |event, point| {
+                        let layout = Layout::new(tree.size);
+                        view.as_widget_mut().update(
+                            &mut tree,
+                            &Event::Mouse(event),
+                            layout,
+                            mouse::Cursor::Available(point),
+                            &renderer,
+                            &mut shell::Shell::new(
+                                &iced::window::Headless,
+                                shell::Waker::noop(),
+                                &mut bus,
+                            ),
+                            &bounds,
+                        );
+                    };
+                    if frame == 0 {
+                        send(mouse::Event::CursorMoved { position: start }, start);
+                        send(
+                            mouse::Event::ButtonPressed {
+                                button: mouse::Button::Left,
+                                modifiers: Default::default(),
+                            },
+                            start,
+                        );
+                    }
+                    if frame == 1 || !redraw {
+                        send(mouse::Event::CursorMoved { position: end }, end);
+                    }
+                    if frame == 2 || !redraw {
+                        send(mouse::Event::ButtonReleased(mouse::Button::Left), end);
+                    }
+                }
+                for (message, _) in bus.drain() {
+                    if let SidebarMessage::RowPress(_, SidebarEntry::Folder(id)) = &message {
+                        pressed = Some(id.clone());
+                        target = Some(if id == "other" { "g-devis" } else { "other" }.to_owned());
+                    }
+                    if let Some(SidebarEvent::Folder(FolderCommand::MoveInto {
+                        folder_id,
+                        parent_id,
+                        ..
+                    })) = sidebar.update(message).1
+                    {
+                        moves.push((folder_id, parent_id));
+                    }
+                }
+                if !redraw {
+                    break;
+                }
+            }
+            if edge {
+                assert!(
+                    moves.is_empty(),
+                    "edge must never reparent, redraw={redraw}"
+                );
+                assert_eq!(ids(&sidebar), initial.into_iter().rev().collect::<Vec<_>>());
+            } else {
+                assert_eq!(
+                    moves,
+                    vec![(pressed.expect("source"), target.expect("target"))],
+                    "redraw={redraw}"
+                );
+            }
+            assert!(sidebar.drag.is_none());
+        }
+    }
+
     fn nested_sidebar() -> Sidebar {
         let mut sidebar = sidebar();
         let mut child = folder("child", "Child", "AccountFolder");
@@ -1661,6 +1808,71 @@ mod tests {
             .folders
             .extend([child, folder("other", "Other", "AccountFolder")]);
         sidebar
+    }
+
+    #[test]
+    fn pending_move_shows_the_whole_branch_and_reverts_on_failure() {
+        let mut sidebar = nested_sidebar();
+        let initial = ids(&sidebar);
+        sidebar.collapsed_folders.insert("other".into());
+        assert!(sidebar.begin_folder_move("acc", "g-devis", "other"));
+        assert!(!sidebar.folder_collapsed(&acc(), "other"));
+        assert!(!ids(&sidebar).contains(&"g-devis".to_owned()));
+        assert!(!sidebar.can_nest(&acc(), "other", "child"));
+        assert!(!sidebar.begin_folder_move("acc", "g-devis", "other"));
+        let forest = folders::account_forest(&sidebar, &acc());
+        let root = forest
+            .roots
+            .iter()
+            .find(|r| r.folder.id == "other")
+            .expect("visible destination");
+        assert_eq!(forest.descendant_rows(&sidebar, &acc(), root, 3).len(), 2);
+        sidebar.finish_folder_move("acc", "g-devis", false);
+        assert_eq!(ids(&sidebar), initial);
+        assert!(sidebar.folder_collapsed(&acc(), "other"));
+        assert!(sidebar.can_nest(&acc(), "g-devis", "other"));
+    }
+
+    #[test]
+    fn refusing_a_move_preserves_the_original_slot_during_another_reorder() {
+        let mut sidebar = nested_sidebar();
+        assert!(sidebar.begin_folder_move("acc", "g-devis", "other"));
+        let _ = sidebar.update(SidebarMessage::ShiftRow {
+            scope: acc(),
+            index: 1,
+            up: true,
+        });
+        sidebar.finish_folder_move("acc", "g-devis", false);
+        assert_eq!(
+            ids(&sidebar),
+            ["SENT", "INBOX", "TRASH", "g-devis", "other"]
+        );
+    }
+
+    #[test]
+    fn independent_moves_can_complete_in_reverse_order() {
+        let mut sidebar = nested_sidebar();
+        sidebar
+            .nav_state
+            .as_mut()
+            .expect("test navigation")
+            .folders
+            .push(folder("extra", "Extra", "AccountFolder"));
+        assert!(sidebar.begin_folder_move("acc", "extra", "other"));
+        assert!(sidebar.begin_folder_move("acc", "g-devis", "other"));
+        sidebar.finish_folder_move("acc", "g-devis", true);
+        sidebar.finish_folder_move("acc", "extra", false);
+        assert!(ids(&sidebar).contains(&"extra".to_owned()));
+        assert_eq!(
+            sidebar
+                .personal_folder(&acc(), "g-devis")
+                .expect("confirmed folder")
+                .parent_id
+                .as_deref(),
+            Some("other")
+        );
+        assert!(!sidebar.can_nest(&acc(), "other", "child"));
+        assert!(sidebar.pending_folder_moves.is_empty());
     }
 
     #[test]

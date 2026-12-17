@@ -158,10 +158,16 @@ impl ReadyApp {
                     );
                     return Task::none();
                 };
+                if !self
+                    .sidebar
+                    .begin_folder_move(&account_id, &folder_id, &parent_id)
+                {
+                    return Task::none();
+                }
                 let params = FolderMoveParams {
-                    account_id,
-                    folder_id,
-                    parent_id: Some(parent_id.clone()),
+                    account_id: account_id.clone(),
+                    folder_id: folder_id.clone(),
+                    parent_id: Some(parent_id),
                 };
                 return Task::perform(
                     async move {
@@ -172,7 +178,8 @@ impl ReadyApp {
                     },
                     move |outcome| {
                         Message::FolderDialog(FolderDialogMessage::DropDone {
-                            parent_id: parent_id.clone(),
+                            account_id: account_id.clone(),
+                            folder_id: folder_id.clone(),
                             outcome,
                         })
                     },
@@ -229,13 +236,21 @@ impl ReadyApp {
 
     pub(crate) fn handle_folder_dialog(&mut self, msg: FolderDialogMessage) -> Task<Message> {
         match (self.folder_dialog.as_mut(), msg) {
-            (_, FolderDialogMessage::DropDone { parent_id, outcome }) => match outcome {
-                Ok(()) => {
-                    self.sidebar.collapsed_folders.remove(&parent_id);
-                    return self.load_navigation_and_threads();
+            (
+                _,
+                FolderDialogMessage::DropDone {
+                    account_id,
+                    folder_id,
+                    outcome,
+                },
+            ) => {
+                self.sidebar
+                    .finish_folder_move(&account_id, &folder_id, outcome.is_ok());
+                match outcome {
+                    Ok(()) => return self.load_navigation_and_threads(),
+                    Err(error) => self.status_bar.show_confirmation(error),
                 }
-                Err(error) => self.status_bar.show_confirmation(error),
-            },
+            }
             (None, _) => return Task::none(),
             (Some(dialog), FolderDialogMessage::NameChanged(name)) => {
                 if !dialog.pending {
