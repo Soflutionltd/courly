@@ -45,26 +45,22 @@ fn is_text_editing_chord(key: &iced::keyboard::Key, modifiers: iced::keyboard::M
 
 impl ReadyApp {
     pub(crate) fn handle_key_event(&mut self, msg: KeyEventMessage) -> Task<Message> {
-        if self.side_panel.studio.open {
-            use crate::studio::surface::{Action, dispatch};
-            if let KeyEventMessage::KeyPressed {
+        if self.side_panel.studio.open
+            && let KeyEventMessage::KeyPressed {
                 key,
                 modifiers,
                 window_id,
                 ..
             } = &msg
-                && *window_id == self.main_window_id
-            {
-                let action = match key.as_ref() {
-                    iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape) => {
-                        Action::Escape
-                    }
-                    iced::keyboard::Key::Character("s") if modifiers.command() => Action::Save,
-                    _ => return Task::none(),
-                };
-                return Task::done(dispatch(action));
-            }
-            return Task::none();
+            && *window_id == self.main_window_id
+        {
+            use crate::studio::surface::{Action, dispatch};
+            let action = match key.as_ref() {
+                iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape) => Action::Escape,
+                iced::keyboard::Key::Character("s") if modifiers.command() => Action::Save,
+                _ => return Task::none(),
+            };
+            return Task::done(dispatch(action));
         }
         match msg {
             KeyEventMessage::KeyPressed {
@@ -88,9 +84,44 @@ impl ReadyApp {
                 // and Cmd+Enter ("Send anyway") for both pop-out and inline compose.
                 let active_compose_id = if window_id != self.main_window_id {
                     Some(window_id)
+                } else if self.app_mode == AppMode::Mail
+                    && !self.show_settings
+                    && self.add_account_wizard.is_none()
+                    && self.folder_dialog.is_none()
+                    && self.pending_chord.is_none()
+                    && self.pending_permanent_delete.is_none()
+                    && self.commitment_dialog.is_none()
+                    && self.commitment_list.is_none()
+                    && self.recipients_dialog.is_none()
+                    && !self.palette.is_open()
+                    && self.move_menu.is_none()
+                    && self.category_menu.is_none()
+                    && self.thread_list.row_menu.is_none()
+                    && !self.search_suggest.open
+                    && !self.side_panel.tab_menu
+                {
+                    self.inline_compose_for_selected_thread().map(|(id, _)| id)
                 } else {
-                    self.inline_compose
+                    None
                 };
+                let send_key = key == iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter)
+                    && modifiers == iced::keyboard::Modifiers::COMMAND;
+                if send_key
+                    && let Some(id) = active_compose_id
+                    && let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get(&id)
+                {
+                    if !state.can_send_from_keyboard() {
+                        return Task::none();
+                    }
+                    return if state.send_check_warnings.is_empty() {
+                        self.handle_compose_send(id)
+                    } else {
+                        self.handle_compose_send_confirmed(id)
+                    };
+                }
+                if send_key && window_id == self.main_window_id && self.inline_compose.is_some() {
+                    return Task::none();
+                }
                 if let Some(compose_id) = active_compose_id
                     && let Some(PopOutWindow::Compose(state)) =
                         self.pop_out_windows.get_mut(&compose_id)
@@ -100,11 +131,6 @@ impl ReadyApp {
                         state.scheduling = None;
                         state.send_check_warnings.clear();
                         return Task::none();
-                    }
-                    if key == iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter)
-                        && modifiers.command()
-                    {
-                        return self.handle_compose_send_confirmed(compose_id);
                     }
                     return Task::none();
                 }

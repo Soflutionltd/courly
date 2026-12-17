@@ -232,6 +232,20 @@ impl ComposeState {
         !self.missing_draft_files && self.pending_drops == 0
     }
 
+    pub(crate) fn can_send_from_keyboard(&self) -> bool {
+        !self.sending
+            && self.attachments_ready()
+            && self.rejected_file.is_none()
+            && !self.discard_confirm_open
+            && !self.link_dialog_open
+            && !self.save_group_dialog_open
+            && self.context_menu.is_none()
+            && !self.from_dropdown_open
+            && !self.emoji_picker_open
+            && (!self.send_check_warnings.is_empty()
+                || (!self.schedule_menu_open && !self.ai_menu_open && !self.translate_menu_open))
+    }
+
     pub fn new(accounts: &[db::Account]) -> Self {
         let from_accounts = accounts_to_info(accounts);
         let from_account = from_accounts.first().cloned();
@@ -991,5 +1005,27 @@ mod tests {
         };
         let (to, _) = reply_recipients(&[account(ME)], &reply(), &source);
         assert_eq!(emails(&to), [ME]);
+    }
+}
+
+#[cfg(test)]
+mod send_shortcut_tests {
+    use super::ComposeState;
+
+    #[test]
+    fn shortcut_waits_for_files_and_never_sends_through_dialogs() {
+        let mut draft = ComposeState::new(&[]);
+        assert!(draft.can_send_from_keyboard());
+        draft.pending_drops = 1;
+        assert!(!draft.can_send_from_keyboard());
+        draft.pending_drops = 0;
+        draft.link_dialog_open = true;
+        assert!(!draft.can_send_from_keyboard());
+        draft.link_dialog_open = false;
+        draft.schedule_menu_open = true;
+        assert!(!draft.can_send_from_keyboard());
+        draft.schedule_menu_open = false;
+        draft.sending = true;
+        assert!(!draft.can_send_from_keyboard());
     }
 }

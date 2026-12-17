@@ -45,6 +45,13 @@ impl ReadyApp {
             iced::time::every(updater::CHECK_INTERVAL)
                 .map(|_| Message::Updater(UpdaterMessage::Check { forced: true })),
             iced::event::listen_with(|event, status, id| match &event {
+                // Holding Send must never accept a warning that just appeared.
+                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),
+                    modifiers,
+                    repeat: true,
+                    ..
+                }) if modifiers.command() => None,
                 iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
                     key, modifiers, ..
                 }) => Some(Message::KeyEvent(KeyEventMessage::KeyPressed {

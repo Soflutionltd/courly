@@ -185,7 +185,7 @@ fn map_named_key(named: Named, cmd: bool, shift: bool) -> Option<KeyAction> {
         // Editing keys
         Named::Backspace => Some(KeyAction::Edit(EditAction::DeleteBackward)),
         Named::Delete => Some(KeyAction::Edit(EditAction::DeleteForward)),
-        Named::Enter => Some(KeyAction::Edit(EditAction::SplitBlock)),
+        Named::Enter if !cmd => Some(KeyAction::Edit(EditAction::SplitBlock)),
 
         _ => Option::None,
     }
@@ -618,6 +618,14 @@ mod tests {
         fn enter() {
             let action = map_key_event(&Key::Named(Named::Enter), no_mod(), Option::None);
             assert_eq!(action, KeyAction::Edit(EditAction::SplitBlock));
+        }
+
+        #[test]
+        fn send_shortcut_leaves_the_message_unchanged() {
+            assert_eq!(
+                map_key_event(&Key::Named(Named::Enter), ctrl(), Option::None),
+                KeyAction::None
+            );
         }
 
         // Format shortcuts

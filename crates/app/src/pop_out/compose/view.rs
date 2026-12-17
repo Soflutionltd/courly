@@ -35,7 +35,7 @@ pub fn view_compose_window<'a>(
     let header = compose_header(window_id, state);
     let toolbar = formatting_toolbar(window_id, state);
     let body = compose_body(window_id, state, answered_attachments);
-    let footer = compose_footer(window_id, state, templates);
+    let actions = compose_actions(window_id, state, templates);
     let mut content = column![].spacing(SPACE_0);
     if state.inline {
         let mut heading = row![
@@ -68,17 +68,7 @@ pub fn view_compose_window<'a>(
         content = content.push(bulk_paste_banner_view(window_id, banner));
     }
 
-    content = content
-        .push(crate::ui::widgets::divider())
-        .push(toolbar)
-        .push(crate::ui::widgets::divider())
-        .push(body);
-
-    if !state.attachments.is_empty() || state.pending_drops > 0 {
-        content = content.push(crate::ui::widgets::divider());
-        content = content.push(attachment_list(window_id, state));
-    }
-
+    content = content.push(crate::ui::widgets::divider()).push(actions);
     if state.ai_enabled && state.ai_menu_open {
         content = content.push(crate::ui::widgets::divider());
         content = content.push(ai_rewrite_bar(window_id, state));
@@ -89,8 +79,16 @@ pub fn view_compose_window<'a>(
         content = content.push(schedule_picker_bar(window_id, state));
     }
 
-    content = content.push(crate::ui::widgets::divider());
-    content = content.push(footer);
+    content = content
+        .push(widgets::divider())
+        .push(toolbar)
+        .push(crate::ui::widgets::divider())
+        .push(body);
+
+    if !state.attachments.is_empty() || state.pending_drops > 0 {
+        content = content.push(crate::ui::widgets::divider());
+        content = content.push(attachment_list(window_id, state));
+    }
 
     let base = container(content)
         .width(Length::Fill)
@@ -918,17 +916,17 @@ fn quote_cards<'a>(
     cards
 }
 
-fn compose_footer<'a>(
+fn compose_actions<'a>(
     window_id: iced::window::Id,
     state: &'a ComposeState,
     templates: bool,
 ) -> Element<'a, Message> {
-    iced::widget::responsive(move |size| footer_actions(window_id, state, size.width, templates))
+    iced::widget::responsive(move |size| action_row(window_id, state, size.width, templates))
         .height(Length::Shrink)
         .into()
 }
 
-fn footer_actions<'a>(
+fn action_row<'a>(
     window_id: iced::window::Id,
     state: &'a ComposeState,
     width: f32,
@@ -1006,14 +1004,41 @@ fn footer_actions<'a>(
         } else {
             ComposeMessage::Discard
         };
+    let schedule = tool(
+        icon::clock(),
+        t!("compose.schedule.button"),
+        regular,
+        state.schedule_menu_open,
+        ComposeMessage::ToggleScheduleMenu,
+    );
+    let send = button(
+        row![
+            icon::send().size(ICON_LG).color(theme::ON_AVATAR),
+            text(t!("compose.send"))
+                .size(TEXT_LG)
+                .color(theme::ON_AVATAR),
+        ]
+        .spacing(SPACE_XXS)
+        .align_y(Alignment::Center),
+    )
+    .style(theme::ButtonClass::Primary.style())
+    .on_press_maybe(
+        (!state.sending && state.attachments_ready()).then(|| message(ComposeMessage::Send)),
+    )
+    .padding(if narrow { PAD_ICON_BTN } else { PAD_BUTTON });
+    let shortcut = if cfg!(target_os = "macos") {
+        "⌘ ↩"
+    } else {
+        "Ctrl + ↩"
+    };
     let mut actions = row![
-        tool(
-            icon::trash(),
-            t!("compose.discard"),
-            regular,
-            false,
-            discard
+        tooltip(
+            send,
+            text(shortcut).size(TEXT_SM),
+            tooltip::Position::Bottom
         ),
+        schedule,
+        Space::new().width(SPACE_XS),
         tool(
             icon::paperclip(),
             t!("compose.attach"),
@@ -1074,36 +1099,13 @@ fn footer_actions<'a>(
             ComposeMessage::ToggleAiMenu,
         ));
     }
-    let schedule = tool(
-        icon::clock(),
-        t!("compose.schedule.button"),
+    container(actions.push(tool(
+        icon::trash(),
+        t!("compose.discard"),
         regular,
-        state.schedule_menu_open,
-        ComposeMessage::ToggleScheduleMenu,
-    );
-    let send = button(
-        row![
-            icon::send().size(ICON_LG).color(theme::ON_AVATAR),
-            text(t!("compose.send"))
-                .size(TEXT_LG)
-                .color(theme::ON_AVATAR),
-        ]
-        .spacing(SPACE_XXS)
-        .align_y(Alignment::Center),
-    )
-    .style(theme::ButtonClass::Primary.style())
-    .on_press_maybe(
-        state
-            .attachments_ready()
-            .then(|| message(ComposeMessage::Send)),
-    )
-    .padding(if narrow { PAD_ICON_BTN } else { PAD_BUTTON });
-    container(
-        actions
-            .push(schedule)
-            .push(Space::new().width(SPACE_XS))
-            .push(send),
-    )
+        false,
+        discard,
+    )))
     .padding(iced::Padding {
         top: PAD_CONTENT.top,
         right: if narrow { SPACE_XS } else { PAD_CONTENT.right },
