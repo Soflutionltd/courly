@@ -109,6 +109,7 @@ pub struct MessageViewState {
     // ── Header data ──
     pub from_name: Option<String>,
     pub from_address: Option<String>,
+    pub is_own_message: bool,
     pub to_addresses: Option<String>,
     pub cc_addresses: Option<String>,
     pub subject: Option<String>,
@@ -182,6 +183,7 @@ impl MessageViewState {
             account_id: msg.account_id.clone(),
             from_name: msg.from_name.clone(),
             from_address: msg.from_address.clone(),
+            is_own_message: msg.is_own_message,
             to_addresses: msg.to_addresses.clone(),
             cc_addresses: msg.cc_addresses.clone(),
             subject: msg.subject.clone(),
@@ -231,6 +233,7 @@ impl MessageViewState {
             account_id: msg.account_id.clone(),
             from_name: msg.from_name.clone(),
             from_address: Some(msg.from_address.clone()),
+            is_own_message: false,
             to_addresses: None,
             cc_addresses: None,
             subject: msg.subject.clone(),
@@ -275,6 +278,7 @@ impl MessageViewState {
             account_id: entry.account_id.clone(),
             from_name: None,
             from_address: None,
+            is_own_message: false,
             to_addresses: None,
             cc_addresses: None,
             subject: None,
@@ -320,8 +324,9 @@ impl MessageViewState {
 pub fn view_message_window<'a>(
     window_id: iced::window::Id,
     state: &'a MessageViewState,
+    accounts: &[crate::db::Account],
 ) -> Element<'a, Message> {
-    let header = message_view_header(window_id, state);
+    let header = message_view_header(window_id, state, accounts);
     let body = message_view_body(window_id, state);
 
     // Header stays pinned at the top (non-scrolling). The body card takes
@@ -375,6 +380,7 @@ pub fn view_message_window<'a>(
 fn message_view_header<'a>(
     window_id: iced::window::Id,
     state: &'a MessageViewState,
+    accounts: &[crate::db::Account],
 ) -> Element<'a, Message> {
     let sender_name = state
         .from_name
@@ -422,6 +428,7 @@ fn message_view_header<'a>(
     if let Some(recipients) = crate::ui::recipients::line(
         state.to_addresses.as_deref(),
         state.cc_addresses.as_deref(),
+        crate::ui::recipients::receiving_address(accounts, &state.account_id, state.is_own_message),
         None,
         &write,
     ) {

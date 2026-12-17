@@ -71,7 +71,7 @@ fn mail_sample() -> (
     use crate::ui::reading_pane::{ReadingPane, ReadingPaneMessage};
     let mut list = crate::ui::thread_list::ThreadList::new();
     let mut pane = ReadingPane::new();
-    let account_id = "account";
+    let account_id = "team";
     let id = "thread";
     let sample = Thread {
         id: id.to_string(),
@@ -130,10 +130,13 @@ fn mail_sample() -> (
     let latest = ThreadMessage {
         id: "m1".to_owned(),
         thread_id: "thread".to_owned(),
-        account_id: "account".to_owned(),
+        account_id: account_id.to_owned(),
         from_name: Some("Camille".into()),
         from_address: Some("ann@example.com".to_owned()),
-        to_addresses: None,
+        to_addresses: Some(
+            "first-recipient@example.com, second-recipient@example.com, Studio <team@example.com>"
+                .into(),
+        ),
         cc_addresses: None,
         date: None,
         subject: None,
@@ -531,7 +534,11 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
     if state.step >= 14 {
         let rail = chrome::rail(crate::app::AppMode::Mail, false, false, extensions, true);
         let body = if state.step == 17 {
-            crate::pop_out::message_view::view_message_window(state.draft_ids[2], &state.reader)
+            crate::pop_out::message_view::view_message_window(
+                state.draft_ids[2],
+                &state.reader,
+                &state.sidebar.accounts,
+            )
         } else if extensions {
             crate::ui::side_panel::library::view(&state.settings, &state.library, true)
         } else {
@@ -556,7 +563,11 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         )
         .map(|_| Tick::Ready);
         let list = state.mail.0.view().map(|_| Tick::Ready);
-        let reader = state.mail.1.view().map(|_| Tick::Ready);
+        let reader = state
+            .mail
+            .1
+            .view_for_accounts(&state.sidebar.accounts)
+            .map(|_| Tick::Ready);
         return iced::widget::column![
             bar,
             iced::widget::row![

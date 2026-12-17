@@ -22,9 +22,11 @@ impl ReadyApp {
 
         if let Some(pop_out) = self.pop_out_windows.get(&window_id) {
             return match pop_out {
-                PopOutWindow::MessageView(state) => {
-                    pop_out::message_view::view_message_window(window_id, state)
-                }
+                PopOutWindow::MessageView(state) => pop_out::message_view::view_message_window(
+                    window_id,
+                    state,
+                    &self.sidebar.accounts,
+                ),
                 PopOutWindow::Compose(state) => {
                     pop_out::compose::view_compose_window(window_id, state, None, false)
                 }
@@ -338,7 +340,7 @@ impl ReadyApp {
         } else if let Some((id, state)) = reader {
             iced::widget::keyed_column([(
                 id,
-                pop_out::message_view::view_message_window(id, state),
+                pop_out::message_view::view_message_window(id, state, &self.sidebar.accounts),
             )])
             .height(Length::Fill)
             .width(Length::Fill)
@@ -541,6 +543,7 @@ impl ReadyApp {
                     )
                 }
                 None => pane(self.reading_pane.view_with_commands(
+                    &self.sidebar.accounts,
                     &self.registry,
                     &self.binding_table,
                     &ctx,

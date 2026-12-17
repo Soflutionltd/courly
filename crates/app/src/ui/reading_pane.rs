@@ -2143,16 +2143,23 @@ impl Component for ReadingPane {
 
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     fn view(&self) -> Element<'_, ReadingPaneMessage> {
-        match self.current_thread.as_ref() {
-            None => empty_reading_pane(),
-            Some(thread_ref) => thread_view(self, thread_ref),
-        }
+        self.view_for_accounts(&[])
     }
 }
 
 // ── Command-backed view ─────────────────────────────────
 
 impl ReadingPane {
+    pub(crate) fn view_for_accounts(
+        &self,
+        accounts: &[crate::db::Account],
+    ) -> Element<'_, ReadingPaneMessage> {
+        match self.current_thread.as_ref() {
+            None => empty_reading_pane(),
+            Some(thread_ref) => thread_view(self, accounts, thread_ref),
+        }
+    }
+
     /// Render the reading pane with a command-backed toolbar.
     ///
     /// Unlike the `Component::view()` trait method (which returns
@@ -2163,6 +2170,7 @@ impl ReadingPane {
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub fn view_with_commands(
         &self,
+        accounts: &[crate::db::Account],
         registry: &CommandRegistry,
         binding_table: &BindingTable,
         ctx: &CommandContext,
@@ -2173,7 +2181,7 @@ impl ReadingPane {
         match self.current_thread.as_ref() {
             None => empty_reading_pane().map(Message::ReadingPane),
             Some(thread_ref) => {
-                thread_view_with_commands(self, thread_ref, registry, binding_table, ctx)
+                thread_view_with_commands(self, thread_ref, accounts, registry, binding_table, ctx)
             }
         }
     }
@@ -2183,6 +2191,7 @@ impl ReadingPane {
 fn thread_view_with_commands<'a>(
     pane: &'a ReadingPane,
     thread_ref: &'a ThreadRef,
+    accounts: &[crate::db::Account],
     registry: &CommandRegistry,
     binding_table: &BindingTable,
     ctx: &CommandContext,
@@ -2242,7 +2251,7 @@ fn thread_view_with_commands<'a>(
         col = col.push(card.map(Message::ReadingPane));
     }
 
-    col = col.push(message_list(pane).map(Message::ReadingPane));
+    col = col.push(message_list(pane, accounts).map(Message::ReadingPane));
     container(col)
         .width(Length::Fill)
         .height(Length::Fill)
@@ -2394,6 +2403,7 @@ fn empty_reading_pane<'a>() -> Element<'a, ReadingPaneMessage> {
 #[cfg_attr(feature = "hotpath", hotpath::measure)]
 fn thread_view<'a>(
     pane: &'a ReadingPane,
+    accounts: &[crate::db::Account],
     thread_ref: &'a ThreadRef,
 ) -> Element<'a, ReadingPaneMessage> {
     let mut col = column![].spacing(0).width(Length::Fill);
@@ -2407,7 +2417,7 @@ fn thread_view<'a>(
         Vec::new(),
     ));
 
-    col = col.push(message_list(pane));
+    col = col.push(message_list(pane, accounts));
     col.into()
 }
 
@@ -2480,7 +2490,10 @@ fn message_count_label(count: usize) -> String {
 }
 
 #[cfg_attr(feature = "hotpath", hotpath::measure)]
-fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
+fn message_list<'a>(
+    pane: &'a ReadingPane,
+    accounts: &[crate::db::Account],
+) -> Element<'a, ReadingPaneMessage> {
     let messages_pad = Padding::from([SPACE_XS, SPACE_LG]);
     let first_message_date = pane.thread_messages.last().and_then(|m| m.date);
     let mut msg_col = column![].spacing(SPACE_SM).padding(messages_pad);
@@ -2585,6 +2598,7 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
             .collect();
         let card = widgets::expanded_message_card(
             msg,
+            super::recipients::receiving_address(accounts, &msg.account_id, msg.is_own_message),
             i,
             pane.date_display,
             first_message_date,

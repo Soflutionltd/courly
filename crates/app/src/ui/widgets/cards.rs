@@ -718,6 +718,7 @@ pub fn message_card<'a, M: 'a>(thread: &'a Thread) -> Element<'a, M> {
 #[allow(clippy::too_many_arguments)]
 pub fn expanded_message_card<'a, M: Clone + 'a>(
     msg: &'a ThreadMessage,
+    mailbox: Option<&str>,
     index: usize,
     date_display: DateDisplay,
     first_message_date: Option<i64>,
@@ -854,6 +855,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     let to_row = recipients_row(
         msg.to_addresses.as_deref(),
         msg.cc_addresses.as_deref(),
+        mailbox,
         Some(on_recipients(index, None)),
         &on_write,
     );
@@ -1017,10 +1019,11 @@ pub fn sender_address<'a, M: Clone + 'a>(
 fn recipients_row<'a, M: Clone + 'a>(
     to: Option<&str>,
     cc: Option<&str>,
+    mailbox: Option<&str>,
     on_open: Option<M>,
     on_write: &dyn Fn(String) -> M,
 ) -> Option<Element<'a, M>> {
-    let line = crate::ui::recipients::line(to, cc, on_open, on_write)?;
+    let line = crate::ui::recipients::line(to, cc, mailbox, on_open, on_write)?;
     Some(
         row![
             container(
@@ -1341,6 +1344,7 @@ fn quoted_header<'a, M: Clone + 'a>(
     let recipients = recipients_row(
         sender.recipients.as_deref(),
         sender.copies.as_deref(),
+        None,
         on_recipients,
         on_write,
     );

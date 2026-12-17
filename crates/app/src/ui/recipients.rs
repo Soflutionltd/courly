@@ -113,21 +113,77 @@ impl Summary {
     }
 }
 
-/// The first recipients that fit a line, To before Cc, and the count of
-/// the others. A name is never cut: at least the first one is shown.
-pub fn summary(to: Option<&str>, cc: Option<&str>) -> Summary {
+/// Match only the mailbox that owns this copy, even in a unified inbox.
+pub(crate) fn receiving_address<'a>(
+    accounts: &'a [crate::db::Account],
+    account_id: &str,
+    sent: bool,
+) -> Option<&'a str> {
+    if sent {
+        return None;
+    }
+    accounts
+        .iter()
+        .find(|account| account.id == account_id && !account.is_deleting)
+        .map(|account| account.email.trim())
+        .filter(|address| address.contains('@'))
+}
+
+/// Scan borrowed entries without allocating a Person for thousands of hidden recipients.
+fn mailbox_entry(raw: Option<&str>, mailbox: &str) -> Option<usize> {
+    entries(raw?).position(|entry| {
+        let address = match entry.split_once('<') {
+            Some((_, address)) => address.trim_end_matches('>').trim(),
+            None => entry.trim_matches('"').trim(),
+        };
+        address.eq_ignore_ascii_case(mailbox)
+    })
+}
+
+/// Reserve space for the receiving address before applying the preview budget.
+/// Keep it in its actual field and leave the original headers untouched.
+fn summary(to: Option<&str>, cc: Option<&str>, mailbox: Option<&str>) -> Summary {
     let mut summary = Summary::default();
     let mut spent = 0;
+    let mut skip_to = None;
+    let mut skip_cc = None;
+    if let Some(mailbox) = mailbox
+        && to.into_iter().chain(cc).flat_map(entries).nth(1).is_some()
+    {
+        skip_to = mailbox_entry(to, mailbox);
+        if skip_to.is_none() {
+            skip_cc = mailbox_entry(cc, mailbox);
+        }
+        if skip_to.is_some() || skip_cc.is_some() {
+            let shown = if skip_to.is_some() {
+                &mut summary.to
+            } else {
+                &mut summary.cc
+            };
+            shown.push(Person {
+                name: mailbox.to_owned(),
+                address: None,
+            });
+            spent = mailbox.chars().count() + 2;
+        }
+    }
     let mut full = false;
-    for (raw, shown) in [(to, &mut summary.to), (cc, &mut summary.cc)] {
-        for entry in raw.into_iter().flat_map(entries) {
+    for (raw, shown, skip) in [
+        (to, &mut summary.to, skip_to),
+        (cc, &mut summary.cc, skip_cc),
+    ] {
+        for (index, entry) in raw.into_iter().flat_map(entries).enumerate() {
+            if Some(index) == skip {
+                continue;
+            }
             if full {
                 summary.hidden += 1;
                 continue;
             }
             let person = person(entry);
             let cost = person.name.chars().count() + 2;
-            if spent > 0 && spent + cost > LINE_BUDGET {
+            let first_to_before_copy = skip_cc.is_some() && shown.is_empty();
+            if spent > 0 && !first_to_before_copy && spent + cost > LINE_BUDGET {
                 full = true;
                 summary.hidden += 1;
                 continue;
@@ -175,10 +231,11 @@ fn name_on_line<'a, M: Clone + 'a>(
 pub fn line<'a, M: Clone + 'a>(
     to: Option<&str>,
     cc: Option<&str>,
+    mailbox: Option<&str>,
     on_open: Option<M>,
     on_write: &dyn Fn(String) -> M,
 ) -> Option<Element<'a, M>> {
-    let summary = summary(to, cc);
+    let summary = summary(to, cc, mailbox);
     if summary.is_empty() {
         return None;
     }
@@ -433,6 +490,7 @@ mod tests {
         let shown = summary(
             Some("Ann Example <ann@example.com>, bob@example.com"),
             Some("Carl <carl@example.com>"),
+            None,
         );
         assert_eq!(names(&shown.to), "Ann Example, bob@example.com");
         assert_eq!(names(&shown.cc), "Carl");
@@ -445,7 +503,7 @@ mod tests {
             .map(|index| format!("Person Number {index} <p{index}@example.com>"))
             .collect::<Vec<_>>()
             .join(", ");
-        let shown = summary(Some(&to), Some("Carl <carl@example.com>"));
+        let shown = summary(Some(&to), Some("Carl <carl@example.com>"), None);
         assert_eq!(
             names(&shown.to),
             "Person Number 0, Person Number 1, Person Number 2"
@@ -456,16 +514,61 @@ mod tests {
     }
 
     #[test]
+    fn receiving_mailbox_is_visible_even_at_the_end_of_a_large_group() {
+        let to = format!(
+            "{}, Team <TEAM@example.com>",
+            (0..32)
+                .map(|i| format!("recipient{i}@example.com"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let shown = summary(Some(&to), None, Some("team@example.com"));
+        assert_eq!(names(&shown.to), "team@example.com, recipient0@example.com");
+        assert_eq!(shown.to[0].write_address(), Some("team@example.com"));
+        assert_eq!(shown.hidden, 31);
+        assert_eq!(people(Some(&to))[0].name, "recipient0@example.com");
+    }
+
+    #[test]
+    fn priority_is_an_exact_address_and_preserves_every_other_recipient() {
+        let to = Some(r#""Doe, Jo" <jo@example.com>; Team <team@example.com>; Lee"#);
+        let shown = summary(to, None, Some("team@example.com"));
+        assert_eq!(names(&shown.to), "team@example.com, Doe, Jo, Lee");
+        assert_eq!(shown.hidden, 0);
+        let absent = Some("team@example.com <other@example.com>, subteam@example.com");
+        assert_eq!(
+            summary(absent, None, Some("team@example.com")),
+            summary(absent, None, None)
+        );
+        let direct = Some("Team <team@example.com>");
+        assert_eq!(
+            names(&summary(direct, None, Some("team@example.com")).to),
+            "Team"
+        );
+    }
+
+    #[test]
+    fn copied_mailbox_stays_in_copy_even_when_the_to_line_is_full() {
+        let to =
+            Some("first-recipient@example.com, second-recipient@example.com, third@example.com");
+        let cc = Some("another@example.com, Team <team@example.com>");
+        let shown = summary(to, cc, Some("team@example.com"));
+        assert_eq!(names(&shown.to), "first-recipient@example.com");
+        assert_eq!(names(&shown.cc), "team@example.com");
+        assert_eq!(shown.hidden, 3);
+    }
+
+    #[test]
     fn the_first_name_is_shown_however_long() {
         let long = "A".repeat(200);
-        let shown = summary(Some(&format!("{long}, bob@example.com")), None);
+        let shown = summary(Some(&format!("{long}, bob@example.com")), None, None);
         assert_eq!(names(&shown.to), long);
         assert_eq!(shown.hidden, 1);
     }
 
     #[test]
     fn no_recipient_is_no_line() {
-        assert!(summary(None, Some(" ")).is_empty());
+        assert!(summary(None, Some(" "), None).is_empty());
     }
 
     #[test]
