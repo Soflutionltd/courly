@@ -97,6 +97,7 @@ impl ReadyApp {
                     && !state.send_check_warnings.is_empty()
                 {
                     if key == iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape) {
+                        state.scheduling = None;
                         state.send_check_warnings.clear();
                         return Task::none();
                     }

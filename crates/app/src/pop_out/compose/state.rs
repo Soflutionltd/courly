@@ -210,6 +210,8 @@ pub struct ComposeState {
 
     // Send in progress - disables Send button, shows "Sending..." status
     pub sending: bool,
+    pub send_uncertain: bool,
+    pub scheduling: Option<std::time::SystemTime>,
 
     // Pre-send confirmation warnings (non-empty when the dialog is open)
     pub send_check_warnings: Vec<crate::send_check::SendWarning>,
@@ -310,6 +312,8 @@ impl ComposeState {
             saved_draft: false,
             draft_dirty: false,
             sending: false,
+            send_uncertain: false,
+            scheduling: None,
             send_check_warnings: Vec::new(),
             missing_draft_files: false,
             source_draft_thread: None,
@@ -340,6 +344,9 @@ impl ComposeState {
         accounts: &[db::Account],
         draft: &rtsk::db::types::DbLocalDraft,
     ) -> Self {
+        let send_uncertain = crate::APP_DATA_DIR
+            .get()
+            .is_some_and(|root| crate::draft_files::submission_pending(root, &draft.id));
         let from_accounts = accounts_to_info(accounts);
         let from_account = from_accounts
             .iter()
@@ -406,7 +413,7 @@ impl ComposeState {
             reply_thread_id: draft.thread_id.clone(),
             reply_message_id: draft.reply_to_message_id.clone(),
             reply_source_message_id: None,
-            status: None,
+            status: send_uncertain.then(|| t!("compose.uncertain").into_owned()),
             recipients_error: None,
             discard_confirm_open: false,
             schedule_menu_open: false,
@@ -460,6 +467,8 @@ impl ComposeState {
             saved_draft: true,
             draft_dirty: false,
             sending: false,
+            send_uncertain,
+            scheduling: None,
             send_check_warnings: Vec::new(),
             missing_draft_files: false,
             source_draft_thread: None,

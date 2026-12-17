@@ -303,6 +303,9 @@ pub struct PlanSummary {
     pub remote_succeeded: u32,
     pub remote_failed: u32,
     pub conflicts: u32,
+    /// The send may have reached the provider. Never retry automatically.
+    #[serde(default)]
+    pub send_uncertain: bool,
 }
 
 /// Worker emits this once per plan after the per-plan transaction has
@@ -712,6 +715,7 @@ mod tests {
                 remote_succeeded: 3,
                 remote_failed: 1,
                 conflicts: 0,
+                send_uncertain: false,
             },
             service_generation: 11,
         };

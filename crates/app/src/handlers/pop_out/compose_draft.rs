@@ -140,7 +140,7 @@ impl ReadyApp {
         let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id) else {
             return Task::none();
         };
-        if state.from_account.is_none() {
+        if state.sending || state.from_account.is_none() {
             return Task::none();
         }
         let data_dir = match crate::APP_DATA_DIR.get() {
@@ -180,7 +180,7 @@ impl ReadyApp {
         if state.pending_drops > 0 {
             return false;
         }
-        if !state.draft_dirty || state.from_account.is_none() {
+        if state.sending || !state.draft_dirty || state.from_account.is_none() {
             return true;
         }
         let data_dir = match crate::APP_DATA_DIR.get() {

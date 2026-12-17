@@ -9,6 +9,29 @@ fn directory(base: &Path, id: &str) -> PathBuf {
         .join(blake3::hash(id.as_bytes()).to_hex().as_str())
 }
 
+// Keep only a marker under the hashed local draft id. No message content
+// or address is included. Normal draft removal also clears this marker.
+pub(crate) fn mark_submission(base: &Path, id: &str) -> std::io::Result<()> {
+    let dir = directory(base, id);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("submission.pending"), [])
+}
+
+pub(crate) fn submission_pending(base: &Path, id: &str) -> bool {
+    directory(base, id)
+        .join("submission.pending")
+        .try_exists()
+        .unwrap_or(true)
+}
+
+pub(crate) fn clear_submission(base: &Path, id: &str) {
+    if let Err(error) = std::fs::remove_file(directory(base, id).join("submission.pending"))
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!("Failed to clear submission marker: {error}");
+    }
+}
+
 type File = (session::AttachmentEntry, service_api::CloudAttachmentHost);
 
 pub(crate) fn keep(
@@ -62,6 +85,20 @@ pub(crate) fn forget(base: &Path, id: &str) {
 mod tests {
     use super::*;
     use crate::pop_out::compose::AttachmentData;
+
+    #[test]
+    fn submission_survives_reopen_and_is_scoped_to_one_draft() {
+        let root = tempfile::tempdir().expect("draft directory");
+        let base = root.path();
+        mark_submission(base, "draft-a").expect("submitted");
+        assert!(submission_pending(base, "draft-a"));
+        assert!(!submission_pending(base, "draft-b"));
+        clear_submission(base, "draft-a");
+        assert!(!submission_pending(base, "draft-a"));
+        mark_submission(base, "draft-a").expect("retry");
+        forget(base, "draft-a");
+        assert!(!submission_pending(base, "draft-a"));
+    }
 
     #[test]
     fn changing_attachments_alone_marks_the_draft_for_saving() {

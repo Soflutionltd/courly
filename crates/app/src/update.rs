@@ -794,9 +794,22 @@ impl ReadyApp {
                 window_id,
                 ref outcome,
             } => self.handle_send_completed(window_id, outcome),
-            Message::SendDispatchFailed { send_id, error } => {
-                self.handle_send_dispatch_failed(send_id, &error)
+            Message::LocalScheduleAccepted(send_id) => {
+                let Some(crate::handlers::pop_out::SendOrigin::Window(id)) =
+                    self.in_flight_sends.remove(&send_id)
+                else {
+                    return Task::none();
+                };
+                Task::batch([
+                    self.handle_send_completed(id, &service_api::actions::ActionOutcome::Success),
+                    self.refresh_outbox(),
+                ])
             }
+            Message::SendDispatchFailed {
+                send_id,
+                error,
+                uncertain,
+            } => self.handle_send_dispatch_failed(send_id, &error, uncertain),
             Message::DelayedSendDue(send_id) => self.dispatch_delayed_send(send_id),
             Message::UnsubscribeFinished { message_id, result } => {
                 self.handle_unsubscribe_finished(&message_id, result)

@@ -228,6 +228,7 @@ async fn drain_mark_chat_read_jobs(
                 remote_succeeded: 0,
                 remote_failed: 0,
                 conflicts: 0,
+                send_uncertain: false,
             };
             let summary_blob = serde_json::to_vec(&summary).unwrap_or_default();
             let job_id_bytes = job.job_id;
@@ -280,6 +281,7 @@ async fn run_mark_chat_read(
         remote_succeeded: total,
         remote_failed: 0,
         conflicts: 0,
+        send_uncertain: false,
     };
     let summary_blob =
         serde_json::to_vec(&summary).map_err(|e| format!("serialize PlanSummary: {e}"))?;
@@ -346,6 +348,7 @@ async fn drain_send_jobs(
                 remote_succeeded: 0,
                 remote_failed: 1,
                 conflicts: 0,
+                send_uncertain: false,
             };
             let summary_blob = serde_json::to_vec(&summary).unwrap_or_default();
             let job_id_bytes = job.job_id;
@@ -359,6 +362,14 @@ async fn drain_send_jobs(
                         &summary_blob,
                     )
                 })
+                .await;
+
+            let completion = ActionCompleted {
+                plan_id: PlanId(uuid::Uuid::from_bytes(job.job_id)),
+                summary,
+                service_generation: 0,
+            };
+            send_must_deliver_notification(out_tx, &Notification::ActionCompleted(completion))
                 .await;
 
             // Best-effort vault cleanup. If the deserialize failed we
@@ -414,9 +425,10 @@ async fn run_send(
                 remote_succeeded: 1,
                 remote_failed: 0,
                 conflicts: 0,
+                send_uncertain: false,
             },
         ),
-        ActionOutcome::Failed { .. } | ActionOutcome::LocalOnly { .. } => (
+        ActionOutcome::Failed { error } | ActionOutcome::LocalOnly { reason: error, .. } => (
             JobTerminalStatus::Failed,
             PlanSummary {
                 total: 1,
@@ -424,6 +436,7 @@ async fn run_send(
                 remote_succeeded: 0,
                 remote_failed: 1,
                 conflicts: 0,
+                send_uncertain: matches!(error, service_api::actions::ActionError::Remote { message, .. } if message == "send.uncertain"),
             },
         ),
     };
@@ -431,9 +444,15 @@ async fn run_send(
     let summary_blob =
         serde_json::to_vec(&summary).map_err(|e| format!("serialize PlanSummary: {e}"))?;
     let job_id_bytes = job.job_id;
-    ctx.write_db
+    if let Err(error) = ctx
+        .write_db
         .with_write(move |conn| finalize_job(conn, &job_id_bytes, status, &summary_blob))
-        .await?;
+        .await
+    {
+        // The provider outcome is already known. Do not turn a journal
+        // write failure into a delivery failure or re-submit the message.
+        log::error!("Failed to record send outcome: {error}");
+    }
 
     crate::send_vault::cleanup_vault_dir(app_data_dir, &send_id);
 
@@ -893,6 +912,7 @@ async fn maybe_finalize(
         remote_succeeded: counts.done.saturating_sub(local_only),
         remote_failed: counts.failed,
         conflicts: counts.conflict,
+        send_uncertain: false,
     };
     let terminal_status = if counts.done == counts.total() {
         JobTerminalStatus::Completed

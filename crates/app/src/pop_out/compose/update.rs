@@ -198,6 +198,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             state.status = Some(t!("compose.send_not_wired").into_owned());
         }
         ComposeMessage::DismissSendCheck => {
+            state.scheduling = None;
             state.send_check_warnings.clear();
         }
         ComposeMessage::ConfirmSendAnyway => {

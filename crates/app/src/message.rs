@@ -398,9 +398,11 @@ pub enum Message {
         window_id: iced::window::Id,
         outcome: service_api::actions::ActionOutcome,
     },
+    LocalScheduleAccepted(service_api::PlanId),
     /// The `action.send` request itself failed (no ack).
     SendDispatchFailed {
         send_id: service_api::PlanId,
+        uncertain: bool,
         error: String,
     },
     /// A sent message's undo delay ran out: hand it to the Service.

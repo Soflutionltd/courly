@@ -11,6 +11,15 @@ use crate::{Message, ReadyApp};
 
 use service_api::actions::{SendAttachment, SendIntent};
 
+fn dispatch_error(error: crate::service_client::ClientError) -> (String, bool) {
+    use crate::service_client::ClientError;
+    let uncertain = matches!(
+        error,
+        ClientError::Io(_) | ClientError::Timeout | ClientError::ServiceCrashed
+    );
+    (error.to_string(), uncertain)
+}
+
 /// Where a send came from, so its outcome reaches the right place.
 pub(crate) enum SendOrigin {
     /// A compose still open in this window.
@@ -199,7 +208,7 @@ impl ReadyApp {
 
     /// A message entered or left the outbox: recount it, and reload it when
     /// it is on screen.
-    fn refresh_outbox(&mut self) -> Task<Message> {
+    pub(crate) fn refresh_outbox(&mut self) -> Task<Message> {
         self.sync_held_sends();
         if self.current_view_is_outbox() {
             self.reload_after_server_change()
@@ -251,6 +260,13 @@ impl ReadyApp {
         &mut self,
         window_id: iced::window::Id,
     ) -> Task<Message> {
+        if let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id)
+            && !state.sending
+            && !state.send_check_warnings.is_empty()
+            && let Some(at) = state.scheduling.take()
+        {
+            return self.schedule_after_check(window_id, at, true);
+        }
         self.handle_compose_send_inner(window_id, true)
     }
 
@@ -266,18 +282,32 @@ impl ReadyApp {
         window_id: iced::window::Id,
         scheduled_at: std::time::SystemTime,
     ) -> Task<Message> {
+        self.schedule_after_check(window_id, scheduled_at, false)
+    }
+
+    fn schedule_after_check(
+        &mut self,
+        window_id: iced::window::Id,
+        scheduled_at: std::time::SystemTime,
+        confirmed: bool,
+    ) -> Task<Message> {
         let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id) else {
             return Task::none();
         };
 
-        let send_req = match prepare_compose_send(state, self.settings.compose_send_check, false) {
-            Ok(request) => request,
-            Err(ComposeSendBlock::AlreadySending | ComposeSendBlock::ValidationFailed)
-            | Err(ComposeSendBlock::NeedsConfirmation) => return Task::none(),
-        };
+        let send_req =
+            match prepare_compose_send(state, self.settings.compose_send_check, confirmed) {
+                Ok(request) => request,
+                Err(ComposeSendBlock::AlreadySending | ComposeSendBlock::ValidationFailed) => {
+                    return Task::none();
+                }
+                Err(ComposeSendBlock::NeedsConfirmation) => {
+                    state.scheduling = Some(scheduled_at);
+                    return Task::none();
+                }
+            };
 
         let account_id = send_req.account_id.clone();
-        let draft_id = state.draft_id.clone();
         let server_delegated = self
             .sidebar
             .accounts
@@ -285,67 +315,19 @@ impl ReadyApp {
             .find(|a| a.id == account_id)
             .is_some_and(|a| matches!(a.provider.as_str(), "graph" | "jmap"));
 
-        let Some(data_dir) = crate::APP_DATA_DIR.get() else {
+        if crate::APP_DATA_DIR.get().is_none() {
             state.schedule_error = Some(t!("compose.service_not_ready").into_owned());
             return Task::none();
-        };
-        let Some(client) = self.service_client.clone() else {
-            state.schedule_error = Some(t!("compose.send_unavailable").into_owned());
-            return Task::none();
-        };
-
-        let send_id = service_api::PlanId::new_v7();
-        let data_dir = data_dir.clone();
-
-        let Some(PopOutWindow::Compose(_compose)) = self.pop_out_windows.remove(&window_id) else {
-            return Task::none();
-        };
-        let close = if self.inline_compose == Some(window_id) {
-            self.inline_compose = None;
-            Task::none()
-        } else {
-            iced::window::close(window_id)
-        };
-        let hide = self.hide_local_draft(account_id, draft_id);
-        let when_label =
-            crate::pop_out::compose::schedule::format_scheduled_confirmation(scheduled_at);
-        self.status_bar.show_confirmation(
-            t!("compose.schedule.scheduled_toast", time = when_label).into_owned(),
-        );
-
-        let rpc_task = Task::perform(
-            async move {
-                let staging_dir = data_dir.join("staging").join(send_id.to_string());
-                let staged = tokio::task::spawn_blocking(move || {
-                    stage_and_build_wire(&data_dir, send_id, send_req)
-                })
-                .await
-                .map_err(|e| format!("stage task panicked: {e}"))
-                .and_then(|res| res);
-                let mut wire = match staged {
-                    Ok(w) => w,
-                    Err(e) => {
-                        let _ = std::fs::remove_dir_all(&staging_dir);
-                        log::warn!("Scheduled send staging failed: {e}");
-                        return;
-                    }
-                };
-                wire.scheduled_at = Some(scheduled_at);
-                wire.message.scheduled_at = Some(scheduled_at);
-
-                if server_delegated {
-                    if let Err(e) = client.send_email(wire).await {
-                        log::warn!("Server scheduled send failed: {e}");
-                    }
-                } else if let Err(e) = client.schedule_local_send(wire).await {
-                    log::warn!("Local scheduled send failed: {e}");
-                }
-                let _ = std::fs::remove_dir_all(&staging_dir);
-            },
-            |()| Message::SnoozeTick,
-        );
-
-        Task::batch([close, hide, rpc_task])
+        }
+        state.sending = true;
+        state.scheduling = Some(scheduled_at);
+        state.status = Some(t!("compose.sending").into_owned());
+        self.dispatch_send(
+            SendOrigin::Window(window_id),
+            service_api::PlanId::new_v7(),
+            send_req,
+            Some((scheduled_at, server_delegated)),
+        )
     }
 
     fn handle_compose_send_inner(
@@ -377,7 +359,7 @@ impl ReadyApp {
             // copy leaves Drafts with it, in `handle_send_completed`.
             state.sending = true;
             state.status = Some(t!("compose.sending").into_owned());
-            return self.dispatch_send(SendOrigin::Window(window_id), send_id, send_req);
+            return self.dispatch_send(SendOrigin::Window(window_id), send_id, send_req, None);
         }
 
         let Some(PopOutWindow::Compose(compose)) = self.pop_out_windows.remove(&window_id) else {
@@ -430,6 +412,7 @@ impl ReadyApp {
             SendOrigin::Detached(delayed.compose),
             delayed.send_id,
             delayed.request,
+            None,
         );
         // Now being sent, or back in its compose when it could not be.
         self.sync_held_sends();
@@ -505,8 +488,49 @@ impl ReadyApp {
         }
     }
 
+    pub(crate) fn uncertain_send(&mut self, mut origin: SendOrigin) -> Task<Message> {
+        let status = t!("compose.uncertain").into_owned();
+        match &mut origin {
+            SendOrigin::Window(id) => {
+                if let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(id) {
+                    state.send_uncertain = true;
+                    state.draft_dirty = true;
+                }
+            }
+            SendOrigin::Detached(state) => state.send_uncertain = true,
+            SendOrigin::Unsubscribe(_) => {}
+        }
+        self.status_bar.show_confirmation(status.clone());
+        let restore = self.fail_send(origin, status);
+        Task::batch([restore, self.refresh_outbox()])
+    }
+
+    fn dispatch_draft<'a>(&'a self, origin: &'a SendOrigin) -> Option<&'a ComposeState> {
+        match origin {
+            SendOrigin::Window(id) => match self.pop_out_windows.get(id) {
+                Some(PopOutWindow::Compose(state)) => Some(state),
+                _ => None,
+            },
+            SendOrigin::Detached(state) => Some(state),
+            SendOrigin::Unsubscribe(_) => None,
+        }
+    }
+
+    fn clear_rejected_submission(&self, origin: &SendOrigin) {
+        if let Some(draft) = self.dispatch_draft(origin)
+            && !draft.send_uncertain
+            && let Some(root) = crate::APP_DATA_DIR.get()
+        {
+            crate::draft_files::clear_submission(root, &draft.draft_id);
+            if let Some(id) = &draft.send_draft_id {
+                crate::draft_files::clear_submission(root, id);
+            }
+        }
+    }
+
     /// Report a send that could not be handed to the Service.
     fn fail_send(&mut self, origin: SendOrigin, status: String) -> Task<Message> {
+        self.clear_rejected_submission(&origin);
         match origin {
             SendOrigin::Window(window_id) => {
                 self.compose_send_failed(window_id, status);
@@ -534,6 +558,7 @@ impl ReadyApp {
             SendOrigin::Unsubscribe(message_id),
             service_api::PlanId::new_v7(),
             request,
+            None,
         )
     }
 
@@ -541,10 +566,14 @@ impl ReadyApp {
         &mut self,
         send_id: service_api::PlanId,
         error: &str,
+        uncertain: bool,
     ) -> Task<Message> {
         let Some(origin) = self.in_flight_sends.remove(&send_id) else {
             return Task::none();
         };
+        if uncertain {
+            return self.uncertain_send(origin);
+        }
         let failed = self.fail_send(
             origin,
             t!("compose.send_failed", error = error).into_owned(),
@@ -558,6 +587,13 @@ impl ReadyApp {
         origin: SendOrigin,
         outcome: &service_api::actions::ActionOutcome,
     ) -> Task<Message> {
+        if matches!(
+            outcome,
+            service_api::actions::ActionOutcome::Failed { .. }
+                | service_api::actions::ActionOutcome::LocalOnly { .. }
+        ) {
+            self.clear_rejected_submission(&origin);
+        }
         match origin {
             SendOrigin::Window(window_id) => self.handle_send_completed(window_id, outcome),
             SendOrigin::Detached(compose) => {
@@ -609,6 +645,7 @@ impl ReadyApp {
         origin: SendOrigin,
         send_id: service_api::PlanId,
         request: service_api::actions::SendRequest,
+        schedule: Option<(std::time::SystemTime, bool)>,
     ) -> Task<Message> {
         let Some(client) = self.service_client.as_ref().cloned() else {
             return self.fail_send(origin, t!("compose.send_unavailable").into_owned());
@@ -617,6 +654,18 @@ impl ReadyApp {
             .get()
             .expect("APP_DATA_DIR set before send")
             .clone();
+
+        if let Some(draft) = self.dispatch_draft(&origin)
+            && let Err(error) = crate::draft_files::mark_submission(&app_data_dir, &draft.draft_id)
+                .and_then(|()| {
+                    crate::draft_files::mark_submission(&app_data_dir, &request.draft_id)
+                })
+        {
+            return self.fail_send(
+                origin,
+                t!("compose.send_failed", error = error.to_string()).into_owned(),
+            );
+        }
 
         // Track the in-flight send so the ActionCompleted notification
         // reaches where it came from.
@@ -634,8 +683,32 @@ impl ReadyApp {
                 .map_err(|e| format!("stage task panicked: {e}"))
                 .and_then(|res| res);
                 let result = match staged {
-                    Ok(wire) => client.send_email(wire).await.map_err(|e| e.to_string()),
-                    Err(error) => Err(error),
+                    Ok(mut wire) => {
+                        if let Some((at, delegated)) = schedule {
+                            wire.scheduled_at = Some(at);
+                            wire.message.scheduled_at = Some(at);
+                            if delegated {
+                                client
+                                    .send_email(wire)
+                                    .await
+                                    .map(|_| false)
+                                    .map_err(dispatch_error)
+                            } else {
+                                client
+                                    .schedule_local_send(wire)
+                                    .await
+                                    .map(|_| true)
+                                    .map_err(dispatch_error)
+                            }
+                        } else {
+                            client
+                                .send_email(wire)
+                                .await
+                                .map(|_| false)
+                                .map_err(dispatch_error)
+                        }
+                    }
+                    Err(error) => Err((error, false)),
                 };
                 (send_id, staging_dir, result)
             },
@@ -651,9 +724,14 @@ impl ReadyApp {
                     // the in_flight_sends entry routes that to the
                     // compose window. Nothing to do at the UI layer
                     // here.
-                    Ok(_ack) => Message::Noop,
+                    Ok(false) => Message::Noop,
+                    Ok(true) => Message::LocalScheduleAccepted(send_id),
                     // Staging or IPC failure: back to the compose.
-                    Err(error) => Message::SendDispatchFailed { send_id, error },
+                    Err((error, uncertain)) => Message::SendDispatchFailed {
+                        send_id,
+                        error,
+                        uncertain,
+                    },
                 }
             },
         )
@@ -664,6 +742,9 @@ impl ReadyApp {
     /// the Service only clears that one, and the saved copy would otherwise
     /// stay in Drafts.
     fn delete_sent_draft(&mut self, compose: &ComposeState) -> Task<Message> {
+        if let (Some(root), Some(id)) = (crate::APP_DATA_DIR.get(), &compose.send_draft_id) {
+            crate::draft_files::clear_submission(root, id);
+        }
         match compose.from_account.as_ref() {
             Some(account) => self.delete_draft(account.id.clone(), compose.draft_id.clone()),
             None => Task::none(),
@@ -679,8 +760,30 @@ impl ReadyApp {
         match outcome {
             service_api::actions::ActionOutcome::Success
             | service_api::actions::ActionOutcome::NoOp => {
-                self.status_bar
-                    .show_confirmation(t!("compose.message_sent").into_owned());
+                let confirmation =
+                    match self
+                        .pop_out_windows
+                        .get(&window_id)
+                        .and_then(|window| match window {
+                            PopOutWindow::Compose(state) => state.scheduling,
+                            _ => None,
+                        }) {
+                        Some(at) => {
+                            let time =
+                                crate::pop_out::compose::schedule::format_scheduled_confirmation(
+                                    at,
+                                );
+                            t!("compose.schedule.scheduled_toast", time = time).into_owned()
+                        }
+                        _ => t!("compose.message_sent").into_owned(),
+                    };
+                self.status_bar.show_confirmation(confirmation);
+                if let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get(&window_id)
+                    && let (Some(root), Some(id)) =
+                        (crate::APP_DATA_DIR.get(), &state.send_draft_id)
+                {
+                    crate::draft_files::clear_submission(root, id);
+                }
                 let saved_draft = match self.pop_out_windows.get(&window_id) {
                     Some(PopOutWindow::Compose(compose)) => compose
                         .from_account
@@ -720,6 +823,7 @@ impl ReadyApp {
             return;
         };
         state.sending = false;
+        state.scheduling = None;
         state.status = Some(status);
         let saved_draft = state
             .from_account
@@ -926,12 +1030,19 @@ fn prepare_compose_send(
         return Err(ComposeSendBlock::ValidationFailed);
     }
 
-    if !confirmed && send_check_enabled {
-        let warnings = crate::send_check::check_before_send(
-            &state.authored_plain_text(),
-            &state.subject,
-            state.attachments.len(),
-        );
+    if !confirmed {
+        let mut warnings = if send_check_enabled {
+            crate::send_check::check_before_send(
+                &state.authored_plain_text(),
+                &state.subject,
+                state.attachments.len(),
+            )
+        } else {
+            Vec::new()
+        };
+        if state.send_uncertain {
+            warnings.insert(0, crate::send_check::SendWarning::DeliveryUncertain);
+        }
         if !warnings.is_empty() {
             state.send_check_warnings = warnings;
             return Err(ComposeSendBlock::NeedsConfirmation);
@@ -1185,6 +1296,21 @@ mod tests {
             .expect("confirmed send should build SendRequest");
         assert!(state.send_check_warnings.is_empty());
         assert_eq!(request.to, vec!["alice@example.com".to_string()]);
+    }
+
+    #[test]
+    fn uncertainty_always_requires_explicit_confirmation() {
+        let mut state = sample_compose("Hello", "<p>Message</p>");
+        state.send_uncertain = true;
+        assert!(matches!(
+            prepare_compose_send(&mut state, false, false),
+            Err(ComposeSendBlock::NeedsConfirmation)
+        ));
+        assert_eq!(
+            state.send_check_warnings,
+            vec![SendWarning::DeliveryUncertain]
+        );
+        assert!(prepare_compose_send(&mut state, false, true).is_ok());
     }
 
     #[test]

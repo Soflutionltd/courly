@@ -54,6 +54,16 @@ impl JobStatus {
 ///
 /// Idempotent: a second call after the first returns `(0, 0)`.
 pub fn recover_stale_leases(conn: &impl WriteTarget) -> Result<(usize, usize), String> {
+    // A worker can die between submission and receipt of the provider's
+    // acknowledgement. Replaying a send in that state risks a duplicate.
+    let uncertain = br#"{"total":1,"local_only":0,"remote_succeeded":0,"remote_failed":1,"conflicts":0,"send_uncertain":true}"#;
+    conn.execute(
+        "UPDATE action_jobs SET status = 'failed', summary = ?1, lease_owner = NULL, \
+         lease_expires_at = NULL, updated_at = unixepoch() \
+         WHERE kind = 'send' AND status = 'executing'",
+        [uncertain.as_slice()],
+    )
+    .map_err(|error| format!("recover interrupted sends: {error}"))?;
     let jobs_reset = conn
         .execute(
             "UPDATE action_jobs \
@@ -61,7 +71,7 @@ pub fn recover_stale_leases(conn: &impl WriteTarget) -> Result<(usize, usize), S
                  lease_owner = NULL, \
                  lease_expires_at = NULL, \
                  updated_at = unixepoch() \
-             WHERE status IN ('leased', 'executing')",
+             WHERE status IN ('leased', 'executing') AND NOT (kind = 'send' AND status = 'executing')",
             [],
         )
         .map_err(|e| format!("recover_stale_leases jobs: {e}"))?;
@@ -1080,6 +1090,36 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM action_job_ops", [], |row| row.get(0))
             .expect("count ops");
         assert_eq!(op_count, 0, "action_jobs delete cascades to action_job_ops");
+    }
+
+    #[test]
+    fn interrupted_send_is_never_replayed_but_unstarted_mail_stays_queued() {
+        let conn = fresh_db();
+        let sending = [41; 16];
+        let pending = [42; 16];
+        insert_send_job(&conn, &sending, "executing");
+        insert_send_job(&conn, &pending, "queued");
+        for _ in 0..2 {
+            recover_stale_leases(&write(&conn)).expect("recover");
+        }
+        let (status, summary): (String, Vec<u8>) = conn
+            .query_row(
+                "SELECT status,summary FROM action_jobs WHERE job_id=?1",
+                [sending.as_slice()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("read send verdict");
+        assert_eq!(status, "failed");
+        let verdict: serde_json::Value = serde_json::from_slice(&summary).expect("summary");
+        assert_eq!(verdict["send_uncertain"], true);
+        let queued: String = conn
+            .query_row(
+                "SELECT status FROM action_jobs WHERE job_id=?1",
+                [pending.as_slice()],
+                |row| row.get(0),
+            )
+            .expect("queued");
+        assert_eq!(queued, "queued");
     }
 
     #[test]

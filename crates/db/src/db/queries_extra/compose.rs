@@ -445,7 +445,8 @@ const SAVE_LOCAL_DRAFT_SQL: &str =
        thread_id = ?9, from_email = ?10, signature_id = ?11,
        remote_draft_id = COALESCE(?12, local_drafts.remote_draft_id), attachments = ?13,
        signature_separator_index = ?14,
-       updated_at = unixepoch(), sync_status = 'pending'";
+       updated_at = unixepoch(), sync_status = 'pending'
+     WHERE local_drafts.sync_status NOT IN ('sending', 'queued')";
 
 fn exec_save_local_draft(
     conn: &impl crate::db::WriteTarget,

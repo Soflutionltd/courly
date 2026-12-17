@@ -253,6 +253,12 @@ mod tests {
             mark_draft_sending_sync(&write, "local").expect("claim")
         };
         assert!(submit("First"));
+        let late_save: super::super::SaveLocalDraftParams =
+            serde_json::from_value(serde_json::json!({
+                "id": "local", "account_id": "acc-1", "subject": "Late auto-save"
+            }))
+            .expect("save parameters");
+        super::super::db_save_local_draft_sync(&write, &late_save).expect("late save");
         assert!(!submit("Duplicate"));
         let timestamp = conn
             .query_row(

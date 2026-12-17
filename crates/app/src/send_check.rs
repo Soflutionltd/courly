@@ -7,6 +7,7 @@
 /// Warning surfaced in the confirmation dialog before sending a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendWarning {
+    DeliveryUncertain,
     /// The authored text mentions an attachment, yet no file is attached.
     MissingAttachment,
     /// The subject line is empty or whitespace-only.

@@ -837,25 +837,7 @@ impl ReadyApp {
                         .show_confirmation(t!("main.action.lost_on_restart").into_owned());
                 } else if let Some(origin) = self.in_flight_sends.remove(&plan_id) {
                     self.sync_held_sends();
-                    // Compose-send whose ack never arrived. The local
-                    // Err path of the send_email future already fired
-                    // SendCompleted with a failure outcome and the
-                    // compose window is back in editable state; nothing
-                    // more to do here, just drop the orphan entry so
-                    // the in_flight_sends map stays bounded. An
-                    // unsubscribe message has no compose to fall back
-                    // to, so its reading pane bar must not stay busy.
-                    log::info!(
-                        "reconcile plan {plan_id}: NotFound on in-flight send; dropping orphan entry",
-                    );
-                    if let crate::handlers::pop_out::SendOrigin::Unsubscribe(message_id) = origin {
-                        self.finish_unsubscribe(
-                            &message_id,
-                            crate::unsubscribe::UnsubscribeStatus::Failed(
-                                t!("main.action.lost_on_restart").into_owned(),
-                            ),
-                        );
-                    }
+                    return self.uncertain_send(origin);
                 } else {
                     log::debug!(
                         "reconcile plan {plan_id}: NotFound but no pending entry to roll back",
@@ -927,6 +909,9 @@ impl ReadyApp {
         // tracking this id; the worker's PlanSummary tells us
         // success vs failure.
         if let Some(origin) = self.in_flight_sends.remove(&completion.plan_id) {
+            if completion.summary.send_uncertain {
+                return self.uncertain_send(origin);
+            }
             let outcome = if completion.summary.remote_succeeded > 0 {
                 service_api::actions::ActionOutcome::Success
             } else {

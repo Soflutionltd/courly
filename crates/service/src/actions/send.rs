@@ -286,9 +286,14 @@ async fn send_email_inner(
             if scheduled_at.is_some() {
                 let _ = mark_scheduled_failed(ctx, &request.draft_id, &e.to_string()).await;
             }
-            ActionOutcome::Failed {
-                error: engine_error_to_action_error(e),
-            }
+            let uncertain = matches!(&e, conduit_sync::Error::Account(error)
+                if error.recovery().requires_reconciliation());
+            let error = if uncertain {
+                ActionError::remote("send.uncertain")
+            } else {
+                engine_error_to_action_error(e)
+            };
+            ActionOutcome::Failed { error }
         }
     };
     mlog.emit(&outcome);

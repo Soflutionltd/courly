@@ -268,6 +268,9 @@ pub(super) fn send_check_confirmation<'a>(
     let body = warnings
         .iter()
         .map(|warning| match warning {
+            crate::send_check::SendWarning::DeliveryUncertain => {
+                t!("compose.uncertain").into_owned()
+            }
             crate::send_check::SendWarning::MissingAttachment => {
                 t!("compose.send_check_missing_attachment").into_owned()
             }
