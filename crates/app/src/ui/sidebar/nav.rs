@@ -170,8 +170,8 @@ pub(super) fn nav_items<'a>(
         match entry {
             SidebarEntry::Separator(id) => {
                 let line = container(
-                    iced::widget::rule::horizontal(SIDEBAR_SEPARATOR_THICKNESS)
-                        .style(theme::RuleClass::SidebarSeparator.style()),
+                    iced::widget::rule::horizontal(SEPARATOR_STROKE)
+                        .style(theme::RuleClass::Subtle.style()),
                 )
                 .padding(PAD_SIDEBAR_SEPARATOR)
                 .width(Length::Fill);

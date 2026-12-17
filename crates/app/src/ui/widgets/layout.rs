@@ -41,6 +41,36 @@ pub fn count_badge<'a, M: 'a>(count: i64) -> Element<'a, M> {
     .into()
 }
 
+/// Keep the stroke thin even when the pointer is over the wider drag target.
+pub(crate) fn pane_separator<'a, M: 'a>(
+    divider: crate::app::Divider,
+    highlighted: bool,
+) -> Element<'a, M> {
+    let stroke = if highlighted {
+        theme::RuleClass::ResizeHandle
+    } else {
+        theme::RuleClass::Subtle
+    };
+    container(rule::vertical(crate::ui::layout::SEPARATOR_STROKE).style(stroke.style()))
+        // Centering an odd stroke in an even hit area blurs it across two pixels at 1x.
+        .padding(iced::Padding {
+            left: ((crate::app::DIVIDER_WIDTH - crate::ui::layout::SEPARATOR_STROKE) / 2.0).floor(),
+            ..Default::default()
+        })
+        .width(crate::app::DIVIDER_WIDTH)
+        .height(Length::Fill)
+        .style(move |palette| {
+            if !theme::azur::active(palette) {
+                theme::ContainerClass::Canvas.style()(palette)
+            } else if divider == crate::app::Divider::ThreadList {
+                theme::azur::reader(palette)
+            } else {
+                theme::azur::rail(palette)
+            }
+        })
+        .into()
+}
+
 pub fn divider<'a, M: 'a>() -> Element<'a, M> {
     rule::horizontal(1)
         .style(theme::RuleClass::Divider.style())

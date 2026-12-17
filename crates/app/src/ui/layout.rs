@@ -219,13 +219,13 @@ pub const THREAD_CARD_HEIGHT_COMPACT: f32 = 78.0;
 pub const THREAD_CARD_HEIGHT_SPACIOUS: f32 = 120.0;
 /// Thickness of the line between two sidebar sections.
 pub const SECTION_BREAK_THICKNESS: f32 = 2.0;
-/// Thickness of a user-added sidebar separator.
-pub const SIDEBAR_SEPARATOR_THICKNESS: f32 = 3.0;
-/// User-added separator line between sidebar folders.
+/// Visible stroke, independent of the hit area for dragging.
+pub const SEPARATOR_STROKE: f32 = 1.0;
+/// Keep the full 15-point target for reordering and opening the context menu.
 pub const PAD_SIDEBAR_SEPARATOR: Padding = Padding {
-    top: 6.0,
+    top: 7.0,
     right: 8.0,
-    bottom: 6.0,
+    bottom: 7.0,
     left: 8.0,
 };
 /// Header of an all-accounts tree section ("All Accounts", an account).

@@ -15,8 +15,6 @@ pub enum ContainerClass {
     Base,
     /// Panel divider (normal).
     Divider,
-    /// Panel divider (hovered/dragging).
-    DividerHover,
     /// Content area (reading pane, settings content).
     Content,
     /// Sidebar background.
@@ -128,7 +126,6 @@ impl ContainerClass {
         match self {
             Self::Base => style_base_container,
             Self::Divider => style_divider_container,
-            Self::DividerHover => style_divider_hover_container,
             Self::Content => style_content_container,
             Self::Sidebar => style_sidebar_container,
             Self::Surface => style_surface_container,
@@ -286,13 +283,6 @@ fn style_base_container(theme: &Theme) -> container::Style {
 fn style_divider_container(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(theme.palette().background.strong.color.into()),
-        ..Default::default()
-    }
-}
-
-fn style_divider_hover_container(theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(theme.palette().background.strongest.color.into()),
         ..Default::default()
     }
 }

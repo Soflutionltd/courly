@@ -24,6 +24,10 @@ fn folder_sample() -> Sidebar {
             folder("d", "Voyages", None),
         ],
     });
+    let _ = sidebar.update(SidebarMessage::AddSeparatorBelow(
+        sidebar.selected_scope.clone(),
+        0,
+    ));
     sidebar
 }
 
@@ -281,6 +285,18 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 frame.rgba.to_vec(),
             )
             .expect("pixels");
+            if matches!(state.step, 11 | 12) {
+                // In the 1500-point preview the reader handle occupies columns 722..728.
+                let scale = frame.size.width / 1500;
+                let ink = (722 * scale..728 * scale)
+                    .filter(|&column| pixels.get_pixel(column, frame.size.height / 2)[0] < 255)
+                    .count();
+                assert_eq!(
+                    u32::try_from(ink).expect("handle width"),
+                    scale,
+                    "The divider must occupy one point at rest and on hover"
+                );
+            }
             let pixels = image::DynamicImage::ImageRgba8(pixels).thumbnail(1500, 960);
             pixels
                 .save(state.folder.join(format!("{}.png", names[state.step])))
@@ -513,7 +529,12 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
             bar,
             iced::widget::row![
                 iced::widget::container(sidebar).width(crate::ui::layout::AZUR_SIDEBAR),
+                crate::ui::widgets::pane_separator(crate::app::Divider::Sidebar, false),
                 iced::widget::container(list).width(crate::ui::layout::THREAD_LIST_WIDTH),
+                crate::ui::widgets::pane_separator(
+                    crate::app::Divider::ThreadList,
+                    state.step == 12
+                ),
                 iced::widget::container(reader).width(iced::Length::Fill)
             ]
         ]

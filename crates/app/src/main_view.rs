@@ -767,37 +767,14 @@ impl ReadyApp {
     }
 
     pub(crate) fn build_divider(&self, divider: Divider) -> Element<'_, Message> {
-        let class = if self.hovered_divider == Some(divider) || self.dragging == Some(divider) {
-            ui::theme::ContainerClass::DividerHover
-        } else {
-            ui::theme::ContainerClass::Canvas
-        };
-        mouse_area(
-            container(
-                container(Space::new())
-                    .width(1)
-                    .height(Length::Fill)
-                    .style(ui::theme::azur::line),
-            )
-            .align_x(iced::Alignment::Center)
-            .width(DIVIDER_WIDTH)
-            .height(Length::Fill)
-            .style(move |theme| {
-                if ui::theme::azur::active(theme)
-                    && matches!(class, ui::theme::ContainerClass::Canvas)
-                {
-                    ui::theme::azur::rail(theme)
-                } else {
-                    class.style()(theme)
-                }
-            }),
-        )
-        .on_press(Message::DividerDragStart(divider))
-        .on_release(Message::DividerDragEnd)
-        .on_enter(Message::DividerHover(divider))
-        .on_exit(Message::DividerUnhover)
-        .interaction(iced::mouse::Interaction::ResizingHorizontally)
-        .into()
+        let highlighted = self.hovered_divider == Some(divider) || self.dragging == Some(divider);
+        mouse_area(ui::widgets::pane_separator(divider, highlighted))
+            .on_press(Message::DividerDragStart(divider))
+            .on_release(Message::DividerDragEnd)
+            .on_enter(Message::DividerHover(divider))
+            .on_exit(Message::DividerUnhover)
+            .interaction(iced::mouse::Interaction::ResizingHorizontally)
+            .into()
     }
 
     /// Render the status bar, respecting the `sync_status_bar` setting.
