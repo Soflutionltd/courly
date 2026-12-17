@@ -146,6 +146,10 @@ struct Preview {
         crate::ui::reading_pane::ReadingPane,
     ),
     id: window::Id,
+    composer: crate::pop_out::compose::ComposeState,
+    draft_ids: [window::Id; 2],
+    settings: crate::ui::settings::Settings,
+    library: crate::ui::side_panel::library::Browser,
     editor: Workspace,
     sidebar: Sidebar,
     step: usize,
@@ -176,6 +180,15 @@ pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> 
             Preview {
                 id,
                 editor,
+                composer: {
+                    let mut compose = crate::pop_out::compose::ComposeState::new(&[]);
+                    compose.inline = true;
+                    compose.subject = "Summer schedule".into();
+                    compose
+                },
+                draft_ids: [window::Id::unique(), window::Id::unique()],
+                settings: Default::default(),
+                library: Default::default(),
                 sidebar: folder_sample(),
                 mail: mail_sample(),
                 step: 0,
@@ -186,7 +199,7 @@ pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> 
                 Task::perform(
                     async {
                         // Same per-frame budget as the original nine-frame sequence.
-                        tokio::time::sleep(std::time::Duration::from_secs(30) * 14 / 9).await;
+                        tokio::time::sleep(std::time::Duration::from_secs(30) * 17 / 9).await;
                     },
                     |_| Tick::Timeout,
                 ),
@@ -234,6 +247,9 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 "folders",
                 "inside",
                 "edge",
+                "draft-tabs",
+                "tab-menu",
+                "extension-store",
             ];
             assert!(
                 frame
@@ -390,6 +406,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                         FolderZone::Before,
                     ));
                 }
+                13..=15 => {}
                 _ => {
                     return window::resize(id, Size::new(900., 640.))
                         .chain(window::close(id))
@@ -420,16 +437,49 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
             .into(),
         false,
     );
+    let extensions = state.step == 16;
+    let tabs = if state.step >= 14 {
+        chrome::WorkspaceTabs {
+            drafts: vec![
+                (state.draft_ids[0], &state.composer.subject),
+                (state.draft_ids[1], ""),
+            ],
+            current: Some(state.draft_ids[0]),
+            calendar: true,
+            library: true,
+            menu: state.step == 15,
+        }
+    } else {
+        Default::default()
+    };
     let bar = chrome::workspace_bar(
         crate::app::AppMode::Mail,
-        false,
-        ("", false),
-        Some((state.step < 11, "Studio Azur")),
+        extensions,
+        ("", tabs),
+        (state.step < 14).then_some((state.step < 11, "Studio Azur")),
         search,
         Some("Demo"),
         None,
     )
     .map(|_| Tick::Ready);
+    if state.step >= 14 {
+        let rail = chrome::rail(crate::app::AppMode::Mail, false, false, extensions, true);
+        let body = if extensions {
+            crate::ui::side_panel::library::view(&state.settings, &state.library, true)
+        } else {
+            crate::pop_out::compose::view_compose_window(
+                state.draft_ids[0],
+                &state.composer,
+                None,
+                true,
+            )
+        };
+        return iced::widget::column![
+            bar,
+            iced::widget::row![rail.map(|_| Tick::Ready), body.map(|_| Tick::Ready)]
+        ]
+        .into();
+    }
     if state.step >= 11 {
         let sidebar = chrome::folders(
             state.sidebar.account_switcher().map(Message::Sidebar),

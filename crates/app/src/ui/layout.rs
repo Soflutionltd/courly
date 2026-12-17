@@ -55,12 +55,11 @@ pub const AZUR_GUTTER: f32 = 44.0;
 pub const AZUR_FEATURE: f32 = 198.0;
 pub const AZUR_FEATURE_ART: u16 = 590;
 pub const AZUR_TAB_LABEL: u32 = 131;
-pub const AZUR_ACTIVE_TAB_MIN: f32 = 224.;
+pub const AZUR_TAB_MIN: f32 = 108.;
 pub const COMPOSE_TEMPLATE_LABELS: f32 = 590.;
 pub const COMPOSE_TEMPLATE_EXTRA: f32 = 198.;
 pub const AZUR_TILE: u16 = 350;
 pub const AZUR_SEARCH: u32 = 620;
-pub const AZUR_TABS: f32 = 660.0;
 pub const AZUR_SUBJECT: f32 = 26.0;
 pub const AZUR_BAR_BUTTON: f32 = 37.0;
 

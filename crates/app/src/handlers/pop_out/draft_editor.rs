@@ -1,4 +1,4 @@
-//! Drafts share one inline editor, whether the row is local or synchronized.
+//! Local and synchronized draft rows reuse the matching open editor.
 use crate::pop_out::{
     PopOutWindow,
     compose::{AttachmentData, ComposeAttachment, ComposeState, text_to_html},
@@ -54,11 +54,12 @@ impl ReadyApp {
         let account_id = row.account_id.clone();
         let local = row.is_local_draft;
         // A second click must never replace unsaved edits with a database read.
-        if let Some(id) = self.inline_compose
-            && let Some(PopOutWindow::Compose(current)) = self.pop_out_windows.get(&id)
-            && current.edits_draft_row(&account_id, &row_id)
-        {
-            return Task::none();
+        if let Some(id) = self.pop_out_windows.iter().find_map(|(&id, window)| {
+            matches!(window, PopOutWindow::Compose(current) if current.inline &&
+                current.edits_draft_row(&account_id, &row_id))
+            .then_some(id)
+        }) {
+            return self.select_draft_tab(id);
         }
         if !self.release_inline_compose() {
             return Task::none();

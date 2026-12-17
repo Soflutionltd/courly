@@ -1010,6 +1010,7 @@ impl ReadyApp {
                 self.update(Message::SetAppMode(target))
             }
             Message::SetAppMode(mode) => {
+                self.side_panel.tab_menu = false;
                 self.side_panel.studio.open = false;
                 self.side_panel.library_open = false;
                 // If switching to calendar while it's popped out, focus the pop-out
@@ -1017,6 +1018,9 @@ impl ReadyApp {
                     && let Some(win_id) = self.calendar_pop_out_id()
                 {
                     return iced::window::gain_focus(win_id);
+                }
+                if mode == AppMode::Calendar {
+                    self.side_panel.calendar_tab = true;
                 }
                 if self.show_settings {
                     self.close_settings();

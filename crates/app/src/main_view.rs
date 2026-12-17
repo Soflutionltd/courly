@@ -326,10 +326,28 @@ impl ReadyApp {
                 .and_then(|index| self.sidebar.accounts.get(index))
                 .or_else(|| self.sidebar.accounts.first())
                 .map(ui::search_scope::mailbox_label);
+            let mut drafts: Vec<_> = self
+                .pop_out_windows
+                .iter()
+                .filter_map(|(&id, window)| match window {
+                    PopOutWindow::Compose(state) if state.inline => {
+                        Some((id, state.subject.as_str()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            drafts.sort_unstable_by_key(|(id, _)| *id);
+            let tabs = ui::chrome::WorkspaceTabs {
+                drafts,
+                current: self.inline_compose,
+                library: self.side_panel.library_tab,
+                calendar: self.side_panel.calendar_tab,
+                menu: self.side_panel.tab_menu,
+            };
             let bar = ui::chrome::workspace_bar(
                 self.app_mode,
                 library,
-                (&self.thread_list.folder_name, composing),
+                (&self.thread_list.folder_name, tabs),
                 studio.tab(),
                 search,
                 name,
@@ -456,12 +474,20 @@ impl ReadyApp {
                         .as_deref()
                         .and_then(|message_id| self.reading_pane.attachments_of(message_id))
                         .map(|chips| chips.map(Message::ReadingPane));
-                    pane(pop_out::compose::view_compose_window(
-                        id,
-                        state,
-                        attachments,
-                        self.window.extensions.enabled() && self.window.extensions.compose,
-                    ))
+                    pane(
+                        iced::widget::keyed::Column::new()
+                            .push(
+                                id,
+                                pop_out::compose::view_compose_window(
+                                    id,
+                                    state,
+                                    attachments,
+                                    self.window.extensions.enabled()
+                                        && self.window.extensions.compose,
+                                ),
+                            )
+                            .into(),
+                    )
                 }
                 None => pane(self.reading_pane.view_with_commands(
                     &self.registry,
@@ -588,6 +614,9 @@ impl ReadyApp {
         let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get(&id) else {
             return None;
         };
+        if state.inline && ui::theme::azur::active(&self.theme()) {
+            return Some((id, state));
+        }
         let Some(reply_thread_id) = state.reply_thread_id.as_deref() else {
             return Some((id, &**state));
         };

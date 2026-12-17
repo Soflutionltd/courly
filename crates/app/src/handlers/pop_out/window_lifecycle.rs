@@ -256,9 +256,33 @@ impl ReadyApp {
             log::warn!("Inline compose draft save failed, keeping it open");
             return false;
         }
-        self.pop_out_windows.remove(&previous);
+        // An inactive tab still owns its attachments, editor history and async callbacks.
+        if !crate::ui::theme::azur::active(&self.theme()) {
+            self.pop_out_windows.remove(&previous);
+        }
         self.inline_compose = None;
         true
+    }
+
+    pub(crate) fn select_draft_tab(&mut self, id: iced::window::Id) -> Task<Message> {
+        if !matches!(self.pop_out_windows.get(&id), Some(PopOutWindow::Compose(s)) if s.inline)
+            || (self.inline_compose != Some(id) && !self.release_inline_compose())
+        {
+            return Task::none();
+        }
+        self.inline_compose = Some(id);
+        self.last_compose_window = Some(id);
+        self.show_mail_view()
+    }
+
+    pub(crate) fn close_draft_tab(&mut self, id: iced::window::Id) -> Task<Message> {
+        if matches!(self.pop_out_windows.get(&id), Some(PopOutWindow::Compose(s))
+            if s.inline && !s.sending && s.pending_drops == 0)
+            && self.save_compose_draft_sync(id)
+        {
+            return self.close_compose(id);
+        }
+        Task::none()
     }
 
     /// File the inline compose as a draft and take it off the reading pane,
@@ -317,6 +341,9 @@ impl ReadyApp {
     /// window. A programmatic close sends no close request, so the state
     /// kept under the same id is not discarded.
     fn dock_compose_window(&mut self, id: iced::window::Id) -> Task<Message> {
+        if matches!(self.pop_out_windows.get(&id), Some(PopOutWindow::Compose(s)) if s.inline) {
+            return self.select_draft_tab(id);
+        }
         if !self.release_inline_compose() {
             return Task::none();
         }
@@ -346,9 +373,15 @@ impl ReadyApp {
     /// Remove a compose and close its window; an inline compose just leaves
     /// the reading pane.
     pub(crate) fn close_compose(&mut self, id: iced::window::Id) -> Task<Message> {
-        self.pop_out_windows.remove(&id);
+        let inline =
+            matches!(self.pop_out_windows.remove(&id), Some(PopOutWindow::Compose(s)) if s.inline);
         if self.inline_compose == Some(id) {
             self.inline_compose = None;
+        }
+        if self.last_compose_window == Some(id) {
+            self.last_compose_window = self.inline_compose;
+        }
+        if inline {
             return Task::none();
         }
         iced::window::close(id)
@@ -495,6 +528,7 @@ impl ReadyApp {
 
     /// Leave settings and the calendar so the reading pane is on screen.
     pub(crate) fn show_mail_view(&mut self) -> Task<Message> {
+        self.side_panel.studio.open = false;
         self.side_panel.library_open = false;
         if self.active_chat.take().is_some() {
             self.chat_timeline = None;

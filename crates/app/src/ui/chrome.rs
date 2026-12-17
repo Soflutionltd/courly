@@ -125,11 +125,15 @@ pub fn rail<'a>(
             ),
             widgets::rail_button(icon::check(), commitments_open, Message::OpenCommitments),
             iced::widget::tooltip(
-                widgets::rail_button(
-                    icon::puzzle(),
-                    library,
-                    Message::SidePanel(crate::ui::side_panel::SidePanelMessage::Manage)
-                ),
+                iced::widget::button(
+                    container(extension_glyph(library, crate::ui::layout::ICON_RAIL))
+                        .center(crate::ui::layout::RAIL_BUTTON_SIZE)
+                )
+                .padding(0)
+                .style(theme::ButtonClass::Nav { active: library }.style())
+                .on_press(Message::SidePanel(
+                    crate::ui::side_panel::SidePanelMessage::Manage
+                )),
                 iced::widget::text(rust_i18n::t!("ext.library")).size(crate::ui::layout::TEXT_MD),
                 iced::widget::tooltip::Position::Right,
             )
@@ -163,10 +167,48 @@ pub fn rail<'a>(
     .into()
 }
 
+fn extension_glyph<'a>(active: bool, size: f32) -> Element<'a, Message> {
+    use iced::widget::svg;
+    svg(svg::Handle::from_memory(
+        include_bytes!("../../../../assets/azur/puzzle.svg").as_slice(),
+    ))
+    .width(size)
+    .height(size)
+    .style(move |_, _| svg::Style {
+        color: Some(if active {
+            theme::azur::LINK
+        } else {
+            theme::azur::SUBTLE
+        }),
+    })
+    .into()
+}
+
+#[derive(Default)]
+pub struct WorkspaceTabs<'a> {
+    pub drafts: Vec<(iced::window::Id, &'a str)>,
+    pub current: Option<iced::window::Id>,
+    pub library: bool,
+    pub calendar: bool,
+    pub menu: bool,
+}
+
+fn tab_capacity(width: f32) -> usize {
+    use crate::ui::layout::*;
+    (((width - AZUR_BAR_BUTTON).max(0.) / AZUR_TAB_MIN).floor() as usize).max(1)
+}
+
+#[test]
+fn tabs_stop_before_search_and_grow_with_window() {
+    assert_eq!(tab_capacity(20.), 1);
+    assert_eq!(tab_capacity(255.), 2);
+    assert!(tab_capacity(1300.) > tab_capacity(700.));
+}
+
 pub fn workspace_bar<'a>(
     mode: AppMode,
     library: bool,
-    mailbox: (&'a str, bool),
+    mailbox: (&'a str, WorkspaceTabs<'a>),
     studio: Option<(bool, &'a str)>,
     search: Element<'a, Message>,
     account: Option<&str>,
@@ -175,9 +217,10 @@ pub fn workspace_bar<'a>(
     use crate::ui::{layout::*, side_panel::SidePanelMessage as Panel};
     use iced::widget::{button, responsive, text};
     use rust_i18n::t;
-    let (folder, composing) = mailbox;
+    let (folder, workspace) = mailbox;
+    let composing = workspace.current.is_some();
     let tabs = responsive(move |size| -> Element<Message> {
-        let compact = size.width < AZUR_TABS;
+        let capacity = tab_capacity(size.width);
         let mut group = row![].align_y(Alignment::Center).spacing(SPACE_XXS);
         let editing = studio.is_some_and(|(active, _)| active);
         let mut tabs = Vec::new();
@@ -191,38 +234,45 @@ pub fn workspace_bar<'a>(
             Message::SidePanel(Panel::Inbox),
             None,
         ));
-        if composing || other_folder {
+        if other_folder {
             tabs.push((
                 icon::mail(),
-                if composing {
-                    t!("azur.draft")
-                } else {
-                    std::borrow::Cow::Borrowed(folder)
-                },
+                std::borrow::Cow::Borrowed(folder),
                 mail,
                 Message::SetAppMode(AppMode::Mail),
-                Some(Message::SidePanel(if composing {
-                    Panel::CloseEditor
-                } else {
-                    Panel::Inbox
-                })),
+                Some(Message::SidePanel(Panel::Inbox)),
             ));
         }
-        if library {
+        for (index, &(id, subject)) in workspace.drafts.iter().enumerate() {
+            let name = if subject.trim().is_empty() {
+                std::borrow::Cow::Owned(format!("{} {}", t!("azur.draft"), index + 1))
+            } else {
+                std::borrow::Cow::Borrowed(subject)
+            };
+            tabs.push((
+                icon::pencil(),
+                name,
+                mail && workspace.current == Some(id),
+                Message::SidePanel(Panel::SelectDraft(id)),
+                Some(Message::SidePanel(Panel::CloseDraft(id))),
+            ));
+        }
+        if workspace.library || library {
             tabs.push((
                 icon::puzzle(),
                 t!("ext.title"),
-                !editing,
+                library && !editing,
                 Message::SidePanel(Panel::Manage),
-                Some(Message::SidePanel(Panel::BackToMail)),
+                Some(Message::SidePanel(Panel::CloseLibrary)),
             ));
-        } else if mode == AppMode::Calendar {
+        }
+        if workspace.calendar || mode == AppMode::Calendar {
             tabs.push((
                 icon::calendar(),
                 t!("main.menu_bar.calendar"),
-                !editing,
+                mode == AppMode::Calendar && !editing && !library,
                 Message::SetAppMode(AppMode::Calendar),
-                Some(Message::SidePanel(Panel::BackToMail)),
+                Some(Message::SidePanel(Panel::CloseCalendar)),
             ));
         }
         if let Some((active, title)) = studio {
@@ -235,15 +285,96 @@ pub fn workspace_bar<'a>(
                 Some(message(Event::CloseTab)),
             ));
         }
-        for (glyph, label, active, event, close) in tabs {
-            let mut face = row![glyph.size(ICON_XL).style(if active {
-                theme::TextClass::Accent.style()
-            } else {
-                theme::TextClass::Muted.style()
-            })]
-            .align_y(Alignment::Center)
-            .spacing(SPACE_XS);
-            if !compact || active && size.width > AZUR_ACTIVE_TAB_MIN {
+        let room = tabs.len() < capacity;
+        let mut menu = crate::ui::anchored_overlay::anchored_overlay(widgets::nav_icon_button(
+            icon::plus(),
+            workspace.menu,
+            Message::SidePanel(Panel::ToggleTabs),
+        ));
+        if workspace.menu {
+            let mut items = column![].spacing(SPACE_XXS);
+            for (name, action, enabled) in [
+                (
+                    t!("main.link_menu.new_message"),
+                    Message::SidePanel(Panel::NewMail),
+                    room,
+                ),
+                (
+                    t!("ext.title"),
+                    Message::SidePanel(Panel::Manage),
+                    room || workspace.library || library,
+                ),
+                (
+                    t!("main.menu_bar.calendar"),
+                    Message::SetAppMode(AppMode::Calendar),
+                    room || workspace.calendar || mode == AppMode::Calendar,
+                ),
+            ] {
+                items = items.push(
+                    button(text(name).size(TEXT_LG))
+                        .width(Length::Fill)
+                        .padding(PAD_BUTTON)
+                        .style(theme::ButtonClass::Action.style())
+                        .on_press_maybe(enabled.then_some(action)),
+                );
+            }
+            if !room {
+                items = items.push(
+                    text(t!("main.tabs.full"))
+                        .size(TEXT_MD)
+                        .style(text::secondary),
+                );
+            }
+            items = items.push(widgets::divider());
+            for (_, name, active, event, _) in &tabs {
+                items = items.push(
+                    button(
+                        text(name.to_string())
+                            .size(TEXT_LG)
+                            .wrapping(text::Wrapping::None)
+                            .ellipsis(text::Ellipsis::End),
+                    )
+                    .width(Length::Fill)
+                    .padding(PAD_BUTTON)
+                    .style(theme::ButtonClass::Nav { active: *active }.style())
+                    .on_press(event.clone()),
+                );
+            }
+            menu = menu
+                .popup(
+                    container(iced::widget::scrollable(items).height(Length::Shrink.max(380)))
+                        .padding(SPACE_XS)
+                        .style(theme::ContainerClass::SelectMenu.style()),
+                )
+                .popup_width(245.)
+                .on_dismiss(Message::SidePanel(Panel::DismissTabs));
+        }
+        let count = tabs.len().min(capacity);
+        let slot = ((size.width - AZUR_BAR_BUTTON) / count as f32 - SPACE_XXS)
+            .clamp(0., AZUR_TAB_LABEL as f32 + 58.);
+        let selected = tabs.iter().position(|tab| tab.2).unwrap_or(0);
+        for (index, (glyph, label, active, event, close)) in tabs.into_iter().enumerate() {
+            if index != 0
+                && (index >= count || index == count - 1 && selected >= count)
+                && !(active && count > 1)
+            {
+                continue;
+            }
+            let symbol: Element<'_, Message> =
+                if matches!(&event, Message::SidePanel(Panel::Manage)) {
+                    extension_glyph(active, ICON_XL)
+                } else {
+                    glyph
+                        .size(ICON_XL)
+                        .style(if active {
+                            theme::TextClass::Accent.style()
+                        } else {
+                            theme::TextClass::Muted.style()
+                        })
+                        .into()
+                };
+            let mut face = row![symbol].align_y(Alignment::Center).spacing(SPACE_XS);
+            if slot > 85. {
                 face = face.push(
                     container(
                         text(label)
@@ -252,16 +383,13 @@ pub fn workspace_bar<'a>(
                             .wrapping(text::Wrapping::None)
                             .ellipsis(text::Ellipsis::End),
                     )
-                    .width(Length::Shrink.max(if size.width < 310. {
-                        68
-                    } else {
-                        AZUR_TAB_LABEL
-                    }))
+                    .width(Length::Fill)
                     .clip(true),
                 );
             }
             let mut tab = row![
                 button(face)
+                    .width(Length::Fill)
                     .on_press(event)
                     .padding([SPACE_XS, SPACE_SM])
                     .style(theme::ButtonClass::BareTransparent.style())
@@ -270,7 +398,7 @@ pub fn workspace_bar<'a>(
             if let Some(close) = close {
                 tab = tab.push(widgets::nav_icon_button(icon::x(), false, close));
             }
-            group = group.push(container(tab).style(move |_| {
+            group = group.push(container(tab).width(slot).clip(true).style(move |_| {
                 if active {
                     container::Style {
                         background: Some(theme::azur::SELECTED.into()),
@@ -283,11 +411,7 @@ pub fn workspace_bar<'a>(
             }));
         }
         group
-            .push(widgets::nav_icon_button(
-                icon::plus(),
-                false,
-                Message::SidePanel(Panel::NewMail),
-            ))
+            .push(menu)
             .push(drag_area(Length::Fill))
             .height(Length::Fill)
             .into()

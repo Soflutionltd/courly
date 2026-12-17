@@ -38,6 +38,9 @@ impl Module {
 
 pub struct SidePanel {
     pub dragging: Option<Module>,
+    pub library_tab: bool,
+    pub calendar_tab: bool,
+    pub tab_menu: bool,
     pub library_open: bool,
     pub catalog_view: library::Browser,
     pub workspace: Option<String>,
@@ -52,6 +55,9 @@ impl SidePanel {
     pub fn new(open: bool, module: Module) -> Self {
         Self {
             dragging: None,
+            library_tab: false,
+            calendar_tab: false,
+            tab_menu: false,
             library_open: false,
             catalog_view: Default::default(),
             workspace: None,
@@ -78,6 +84,12 @@ impl SidePanel {
 pub enum SidePanelMessage {
     Manage,
     Browse(library::Event),
+    ToggleTabs,
+    DismissTabs,
+    SelectDraft(iced::window::Id),
+    CloseDraft(iced::window::Id),
+    CloseCalendar,
+    CloseLibrary,
     CloseEditor,
     NewMail,
     Inbox,

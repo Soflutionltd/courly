@@ -40,6 +40,7 @@ impl ReadyApp {
 
     pub(crate) fn handle_side_panel(&mut self, message: SidePanelMessage) -> Task<Message> {
         use crate::ui::side_panel::Module;
+        let menu_was_open = std::mem::take(&mut self.side_panel.tab_menu);
         match message {
             SidePanelMessage::Browse(event) => {
                 self.side_panel.catalog_view.update(event);
@@ -60,10 +61,32 @@ impl ReadyApp {
                 Task::batch([show, self.update(Message::Compose)])
             }
             SidePanelMessage::CloseEditor => {
-                self.release_inline_compose();
+                if let Some(id) = self.inline_compose {
+                    return self.close_draft_tab(id);
+                }
+                Task::none()
+            }
+            SidePanelMessage::ToggleTabs => {
+                self.side_panel.tab_menu = !menu_was_open;
+                Task::none()
+            }
+            SidePanelMessage::DismissTabs => Task::none(),
+            SidePanelMessage::SelectDraft(id) => self.select_draft_tab(id),
+            SidePanelMessage::CloseDraft(id) => self.close_draft_tab(id),
+            SidePanelMessage::CloseCalendar => {
+                self.side_panel.calendar_tab = false;
+                if self.app_mode == crate::app::AppMode::Calendar {
+                    self.app_mode = crate::app::AppMode::Mail;
+                }
+                Task::none()
+            }
+            SidePanelMessage::CloseLibrary => {
+                self.side_panel.library_tab = false;
+                self.side_panel.library_open = false;
                 Task::none()
             }
             SidePanelMessage::Manage => {
+                self.side_panel.library_tab = true;
                 self.side_panel.studio.open = false;
                 self.toolbar
                     .update(crate::ui::toolbar::ToolbarMessage::Done);
@@ -74,6 +97,7 @@ impl ReadyApp {
                 self.market(crate::extension_store::Action::Browse)
             }
             SidePanelMessage::BackToMail => {
+                self.side_panel.library_tab = false;
                 self.side_panel.library_open = false;
                 self.update(Message::SetAppMode(crate::app::AppMode::Mail))
             }
