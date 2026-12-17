@@ -143,9 +143,10 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
             let html = editor
                 .draft
                 .design
-                .preview(editor.dark, editor.mobile)
+                .clone()
+                .preview_field(editor.dark, editor.mobile, editor.editing)
                 .expect("signature");
-            let page = surface::paint(&html, width, zoom);
+            let page = surface::paint_document(&html, width, zoom, true);
             assert!(
                 page.areas
                     .iter()
@@ -189,7 +190,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     "{}.png",
                     [
                         "editor", "resize", "style", "rules", "mobile", "close", "social", "html",
-                        "gallery", "template"
+                        "gallery", "template", "inline", "selected", "typed", "cleared"
                     ][state.step]
                 )))
                 .expect("capture");
@@ -236,9 +237,42 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 8 => {
                     let _task = editor.change(Action::Template(0));
                 }
+                9 => {
+                    let _task = editor.change(Action::Inline(
+                        "name",
+                        text_editor::Action::Click(
+                            iced::Point::new(1., 10.),
+                            iced::advanced::mouse::click::Kind::Single,
+                        ),
+                    ));
+                }
+                10 => {
+                    let _task =
+                        editor.change(Action::Inline("name", text_editor::Action::SelectAll));
+                }
+                11 => {
+                    let _task = editor.change(Action::Inline(
+                        "name",
+                        text_editor::Action::Edit(text_editor::Edit::Paste(Arc::new(
+                            "Éléonore Rivière".into(),
+                        ))),
+                    ));
+                }
+                12 => {
+                    let _task =
+                        editor.change(Action::Inline("name", text_editor::Action::SelectAll));
+                    let _task = editor.change(Action::Inline(
+                        "name",
+                        text_editor::Action::Edit(text_editor::Edit::Backspace),
+                    ));
+                }
                 _ => return window::close(id).chain(iced::exit()),
             }
             state.step += 1;
+            if state.step == 10 {
+                return iced::widget::operation::focus("signature-field")
+                    .chain(Task::done(Tick::Ready));
+            }
             Task::done(Tick::Ready)
         }
     }

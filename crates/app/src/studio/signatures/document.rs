@@ -373,12 +373,42 @@ impl Design {
         Ok(())
     }
     pub fn render(&self, dark: bool, mobile: bool) -> Result<String, String> {
-        self.compose(dark, mobile, false)
+        self.compose(dark, mobile, false, None)
     }
     pub fn preview(&self, dark: bool, mobile: bool) -> Result<String, String> {
-        self.compose(dark, mobile, true)
+        self.compose(dark, mobile, true, None)
     }
-    fn compose(&self, dark: bool, mobile: bool, editing: bool) -> Result<String, String> {
+    pub fn preview_field(
+        mut self,
+        dark: bool,
+        mobile: bool,
+        field: Option<&str>,
+    ) -> Result<String, String> {
+        // Keep an empty line target alive until focus leaves. Never store this spacer.
+        if let Some(key) = field {
+            if key == "site" && !web(self.get(key)) {
+                let site = self.fields.remove(key);
+                let label = site.as_deref().unwrap_or("").trim_start_matches("https://");
+                return self.compose(
+                    dark,
+                    mobile,
+                    true,
+                    Some(if label.is_empty() { "\u{a0}" } else { label }),
+                );
+            }
+            if self.get(key).is_empty() {
+                self.put(key, "\u{a0}");
+            }
+        }
+        self.preview(dark, mobile)
+    }
+    fn compose(
+        &self,
+        dark: bool,
+        mobile: bool,
+        editing: bool,
+        site_label: Option<&str>,
+    ) -> Result<String, String> {
         let marker = |key: &str| {
             if !editing {
                 return String::new();
@@ -466,6 +496,13 @@ impl Design {
                     key,
                 ));
             }
+        }
+        if let Some(label) = site_label {
+            contacts.push(format!(
+                r#"<span{} style="color:{accent}">{}</span>"#,
+                marker("site"),
+                escape(label)
+            ));
         }
         if !self.get("address").is_empty() {
             let address = get("address");

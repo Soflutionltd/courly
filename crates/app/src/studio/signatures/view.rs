@@ -1131,7 +1131,11 @@ impl Editor {
                 } else if self.draft.design.get(key).contains('\n') {
                     Section(text_section(key))
                 } else {
-                    Edit(Some(key))
+                    interactive = interactive.push(
+                        iced::widget::pin(opaque(self.inline_input(key, rect)))
+                            .position(rect.position()),
+                    );
+                    continue;
                 };
                 interactive = interactive.push(
                     iced::widget::pin(
@@ -1187,27 +1191,26 @@ impl Editor {
                     }
                 }
             }
-            if let Some(key) = self.editing
-                && let Some((_, rect)) = preview
-                    .areas
-                    .iter()
-                    .find(|(id, _)| document::TARGETS.get(*id) == Some(&key))
-            {
-                let input = azur_input("", self.draft.design.get(key))
-                    .id("signature-field")
-                    .on_input(move |value| Field(key, value))
-                    .on_submit(Edit(None))
-                    .padding(3)
-                    .width(rect.width.max(145.).min((preview.width - rect.x).max(40.)))
-                    .size(
-                        f32::from(self.draft.design.size(if key == "name" {
-                            "name_size"
-                        } else {
-                            "size"
-                        })) * zoom,
-                    );
-                interactive =
-                    interactive.push(iced::widget::pin(opaque(input)).position(rect.position()));
+            if let Some(key) = self.editing {
+                let color = if key == "button" { WHITE } else { BLUE };
+                for (rect, selected) in self.inline_marks(key) {
+                    let mark = container(Space::new())
+                        .width(rect.width)
+                        .height(rect.height)
+                        .style(move |_| container::Style {
+                            background: Some(
+                                if selected {
+                                    color.scale_alpha(0.28)
+                                } else {
+                                    color
+                                }
+                                .into(),
+                            ),
+                            ..Default::default()
+                        });
+                    interactive =
+                        interactive.push(iced::widget::pin(mark).position(rect.position()));
+                }
             }
             content = content.push(interactive);
         }

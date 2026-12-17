@@ -105,6 +105,7 @@ pub enum Action {
 }
 #[derive(Debug)]
 pub struct Painting {
+    pub text: Vec<mail_html::TextLine>,
     pub scale: f32,
     pub tiles: Vec<(Handle, f32)>,
     pub areas: Vec<(usize, Rectangle)>,
@@ -207,6 +208,10 @@ fn editor(html: &str) -> Editor {
     }
 }
 pub(super) fn paint(html: &str, width: f32, zoom: f32) -> Painting {
+    paint_document(html, width, zoom, false)
+}
+
+pub(super) fn paint_document(html: &str, width: f32, zoom: f32, keep_text: bool) -> Painting {
     let (mail, areas) = mail_html::render_studio(mail_html::RenderRequest {
         html: format!(
             r#"<body style="margin:0;padding:0;font:16px Arial;color:#14243b;overflow-wrap:anywhere">{html}</body>"#
@@ -219,6 +224,7 @@ pub(super) fn paint(html: &str, width: f32, zoom: f32) -> Painting {
         quote_only: false,
     });
     Painting {
+        text: if keep_text { mail.text } else { Vec::new() },
         scale: mail
             .tiles
             .first()

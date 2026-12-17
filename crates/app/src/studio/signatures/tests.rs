@@ -618,3 +618,158 @@ fn template_initials_are_escaped_and_yield_to_real_images() {
         assert!(design.get("collection").is_empty());
     }
 }
+
+#[test]
+fn inline_typing_preserves_the_template_and_uses_the_rendered_glyphs() {
+    use iced::{Point, advanced::mouse::click::Kind};
+    use text_editor::{Action as Input, Edit};
+
+    let mut design = sample();
+    design.put("name", "Éva Marin");
+    design.put("qr", "");
+    for (index, template) in catalog::COLLECTION.iter().enumerate() {
+        template.apply(&mut design);
+        design.put("italic", "yes");
+        design.put("underline", "yes");
+        let mut editor = Editor::new(
+            vec![],
+            Draft {
+                design: design.clone(),
+                ..Default::default()
+            },
+        );
+        let mobile = index % 2 == 1;
+        let zoom = if mobile { 0.8 } else { 1.2 };
+        let html = design.preview(mobile, mobile).expect("signature");
+        let page = surface::paint_document(&html, if mobile { 318. } else { 580. }, zoom, true);
+        let area = page.areas.iter().find(|(id, _)| *id == 0).expect("name").1;
+        let line = page
+            .text
+            .iter()
+            .find(|line| line.text.contains("Éva"))
+            .expect("name line");
+        let first = &line.cells[0];
+        let point = Point::new(
+            first.x + first.width * 0.9 - area.x,
+            line.y + line.height * 0.5 - area.y,
+        );
+        editor.preview = Some(Arc::new(page));
+        let _task = editor.change(Action::Inline("name", Input::Click(point, Kind::Single)));
+        assert_eq!(
+            editor.inline.cursor().position.index,
+            "É".len(),
+            "{}",
+            template.name
+        );
+        assert!(!editor.dirty());
+        assert_eq!(
+            editor
+                .draft
+                .design
+                .clone()
+                .preview_field(mobile, mobile, editor.editing)
+                .expect("focused"),
+            html
+        );
+        let _task = editor.change(Action::Inline(
+            "name",
+            Input::Drag(Point::new(area.width, area.height)),
+        ));
+        assert_eq!(editor.inline.selection().as_deref(), Some("va Marin"));
+        assert!(
+            editor
+                .inline_marks("name")
+                .iter()
+                .any(|(rect, selected)| *selected && rect.width > 10.)
+        );
+        let _task = editor.change(Action::Inline("name", Input::Edit(Edit::Insert('l'))));
+        let mut expected = design.clone();
+        expected.put("name", "Él");
+        assert_eq!(editor.draft.design, expected);
+        let _task = editor.change(Action::Inline("name", Input::Edit(Edit::Enter)));
+        assert!(editor.editing.is_none());
+    }
+}
+
+#[test]
+fn inline_clear_keeps_a_caret_without_sending_a_spacer_or_exposing_a_link_prefix() {
+    use text_editor::{Action as Input, Edit};
+    let mut design = sample();
+    design.put("site", "https://example.com");
+    let mut editor = Editor::new(
+        vec![],
+        Draft {
+            design,
+            ..Default::default()
+        },
+    );
+    for key in ["name", "email", "site", "button"] {
+        let _task = editor.change(Action::Edit(Some(key)));
+        if key == "site" {
+            assert_eq!(editor.inline.text(), "example.com");
+        }
+        let _task = editor.change(Action::Inline(key, Input::SelectAll));
+        let _task = editor.change(Action::Inline(key, Input::Edit(Edit::Backspace)));
+        assert_eq!(editor.draft.design.get(key), "");
+        let html = editor
+            .draft
+            .design
+            .clone()
+            .preview_field(false, false, editor.editing)
+            .expect("empty line");
+        editor.preview = Some(Arc::new(surface::paint_document(&html, 580., 1., true)));
+        assert_eq!(editor.inline_marks(key).len(), 1, "{key}");
+        assert!(
+            !editor
+                .draft
+                .design
+                .render(false, false)
+                .expect("mail")
+                .contains('\u{a0}')
+        );
+        let _task = editor.change(Action::Inline(
+            key,
+            Input::Edit(Edit::Paste(Arc::new("example.org".into()))),
+        ));
+        assert_eq!(
+            editor.draft.design.get(key),
+            if key == "site" {
+                "https://example.org"
+            } else {
+                "example.org"
+            }
+        );
+    }
+}
+
+#[test]
+fn inline_website_cannot_acquire_a_second_scheme() {
+    use text_editor::{Action as Input, Edit};
+    let mut editor = Editor::new(
+        vec![],
+        Draft {
+            design: sample(),
+            ..Default::default()
+        },
+    );
+    let _task = editor.change(Action::Edit(Some("site")));
+    for ch in "https://example.org".chars() {
+        let _task = editor.change(Action::Inline("site", Input::Edit(Edit::Insert(ch))));
+    }
+    assert_eq!(editor.draft.design.get("site"), "https://example.org");
+    assert_eq!(editor.inline.text(), "example.org");
+    let first = editor.inline_frame.expect("first preview");
+    assert_ne!(first, editor.render);
+    let _task = editor.change(Action::Rendered(first, Err(invalid())));
+    assert_eq!(editor.inline_frame, Some(editor.render));
+    for url in ["http://example.com", "https://https://example.com"] {
+        let _task = editor.change(Action::Inline("site", Input::SelectAll));
+        let _task = editor.change(Action::Inline(
+            "site",
+            Input::Edit(Edit::Paste(Arc::new(url.into()))),
+        ));
+        assert_eq!(editor.draft.design.get("site"), "https://example.org");
+        assert_eq!(editor.inline.text(), "example.org");
+        assert!(!editor.notice.is_empty());
+    }
+}

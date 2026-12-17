@@ -2,6 +2,7 @@
 mod catalog;
 mod document;
 mod files;
+mod inline;
 #[cfg(feature = "dev-seed")]
 pub(crate) mod smoke;
 mod social;
@@ -173,6 +174,7 @@ pub enum Action {
     Tab(u8),
     Section(&'static str),
     Opening(text_editor::Action),
+    Inline(&'static str, text_editor::Action),
     Html(text_editor::Action),
     ConvertHtml,
     Field(&'static str, String),
@@ -226,6 +228,8 @@ pub struct Editor {
     collapsed: std::collections::BTreeSet<String>,
     editing_folder: bool,
     opening: text_editor::Content,
+    inline: text_editor::Content,
+    idle: text_editor::Content,
     html: text_editor::Content,
     target: Option<(iced::window::Id, String)>,
     requested_id: Option<String>,
@@ -257,6 +261,7 @@ pub struct Editor {
     pointer: iced::Point,
     resize: Option<(&'static str, f32, f32, u16)>,
     resize_frame: Option<u64>,
+    inline_frame: Option<u64>,
     left: bool,
     right: bool,
     thumbnails: std::cell::RefCell<view::Thumbnails>,
@@ -269,6 +274,8 @@ impl Editor {
             query: String::new(),
             collapsed: Default::default(),
             editing_folder: false,
+            inline: text_editor::Content::new(),
+            idle: text_editor::Content::new(),
             opening: text_editor::Content::with_text(draft.design.get("opening")),
             html: text_editor::Content::with_text(draft.design.get("source")),
             target: None,
@@ -301,6 +308,7 @@ impl Editor {
             pointer: iced::Point::ORIGIN,
             resize: None,
             resize_frame: None,
+            inline_frame: None,
             left: true,
             right: true,
             thumbnails: Default::default(),
@@ -329,14 +337,7 @@ impl Editor {
         self.notice.clear();
     }
     fn paint(&mut self) -> Task<Message> {
-        // Keep the focused overlay alive when the selected text is cleared.
-        if self
-            .editing
-            .is_some_and(|field| self.draft.design.get(field).is_empty())
-        {
-            self.render = surface::generation();
-            return Task::none();
-        }
+        self.inline_frame = None;
         let id = surface::generation();
         self.render = id;
         Task::perform(
@@ -358,11 +359,12 @@ impl Editor {
         let (width, zoom) = self.dimensions();
         let (dark, mobile) = (self.dark, self.mobile);
         let design = self.draft.design.clone();
+        let field = self.editing;
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    let html = design.preview(dark, mobile)?;
-                    Ok(Arc::new(surface::paint(&html, width, zoom)))
+                    let html = design.preview_field(dark, mobile, field)?;
+                    Ok(Arc::new(surface::paint_document(&html, width, zoom, true)))
                 })
                 .await
                 .map_err(|_| invalid())?
@@ -595,7 +597,14 @@ impl Editor {
                 return Task::none();
             }
             Paint(id) if id == self.render => return self.render_now(id),
-            Rendered(id, output) if id == self.render => {
+            Rendered(id, output) if id == self.render || Some(id) == self.inline_frame => {
+                if Some(id) == self.inline_frame {
+                    self.inline_frame = None;
+                    if id != self.render {
+                        self.inline_frame = Some(self.render);
+                        return self.render_now(self.render);
+                    }
+                }
                 match output {
                     Ok(page) => {
                         self.preview = Some(page);
@@ -613,9 +622,11 @@ impl Editor {
             _ if self.pending.is_some() && !matches!(action, Escape | Discard | Cancel) => {
                 return Task::none();
             }
+            Inline(key, action) => return self.inline_action(key, action),
             Edit(field) => {
                 self.editing = field;
                 if let Some(key) = field {
+                    self.inline = text_editor::Content::with_text(self.label(key));
                     self.section = text_section(key);
                     self.tab = 0;
                     return iced::widget::operation::focus("signature-field");
@@ -814,6 +825,8 @@ impl Editor {
                 return Task::none();
             }
             Resize(key, units) => {
+                self.inline_frame = None;
+                self.editing = None;
                 self.remember();
                 self.resize = Some((key, self.pointer.x, units, self.draft.design.size(key)));
                 return Task::none();
@@ -858,6 +871,7 @@ impl Editor {
                 });
             }
             Undo(redo) => {
+                self.editing = None;
                 let (from, to) = if redo {
                     (&mut self.redo, &mut self.history)
                 } else {
@@ -871,6 +885,7 @@ impl Editor {
                 }
             }
             edit => {
+                self.editing = None;
                 self.remember();
                 let doc = &mut self.draft.design;
                 match edit {
