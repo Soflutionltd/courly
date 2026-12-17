@@ -33,12 +33,23 @@ struct Subject<'a> {
     marks: &'a [Range<usize>],
 }
 
-#[derive(Default)]
 struct State {
     editor: Editor,
     focus: editor::State,
     value: String,
     transaction: Option<shell::Tracking>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        // A bare Iced editor has no lines. Even a blank subject needs line zero for hit testing.
+        Self {
+            editor: Editor::with_text(""),
+            focus: editor::State::default(),
+            value: String::new(),
+            transaction: None,
+        }
+    }
 }
 
 impl State {
@@ -289,6 +300,37 @@ fn marked_spans(editor: &Editor, value: &str, marks: &[Range<usize>]) -> Vec<Ran
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn empty_subject_accepts_click_before_first_keystroke() {
+        let mut state = State::default();
+        state.editor.update(
+            Size::new(320., 25.),
+            iced::Font::default(),
+            TEXT_TITLE.into(),
+            text::LineHeight::default(),
+            text::Wrapping::None,
+            text::Alignment::Default,
+            None,
+            &mut text::parser::PlainText,
+        );
+        assert_eq!(state.editor.line_count(), 1);
+        for _ in 0..2 {
+            state.editor.perform(editor::Action::Click(
+                iced::Point::new(86., 10.),
+                mouse::click::Kind::Single,
+            ));
+            state
+                .editor
+                .perform(editor::Action::Edit(editor::Edit::Insert('É')));
+            assert_eq!(state.editor.text(), "É");
+            state
+                .editor
+                .perform(editor::Action::Edit(editor::Edit::Backspace));
+            assert_eq!(state.editor.text(), "");
+            assert_eq!(state.editor.line_count(), 1);
+        }
+    }
+
     #[test]
     fn marks_start_after_accents_and_match_the_shaped_text() {
         let text = "Été Intert pour une œuvre";
