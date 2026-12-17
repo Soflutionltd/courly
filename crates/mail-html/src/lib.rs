@@ -123,6 +123,20 @@ table[style*="collapse" i] { border-collapse: separate !important; border-spacin
    proportions. */
 img[data-courly-fit] { max-width: 100% !important; height: auto !important; }
 
+/* Only the reader marks runs that spill out of the pane. Preserve hard
+   line breaks, colours, font sizes and the structure of the original. */
+[data-courly-wrap], [data-courly-wrap] * {
+    text-wrap-mode: wrap !important;
+    overflow-wrap: anywhere !important;
+}
+[data-courly-wrap] { height: auto !important; max-height: none !important; }
+[data-courly-shrink] {
+    min-width: 0 !important;
+    max-width: 100% !important;
+    width: auto !important;
+    box-sizing: border-box !important;
+}
+
 /* An earlier message quoted in a reply is told apart from the reply above
    it, instead of running on under an indent. The quotes are found and marked
    by `quotes::frame_quotes`, by structure: a class alone is not enough,
@@ -400,6 +414,76 @@ fn fit_wide_images(document: &mut BaseDocument, width: f32) {
     }
 }
 
+/// An authored nowrap or a long translated sentence inside a fixed-width
+/// wrapper can extend beyond even the raster limit. Reflow once, before
+/// painting and measuring link/selection coordinates, without touching
+/// unrelated wide images, tables or the Studio canvas.
+fn fit_overflowing_text(document: &mut BaseDocument, width: f32) {
+    let mut pending = vec![document.root_element().id];
+    let mut wrap = std::collections::HashSet::new();
+    let mut shrink = std::collections::HashSet::new();
+    let mut visited = std::collections::HashSet::new();
+    while let Some(id) = pending.pop() {
+        let Some(node) = document.get_node(id) else {
+            continue;
+        };
+        if let Some(children) = node.layout_children.borrow().as_ref() {
+            pending.extend(children.iter().copied());
+        }
+        let Some(inline) = node
+            .element_data()
+            .and_then(|element| element.inline_layout_data.as_deref())
+        else {
+            continue;
+        };
+        let layout = node.final_layout();
+        let scale = inline.layout.scale();
+        if scale <= 0.0 || inline.text.trim().is_empty() {
+            continue;
+        }
+        let left = node
+            .absolute_position(layout.padding.left + layout.border.left, 0.0)
+            .x;
+        if left + inline.layout.width() / scale <= width + 0.5 {
+            continue;
+        }
+
+        // Anonymous blocks have no selector. Mark their nearest real parent.
+        let mut current = Some(id);
+        let mut found = false;
+        while let Some(ancestor) = current.and_then(|id| document.get_node(id)) {
+            current = ancestor.layout_parent.get().or(ancestor.parent);
+            if !ancestor.is_element() {
+                continue;
+            }
+            if !found {
+                wrap.insert(ancestor.id);
+                found = true;
+            }
+            if !visited.insert(ancestor.id) {
+                break;
+            }
+            let bounds = ancestor.final_layout();
+            if ancestor.absolute_position(0.0, 0.0).x + bounds.size.width > width + 0.5 {
+                shrink.insert(ancestor.id);
+            }
+        }
+    }
+    if wrap.is_empty() {
+        return;
+    }
+    {
+        let mut mutator = document.mutate();
+        for (nodes, name) in [(wrap, "data-courly-wrap"), (shrink, "data-courly-shrink")] {
+            let attribute = QualName::new(None, ns!(), LocalName::from(name));
+            for id in nodes {
+                mutator.set_attribute(id, attribute.clone(), "");
+            }
+        }
+    }
+    document.resolve(0.0);
+}
+
 /// Width and height of the laid out page in display px.
 fn content_size(document: &BaseDocument, width: f32, zoom: f32) -> (f32, f32) {
     let layout = document.root_element().final_layout();
@@ -486,6 +570,9 @@ fn render_measured(
         document.resolve(0.0);
     }
 
+    if boxes.is_none() {
+        fit_overflowing_text(&mut document, width);
+    }
     let (mut content_width, mut content_height) = content_size(&document, width, zoom);
     let scale = if content_height > HIDPI_MAX_HEIGHT {
         document.set_viewport(layout_viewport(width, zoom, 1.0, scheme));
@@ -1128,6 +1215,68 @@ mod tests {
             link.x + link.width
         );
         assert!((line.y - link.y).abs() < 1.0, "{} vs {}", line.y, link.y);
+    }
+
+    #[test]
+    fn reading_pane_reflows_overwide_text_without_losing_the_end() {
+        let prose = "Please review the updated confirmation before Friday. ".repeat(9);
+        let reference = "a".repeat(240);
+        let cases = [
+            format!(r#"<p style="white-space:nowrap;overflow:hidden;height:18px">{prose}END</p>"#),
+            format!(r#"<div style="width:1250px;min-width:1250px"><p>{prose}END</p></div>"#),
+            format!(
+                r#"<table width="1200"><tr><td><span style="white-space:nowrap">{prose}END</span></td></tr></table>"#
+            ),
+            format!(
+                r#"<p><a href="https://example.org/">https://example.org/{reference}END</a></p>"#
+            ),
+        ];
+        for (index, html) in cases.into_iter().enumerate() {
+            for (width, zoom) in [(320.0, 1.0), (600.0, 1.25), (1110.0, 1.0)] {
+                let mail = render(RenderRequest {
+                    html: html.clone(),
+                    width,
+                    zoom,
+                    inline_images: HashMap::new(),
+                    remote: None,
+                    appearance: Appearance::default(),
+                    quote_only: false,
+                });
+                let right = mail
+                    .text
+                    .iter()
+                    .flat_map(|line| &line.cells)
+                    .map(|cell| cell.x + cell.width)
+                    .fold(0.0_f32, f32::max);
+                assert!(
+                    mail.text.len() > 1 && right <= width + 1.0 && mail.width <= width + 1.0,
+                    "case {index}, pane {width}, zoom {zoom}: page {}, right edge {right}, lines {}",
+                    mail.width,
+                    mail.text.len()
+                );
+                let last = mail.text.last().expect("last line");
+                assert!(
+                    last.y + last.height <= mail.height + 1.0,
+                    "last line clipped in case {index}"
+                );
+                let content = mail
+                    .text
+                    .iter()
+                    .map(|line| line.text.as_str())
+                    .collect::<String>();
+                assert!(
+                    content.trim_end().ends_with("END"),
+                    "case {index}: missing final text"
+                );
+                if index == 3 {
+                    assert!(
+                        mail.links
+                            .iter()
+                            .any(|link| link.href == "https://example.org/")
+                    );
+                }
+            }
+        }
     }
 
     #[test]
