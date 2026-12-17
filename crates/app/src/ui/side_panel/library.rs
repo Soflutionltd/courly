@@ -386,9 +386,13 @@ fn grid_columns(width: f32) -> usize {
 fn card<'a>(settings: &'a Settings, meta: &'a Manifest, list: bool) -> Element<'a, Message> {
     let local = settings.extensions.packages.get(&meta.id);
     let mut heading = row![
-        icon::puzzle()
-            .size(ICON_HERO)
-            .style(theme::TextClass::Accent.style()),
+        (if meta.id == crate::extension_store::SIGNATURES {
+            icon::pencil()
+        } else {
+            icon::puzzle()
+        })
+        .size(ICON_HERO)
+        .style(theme::TextClass::Accent.style()),
         column![
             text(&meta.name)
                 .size(TEXT_TITLE)
@@ -448,6 +452,11 @@ pub fn view<'a>(
     }
     for (id, local) in &registry.packages {
         entries.insert(id.as_str(), &local.current.manifest);
+    }
+    if let Ok(entry) = crate::extension_store::bundled_signatures() {
+        entries
+            .entry(crate::extension_store::SIGNATURES)
+            .or_insert(&entry.manifest);
     }
     let template = entries.remove(TEMPLATES);
     let query = state.query.trim().to_lowercase();
@@ -667,7 +676,7 @@ pub fn view<'a>(
         if settings.extension_save_failed {
             body = body.push(text(t!("ext.save_failed")).size(TEXT_LG));
         }
-        let matching: Vec<_> = entries
+        let mut matching: Vec<_> = entries
             .into_values()
             .filter(|meta| {
                 (if meta.id == crate::extension_store::SIGNATURES {
@@ -729,6 +738,13 @@ pub fn view<'a>(
                     .size(TEXT_LG)
                     .style(text::secondary),
             );
+        }
+        if let Some(position) = matching
+            .iter()
+            .position(|meta| meta.id == crate::extension_store::SIGNATURES)
+        {
+            let signatures = matching.remove(position);
+            body = body.push(card(settings, signatures, false));
         }
         if !matching.is_empty() {
             body = body.push(

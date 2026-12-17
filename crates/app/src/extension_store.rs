@@ -357,6 +357,28 @@ pub struct Download {
     pub failed: bool,
 }
 
+const BUNDLED_SIGNATURES: &[u8] = include_bytes!("../../../extensions/signatures/package.json");
+
+pub(crate) fn bundled_signatures() -> Result<&'static Entry, String> {
+    static ENTRY: std::sync::OnceLock<Result<Entry, String>> = std::sync::OnceLock::new();
+    ENTRY
+        .get_or_init(|| {
+            let doc = verify(BUNDLED_SIGNATURES)?;
+            let body: Package = serde_json::from_str(&doc.signed).map_err(|e| e.to_string())?;
+            if body.manifest.id != SIGNATURES {
+                return Err("Invalid bundled signature extension".into());
+            }
+            let entry = Entry {
+                manifest: body.manifest,
+                sha256: digest(doc.signed.as_bytes()),
+            };
+            package(BUNDLED_SIGNATURES, &entry)?;
+            Ok(entry)
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
 fn stage(root: &Path, entry: &Entry, bytes: &[u8]) -> Result<String, String> {
     package(bytes, entry)?;
     save(&path(root, entry)?, bytes)?;
@@ -516,6 +538,40 @@ impl ReadyApp {
         }
         let registry = &self.window.extensions;
         match &action {
+            Action::Install(id)
+                if id == SIGNATURES
+                    && !registry.packages.contains_key(id)
+                    && !market.catalog.as_ref().is_some_and(|catalog| {
+                        catalog.entries.iter().any(|entry| entry.manifest.id == *id)
+                    }) =>
+            {
+                let Some(root) = crate::APP_DATA_DIR.get() else {
+                    market.note = Some(t!("ext.local_install_failed").into_owned());
+                    return Task::none();
+                };
+                match bundled_signatures().and_then(|entry| {
+                    let file_sha256 = stage(root, entry, BUNDLED_SIGNATURES)?;
+                    Ok(Installed {
+                        current: entry.clone(),
+                        file_sha256,
+                        previous: None,
+                        blocked: None,
+                        enabled: true,
+                    })
+                }) {
+                    Ok(installed) => {
+                        let mut next = registry.clone();
+                        next.packages.insert(id.clone(), installed);
+                        market.note = None;
+                        return self.commit_extensions(next);
+                    }
+                    Err(error) => {
+                        log::error!("Bundled extension installation failed: {error}");
+                        market.note = Some(t!("ext.local_install_failed").into_owned());
+                        return Task::none();
+                    }
+                }
+            }
             Action::Rate(id) => {
                 if let Some(rating) = market
                     .catalog
@@ -793,6 +849,20 @@ pub async fn verify_template_channel(channel: Option<PathBuf>) -> Result<String,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn signatures_can_be_verified_offline() {
+        let entry = bundled_signatures().expect("signed signatures package");
+        let body = package(BUNDLED_SIGNATURES, entry).expect("valid workspace");
+        assert_eq!(body.manifest.id, SIGNATURES);
+        assert_eq!(
+            body.ui,
+            serde_json::from_str::<serde_json::Value>(include_str!(
+                "../../../extensions/signatures/studio.json"
+            ))
+            .unwrap()
+        );
+    }
+
     const SIGNED: &[u8] = include_bytes!("../tests/extension-fixtures/catalog.json");
     fn entry() -> Entry {
         catalog(SIGNED)
