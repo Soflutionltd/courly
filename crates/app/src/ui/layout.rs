@@ -333,11 +333,16 @@ pub const PAD_ICON_BTN: Padding = Padding {
     left: 8.0,
 };
 
+/// Mailbox geometry at the default text size, in logical points.
+pub const MAILBOX_ROW: f32 = 30.;
+pub const MAILBOX_ICON: f32 = 16.;
+pub const MAILBOX_GAP: f32 = 10.;
+
 /// Nav / sidebar item.
 pub const PAD_NAV_ITEM: Padding = Padding {
-    top: SPACE_XS + SPACE_XXXS,
+    top: SPACE_XS,
     right: 8.0,
-    bottom: SPACE_XS + SPACE_XXXS,
+    bottom: SPACE_XS,
     left: 8.0,
 };
 
@@ -464,18 +469,20 @@ impl Density {
 
     /// Padding inside a folder row of the sidebar.
     pub fn nav_item_padding(self) -> Padding {
-        match self {
-            Self::Compact => PAD_NAV_ITEM_COMPACT,
-            Self::Comfortable => PAD_NAV_ITEM,
-            Self::Spacious => PAD_NAV_ITEM_SPACIOUS,
-        }
+        let vertical = match self {
+            Self::Compact => PAD_NAV_ITEM_COMPACT.top,
+            Self::Comfortable => (MAILBOX_ROW - MAILBOX_ICON) / 2.,
+            Self::Spacious => PAD_NAV_ITEM_SPACIOUS.top,
+        };
+        Padding::new(vertical).left(MAILBOX_GAP).right(MAILBOX_GAP)
     }
 
     /// Gap between two folder rows of the sidebar.
     pub fn nav_row_gap(self) -> f32 {
         match self {
             Self::Compact => SPACE_XXXS,
-            Self::Comfortable | Self::Spacious => SPACE_XXS,
+            Self::Comfortable => 0.,
+            Self::Spacious => SPACE_XXS,
         }
     }
 

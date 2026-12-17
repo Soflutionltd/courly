@@ -23,22 +23,28 @@ pub(super) fn pinned_public_folders_section(sidebar: &Sidebar) -> Element<'_, Si
             let label = &pf.display_name;
             let count = pf.unread_count;
 
+            let icon_size = sidebar.text_size.scale(MAILBOX_ICON);
+            let line = text::LineHeight::Absolute(icon_size.into());
             let mut row_content = row![
-                icon::folder().size(ICON_SM).style(text::secondary),
+                icon::folder()
+                    .size(icon_size)
+                    .line_height(line)
+                    .style(text::secondary),
                 text(label)
-                    .size(TEXT_SM)
+                    .size(sidebar.text_size.scale(TEXT_LG))
+                    .line_height(line)
+                    .font(crate::ui::widgets::mailbox_font(active))
+                    .wrapping(text::Wrapping::None)
+                    .ellipsis(text::Ellipsis::End)
+                    .width(Length::Fill)
                     .style(if active { text::primary } else { text::base }),
             ]
-            .spacing(SPACE_XS)
+            .spacing(MAILBOX_GAP)
             .align_y(Alignment::Center)
             .width(Length::Fill);
 
             if count > 0 {
-                row_content = row_content.push(
-                    text(format!("{count}"))
-                        .size(TEXT_XS)
-                        .style(text::secondary),
-                );
+                row_content = row_content.push(crate::ui::widgets::mailbox_count(count, active));
             }
 
             let style = if active {

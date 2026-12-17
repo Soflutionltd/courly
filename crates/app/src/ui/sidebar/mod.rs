@@ -393,7 +393,7 @@ impl SidebarTextSize {
     pub fn nav(self, density: Density) -> widgets::NavSize {
         widgets::NavSize::Sized {
             text: self.scale(TEXT_LG),
-            icon: self.scale(ICON_XL),
+            icon: self.scale(MAILBOX_ICON),
             pad: density.nav_item_padding(),
         }
     }

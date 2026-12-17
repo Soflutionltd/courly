@@ -226,7 +226,9 @@ pub(super) fn folder_row_content<'a>(
     density: Density,
 ) -> Element<'a, SidebarMessage> {
     // The disclosure lives in the existing gutter. Only depth moves the icon.
-    let mut item_row = row![].spacing(SPACE_XS).align_y(Alignment::Center);
+    let mut item_row = row![].spacing(MAILBOX_GAP).align_y(Alignment::Center);
+    let icon_size = text_size.scale(MAILBOX_ICON);
+    let line = text::LineHeight::Absolute(icon_size.into());
     let mut padding = density.nav_item_padding();
     padding.left += indent;
     let lbl_style: fn(&iced::Theme) -> text::Style = if active {
@@ -237,19 +239,23 @@ pub(super) fn folder_row_content<'a>(
     item_row = item_row
         .push(
             icon::folder()
-                .size(text_size.scale(ICON_MD))
+                .size(icon_size)
+                .line_height(line)
                 .style(lbl_style),
         )
         .push(
             text(&folder.name)
-                .size(text_size.scale(TEXT_MD))
+                .size(text_size.scale(TEXT_LG))
+                .line_height(line)
+                .font(widgets::mailbox_font(active))
+                .wrapping(text::Wrapping::None)
+                .ellipsis(text::Ellipsis::End)
+                .width(Length::Fill)
                 .style(lbl_style),
         );
 
     if folder.unread_count() > 0 {
-        item_row = item_row
-            .push(Space::new().width(Length::Fill))
-            .push(widgets::count_badge(folder.unread_count()));
+        item_row = item_row.push(widgets::mailbox_count(folder.unread_count(), active));
     }
 
     let base = container(item_row).padding(padding).width(Length::Fill);

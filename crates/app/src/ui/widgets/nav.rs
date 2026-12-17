@@ -121,6 +121,29 @@ fn folder_asset(id: &str) -> Option<&'static [u8]> {
     })
 }
 
+pub fn mailbox_font(selected: bool) -> iced::Font {
+    let mut font = crate::font::text();
+    if selected {
+        font.weight = iced::font::Weight::Medium;
+    }
+    font
+}
+
+pub fn mailbox_count<'a, M: 'a>(count: i64, selected: bool) -> Element<'a, M> {
+    let mut font = crate::font::monospace();
+    font.weight = iced::font::Weight::Medium;
+    text(count.to_string())
+        .font(font)
+        .size(crate::ui::layout::TEXT_SM)
+        .line_height(text::LineHeight::Absolute(14.0.into()))
+        .style(if selected {
+            theme::TextClass::Accent.style()
+        } else {
+            theme::TextClass::Tertiary.style()
+        })
+        .into()
+}
+
 fn nav_row<'a, M: 'a>(
     ico: Option<iced::widget::Text<'a>>,
     label: impl text::IntoFragment<'a>,
@@ -156,7 +179,13 @@ fn nav_row<'a, M: 'a>(
         NavSize::Sized { text, .. } => text,
     };
 
-    let mut content = row![].spacing(SPACE_XS).align_y(Alignment::Center);
+    let sidebar = matches!(size, NavSize::Sized { .. });
+    let gap = if sidebar {
+        crate::ui::layout::MAILBOX_GAP
+    } else {
+        SPACE_XS
+    };
+    let mut content = row![].spacing(gap).align_y(Alignment::Center);
 
     if let Some(ico) = ico {
         let asset = folder.and_then(folder_asset);
@@ -178,6 +207,11 @@ fn nav_row<'a, M: 'a>(
                 });
             content = content.push(filled);
         } else {
+            let ico = if sidebar {
+                ico.line_height(text::LineHeight::Absolute(icon_size.into()))
+            } else {
+                ico
+            };
             content = content.push(ico.size(icon_size).style(move |theme: &Theme| {
                 if theme::azur::active(theme) && !active && tint.is_some() {
                     text::Style { color: tint }
@@ -188,14 +222,19 @@ fn nav_row<'a, M: 'a>(
         }
     }
 
-    let label = text(label)
-        .size(text_size)
-        .style(label_style)
-        .font(if active {
-            crate::font::text_semibold()
-        } else {
-            crate::font::text()
-        });
+    let label = text(label);
+    let label = if sidebar {
+        label.line_height(text::LineHeight::Absolute(icon_size.into()))
+    } else {
+        label
+    };
+    let label = label.size(text_size).style(label_style).font(if sidebar {
+        mailbox_font(active)
+    } else if active {
+        crate::font::text_semibold()
+    } else {
+        crate::font::text()
+    });
     content = match note {
         None => content.push(
             container(
@@ -222,7 +261,11 @@ fn nav_row<'a, M: 'a>(
     if let Some(count) = badge.map(NavBadge::as_i64)
         && count > 0
     {
-        content = content.push(count_badge(count));
+        content = content.push(if sidebar {
+            mailbox_count(count, active)
+        } else {
+            count_badge(count)
+        });
     }
 
     container(content).padding(pad).width(Length::Fill).into()
