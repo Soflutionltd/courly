@@ -32,6 +32,7 @@ pub fn run_signature_preview() -> iced::Result {
         let doc = &mut draft.design;
         doc.put("title", "Architecte");
         doc.put("company", "ATELIER RIVE");
+        doc.put("address", "12 rue des Jardins");
         doc.put("site", "https://example.com");
         doc.put("phone", "01 99 00 12 34");
         doc.put("button", "Prendre rendez-vous");
@@ -148,6 +149,14 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 page.areas
                     .iter()
                     .any(|(index, area)| *index == 0 && area.width > 20.)
+            );
+            assert!(
+                page.areas
+                    .iter()
+                    .any(
+                        |(index, area)| document::TARGETS.get(*index) == Some(&"address")
+                            && area.width > 0.
+                    )
             );
             editor.preview = Some(Arc::new(page));
             Task::perform(

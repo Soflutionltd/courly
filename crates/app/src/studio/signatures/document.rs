@@ -4,9 +4,9 @@ use rtsk::provider::html_sanitizer::supported_template;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io::Cursor, sync::Arc};
 
-pub const TARGETS: [&str; 16] = [
+pub const TARGETS: [&str; 17] = [
     "name", "title", "phone", "email", "site", "company", "button", "photo", "banner", "hand",
-    "logo", "note", "legal", "qr", "social", "eco",
+    "logo", "note", "legal", "qr", "social", "eco", "address",
 ];
 pub const LAYOUTS: [&str; 6] = [
     "professional",
@@ -454,7 +454,12 @@ impl Design {
             }
         }
         if !self.get("address").is_empty() {
-            contacts.push(get("address"));
+            let address = get("address");
+            contacts.push(if editing {
+                format!("<span{}>{address}</span>", marker("address"))
+            } else {
+                address
+            });
         }
         for (label, value) in &self.extra {
             contacts.push(format!("<b>{}</b> {}", escape(label), escape(value)));

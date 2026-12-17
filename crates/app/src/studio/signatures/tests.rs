@@ -42,6 +42,23 @@ fn layouts_have_real_text_qr_and_no_editor_attributes() {
     }
 }
 #[test]
+fn postal_address_is_editable_without_changing_the_mail_fragment() {
+    let mut design = sample();
+    design.put("address", "12 Example Street");
+    let index = document::TARGETS
+        .iter()
+        .position(|key| *key == "address")
+        .expect("address target");
+    let preview = design.preview(false, false).expect("preview");
+    assert!(preview.contains(&format!(
+        r#"<span data-azur="{index}">12 Example Street</span>"#
+    )));
+    let body = design.render(false, false).expect("message");
+    assert!(body.contains("<br>12 Example Street"));
+    assert!(!body.contains("data-azur"));
+}
+
+#[test]
 fn recipient_rules_are_never_sent() {
     let html = storage_html(&sample(), "@example.com").expect("valid signature fixture");
     assert!(html.starts_with("<!--courly-rule:"));
