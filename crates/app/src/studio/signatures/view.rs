@@ -1063,12 +1063,13 @@ impl Editor {
                     continue;
                 }
                 let media = document::MEDIA.contains(&key) || key == "qr";
-                let action =
-                    if media || key == "social" || self.draft.design.get(key).contains('\n') {
-                        Section(key)
-                    } else {
-                        Edit(Some(key))
-                    };
+                let action = if media || key == "social" {
+                    Section(key)
+                } else if self.draft.design.get(key).contains('\n') {
+                    Section(text_section(key))
+                } else {
+                    Edit(Some(key))
+                };
                 interactive = interactive.push(
                     iced::widget::pin(
                         mouse_area(Space::new().width(rect.width).height(rect.height))

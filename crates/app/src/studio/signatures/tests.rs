@@ -43,6 +43,8 @@ fn layouts_have_real_text_qr_and_no_editor_attributes() {
 }
 #[test]
 fn postal_address_is_editable_without_changing_the_mail_fragment() {
+    assert_eq!(text_section("address"), "identity");
+    assert_eq!(text_section("note"), "note");
     let mut design = sample();
     design.put("address", "12 Example Street");
     let index = document::TARGETS

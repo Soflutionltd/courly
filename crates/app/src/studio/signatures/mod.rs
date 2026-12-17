@@ -205,6 +205,13 @@ pub enum Action {
     Resize(&'static str, f32),
     Release,
 }
+fn text_section(key: &'static str) -> &'static str {
+    match key {
+        "button" | "note" | "legal" | "eco" => key,
+        _ => "identity",
+    }
+}
+
 pub fn dispatch(action: Action) -> Message {
     message(Event::Signatures(Box::new(action)))
 }
@@ -587,11 +594,7 @@ impl Editor {
             Edit(field) => {
                 self.editing = field;
                 if let Some(key) = field {
-                    self.section = if matches!(key, "button" | "note" | "legal" | "eco") {
-                        key
-                    } else {
-                        "identity"
-                    };
+                    self.section = text_section(key);
                     self.tab = 0;
                     return iced::widget::operation::focus("signature-field");
                 }
