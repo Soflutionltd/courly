@@ -84,6 +84,7 @@ pub enum ReadingPaneMessage {
     PrevMessage,
     ToggleStar,
     ToggleMessage(String),
+    ToggleQuote(String, usize),
     /// User clicked a hyperlink in the HTML body; open it in the system browser.
     LinkClicked(String),
     /// A link in the HTML body of the message at this index.
@@ -378,6 +379,7 @@ const PREFETCH_DELAY: std::time::Duration = std::time::Duration::from_millis(500
 pub struct ReadingPane {
     pub thread_messages: Vec<ThreadMessage>,
     folded_messages: std::collections::HashSet<String>,
+    open_quotes: std::collections::HashMap<String, std::collections::HashSet<usize>>,
     pub thread_attachments: Vec<ThreadAttachment>,
     /// The attachments of messages quoted at the end of the conversation's
     /// messages but stored outside it, found in the mailbox. Kept apart: a
@@ -1011,6 +1013,7 @@ impl ReadingPane {
         Self {
             thread_messages: Vec::new(),
             folded_messages: Default::default(),
+            open_quotes: Default::default(),
             thread_attachments: Vec::new(),
             quote_attachments: Vec::new(),
             quote_originals: HashMap::new(),
@@ -1067,6 +1070,7 @@ impl ReadingPane {
         });
         self.thread_messages.clear();
         self.folded_messages.clear();
+        self.open_quotes.clear();
         self.thread_attachments.clear();
         self.forget_quote_originals();
         self.thread_labels.clear();
@@ -1120,6 +1124,60 @@ impl ReadingPane {
         }
         if let Ok(replies) = result {
             self.ai_replies = replies;
+        }
+    }
+
+    // A cached thread can be followed by a more complete sync. Preserve
+    // manual choices on refresh, but fold newly fetched history too.
+    fn sync_folds(&mut self, incoming: &[ThreadMessage]) {
+        let identity =
+            |message: &ThreadMessage| (message.account_id.clone(), message.thread_id.clone());
+        let changed = self.thread_messages.first().map(identity) != incoming.first().map(identity);
+        if changed {
+            self.forget_quote_originals();
+            self.folded_messages.clear();
+            self.open_quotes.clear();
+        }
+        self.focused_message = self
+            .focused_message
+            .filter(|_| !changed)
+            .and_then(|index| self.thread_messages.get(index))
+            .and_then(|previous| {
+                incoming
+                    .iter()
+                    .position(|message| message.id == previous.id)
+            });
+        let Some(latest) = incoming.iter().rev().max_by_key(|message| message.date) else {
+            return;
+        };
+        let existing: std::collections::HashSet<_> = self
+            .thread_messages
+            .iter()
+            .filter(|_| !changed)
+            .map(|message| message.id.as_str())
+            .collect();
+        let latest_changed = changed
+            || self
+                .thread_messages
+                .iter()
+                .rev()
+                .max_by_key(|message| message.date)
+                .is_none_or(|previous| previous.id != latest.id);
+        let remaining: std::collections::HashSet<_> =
+            incoming.iter().map(|message| message.id.as_str()).collect();
+        self.open_quotes
+            .retain(|id, _| remaining.contains(id.as_str()));
+        self.folded_messages
+            .retain(|id| remaining.contains(id.as_str()));
+        for message in incoming {
+            if message.id != latest.id
+                && (latest_changed || !existing.contains(message.id.as_str()))
+            {
+                self.folded_messages.insert(message.id.clone());
+            }
+        }
+        if latest_changed {
+            self.folded_messages.remove(&latest.id);
         }
     }
 
@@ -1200,25 +1258,7 @@ impl ReadingPane {
                 .map(|warning| (msg.id.clone(), warning))
             })
             .collect();
-        // Another conversation: the originals of the last one's quotes go.
-        if self
-            .thread_messages
-            .first()
-            .map(|message| &message.thread_id)
-            != detail.messages.first().map(|message| &message.thread_id)
-        {
-            self.forget_quote_originals();
-            self.folded_messages.clear();
-            if let Some(latest) = detail.messages.iter().max_by_key(|message| message.date) {
-                self.folded_messages.extend(
-                    detail
-                        .messages
-                        .iter()
-                        .filter(|message| message.id != latest.id)
-                        .map(|message| message.id.clone()),
-                );
-            }
-        }
+        self.sync_folds(&detail.messages);
         self.thread_messages = detail.messages;
         self.thread_attachments = detail.attachments;
         self.attachment_menu = None;
@@ -1729,6 +1769,13 @@ impl Component for ReadingPane {
                     None => self.thread_messages.len() - 1,
                 };
                 (self.focus_card(prev), None)
+            }
+            ReadingPaneMessage::ToggleQuote(id, position) => {
+                let open = self.open_quotes.entry(id).or_default();
+                if !open.remove(&position) {
+                    open.insert(position);
+                }
+                (Task::none(), None)
             }
             ReadingPaneMessage::ToggleMessage(id) => {
                 if let Some(index) = self
@@ -2630,6 +2677,14 @@ fn message_list<'a>(
             ReadingPaneMessage::NoteCommitment,
             ReadingPaneMessage::ShowRecipients,
             ReadingPaneMessage::ActOnQuote,
+            |position| {
+                (
+                    pane.open_quotes
+                        .get(&msg.id)
+                        .is_some_and(|open| open.contains(&position)),
+                    ReadingPaneMessage::ToggleQuote(msg.id.clone(), position),
+                )
+            },
             toggle,
         );
         // The card carries an id so the view can scroll to this message.
@@ -2821,6 +2876,45 @@ mod tests {
             code: "en".to_owned(),
             name: "anglais".to_owned(),
         }
+    }
+
+    #[test]
+    fn history_arriving_after_the_first_message_is_compact_and_quotes_toggle_independently() {
+        let mut pane = pane_with_one_message();
+        let latest = pane.thread_messages[0].clone();
+        let old = ThreadMessage {
+            id: "older".into(),
+            ..latest.clone()
+        };
+        let messages = vec![latest.clone(), old.clone()];
+        pane.sync_folds(&messages);
+        assert!(pane.folded_messages.contains("older"));
+        assert!(!pane.folded_messages.contains("m1"));
+        pane.thread_messages = messages.clone();
+        let _ = pane.update(ReadingPaneMessage::ToggleMessage(old.id.clone()));
+        pane.sync_folds(&messages);
+        assert!(pane.folded_messages.is_empty());
+        let _ = pane.update(ReadingPaneMessage::ToggleQuote(latest.id.clone(), 1));
+        assert!(pane.open_quotes["m1"].contains(&1));
+        assert!(!pane.open_quotes["m1"].contains(&0));
+        let _ = pane.update(ReadingPaneMessage::ToggleQuote(latest.id.clone(), 1));
+        assert!(pane.open_quotes["m1"].is_empty());
+        let fresh = ThreadMessage {
+            id: "fresh".into(),
+            ..latest.clone()
+        };
+        let refreshed = vec![fresh, latest.clone(), old];
+        pane.sync_folds(&refreshed);
+        assert_eq!(pane.folded_messages.len(), 2);
+        assert!(!pane.folded_messages.contains("fresh"));
+        pane.thread_messages = refreshed;
+        pane.focused_message = Some(2);
+        pane.sync_folds(std::slice::from_ref(&latest));
+        pane.thread_messages = vec![latest];
+        assert!(pane.focused_message.is_none());
+        assert!(pane.folded_messages.is_empty());
+        let _ = pane.update(ReadingPaneMessage::PrevMessage);
+        assert_eq!(pane.focused_message, Some(0));
     }
 
     #[test]

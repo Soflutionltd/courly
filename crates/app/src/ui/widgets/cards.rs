@@ -748,6 +748,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     on_note_commitment: impl Fn(usize) -> M,
     on_recipients: impl Fn(usize, Option<usize>) -> M,
     on_quote_action: impl Fn(usize, usize, QuoteAction) -> M,
+    quote_state: impl Fn(usize) -> (bool, M),
     toggle: M,
 ) -> Element<'a, M> {
     let sender_name = sender_or_unknown(msg.from_name.as_deref(), msg.from_address.as_deref());
@@ -959,6 +960,43 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     for (position, quoted_message) in quoted.into_iter().enumerate().take(shown) {
         let sender = senders.next().flatten();
         let attachments = quoted_attachments.next().flatten();
+        let (open, toggle_quote) = quote_state(position);
+        if !open {
+            let name = sender
+                .as_ref()
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| sender_or_unknown(None, None).into_owned());
+            let address = sender.as_ref().and_then(|s| s.address.as_deref());
+            let line = row![
+                sender_avatar(&name, address, AVATAR_MESSAGE_CARD),
+                text(name)
+                    .font(font::text_semibold())
+                    .size(TEXT_LG)
+                    .width(Length::Shrink.max(180))
+                    .wrapping(text::Wrapping::None)
+                    .ellipsis(text::Ellipsis::End),
+                text(quoted_message.snippet.unwrap_or_default())
+                    .size(TEXT_LG)
+                    .style(text::secondary)
+                    .width(Length::Fill)
+                    .wrapping(text::Wrapping::None)
+                    .ellipsis(text::Ellipsis::End),
+                text(sender.and_then(|s| s.date).unwrap_or_default())
+                    .size(TEXT_MD)
+                    .style(text::secondary),
+                icon::chevron_down().size(ICON_SM),
+            ]
+            .spacing(SPACE_SM)
+            .align_y(Alignment::Center);
+            cards = cards.push(
+                button(message_card_frame(line.into()))
+                    .padding(0)
+                    .width(Length::Fill)
+                    .style(theme::ButtonClass::BareTransparent.style())
+                    .on_press(toggle_quote),
+            );
+            continue;
+        }
         let actions = sender.is_some().then(|| QuoteActions {
             reply: on_quote_action(index, position, QuoteAction::Reply),
             reply_all: on_quote_action(index, position, QuoteAction::ReplyAll),
@@ -967,14 +1005,25 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
             note_commitment: on_quote_action(index, position, QuoteAction::NoteCommitment),
             pop_out: on_quote_action(index, position, QuoteAction::PopOut),
         });
-        cards = cards.push(quoted_message_card(
-            sender,
-            attachments,
-            quoted_message.body,
-            body_class,
-            Some(on_recipients(index, Some(position))),
-            &on_write,
-            actions,
+        let header: Element<'a, M> = match sender {
+            Some(author) => quoted_header(
+                author,
+                Some(on_recipients(index, Some(position))),
+                &on_write,
+                actions,
+            ),
+            None => text(sender_or_unknown(None, None))
+                .width(Length::Fill)
+                .size(TEXT_LG)
+                .into(),
+        };
+        let header = row![header, header_icon_button(icon::chevron_up(), toggle_quote)]
+            .align_y(Alignment::Center);
+        let body = container(container(quoted_message.body).padding(PAD_HTML_BODY))
+            .width(Length::Fill)
+            .style(body_class.style());
+        cards = cards.push(message_card_frame(
+            column![header, attachments, body].spacing(SPACE_XS).into(),
         ));
     }
     cards.into()
