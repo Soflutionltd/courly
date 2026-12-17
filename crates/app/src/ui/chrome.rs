@@ -195,7 +195,10 @@ pub struct WorkspaceTabs<'a> {
 
 fn tab_capacity(width: f32) -> usize {
     use crate::ui::layout::*;
-    (((width - AZUR_BAR_BUTTON).max(0.) / AZUR_TAB_MIN).floor() as usize).max(1)
+    (1..=u16::MAX)
+        .take_while(|&slots| f32::from(slots) * AZUR_TAB_MIN + AZUR_BAR_BUTTON <= width)
+        .count()
+        .max(1)
 }
 
 #[test]
@@ -327,6 +330,12 @@ pub fn workspace_bar<'a>(
             }
             items = items.push(widgets::divider());
             for (_, name, active, event, _) in &tabs {
+                if matches!(
+                    event,
+                    Message::SidePanel(Panel::Manage) | Message::SetAppMode(AppMode::Calendar)
+                ) {
+                    continue;
+                }
                 items = items.push(
                     button(
                         text(name.to_string())

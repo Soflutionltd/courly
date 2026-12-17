@@ -11,7 +11,7 @@ use crate::{Message, ReadyApp};
 
 use service_api::actions::{SendAttachment, SendIntent};
 
-fn dispatch_error(error: crate::service_client::ClientError) -> (String, bool) {
+fn dispatch_error(error: &crate::service_client::ClientError) -> (String, bool) {
     use crate::service_client::ClientError;
     let uncertain = matches!(
         error,
@@ -692,20 +692,20 @@ impl ReadyApp {
                                     .send_email(wire)
                                     .await
                                     .map(|_| false)
-                                    .map_err(dispatch_error)
+                                    .map_err(|error| dispatch_error(&error))
                             } else {
                                 client
                                     .schedule_local_send(wire)
                                     .await
                                     .map(|_| true)
-                                    .map_err(dispatch_error)
+                                    .map_err(|error| dispatch_error(&error))
                             }
                         } else {
                             client
                                 .send_email(wire)
                                 .await
                                 .map(|_| false)
-                                .map_err(dispatch_error)
+                                .map_err(|error| dispatch_error(&error))
                         }
                     }
                     Err(error) => Err((error, false)),
