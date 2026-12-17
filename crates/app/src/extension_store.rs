@@ -859,7 +859,7 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(include_str!(
                 "../../../extensions/signatures/studio.json"
             ))
-            .unwrap()
+            .expect("signature extension fixture")
         );
     }
 
@@ -942,7 +942,7 @@ mod tests {
     fn signatures_only_accept_the_reserved_host_and_permissions() {
         let manifest: Manifest =
             serde_json::from_str(include_str!("../../../extensions/signatures/manifest.json"))
-                .unwrap();
+                .expect("signature extension fixture");
         assert!(manifest.compatible());
         let mut invalid = manifest.clone();
         invalid.permissions.push("mail-send".into());

@@ -1334,7 +1334,7 @@ mod tests {
     use super::*;
     fn studio() -> Workspace {
         let ui = serde_json::from_str(include_str!("../../../../extensions/templates/studio.json"))
-            .unwrap();
+            .expect("studio fixture");
         let (state, _) = Workspace::new(
             json!({"mode":"library","locale":"fr","defaultAccount":"demo","accounts":[{"label":"demo@example.invalid","id":"demo"}],"favorites":[],"templates":[{"name":"Welcome","version":"old","account":null,"id":"demo","html":"<table width='100%'><tr><td><h2>Bonjour Alex</h2></td></tr></table>"}]}),
             ui,
@@ -1443,7 +1443,7 @@ mod tests {
             .nodes
             .iter()
             .position(|node| node.tag == "h2")
-            .unwrap();
+            .expect("heading node");
         let _ = state.update(Action::Select(index));
         state.editor.body.perform(rte::Action::SelectAll);
         state
@@ -1487,9 +1487,13 @@ mod tests {
         let mut state = studio();
         let _ = state.update(Action::Open(1, 0));
         state.render_now();
-        let index = state.nodes.iter().position(Node::image).unwrap();
+        let index = state
+            .nodes
+            .iter()
+            .position(Node::image)
+            .expect("image node");
         let _ = state.update(Action::Select(index));
-        let rect = state.area().unwrap();
+        let rect = state.area().expect("original image bounds");
         assert!((rect.width - 640.).abs() < 1.1);
         assert!(rect.height > 100.);
         let _ = state.update(Action::Resize(1, 1));
@@ -1503,31 +1507,41 @@ mod tests {
         assert_eq!(state.resize_preview(), Some(live));
         state.render_now();
         assert!(state.resize_preview().is_none());
-        let small = state.area().unwrap();
+        let small = state.area().expect("resized image bounds");
         assert!(small.width < rect.width - 50.);
         assert!((small.width / small.height - rect.width / rect.height).abs() < 0.05);
         let _ = state.update(Action::Resize(0, 1));
         let _ = state.update(Action::Pointer(Point::new(-120., -5.)));
         let _ = state.update(Action::Release);
         state.render_now();
-        assert!(state.area().unwrap().height > small.height + 15.);
+        assert!(state.area().expect("extended image bounds").height > small.height + 15.);
         let _ = state.update(Action::Full);
         let _ = state.update(Action::Mobile(true));
         state.render_now();
-        assert!((state.area().unwrap().width - 375.).abs() < 1.1);
+        assert!((state.area().expect("mobile image bounds").width - 375.).abs() < 1.1);
         let _ = state.update(Action::Field("@alt", "Été & mer".into()));
         let _ = state.update(Action::Link("https://example.invalid/".into()));
         let _ = state.update(Action::ApplyLink);
         assert!(state.draft.html.contains("https://example.invalid/"));
         assert!(!state.draft.html.contains("data-azur"));
         assert!(rtsk::supported_template(&state.draft.html));
-        let title = state.nodes.iter().position(|n| n.tag == "h1").unwrap();
+        let title = state
+            .nodes
+            .iter()
+            .position(|n| n.tag == "h1")
+            .expect("title node");
         let _ = state.update(Action::Select(title));
         state.render_now();
         let _ = state.update(Action::Resize(1, 0));
         let _ = state.update(Action::Pointer(Point::new(-220., -5.)));
         let _ = state.update(Action::Release);
-        assert!(state.current().unwrap().css("width").ends_with("px"));
+        assert!(
+            state
+                .current()
+                .expect("selected title")
+                .css("width")
+                .ends_with("px")
+        );
     }
     #[test]
     fn starter_blocks_reorder_duplicate_delete_and_keep_tables() {
@@ -1677,10 +1691,10 @@ mod tests {
             state
                 .editor
                 .body
-                .apply_action(rte::EditAction::ToggleInlineStyle(style))
+                .apply_action(rte::EditAction::ToggleInlineStyle(style));
         }
         let _ = state.sync_editor();
-        let formatted = state.draft.html.clone();
+        let formatted = std::sync::Arc::clone(&state.draft.html);
         assert!(rtsk::supported_template(&formatted));
         assert!(formatted.contains("Hello"));
         assert_ne!(&*formatted, "<p>Hello</p>");

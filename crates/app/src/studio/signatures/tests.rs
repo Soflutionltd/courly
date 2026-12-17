@@ -61,7 +61,7 @@ fn team_round_trip_drops_identity_and_preserves_brand() {
     let shared: Design = serde_json::from_str(&team).expect("valid signature fixture");
     assert_eq!(shared.get("company"), "Studio");
     for key in ["name", "email", "phone", "hand", "photo", "qr"] {
-        assert_eq!(shared.get(key), "")
+        assert_eq!(shared.get(key), "");
     }
     assert!(shared.extra.is_empty());
     assert_eq!(
@@ -97,7 +97,7 @@ fn untrusted_files_do_not_produce_active_html() {
     ] {
         let mut doc = sample();
         doc.put(field, input);
-        assert!(doc.render(false, false).is_err())
+        assert!(doc.render(false, false).is_err());
     }
 }
 #[test]

@@ -242,7 +242,7 @@ mod tests {
             &parts[4],
             &[("@alt", "Été & mer".into()), ("width", "100%".into())],
         )
-        .unwrap();
+        .expect("update image attributes");
         assert_eq!(nodes(&changed)[4].attr("alt"), "Été & mer");
         assert!(changed.ends_with("</td></tr></table>"));
         assert!(!changed.contains("data-azur"));
