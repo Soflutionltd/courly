@@ -1079,7 +1079,7 @@ impl Editor {
             btn(if self.dark { icon::sun } else { icon::moon }, "", Dark, 0),
             space(),
             btn(icon::minus, "", Zoom(-1), 0),
-            text(format!("{} %", self.zoom * 10)).size(13),
+            text(format!("{} %", i16::from(self.zoom) * 10)).size(13),
             btn(icon::plus, "", Zoom(1), 0),
             btn(icon::panel_right_open, "", ToggleRight(compact), 0)
         ]
