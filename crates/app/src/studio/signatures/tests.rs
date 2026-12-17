@@ -225,3 +225,120 @@ fn team_templates_pick_up_only_the_destination_identity() {
         );
     }
 }
+
+#[test]
+fn network_logos_are_linked_embedded_and_validated() {
+    let mut doc = Design::default();
+    for network in social::NETWORKS {
+        doc.put(network.key, "https://example.com/a?one=1&two=2");
+    }
+    let html = doc.render(false, false).expect("all brands render");
+    let (body, images) = crate::signature_html::extract_data_images(&html, "test");
+    assert_eq!(images.len(), social::NETWORKS.len());
+    assert!(body.contains("alt=\"Instagram\""));
+    assert!(body.contains("one=1&amp;two=2"));
+    assert!(doc.plain().contains("one=1&two=2"));
+    assert!(!html.contains("<svg"));
+    assert!(rtsk::provider::html_sanitizer::supported_template(&html));
+    for n in social::NETWORKS {
+        let mut bad = doc.clone();
+        bad.put(n.key, "javascript:void(0)");
+        assert!(bad.render(false, false).is_err());
+    }
+    let shared = doc.team().expect("team");
+    assert!(
+        social::NETWORKS
+            .iter()
+            .all(|n| shared.get(n.key).is_empty())
+    );
+}
+
+#[test]
+fn brand_colors_shapes_undo_and_legacy_links() {
+    let account = Account {
+        id: "a".into(),
+        email: "a@example.com".into(),
+        name: "A".into(),
+    };
+    let mut editor = Editor::new(vec![account.clone()], Draft::new(&account));
+    let _task = editor.change(Action::Field(
+        "linkedin",
+        "https://example.com/profile".into(),
+    ));
+    let initial = editor.draft.design.render(false, false).expect("logo");
+    let _task = editor.change(Action::Field("social_mode", "black".into()));
+    let black = editor.draft.design.render(false, false).expect("black");
+    assert_ne!(black, initial);
+    let _task = editor.change(Action::Field("shape", "plain".into()));
+    assert_ne!(
+        black,
+        editor.draft.design.render(false, false).expect("shape")
+    );
+    let _task = editor.change(Action::RemoveNetwork("linkedin"));
+    assert!(
+        !editor
+            .draft
+            .design
+            .render(false, false)
+            .expect("no link")
+            .contains("profile")
+    );
+    let _task = editor.change(Action::Undo(false));
+    assert_eq!(
+        editor.draft.design.get("linkedin"),
+        "https://example.com/profile"
+    );
+    editor.draft.design.fields.remove("social_mode");
+    assert!(
+        editor
+            .draft
+            .design
+            .render(false, false)
+            .expect("legacy")
+            .contains(">LinkedIn</a>")
+    );
+}
+
+#[test]
+fn folder_and_routing_are_private_and_destinations_are_distinct() {
+    let mut doc = sample();
+    doc.put("folder", "Internal projects");
+    doc.put(
+        "banner",
+        document::png(&image::DynamicImage::new_rgba8(8, 8)).expect("fixture"),
+    );
+    doc.fields.remove("banner_url");
+    assert_eq!(doc.banner_url(), doc.get("url"));
+    doc.put("banner_url", "https://example.com/gallery");
+    doc.put("note", "First line\nSecond line");
+    doc.put("eco", "Save paper <please>");
+    let html = storage_html(&doc, "@example.com").expect("storage");
+    let visible = crate::signature_html::mail_signature(&html);
+    assert!(visible.contains("https://example.com/book"));
+    assert!(visible.contains("https://example.com/gallery"));
+    assert!(visible.contains("First line<br>Second line"));
+    assert!(visible.contains("Save paper &lt;please&gt;"));
+    assert!(!visible.contains("Internal projects"));
+    assert!(!doc.plain().contains("Internal projects"));
+    assert_eq!(doc.team().expect("team").get("folder"), "");
+    let restored = Stored::pack(doc.clone(), "@example.com".into(), &html)
+        .restore(&html)
+        .expect("round trip");
+    assert_eq!(restored.design, doc);
+    doc.put("banner_url", "file:///etc/hidden");
+    assert!(doc.validate().is_err());
+}
+
+#[test]
+fn incomplete_links_are_editable_but_not_ready_for_a_message() {
+    let mut doc = sample();
+    doc.put("instagram", "");
+    assert!(doc.preview(false, false).is_ok());
+    assert!(doc.check_ready().is_err());
+    assert!(files::Format::Html.serialize(&doc).is_err());
+    doc.put("instagram", "https://example.com/profile");
+    assert!(doc.check_ready().is_ok());
+    let mut imported = Design::default();
+    imported.put("source", r#"<img src="https://example.com/logo.png">"#);
+    assert!(imported.check_ready().is_ok());
+}

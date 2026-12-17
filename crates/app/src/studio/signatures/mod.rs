@@ -3,6 +3,7 @@ mod document;
 mod files;
 #[cfg(feature = "dev-seed")]
 pub(crate) mod smoke;
+mod social;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -60,6 +61,10 @@ impl Draft {
 #[derive(Serialize, Deserialize)]
 struct Stored {
     fingerprint: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    revision: u64,
     design: Design,
     rule: String,
 }
@@ -73,6 +78,8 @@ impl Stored {
         }
         Self {
             fingerprint: key(html),
+            name: String::new(),
+            revision: 0,
             design,
             rule,
         }
@@ -182,6 +189,14 @@ pub enum Action {
     Paint(u64),
     Rendered(u64, Result<Arc<Painting>, String>),
     Edit(Option<&'static str>),
+    CopyBody,
+    Copied(u64, bool),
+    ApplyToDraft,
+    Search(String),
+    ToggleFolder(String),
+    FolderField,
+    RemoveNetwork(&'static str),
+    TextLine(&'static str, usize, Option<String>),
     ToggleLeft(bool),
     ToggleRight(bool),
     Pointer(iced::Point),
@@ -194,6 +209,11 @@ pub fn dispatch(action: Action) -> Message {
 pub struct Editor {
     accounts: Vec<Account>,
     list: Vec<Draft>,
+    query: String,
+    collapsed: std::collections::BTreeSet<String>,
+    editing_folder: bool,
+    target: Option<(iced::window::Id, String)>,
+    requested_id: Option<String>,
     draft: Draft,
     original: Draft,
     history: Vec<Draft>,
@@ -226,6 +246,11 @@ impl Editor {
         Self {
             accounts,
             list: vec![],
+            query: String::new(),
+            collapsed: Default::default(),
+            editing_folder: false,
+            target: None,
+            requested_id: None,
             original: draft.clone(),
             draft,
             history: vec![],
@@ -261,6 +286,8 @@ impl Editor {
         Task::done(dispatch(Action::Navigate(Next::Close)))
     }
     fn replace(&mut self, draft: Draft) {
+        self.editing_folder = false;
+        self.collapsed.remove(draft.design.get("folder"));
         self.editing = None;
         self.history.clear();
         self.redo.clear();
@@ -336,11 +363,15 @@ impl Editor {
                 }
             }
             Next::Account(id) => {
+                self.query.clear();
+                self.collapsed.clear();
+                let desired = self.requested_id.take();
                 if let Some(account) = self.accounts.iter().find(|a| a.id == id) {
                     self.replace(
                         self.list
                             .iter()
-                            .find(|s| s.account == id)
+                            .filter(|s| s.account == id)
+                            .min_by_key(|s| (desired.is_none() || s.id != desired, !s.new_mail))
                             .cloned()
                             .unwrap_or_else(|| Draft::new(account)),
                     );
@@ -479,7 +510,7 @@ impl Editor {
                         self.draft.next_slot = !self.draft.next_slot;
                         let mut replaced = false;
                         for item in &mut self.list {
-                            if item.id == self.draft.id {
+                            if item.id == self.draft.id && item.account == self.draft.account {
                                 *item = self.draft.clone();
                                 replaced = true;
                             } else if item.account == self.draft.account {
@@ -526,7 +557,7 @@ impl Editor {
             Edit(field) => {
                 self.editing = field;
                 if let Some(key) = field {
-                    self.section = if matches!(key, "button" | "note" | "legal") {
+                    self.section = if matches!(key, "button" | "note" | "legal" | "eco") {
                         key
                     } else {
                         "identity"
@@ -555,6 +586,45 @@ impl Editor {
                 } else {
                     return self.select(next);
                 }
+            }
+            CopyBody => match self
+                .draft
+                .design
+                .check_ready()
+                .and_then(|()| self.draft.design.render(false, false))
+            {
+                Ok(html) => {
+                    let session = self.session;
+                    return iced::clipboard::write(iced::advanced::clipboard::Content::Html(html))
+                        .map(move |answer| dispatch(Copied(session, answer.is_ok())));
+                }
+                Err(reason) => self.notice = reason,
+            },
+            Copied(session, ok) if session == self.session => {
+                self.notice = if ok {
+                    tr("Signature copied", "Signature copiée")
+                } else {
+                    tr(
+                        "Could not copy the signature",
+                        "Copie de la signature impossible",
+                    )
+                }
+                .into();
+            }
+            Copied(..) | ApplyToDraft => return Task::none(),
+            Search(value) => {
+                self.query = value;
+                return Task::none();
+            }
+            ToggleFolder(folder) => {
+                if !self.collapsed.remove(&folder) {
+                    self.collapsed.insert(folder);
+                }
+                return Task::none();
+            }
+            FolderField => {
+                self.editing_folder = !self.editing_folder;
+                return Task::none();
             }
             Tab(index) => {
                 self.editing = None;
@@ -657,6 +727,37 @@ impl Editor {
                     Field("new", value) => self.draft.new_mail = value == "yes",
                     Field("reply", value) => self.draft.replies = value == "yes",
                     Field("rule", value) => self.draft.rule = value.trim().to_ascii_lowercase(),
+                    TextLine(key, index, value) => {
+                        let mut lines: Vec<_> =
+                            doc.get(key).split('\n').map(str::to_owned).collect();
+                        match value {
+                            Some(line) if index == usize::MAX => lines.push(line),
+                            Some(line) if index < lines.len() => lines[index] = line,
+                            None if index < lines.len() => {
+                                lines.remove(index);
+                            }
+                            _ => return Task::none(),
+                        }
+                        doc.put(key, lines.join("\n"));
+                    }
+                    RemoveNetwork(key) => {
+                        if let Some(network) = social::NETWORKS.iter().find(|n| n.key == key) {
+                            doc.fields.remove(key);
+                            doc.fields.remove(network.color_key);
+                        }
+                    }
+                    Field("url", value) => {
+                        if !doc.fields.contains_key("banner_url") {
+                            doc.put("banner_url", doc.get("url").to_owned());
+                        }
+                        doc.put("url", value);
+                    }
+                    Field(key, value) if social::NETWORKS.iter().any(|n| n.key == key) => {
+                        if doc.get("social_mode").is_empty() {
+                            doc.put("social_mode", "brand");
+                        }
+                        doc.put(key, value);
+                    }
                     Field(key, value) => doc.put(key, value),
                     Size(key, value) => {
                         doc.sizes.insert(key.into(), value);
@@ -735,15 +836,49 @@ async fn load(
             ) else {
                 continue;
             };
-            designs.insert(stored.fingerprint.clone(), (uuid, !slot, stored));
+            designs
+                .entry(stored.fingerprint.clone())
+                .or_insert_with(Vec::new)
+                .push((uuid, !slot, stored));
+        }
+        let mut used = std::collections::HashSet::new();
+        let mut counts = std::collections::HashMap::new();
+        for entry in rows.iter().filter(|s| s.account_id == account.id) {
+            *counts
+                .entry((&entry.name, key(&entry.body_html)))
+                .or_insert(0usize) += 1;
         }
         for entry in rows.iter().filter(|s| s.account_id == account.id) {
             let id = key(&entry.body_html);
+            // Equal HTML can belong to distinct copies or revisions with different folders.
             let (document_id, next_slot, design, rule) = match designs
-                .remove(&id)
+                .get_mut(&id)
+                .and_then(|versions| {
+                    if counts.get(&(&entry.name, id.clone())) != Some(&1) {
+                        return None;
+                    }
+                    let mut matching = versions.iter().enumerate().filter(|(_, (uuid, _, doc))| {
+                        !used.contains(uuid)
+                            && (doc.name == entry.name
+                                || doc.name.is_empty() && versions.len() == 1)
+                    });
+                    let (mut index, (first, _, initial)) = matching.next()?;
+                    let mut newest = initial.revision;
+                    for (i, (uuid, _, doc)) in matching {
+                        if first != uuid {
+                            return None;
+                        }
+                        if doc.revision > newest {
+                            index = i;
+                            newest = doc.revision;
+                        }
+                    }
+                    Some(versions.swap_remove(index))
+                })
                 .and_then(|(uuid, slot, doc)| Some((uuid, slot, doc.restore(&entry.body_html)?)))
             {
                 Some((document_id, next_slot, stored)) => {
+                    used.insert(document_id);
                     (document_id, next_slot, stored.design, stored.rule)
                 }
                 _ => {
@@ -789,31 +924,48 @@ fn check_document_size(document: &Value) -> Result<(), String> {
 async fn store(
     client: Arc<ServiceClient>,
     draft: Draft,
-    graph_db: Option<Arc<crate::db::Db>>,
+    db: Arc<crate::db::Db>,
+    graph: bool,
     baseline: (String, bool, bool),
 ) -> Result<(String, String), String> {
     use service_api::{ExtensionDataSetParams, SignatureCreateParams, SignatureUpdateParams};
     let design = draft.design;
     design.validate()?;
+    design.check_ready()?;
     if draft.name.trim().is_empty()
         || draft.name.len() > 128
         || (!draft.rule.is_empty() && !valid_rule(&draft.rule))
-        || (!design.get("button").is_empty() && design.get("url").is_empty())
-        || (design.plain().trim().is_empty()
-            && document::MEDIA.iter().all(|key| design.get(key).is_empty())
-            && design.get("source").is_empty())
     {
         return Err(invalid());
     }
     let html = storage_html(&design, &draft.rule)?;
     let plain = design.plain();
     let entry_id = format!("{}.{}", draft.document_id, draft.next_slot);
-    let payload_json =
-        serde_json::to_string(&Stored::pack(design, draft.rule, &html)).map_err(|_| invalid())?;
-    if let Some(db) = graph_db {
-        let rows = rtsk::db::queries_extra::db_get_all_signatures(&db.read_db_state())
-            .await
-            .map_err(|_| read_error())?;
+    let mut stored = Stored::pack(design, draft.rule, &html);
+    stored.name = draft.name.clone();
+    stored.revision = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| write_error())?
+        .as_millis()
+        .try_into()
+        .map_err(|_| write_error())?;
+    let payload_json = serde_json::to_string(&stored).map_err(|_| invalid())?;
+    let rows = rtsk::db::queries_extra::db_get_all_signatures(&db.read_db_state())
+        .await
+        .map_err(|_| read_error())?;
+    if rows.iter().any(|row| {
+        row.account_id == draft.account
+            && Some(&row.id) != draft.id.as_ref()
+            && row.name == draft.name
+            && row.body_html == html
+    }) {
+        return Err(tr(
+            "Use a different name for this copy.",
+            "Donnez un autre nom à cette copie.",
+        )
+        .into());
+    }
+    if graph {
         if let Some(id) = &draft.id
             && !rows.iter().any(|row| {
                 row.account_id == draft.account
@@ -939,6 +1091,9 @@ impl ReadyApp {
             return Task::none();
         };
         let mut editor = Editor::new(accounts.clone(), Draft::new(account));
+        editor.target = self
+            .inline_compose_for_selected_thread()
+            .and_then(|(window, state)| Some((window, state.from_account.as_ref()?.email.clone())));
         editor.busy = true;
         let session = editor.session;
         self.side_panel.studio = Studio {
@@ -952,7 +1107,114 @@ impl ReadyApp {
             move |answer| dispatch(Action::Loaded(session, answer)),
         )
     }
+    pub(crate) fn edit_draft_signature(
+        &mut self,
+        window: iced::window::Id,
+        account: String,
+        email: String,
+        signature: Option<String>,
+    ) -> Task<Message> {
+        let open = self.open_panel_extension(SIGNATURES.into());
+        if let Some(editor) = self.side_panel.studio.signatures.as_mut() {
+            if editor.dirty() || editor.pending.is_some() {
+                editor.notice = tr(
+                    "Save or discard the current edits first.",
+                    "Enregistrez ou abandonnez les modifications en cours.",
+                )
+                .into();
+                return open;
+            }
+            if let Some(sender) = editor.accounts.iter().find(|a| a.id == account) {
+                editor.target = Some((window, email));
+                editor.requested_id = signature;
+                if editor.busy {
+                    if editor.list.is_empty() {
+                        editor.replace(Draft::new(sender));
+                    }
+                } else {
+                    return Task::batch([open, editor.select(Next::Account(account))]);
+                }
+            }
+        }
+        open
+    }
+    fn use_signature_in_draft(&mut self) -> Task<Message> {
+        use crate::pop_out::{
+            PopOutWindow,
+            compose::{ComposeMode, ComposeState},
+        };
+        let Some(editor) = self.side_panel.studio.signatures.as_mut() else {
+            return Task::none();
+        };
+        if editor.busy
+            || editor.pending.is_some()
+            || self.window.extensions.shortcut_label(SIGNATURES).is_none()
+        {
+            return Task::none();
+        }
+        let doc = &editor.draft.design;
+        let body = match doc.check_ready().and_then(|()| doc.render(false, false)) {
+            Ok(html) => html,
+            Err(error) => {
+                editor.notice = error;
+                return Task::none();
+            }
+        };
+        let account = editor.draft.account.clone();
+        let signature = editor.draft.id.clone();
+        let mut open = Task::none();
+        let (window, email) = if let Some((window, email)) = editor.target.clone() {
+            if !matches!(self.pop_out_windows.get(&window), Some(PopOutWindow::Compose(state))
+                if !state.sending
+                    && state.from_account.as_ref().is_some_and(|sender|
+                        sender.id == account && sender.email.eq_ignore_ascii_case(&email))
+                    && (!state.inline || self.inline_compose == Some(window)))
+            {
+                editor.notice = tr(
+                    "Reopen Signature from a draft with this sender.",
+                    "Rouvrez Signature depuis un brouillon avec cette adresse d’envoi.",
+                )
+                .into();
+                return Task::none();
+            }
+            (window, email)
+        } else {
+            if self.inline_compose.is_some() {
+                editor.notice = tr(
+                    "Open Signature from the draft first.",
+                    "Ouvrez Signature depuis le brouillon.",
+                )
+                .into();
+                return Task::none();
+            }
+            let Some(sender) = self.sidebar.accounts.iter().find(|a| a.id == account) else {
+                return Task::none();
+            };
+            let email = sender.email.clone();
+            let state = ComposeState::new(&self.sidebar.accounts)
+                .with_from(Some(&(account.clone(), sender.email.clone())));
+            open = self.open_inline_compose(state, ComposeMode::New);
+            let Some(window) = self.inline_compose else {
+                return open;
+            };
+            if let Some(editor) = self.side_panel.studio.signatures.as_mut() {
+                editor.target = Some((window, email.clone()));
+            }
+            (window, email)
+        };
+        let apply = self.set_draft_signature(window, &account, &email, signature, Some(body));
+        let show = self.show_mail_view();
+        let focus = if self.inline_compose == Some(window) {
+            self.main_window_id
+        } else {
+            window
+        };
+        Task::batch([open, show, apply, iced::window::gain_focus(focus)])
+    }
     pub(super) fn update_signatures_editor(&mut self, action: Action) -> Task<Message> {
+        if matches!(action, Action::ApplyToDraft) {
+            return self.use_signature_in_draft();
+        }
         let Some(editor) = self.side_panel.studio.signatures.as_mut() else {
             return Task::none();
         };
@@ -1000,11 +1262,11 @@ impl ReadyApp {
                 store(
                     client,
                     editor.draft.clone(),
+                    Arc::clone(&self.db),
                     self.sidebar
                         .accounts
                         .iter()
-                        .any(|a| a.id == editor.draft.account && a.provider == "graph")
-                        .then(|| Arc::clone(&self.db)),
+                        .any(|a| a.id == editor.draft.account && a.provider == "graph"),
                     (
                         editor.original.name.clone(),
                         editor.original.new_mail,

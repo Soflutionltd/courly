@@ -284,6 +284,10 @@ pub enum ComposeMessage {
     /// Confirm link insertion.
     LinkInsert,
     // ── Signature ──
+    SignatureMenu,
+    PickSignature(Option<String>),
+    AutoSignature,
+    EditSignature,
     /// Signature resolved for the current From account.
     SignatureResolved {
         request: uuid::Uuid,

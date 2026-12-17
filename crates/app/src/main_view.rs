@@ -27,9 +27,17 @@ impl ReadyApp {
                     state,
                     &self.sidebar.accounts,
                 ),
-                PopOutWindow::Compose(state) => {
-                    pop_out::compose::view_compose_window(window_id, state, None, false)
-                }
+                PopOutWindow::Compose(state) => pop_out::compose::view_compose_window(
+                    window_id,
+                    state,
+                    None,
+                    false,
+                    &self.settings.signatures,
+                    self.window
+                        .extensions
+                        .shortcut_label(crate::extension_store::SIGNATURES)
+                        .is_some(),
+                ),
                 PopOutWindow::Calendar(_) => ui::calendar::calendar_layout(&self.calendar)
                     .map(|m| Message::Calendar(Box::new(m))),
             };
@@ -537,6 +545,11 @@ impl ReadyApp {
                                     attachments,
                                     self.window.extensions.enabled()
                                         && self.window.extensions.compose,
+                                    &self.settings.signatures,
+                                    self.window
+                                        .extensions
+                                        .shortcut_label(crate::extension_store::SIGNATURES)
+                                        .is_some(),
                                 ),
                             )
                             .into(),

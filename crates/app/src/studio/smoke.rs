@@ -217,6 +217,25 @@ pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> 
             ..Default::default()
         });
         let mail = mail_sample();
+        let sidebar = folder_sample();
+        let mut settings = crate::ui::settings::Settings::default();
+        for (account, label) in [
+            ("demo", "Studio"),
+            ("demo", "Support"),
+            ("team", "Other mailbox"),
+        ] {
+            settings
+                .signatures
+                .push(crate::ui::settings::SignatureEntry {
+                    id: label.into(),
+                    account_id: account.into(),
+                    name: label.into(),
+                    body_html: format!("<div>{label}</div>"),
+                    body_text: Some(label.into()),
+                    is_default: false,
+                    is_reply_default: false,
+                });
+        }
         let mut reader = crate::pop_out::message_view::MessageViewState::from_thread_message(
             &mail.1.thread_messages[0],
             rtsk::generation::GenerationCounter::new().next(),
@@ -233,16 +252,17 @@ pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> 
                 id,
                 editor,
                 composer: {
-                    let mut compose = crate::pop_out::compose::ComposeState::new(&[]);
+                    let mut compose = crate::pop_out::compose::ComposeState::new(&sidebar.accounts);
                     compose.inline = true;
+                    compose.signature_menu = true;
                     compose.ai_enabled = true;
                     compose.subject = "Summer schedule".into();
                     compose
                 },
                 draft_ids: std::array::from_fn(|_| window::Id::unique()),
-                settings: Default::default(),
+                settings,
                 library: Default::default(),
-                sidebar: folder_sample(),
+                sidebar,
                 mail,
                 reader,
                 step: 0,
@@ -546,6 +566,8 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
                 state.draft_ids[0],
                 &state.composer,
                 None,
+                true,
+                &state.settings.signatures,
                 true,
             )
         };

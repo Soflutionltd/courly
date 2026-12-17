@@ -31,6 +31,8 @@ pub fn view_compose_window<'a>(
     state: &'a ComposeState,
     answered_attachments: Option<Element<'a, Message>>,
     templates: bool,
+    signatures: &'a [crate::ui::settings::SignatureEntry],
+    can_edit_signature: bool,
 ) -> Element<'a, Message> {
     let header = compose_header(window_id, state);
     let toolbar = formatting_toolbar(window_id, state);
@@ -69,6 +71,14 @@ pub fn view_compose_window<'a>(
     }
 
     content = content.push(crate::ui::widgets::divider()).push(actions);
+    if state.signature_menu {
+        content = content.push(widgets::divider()).push(signature_bar(
+            window_id,
+            state,
+            signatures,
+            can_edit_signature,
+        ));
+    }
     if state.ai_enabled && state.ai_menu_open {
         content = content.push(crate::ui::widgets::divider());
         content = content.push(ai_rewrite_bar(window_id, state));
@@ -926,6 +936,63 @@ fn compose_actions<'a>(
         .into()
 }
 
+fn signature_bar<'a>(
+    id: iced::window::Id,
+    state: &'a ComposeState,
+    signatures: &'a [crate::ui::settings::SignatureEntry],
+    can_edit: bool,
+) -> Element<'a, Message> {
+    use crate::studio::surface::tr;
+    if state.from_account.is_none() {
+        return container(text(t!("compose.select_account")).size(TEXT_LG))
+            .padding(PAD_TOOLBAR)
+            .width(Length::Fill)
+            .into();
+    }
+    let action = |label: &'a str, event, selected| {
+        button(text(label).size(TEXT_LG))
+            .padding(PAD_BUTTON)
+            .style(theme::ButtonClass::Chip { active: selected }.style())
+            .on_press(Message::PopOut(id, PopOutMessage::Compose(event)))
+    };
+    let mut choices = iced::widget::row![
+        action(
+            tr("Automatic", "Automatique"),
+            ComposeMessage::AutoSignature,
+            !state.manual_signature
+        ),
+        action(
+            tr("None", "Aucune"),
+            ComposeMessage::PickSignature(None),
+            state.manual_signature && state.signature.is_none()
+        )
+    ]
+    .spacing(SPACE_XXS);
+    for entry in signatures.iter().filter(|s| {
+        state
+            .from_account
+            .as_ref()
+            .is_some_and(|a| a.id == s.account_id)
+    }) {
+        choices = choices.push(action(
+            &entry.name,
+            ComposeMessage::PickSignature(Some(entry.id.clone())),
+            state.active_signature_id.as_ref() == Some(&entry.id),
+        ));
+    }
+    if can_edit {
+        choices = choices.push(action(
+            tr("Edit", "Modifier"),
+            ComposeMessage::EditSignature,
+            false,
+        ));
+    }
+    container(choices.wrap())
+        .padding(PAD_TOOLBAR)
+        .width(Length::Fill)
+        .into()
+}
+
 fn action_row<'a>(
     window_id: iced::window::Id,
     state: &'a ComposeState,
@@ -935,6 +1002,7 @@ fn action_row<'a>(
     use iced::widget::tooltip;
     let full = width
         >= COMPOSE_FOOTER_ALL_LABELS
+            + COMPOSE_SIGNATURE_EXTRA
             + if templates {
                 COMPOSE_TEMPLATE_EXTRA
             } else {
@@ -942,6 +1010,7 @@ fn action_row<'a>(
             };
     let regular = width
         >= COMPOSE_FOOTER_MAIN_LABELS
+            + COMPOSE_SIGNATURE_EXTRA
             + if templates {
                 COMPOSE_TEMPLATE_EXTRA
             } else {
@@ -1062,6 +1131,13 @@ fn action_row<'a>(
         ),
     ]
     .align_y(Alignment::Center);
+    actions = actions.push(tool(
+        icon::pencil(),
+        t!("settings.signatures.body"),
+        full,
+        state.signature_menu,
+        ComposeMessage::SignatureMenu,
+    ));
     if templates {
         let mut face = row![theme::azur::templates(ICON_RAIL)]
             .align_y(Alignment::Center)

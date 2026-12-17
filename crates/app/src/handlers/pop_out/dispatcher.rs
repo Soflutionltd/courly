@@ -24,6 +24,62 @@ impl ReadyApp {
         window_id: iced::window::Id,
         pop_out_msg: PopOutMessage,
     ) -> Task<Message> {
+        if let PopOutMessage::Compose(event) = &pop_out_msg
+            && let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id)
+        {
+            match event {
+                ComposeMessage::SignatureMenu => {
+                    state.signature_menu = !state.signature_menu;
+                    return if state.signature_menu {
+                        crate::handlers::signatures::load_signatures_async(&self.db)
+                            .map(Message::SignatureOp)
+                    } else {
+                        Task::none()
+                    };
+                }
+                ComposeMessage::AutoSignature => {
+                    state.manual_signature = false;
+                    state.signature_menu = false;
+                    return self.resolve_compose_signature(window_id);
+                }
+                ComposeMessage::PickSignature(id) => {
+                    let Some((account, email)) = state
+                        .from_account
+                        .as_ref()
+                        .map(|a| (a.id.clone(), a.email.clone()))
+                    else {
+                        return Task::none();
+                    };
+                    let body = if let Some(id) = id {
+                        let Some(sig) = self
+                            .settings
+                            .signatures
+                            .iter()
+                            .find(|s| s.account_id == account && s.id == *id)
+                        else {
+                            return Task::none();
+                        };
+                        Some(sig.body_html.clone())
+                    } else {
+                        None
+                    };
+                    return self.set_draft_signature(window_id, &account, &email, id.clone(), body);
+                }
+                ComposeMessage::EditSignature => {
+                    state.signature_menu = false;
+                    let Some((account, email)) = state
+                        .from_account
+                        .as_ref()
+                        .map(|a| (a.id.clone(), a.email.clone()))
+                    else {
+                        return Task::none();
+                    };
+                    let active = state.active_signature_id.clone();
+                    return self.edit_draft_signature(window_id, account, email, active);
+                }
+                _ => {}
+            }
+        }
         let pop_out_msg = match pop_out_msg {
             PopOutMessage::Compose(msg) if super::compose_proofread::is_proofreading(&msg) => {
                 return self.handle_compose_proofread(window_id, msg);

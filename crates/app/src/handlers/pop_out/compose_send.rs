@@ -1239,6 +1239,71 @@ mod tests {
     }
 
     #[test]
+    fn replacing_a_manual_signature_rejects_stale_results_and_preserves_the_body() {
+        let mut state = sample_compose("Test", "<p>Message</p>");
+        let old = uuid::Uuid::new_v4();
+        let pick = |request, value: &str| ComposeMessage::SignatureResolved {
+            request,
+            signature_id: Some(value.into()),
+            signature_html: Some(format!("<div>{value}</div>")),
+        };
+        state.manual_signature = true;
+        state.pending_signature = Some(old);
+        update_compose(&mut state, pick(old, "Previous"));
+        let current = uuid::Uuid::new_v4();
+        state.pending_signature = Some(current);
+        update_compose(&mut state, pick(current, "Selected"));
+        update_compose(&mut state, pick(old, "Previous"));
+        let (body, _) = state.outgoing_body();
+        assert_eq!(body.matches("Selected").count(), 1);
+        assert!(body.contains("Message") && !body.contains("Previous"));
+        assert!(state.manual_signature);
+        let draft:rtsk::db::types::DbLocalDraft=serde_json::from_value(serde_json::json!({
+            "id":"draft","account_id":"acc-1","from_email":"desk@example.com","body_html":state.draft_html(),
+            "created_at":0,"updated_at":0,"sync_status":"local"
+        })).expect("local draft");
+        let accounts = [crate::db::Account {
+            id: "acc-1".into(),
+            email: "parent@example.com".into(),
+            display_name: None,
+            provider: "graph".into(),
+            account_name: None,
+            account_color: None,
+            last_sync_at: None,
+            token_expires_at: None,
+            is_active: true,
+            sort_order: 0,
+            is_deleting: false,
+        }];
+        let mut shared = [crate::db::SharedMailbox {
+            account_id: "acc-1".into(),
+            mailbox_id: "desk@example.com".into(),
+            display_name: None,
+            is_sync_enabled: true,
+            revoked_at: None,
+        }];
+        let restored = ComposeState::from_local_draft(&accounts, &shared, &draft);
+        assert_eq!(
+            restored.from_account.as_ref().expect("shared sender").email,
+            "desk@example.com"
+        );
+        shared[0].revoked_at = Some(1);
+        assert!(
+            ComposeState::from_local_draft(&accounts, &shared, &draft)
+                .from_account
+                .is_none()
+        );
+        assert!(restored.manual_signature);
+        let (mail, _) = restored.outgoing_body();
+        assert!(!mail.contains("courly-manual-signature"));
+        assert_eq!(mail.matches("Selected").count(), 1);
+        let mut other = state.from_account.clone().expect("sender");
+        other.id = "other".into();
+        update_compose(&mut state, ComposeMessage::FromAccountChanged(other));
+        assert!(!state.manual_signature);
+    }
+
+    #[test]
     fn a_stale_signature_cannot_unblock_a_new_recipient() {
         let mut state = sample_compose("Test", "<p>Message</p>");
         let current = uuid::Uuid::new_v4();

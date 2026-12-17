@@ -118,7 +118,8 @@ pub(super) fn title(key: &str) -> &'static str {
         "legal" => tr("Legal notice", "Mentions légales"),
         "hand" => tr("Handwritten signature", "Signature manuscrite"),
         "qr" => tr("QR code", "Code QR"),
-        "note" => tr("Text", "Texte"),
+        "note" => tr("Custom text", "Texte libre"),
+        "eco" => tr("Environmental note", "Mention écologique"),
         "professional" => tr("Professional", "Professionnelle"),
         "personal" => tr("Personal", "Personnelle"),
         "compact" => tr("Short reply", "Réponse courte"),
@@ -163,7 +164,7 @@ impl Editor {
             .into()
     }
     fn top(&self, width: f32) -> View<'_> {
-        let full = width > 1100.;
+        let full = width > 1230.;
         let mut bar = row![
             btn(
                 icon::arrow_left,
@@ -208,7 +209,28 @@ impl Editor {
                 Tab(4),
                 0,
             ))
-            .push(btn(icon::check, tr("Save", "Enregistrer"), Save, 1));
+            .push(btn(
+                icon::copy,
+                if full { tr("Copy", "Copier") } else { "" },
+                CopyBody,
+                3,
+            ))
+            .push(btn(
+                icon::send,
+                if full { tr("Use", "Utiliser") } else { "" },
+                ApplyToDraft,
+                3,
+            ))
+            .push(btn(
+                icon::check,
+                if width > 805. {
+                    tr("Save", "Enregistrer")
+                } else {
+                    ""
+                },
+                Save,
+                1,
+            ));
         panel(bar.padding([10, 14]), WHITE, 0.).width(Fill).into()
     }
     fn left_panel(&self, width: f32) -> View<'_> {
@@ -216,11 +238,60 @@ impl Editor {
             row![
                 label(tr("My signatures", "Mes signatures"), 16),
                 space(),
+                btn(icon::folder, "", FolderField, 0),
                 btn(icon::plus, "", Navigate(Next::New), 0)
             ]
             .align_y(Center)
         ]
         .spacing(10);
+        let addresses = self
+            .accounts
+            .iter()
+            .map(|a| (a.id.clone(), a.email.clone()))
+            .collect::<Vec<_>>();
+        let current = addresses
+            .iter()
+            .find(|(id, _)| id == &self.draft.account)
+            .cloned();
+        list = list
+            .push(
+                pick_list(current, addresses, |a: &(String, String)| a.1.clone())
+                    .on_select(|(id, _)| Navigate(Next::Account(id)))
+                    .width(Fill)
+                    .text_size(13),
+            )
+            .push(
+                azur_input(
+                    tr("Search signatures", "Rechercher une signature"),
+                    &self.query,
+                )
+                .on_input(Search)
+                .padding(8)
+                .size(13),
+            );
+        if self.editing_folder {
+            list = list.push(self.field(
+                "folder",
+                tr("Folder for this signature", "Dossier de cette signature"),
+            ));
+            let folders: std::collections::BTreeSet<_> = self
+                .list
+                .iter()
+                .filter(|d| d.account == self.draft.account)
+                .map(|d| d.design.get("folder"))
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+                .collect();
+            for name in folders {
+                list = list.push(btn(icon::folder, &name, Field("folder", name.clone()), 0));
+            }
+            list = list.push(btn(
+                icon::x,
+                tr("Remove from folder", "Sortir du dossier"),
+                Field("folder", String::new()),
+                0,
+            ));
+        }
         let mut cards: Vec<_> = self
             .list
             .iter()
@@ -231,42 +302,106 @@ impl Editor {
         if self.draft.id.is_none() {
             cards.insert(0, (None, &self.draft));
         }
+        let mut groups = std::collections::BTreeMap::new();
+        let query = self.query.trim().to_lowercase();
         for (index, saved) in cards {
-            let active = saved.id == self.draft.id;
-            let item = if active { &self.draft } else { saved };
-            let doc = &item.design;
-            let mut line = row![
-                self.preview_image(doc, "photo", 39., 39.),
-                column![
-                    label(doc.get("name"), 12),
-                    text(doc.get("title")).size(10),
-                    text(doc.get("email")).size(10)
+            let item = if saved.id == self.draft.id {
+                &self.draft
+            } else {
+                saved
+            };
+            let folder = item.design.get("folder").trim();
+            if ![folder, &item.name, item.design.get("name")]
+                .iter()
+                .any(|v| v.to_lowercase().contains(&query))
+            {
+                continue;
+            }
+            groups
+                .entry(folder)
+                .or_insert_with(Vec::new)
+                .push((index, item));
+        }
+        for (folder, items) in groups {
+            if !folder.is_empty() {
+                let collapsed = self.collapsed.contains(folder) && query.is_empty();
+                list = list.push(
+                    ctl(
+                        row![
+                            if collapsed {
+                                icon::chevron_right()
+                            } else {
+                                icon::chevron_down()
+                            },
+                            icon::folder(),
+                            label(folder, 14),
+                            space(),
+                            text(items.len().to_string()).size(12)
+                        ]
+                        .spacing(7)
+                        .align_y(Center),
+                        ToggleFolder(folder.into()),
+                        0,
+                    )
+                    .width(Fill),
+                );
+                if collapsed {
+                    continue;
+                }
+            }
+            for (index, item) in items {
+                let active = item.id == self.draft.id;
+                let doc = &item.design;
+                let role = match (item.new_mail, item.replies) {
+                    (true, true) => tr("New mail and replies", "Nouveaux messages et réponses"),
+                    (true, false) => tr("New messages", "Nouveaux messages"),
+                    (false, true) => tr("Replies", "Réponses"),
+                    _ => tr("On demand", "À la demande"),
+                };
+                let media = if !doc.get("photo").is_empty() {
+                    "photo"
+                } else if !doc.get("logo").is_empty() {
+                    "logo"
+                } else {
+                    "banner"
+                };
+                let mut line = row![
+                    self.preview_image(doc, media, 42., 34.),
+                    column![label(&item.name, 13), text(role).size(12)]
+                        .spacing(3)
+                        .width(Fill)
                 ]
-                .spacing(1)
-                .width(Fill)
-            ]
-            .spacing(8)
-            .align_y(Center);
-            if active {
-                line = line.push(icon::check().color(BLUE));
+                .spacing(9)
+                .align_y(Center);
+                if active {
+                    line = line.push(icon::check().color(BLUE));
+                }
+                list = list.push(
+                    ctl(
+                        line,
+                        if active {
+                            Tab(0)
+                        } else {
+                            index.map_or(Tab(0), |i| Navigate(Next::Load(i)))
+                        },
+                        if active { 2 } else { 0 },
+                    )
+                    .padding(9)
+                    .width(Fill),
+                );
             }
-            let mut body = column![line].spacing(8);
-            if !doc.get("banner").is_empty() {
-                body = body.push(self.preview_image(doc, "banner", width - 50., 50.));
-            }
-            body = body.push(label(&item.name, 13));
-            list = list.push(
-                ctl(
-                    body,
-                    index.map_or(Tab(0), |i| Navigate(Next::Load(i))),
-                    if active { 4 } else { 5 },
-                )
-                .padding(11)
-                .width(Fill),
-            );
         }
         list = list
-            .push(btn(icon::copy, tr("Duplicate", "Dupliquer"), Duplicate, 0))
+            .push(row![
+                btn(icon::edit, tr("Edit", "Modifier"), Tab(0), 0),
+                btn(icon::copy, tr("Duplicate", "Dupliquer"), Duplicate, 0)
+            ])
+            .push(btn(
+                icon::folder,
+                tr("Move to folder", "Ranger dans un dossier"),
+                FolderField,
+                0,
+            ))
             .push(label(tr("Add an element", "Ajouter un élément"), 15));
         let tiles: [(&str, Glyph, Action); 6] = [
             ("note", icon::heading, Section("note")),
@@ -324,7 +459,13 @@ impl Editor {
         .into()
     }
     fn size_field(&self, key: &'static str, caption: &str) -> View<'_> {
-        let value = self.draft.design.size(key);
+        let value = if key == "note_size" {
+            self.draft.design.note_size()
+        } else if key == "social_size" {
+            self.draft.design.icon_size()
+        } else {
+            self.draft.design.size(key)
+        };
         let (min, max) = bounds(key);
         let unit = if matches!(key, "radius" | "banner_size") {
             "%"
@@ -398,7 +539,7 @@ impl Editor {
     fn content(&self) -> View<'_> {
         let mut form = column![].spacing(10);
         for key in [
-            "identity", "logo", "hand", "social", "banner", "button", "qr", "note", "legal",
+            "identity", "logo", "hand", "social", "banner", "button", "qr", "note", "eco", "legal",
         ] {
             let active = self.section == key || key == "identity" && self.section == "photo";
             form = form.push(
@@ -469,24 +610,118 @@ impl Editor {
                             form.push(btn(icon::plus, tr("Add field", "Ajouter un champ"), Add, 3));
                     }
                 }
-                "hand" | "logo" | "banner" => form = form.push(self.media(key)),
+                "hand" | "logo" => form = form.push(self.media(key)),
+                "banner" => {
+                    form = form
+                        .push(self.media(key))
+                        .push(text(tr("Banner link", "Lien de la bannière")).size(12))
+                        .push(
+                            azur_input("https://", self.draft.design.banner_url())
+                                .on_input(|v| Field("banner_url", v))
+                                .size(13)
+                                .padding(8),
+                        );
+                }
+                "eco" => {
+                    form=form.push(btn(icon::plus,tr("Save paper","Économiser le papier"),Field("eco",tr("Please consider the environment before printing this email.","Pensons à l’environnement. N’imprimez ce message que si nécessaire.").into()),3))
+                    .push(self.field("eco",tr("Custom message","Message personnalisé")))
+                    .push(btn(icon::trash,tr("Remove","Retirer"),Field("eco",String::new()),0));
+                }
                 "button" => {
                     form = form
                         .push(self.field("button", tr("Button label", "Libellé")))
-                        .push(self.field(
-                            "url",
-                            tr("Button and banner link", "Lien du bouton et de la bannière"),
-                        ))
+                        .push(self.field("url", tr("Button link", "Lien du bouton")))
                         .push(self.size_field("round", tr("Corners", "Arrondi")));
                 }
                 "social" => {
-                    for (id, name) in [
-                        ("instagram", "Instagram"),
-                        ("linkedin", "LinkedIn"),
-                        ("facebook", "Facebook"),
-                        ("youtube", "YouTube"),
+                    let doc = &self.draft.design;
+                    let mode = doc.get("social_mode");
+                    for choices in [
+                        [
+                            ("brand", tr("Brand", "Original")),
+                            ("black", tr("Black", "Noir")),
+                            ("white", tr("White", "Blanc")),
+                        ],
+                        [
+                            ("accent", tr("Accent", "Thème")),
+                            ("text", tr("Text", "Texte")),
+                            ("", ""),
+                        ],
                     ] {
-                        form = form.push(self.field(id, name));
+                        let mut controls = row![].spacing(4);
+                        for (id, caption) in choices.into_iter().filter(|(id, _)| !id.is_empty()) {
+                            controls = controls.push(ctl(
+                                text(caption).size(12),
+                                Field("social_mode", id.into()),
+                                if mode == id || mode.is_empty() && id == "text" {
+                                    2
+                                } else {
+                                    0
+                                },
+                            ));
+                        }
+                        form = form.push(controls);
+                    }
+                    let mut shapes = row![].spacing(4);
+                    for (id, caption) in [
+                        ("circle", tr("Round", "Rond")),
+                        ("square", tr("Square", "Carré")),
+                        ("plain", tr("Symbol", "Symbole")),
+                    ] {
+                        shapes = shapes.push(ctl(
+                            text(caption).size(12),
+                            Field("shape", id.into()),
+                            if doc.get("shape") == id { 2 } else { 0 },
+                        ));
+                    }
+                    form = form
+                        .push(shapes)
+                        .push(self.size_field("social_size", tr("Icon size", "Taille des icônes")));
+                    for network in social::NETWORKS
+                        .iter()
+                        .filter(|n| doc.fields.contains_key(n.key))
+                    {
+                        let id = network.key;
+                        form = form
+                            .push(
+                                row![
+                                    label(network.name, 13),
+                                    space(),
+                                    btn(icon::trash, "", RemoveNetwork(id), 0)
+                                ]
+                                .align_y(Center),
+                            )
+                            .push(
+                                azur_input("https://", doc.get(id))
+                                    .on_input(move |v| Field(id, v))
+                                    .padding(8)
+                                    .size(13),
+                            );
+                        if mode == "brand" {
+                            form = form.push(self.field(
+                                network.color_key,
+                                tr("Custom color (#RRGGBB)", "Couleur personnalisée (#RRGGBB)"),
+                            ));
+                        }
+                    }
+                    let available: Vec<_> = social::NETWORKS
+                        .iter()
+                        .filter(|n| !doc.fields.contains_key(n.key))
+                        .map(|n| n.name)
+                        .collect();
+                    if !available.is_empty() {
+                        form = form.push(
+                            pick_list(None::<&str>, available, |name: &&str| (*name).to_owned())
+                                .on_select(|name| {
+                                    social::NETWORKS
+                                        .iter()
+                                        .find(|n| n.name == name)
+                                        .map_or(Section("social"), |n| Field(n.key, String::new()))
+                                })
+                                .width(Fill)
+                                .text_size(13)
+                                .placeholder(tr("Add network", "Ajouter un réseau")),
+                        );
                     }
                 }
                 "qr" => {
@@ -494,7 +729,46 @@ impl Editor {
                         .push(self.field("qr", "URL (https://)"))
                         .push(self.size_field("qr_size", tr("Size", "Taille")));
                 }
-                _ => form = form.push(self.field(key, title(key))),
+                _ => {
+                    let doc = &self.draft.design;
+                    for (i, line) in doc.get(key).split('\n').enumerate() {
+                        form = form.push(
+                            row![
+                                azur_input(title(key), line)
+                                    .size(13)
+                                    .padding(8)
+                                    .on_input(move |s| TextLine(key, i, Some(s))),
+                                btn(icon::trash, "", TextLine(key, i, None), 0)
+                            ]
+                            .spacing(4)
+                            .align_y(Center),
+                        );
+                    }
+                    form = form.push(btn(
+                        icon::plus,
+                        tr("Add line", "Ajouter une ligne"),
+                        TextLine(key, usize::MAX, Some(String::new())),
+                        3,
+                    ));
+                    if key == "note" {
+                        form = form
+                            .push(self.size_field("note_size", tr("Text size", "Taille du texte")))
+                            .push(self.field(
+                                "note_color",
+                                tr("Text color (#RRGGBB)", "Couleur du texte (#RRGGBB)"),
+                            ))
+                            .push(flag(
+                                tr("Bold", "Gras"),
+                                "note_bold",
+                                doc.get("note_bold") == "yes",
+                            ))
+                            .push(flag(
+                                tr("Italic", "Italique"),
+                                "note_italic",
+                                doc.get("note_italic") == "yes",
+                            ));
+                    }
+                }
             }
         }
         form.into()
@@ -764,7 +1038,12 @@ impl Editor {
                     continue;
                 }
                 let media = document::MEDIA.contains(&key) || key == "qr";
-                let action = if media { Section(key) } else { Edit(Some(key)) };
+                let action =
+                    if media || key == "social" || self.draft.design.get(key).contains('\n') {
+                        Section(key)
+                    } else {
+                        Edit(Some(key))
+                    };
                 interactive = interactive.push(
                     iced::widget::pin(
                         mouse_area(Space::new().width(rect.width).height(rect.height))

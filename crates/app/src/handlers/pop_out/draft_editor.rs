@@ -212,7 +212,11 @@ impl ReadyApp {
         if row.account_id != loaded.draft.account_id || row.id != loaded.row_id {
             return Task::none();
         }
-        let mut state = ComposeState::from_local_draft(&self.sidebar.accounts, &loaded.draft);
+        let mut state = ComposeState::from_local_draft(
+            &self.sidebar.accounts,
+            &self.sidebar.shared_mailboxes,
+            &loaded.draft,
+        );
         if !row.is_local_draft {
             state.source_draft_thread = Some((row.account_id.clone(), row.id.clone()));
         }

@@ -4,9 +4,9 @@ use rtsk::provider::html_sanitizer::supported_template;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io::Cursor, sync::Arc};
 
-pub const TARGETS: [&str; 14] = [
+pub const TARGETS: [&str; 16] = [
     "name", "title", "phone", "email", "site", "company", "button", "photo", "banner", "hand",
-    "logo", "note", "legal", "qr",
+    "logo", "note", "legal", "qr", "social", "eco",
 ];
 pub const LAYOUTS: [&str; 6] = [
     "professional",
@@ -56,6 +56,9 @@ impl Default for Design {
                 ("font", "Arial"),
                 ("title_font", "Georgia"),
                 ("align", "left"),
+                ("social_mode", "brand"),
+                ("shape", "circle"),
+                ("banner_url", ""),
             ]
             .into_iter()
             .map(|(k, v)| (k.into(), v.into()))
@@ -96,6 +99,8 @@ pub fn bounds(key: &str) -> (u16, u16) {
         "round" => (0, 32),
         "qr_size" => (64, 180),
         "border" => (0, 6),
+        "social_size" => (14, 40),
+        "note_size" => (10, 28),
         _ => (0, 0),
     }
 }
@@ -163,6 +168,13 @@ impl Design {
     pub fn size(&self, key: &str) -> u16 {
         self.sizes.get(key).copied().unwrap_or_default()
     }
+    pub fn note_size(&self) -> u16 {
+        self.sizes
+            .get("note_size")
+            .copied()
+            .unwrap_or_else(|| self.size("size"))
+            .clamp(10, 28)
+    }
     pub fn preset(&mut self, layout: &str) {
         self.layout = layout.into();
         let (font, ink, accent, gap, title) = match layout {
@@ -209,6 +221,10 @@ impl Design {
                     | "site"
                     | "button"
                     | "url"
+                    | "banner_url"
+                    | "eco"
+                    | "shape"
+                    | "social_mode"
                     | "legal"
                     | "bold"
                     | "italic"
@@ -230,7 +246,11 @@ impl Design {
                 .extra
                 .iter()
                 .any(|(label, value)| label.len() > 150 || value.len() > 1024)
-            || self.fields.len() > 64
+            || self.fields.len() > 84
+            || !self.social_valid()
+            || (!self.get("note_color").is_empty() && !valid_color(self.get("note_color")))
+            || self.get("folder").chars().any(char::is_control)
+            || self.get("folder").chars().count() > 80
             || self.fields.iter().any(|(key, value)| {
                 key.len() > 40
                     || (value.len() > 4096 && !MEDIA.contains(&key.as_str()) && key != "source")
@@ -247,17 +267,9 @@ impl Design {
                 let (min, max) = bounds(key);
                 !(min..=max).contains(&self.size(key))
             })
-            || [
-                "site",
-                "url",
-                "linkedin",
-                "instagram",
-                "facebook",
-                "youtube",
-                "qr",
-            ]
-            .iter()
-            .any(|key| !self.get(key).is_empty() && !web(self.get(key)))
+            || ["site", "url", "banner_url", "qr"]
+                .iter()
+                .any(|key| !self.get(key).is_empty() && !web(self.get(key)))
             || !self.get("source").is_empty() && !supported_template(self.get("source"))
         {
             return Err(invalid());
@@ -284,33 +296,37 @@ impl Design {
         }
         Ok(())
     }
+    pub fn banner_url(&self) -> &str {
+        self.fields
+            .get("banner_url")
+            .map_or_else(|| self.get("url"), AsRef::as_ref)
+    }
     pub fn plain(&self) -> String {
         let mut parts = vec![];
         for key in &self.order {
             match key.as_str() {
                 "identity" => {
                     for item in [
-                        "name",
-                        "title",
-                        "company",
-                        "phone",
-                        "email",
-                        "site",
-                        "address",
-                        "linkedin",
-                        "instagram",
-                        "facebook",
-                        "youtube",
-                        "qr",
+                        "name", "title", "company", "phone", "email", "site", "address", "qr",
                     ] {
                         parts.push(self.get(item).to_owned());
+                    }
+                    for n in super::social::NETWORKS {
+                        parts.push(self.get(n.key).to_owned());
                     }
                     for (label, value) in &self.extra {
                         parts.push(format!("{} {}", label.trim(), value.trim()));
                     }
                 }
                 "button" => parts.push(format!("{} {}", self.get("button"), self.get("url"))),
-                "note" | "legal" => parts.push(self.get(key).to_owned()),
+                "note" => {
+                    parts.push(self.get(key).to_owned());
+                    parts.push(self.get("eco").to_owned());
+                }
+                "legal" => parts.push(self.get(key).to_owned()),
+                "banner" if !self.get("banner").is_empty() => {
+                    parts.push(self.banner_url().to_owned());
+                }
                 _ => {}
             }
         }
@@ -327,6 +343,28 @@ impl Design {
             .filter(|s| !s.trim().is_empty())
             .collect::<Vec<_>>()
             .join("\n")
+    }
+    // A partially typed link is fine in the editor, but must not silently disappear in mail.
+    pub fn check_ready(&self) -> Result<(), String> {
+        if !self.get("social_mode").is_empty()
+            && super::social::NETWORKS.iter().any(|network| {
+                self.fields.contains_key(network.key) && self.get(network.key).is_empty()
+            })
+        {
+            return Err(tr(
+                "Add a link or remove the unused social network.",
+                "Ajoutez un lien ou retirez le réseau social inutilisé.",
+            )
+            .into());
+        }
+        if (!self.get("button").is_empty() && self.get("url").is_empty())
+            || (self.get("source").is_empty()
+                && MEDIA.iter().all(|key| self.get(key).is_empty())
+                && self.plain().trim().is_empty())
+        {
+            return Err(invalid());
+        }
+        Ok(())
     }
     pub fn render(&self, dark: bool, mobile: bool) -> Result<String, String> {
         self.compose(dark, mobile, false)
@@ -421,22 +459,9 @@ impl Design {
         for (label, value) in &self.extra {
             contacts.push(format!("<b>{}</b> {}", escape(label), escape(value)));
         }
-        let mut socials = Vec::new();
-        for (key, label) in [
-            ("linkedin", "LinkedIn"),
-            ("instagram", "Instagram"),
-            ("facebook", "Facebook"),
-            ("youtube", "YouTube"),
-        ] {
-            if !self.get(key).is_empty() {
-                socials.push(link(self.get(key), label, key));
-            }
-        }
+        let socials = self.social_html(accent)?;
         let mut brand = img("logo");
-        for (field, item) in [
-            ("company", get("company")),
-            ("social", socials.join(" &nbsp; ")),
-        ] {
+        for (field, item) in [("company", get("company")), ("social", socials)] {
             if !item.is_empty() {
                 brand.push_str(&format!("<div{}>{item}</div>", marker(field)));
             }
@@ -516,8 +541,11 @@ impl Design {
                 "identity" => block(std::mem::take(&mut inner)),
                 "banner" => {
                     let banner = img("banner");
-                    if !banner.is_empty() && !self.get("url").is_empty() {
-                        block(format!(r#"<a href="{}">{banner}</a>"#, get("url")));
+                    if !banner.is_empty() && !self.banner_url().is_empty() {
+                        block(format!(
+                            r#"<a href="{}">{banner}</a>"#,
+                            escape(self.banner_url())
+                        ));
                     } else {
                         block(banner);
                     }
@@ -532,12 +560,49 @@ impl Design {
                         get("button")
                     ));
                 }
+                "note"
+                    if !self.get("note").is_empty()
+                        && (self.sizes.contains_key("note_size")
+                            || !self.get("note_color").is_empty()
+                            || self.get("note_bold") == "yes"
+                            || self.get("note_italic") == "yes") =>
+                {
+                    let color = if self.get("note_color").is_empty() || dark {
+                        ink
+                    } else {
+                        self.get("note_color")
+                    };
+                    let bold = if self.get("note_bold") == "yes" {
+                        "bold"
+                    } else {
+                        "normal"
+                    };
+                    let italic = if self.get("note_italic") == "yes" {
+                        "italic"
+                    } else {
+                        "normal"
+                    };
+                    block(format!(
+                        r#"<div{} style="color:{color};font-size:{}px;font-weight:{bold};font-style:{italic}">{}</div>"#,
+                        marker("note"),
+                        self.note_size(),
+                        get("note").replace('\n', "<br>")
+                    ));
+                }
                 "legal" | "note" if !self.get(kind).is_empty() => block(format!(
                     "<div{}>{}</div>",
                     marker(kind),
                     get(kind).replace('\n', "<br>")
                 )),
                 _ => {}
+            }
+            if kind == "note" && !self.get("eco").is_empty() {
+                block(format!(
+                    r#"<div{} style="color:{accent};font-size:{}px">{}</div>"#,
+                    marker("eco"),
+                    size.saturating_sub(2).max(10),
+                    get("eco").replace('\n', "<br>")
+                ));
             }
         }
         html.push_str("</table>");

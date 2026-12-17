@@ -14,6 +14,9 @@ use super::types::{
     ComposeTokenDrag, RecipientField, TokenContextMenuState,
 };
 
+// Only serialized by draft_html. The outgoing body never includes this preference.
+const MANUAL_SIGNATURE: &str = "<!--courly-manual-signature-->";
+
 /// A translation of the text being written, asked for and not yet back.
 pub struct PendingTranslation {
     /// Its request number.
@@ -194,6 +197,8 @@ pub struct ComposeState {
     pub y: Option<f32>,
 
     // Signature tracking
+    pub signature_menu: bool,
+    pub manual_signature: bool,
     pub active_signature_id: Option<String>,
     pub pending_signature: Option<uuid::Uuid>,
     pub signature_separator_index: Option<usize>,
@@ -315,6 +320,8 @@ impl ComposeState {
             format_bar: crate::ui::widgets::FormatBarState::default(),
             emoji_picker_query: String::new(),
             emoji_picker_category: EmojiCategory::Smileys,
+            signature_menu: false,
+            manual_signature: false,
             pending_signature: None,
             active_signature_id: None,
             signature_separator_index: None,
@@ -356,24 +363,40 @@ impl ComposeState {
     /// the signature boundary is.
     pub fn from_local_draft(
         accounts: &[db::Account],
+        shared: &[db::SharedMailbox],
         draft: &rtsk::db::types::DbLocalDraft,
     ) -> Self {
         let send_uncertain = crate::APP_DATA_DIR
             .get()
             .is_some_and(|root| crate::draft_files::submission_pending(root, &draft.id));
-        let from_accounts = accounts_to_info(accounts);
-        let from_account = from_accounts
+        let mut from_accounts = accounts_to_info(accounts);
+        let saved_email = draft
+            .from_email
+            .as_deref()
+            .map(str::trim)
+            .filter(|email| !email.is_empty());
+        // Shared mailboxes and their parent use the same authentication id.
+        let mut from_account = from_accounts
             .iter()
-            .find(|a| a.id == draft.account_id)
-            .or_else(|| {
-                from_accounts.iter().find(|a| {
-                    draft
-                        .from_email
-                        .as_ref()
-                        .is_some_and(|email| a.email.eq_ignore_ascii_case(email))
-                })
+            .find(|a| {
+                a.id == draft.account_id
+                    && saved_email.is_none_or(|email| a.email.eq_ignore_ascii_case(email))
             })
             .cloned();
+        if from_account.is_none()
+            && let Some(email) = saved_email
+            && let Some(parent) = from_accounts.iter().find(|a| a.id == draft.account_id)
+            && let Some(mailbox) = shared.iter().find(|m| {
+                m.account_id == parent.id
+                    && m.revoked_at.is_none()
+                    && m.mailbox_id.eq_ignore_ascii_case(email)
+            })
+        {
+            let identity =
+                Self::shared_identity(&parent.id, &mailbox.mailbox_id, parent.provider.clone());
+            from_accounts.insert(0, identity.clone());
+            from_account = Some(identity);
+        }
 
         let to = csv_to_token_input(draft.to_addresses.as_deref());
         let cc = csv_to_token_input(draft.cc_addresses.as_deref());
@@ -381,7 +404,14 @@ impl ComposeState {
         let show_cc = !cc.tokens.is_empty();
         let show_bcc = !bcc.tokens.is_empty();
 
-        let parts = draft.body_html.as_deref().map(split_draft_html);
+        let manual_signature = draft
+            .body_html
+            .as_deref()
+            .is_some_and(|html| html.starts_with(MANUAL_SIGNATURE));
+        let parts = draft
+            .body_html
+            .as_deref()
+            .map(|html| split_draft_html(html.strip_prefix(MANUAL_SIGNATURE).unwrap_or(html)));
         let body = parts
             .as_ref()
             .map(|p| p.editor_html)
@@ -470,6 +500,8 @@ impl ComposeState {
             format_bar: crate::ui::widgets::FormatBarState::default(),
             emoji_picker_query: String::new(),
             emoji_picker_category: EmojiCategory::Smileys,
+            signature_menu: false,
+            manual_signature,
             pending_signature: None,
             active_signature_id: draft.signature_id.clone(),
             signature_separator_index,
@@ -591,15 +623,23 @@ impl ComposeState {
             .find(|a| a.id == parent_account_id)
             .map(|a| a.provider.clone())
             .unwrap_or_else(|| "graph".to_string());
-        let shared_info = AccountInfo {
+        let shared_info = Self::shared_identity(parent_account_id, shared_email, parent_provider);
+        self.from_accounts.insert(0, shared_info.clone());
+        self.from_account = Some(shared_info);
+    }
+
+    fn shared_identity(
+        parent_account_id: &str,
+        shared_email: &str,
+        parent_provider: String,
+    ) -> AccountInfo {
+        AccountInfo {
             id: parent_account_id.to_string(),
             email: shared_email.to_string(),
             display_name: None,
             account_name: Some(t!("compose.shared_mailbox", email = shared_email).into_owned()),
             provider: parent_provider,
-        };
-        self.from_accounts.insert(0, shared_info.clone());
-        self.from_account = Some(shared_info);
+        }
     }
 
     /// Plain text authored by the user, excluding any signature (both the
@@ -658,11 +698,15 @@ impl ComposeState {
 
     /// HTML persisted for a draft, signature and quoted original included.
     pub fn draft_html(&self) -> String {
-        draft_html(
+        let mut html = draft_html(
             &self.body.to_html(),
             self.signature.as_ref(),
             self.quote.as_ref(),
-        )
+        );
+        if self.manual_signature {
+            html.insert_str(0, MANUAL_SIGNATURE);
+        }
+        html
     }
 
     /// Returns true if the compose body has user content beyond the

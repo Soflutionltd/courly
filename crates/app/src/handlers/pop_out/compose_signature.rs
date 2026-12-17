@@ -43,6 +43,38 @@ impl ReadyApp {
         self.resolve_compose_signature(window_id)
     }
 
+    pub(crate) fn set_draft_signature(
+        &mut self,
+        window_id: iced::window::Id,
+        account: &str,
+        email: &str,
+        signature_id: Option<String>,
+        signature_html: Option<String>,
+    ) -> Task<Message> {
+        let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id) else {
+            return Task::none();
+        };
+        if state.sending
+            || !state
+                .from_account
+                .as_ref()
+                .is_some_and(|a| a.id == account && a.email.eq_ignore_ascii_case(email))
+        {
+            return Task::none();
+        }
+        let request = uuid::Uuid::new_v4();
+        state.signature_menu = false;
+        state.manual_signature = true;
+        state.pending_signature = Some(request);
+        self.handle_pop_out_message(
+            window_id,
+            PopOutMessage::Compose(ComposeMessage::SignatureResolved {
+                request,
+                signature_id,
+                signature_html,
+            }),
+        )
+    }
     /// Resolve the default signature for the current From account of a
     /// compose window and dispatch a `SignatureResolved` message.
     ///
@@ -56,6 +88,9 @@ impl ReadyApp {
             return Task::none();
         };
 
+        if state.manual_signature {
+            return Task::none();
+        }
         state.signature = None;
         state.active_signature_id = None;
         state.pending_signature = None;

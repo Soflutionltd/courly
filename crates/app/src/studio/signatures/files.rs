@@ -28,6 +28,9 @@ impl Format {
     }
     pub(super) fn serialize(self, doc: &Design) -> Result<String, String> {
         doc.validate()?;
+        if matches!(self, Self::Html | Self::Text) {
+            doc.check_ready()?;
+        }
         match self {
             Self::Html => Ok(format!(
                 "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>{}</body></html>",

@@ -36,6 +36,13 @@ pub fn run_signature_preview() -> iced::Result {
         doc.put("phone", "01 99 00 12 34");
         doc.put("button", "Prendre rendez-vous");
         doc.put("url", "https://example.com/contact");
+        doc.put("folder", "Studio");
+        doc.put(
+            "eco",
+            "Pensons à l’environnement. N’imprimez ce message que si nécessaire.",
+        );
+        doc.put("banner_url", "https://example.com/projects");
+        doc.put("whatsapp", "https://example.com/chat");
         doc.put("instagram", "https://example.com/photos");
         let fixture: Value = serde_json::from_str(
             &std::fs::read_to_string("extensions/templates/studio.json").expect("preview art"),
@@ -170,7 +177,9 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
             pixels
                 .save(folder.join(format!(
                     "{}.png",
-                    ["editor", "resize", "style", "rules", "mobile", "close"][state.step]
+                    [
+                        "editor", "resize", "style", "rules", "mobile", "close", "social"
+                    ][state.step]
                 )))
                 .expect("capture");
             let editor = &mut state.editor;
@@ -188,6 +197,12 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 }
                 4 => {
                     editor.pending = Some(Next::Close);
+                }
+                5 => {
+                    editor.pending = None;
+                    editor.mobile = false;
+                    editor.dark = false;
+                    editor.section = "social";
                 }
                 _ => return window::close(id).chain(iced::exit()),
             }

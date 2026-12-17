@@ -194,7 +194,11 @@ impl ReadyApp {
                 return Task::none();
             }
         };
-        let mut state = ComposeState::from_local_draft(&self.sidebar.accounts, &draft);
+        let mut state = ComposeState::from_local_draft(
+            &self.sidebar.accounts,
+            &self.sidebar.shared_mailboxes,
+            &draft,
+        );
         apply_compose_detail(&mut state, detail);
         self.open_local_draft(state)
     }
