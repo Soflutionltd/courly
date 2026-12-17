@@ -436,6 +436,9 @@ impl ReadyApp {
     }
 
     pub(crate) fn handle_search_query_changed(&mut self, query: String) -> Task<Message> {
+        if !query.trim().is_empty() && self.visible_reader().is_some() {
+            self.side_panel.active_reader = None;
+        }
         let navigation = if self.side_panel.studio.open && !query.trim().is_empty() {
             self.update(Message::SetAppMode(crate::app::AppMode::Mail))
         } else if self.show_settings && !query.trim().is_empty() {

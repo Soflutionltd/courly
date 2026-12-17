@@ -186,6 +186,8 @@ fn extension_glyph<'a>(active: bool, size: f32) -> Element<'a, Message> {
 
 #[derive(Default)]
 pub struct WorkspaceTabs<'a> {
+    pub readers: Vec<(iced::window::Id, &'a str)>,
+    pub reader: Option<iced::window::Id>,
     pub drafts: Vec<(iced::window::Id, &'a str)>,
     pub current: Option<iced::window::Id>,
     pub library: bool,
@@ -227,7 +229,8 @@ pub fn workspace_bar<'a>(
         let mut group = row![].align_y(Alignment::Center).spacing(SPACE_XXS);
         let editing = studio.is_some_and(|(active, _)| active);
         let mut tabs = Vec::new();
-        let mail = !editing && !library && mode == AppMode::Mail;
+        let mail_visible = !editing && !library && mode == AppMode::Mail;
+        let mail = mail_visible && workspace.reader.is_none();
         let inbox = t!("main.folder.inbox");
         let other_folder = !folder.is_empty() && folder != inbox.as_ref() && !composing;
         tabs.push((
@@ -258,6 +261,20 @@ pub fn workspace_bar<'a>(
                 mail && workspace.current == Some(id),
                 Message::SidePanel(Panel::SelectDraft(id)),
                 Some(Message::SidePanel(Panel::CloseDraft(id))),
+            ));
+        }
+        for &(id, subject) in &workspace.readers {
+            let name = if subject.trim().is_empty() {
+                t!("main.no_subject")
+            } else {
+                std::borrow::Cow::Borrowed(subject)
+            };
+            tabs.push((
+                icon::mail(),
+                name,
+                mail_visible && workspace.reader == Some(id),
+                Message::SidePanel(Panel::SelectReader(id)),
+                Some(Message::SidePanel(Panel::CloseReader(id))),
             ));
         }
         if workspace.library || library {

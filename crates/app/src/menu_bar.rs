@@ -752,11 +752,39 @@ pub(crate) fn events() -> iced::Subscription<Message> {
     })
 }
 
+fn needs_mail_selection(command: CommandId) -> bool {
+    use CommandId as C;
+    matches!(
+        command,
+        C::ComposeForward
+            | C::ComposeReply
+            | C::ComposeReplyAll
+            | C::EmailAddLabel
+            | C::EmailArchive
+            | C::EmailBlockSender
+            | C::EmailMarkRead
+            | C::EmailMoveToFolder
+            | C::EmailMute
+            | C::EmailPermanentDelete
+            | C::EmailPin
+            | C::EmailSelectAll
+            | C::EmailSnooze
+            | C::EmailSpam
+            | C::EmailStar
+            | C::EmailTrash
+            | C::EmailUnsubscribe
+            | C::NavNext
+            | C::NavPrev
+            | C::AppOpenPalette
+    )
+}
+
 /// What the menu needs to know about the app, read once per refresh.
 struct Snapshot {
     commands: CommandContext,
     folder: Option<SelectedFolder>,
     compose: Option<iced::window::Id>,
+    reader: Option<iced::window::Id>,
     busy: bool,
 }
 
@@ -803,6 +831,7 @@ impl ReadyApp {
             commands: crate::command_dispatch::build_context(self),
             folder: self.sidebar.selected_folder(),
             compose: self.active_compose(),
+            reader: self.reader_for_window(self.focused_window),
             busy: self.folder_dialog.is_some()
                 || (self.side_panel.library_open && self.focused_window == self.main_window_id),
         };
@@ -858,6 +887,14 @@ impl ReadyApp {
         let own_folder = snapshot.folder.as_ref().is_some_and(|f| f.own);
         match action {
             MenuAction::Command(id) => {
+                if let Some(reader) = snapshot.reader {
+                    state.enabled &= Self::reader_command(reader, id).is_some();
+                    return state;
+                }
+                if self.focused_window != self.main_window_id && needs_mail_selection(id) {
+                    state.enabled = false;
+                    return state;
+                }
                 state.enabled &= self
                     .registry
                     .get(id)
@@ -924,7 +961,18 @@ impl ReadyApp {
         };
         let folder = self.sidebar.selected_folder();
         match action {
-            MenuAction::Command(command) => self.update(Message::ExecuteCommand(command)),
+            MenuAction::Command(command) => {
+                if let Some(id) = self.reader_for_window(self.focused_window) {
+                    return match Self::reader_command(id, command) {
+                        Some(action) => self.update(action),
+                        None => Task::none(),
+                    };
+                }
+                if self.focused_window != self.main_window_id && needs_mail_selection(command) {
+                    return Task::none();
+                }
+                self.update(Message::ExecuteCommand(command))
+            }
             MenuAction::Settings(tab) => self.open_settings(tab),
             MenuAction::CheckForUpdates => {
                 let refresh = self.open_settings(Tab::About);

@@ -1010,6 +1010,9 @@ impl ReadyApp {
                 self.update(Message::SetAppMode(target))
             }
             Message::SetAppMode(mode) => {
+                if mode == AppMode::Mail {
+                    self.side_panel.active_reader = None;
+                }
                 self.side_panel.tab_menu = false;
                 self.side_panel.studio.open = false;
                 self.side_panel.library_open = false;

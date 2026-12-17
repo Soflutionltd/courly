@@ -230,6 +230,36 @@ impl ReadyApp {
         )
     }
 
+    pub(crate) fn reader_for_window(&self, window: iced::window::Id) -> Option<iced::window::Id> {
+        if window == self.main_window_id {
+            return self.visible_reader().map(|(id, _)| id);
+        }
+        matches!(
+            self.pop_out_windows.get(&window),
+            Some(PopOutWindow::MessageView(_))
+        )
+        .then_some(window)
+    }
+
+    pub(crate) fn visible_reader(
+        &self,
+    ) -> Option<(iced::window::Id, &pop_out::message_view::MessageViewState)> {
+        let id = self.side_panel.active_reader?;
+        if self.app_mode != AppMode::Mail
+            || self.show_settings
+            || self.side_panel.studio.open
+            || self.side_panel.library_open
+            || self.add_account_wizard.is_some()
+            || !ui::theme::azur::active(&self.theme())
+        {
+            return None;
+        }
+        let PopOutWindow::MessageView(view) = self.pop_out_windows.get(&id)? else {
+            return None;
+        };
+        Some((id, view))
+    }
+
     /// The whole main window below any modal: title bar with search, app
     /// rail, and the floating panes for the current mode.
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
@@ -298,12 +328,21 @@ impl ReadyApp {
                 self.commitment_list.is_some(),
             )
         };
+        let reader = self.visible_reader();
         let body: Element<'_, Message> = if let Some(editor) = studio.view(self.window.width) {
             editor
         } else if library {
             ui::side_panel::library::view(&self.settings, &self.side_panel.catalog_view, composing)
         } else if self.show_settings {
             pane(self.settings.view().map(Message::Settings))
+        } else if let Some((id, state)) = reader {
+            iced::widget::keyed_column([(
+                id,
+                pop_out::message_view::view_message_window(id, state),
+            )])
+            .height(Length::Fill)
+            .width(Length::Fill)
+            .into()
         } else {
             match self.app_mode {
                 AppMode::Calendar => pane(
@@ -338,6 +377,18 @@ impl ReadyApp {
                 .collect();
             drafts.sort_unstable_by_key(|(id, _)| *id);
             let tabs = ui::chrome::WorkspaceTabs {
+                readers: self
+                    .side_panel
+                    .reading_tabs
+                    .iter()
+                    .filter_map(|&id| {
+                        let PopOutWindow::MessageView(view) = self.pop_out_windows.get(&id)? else {
+                            return None;
+                        };
+                        Some((id, view.subject.as_deref().unwrap_or_default()))
+                    })
+                    .collect(),
+                reader: reader.map(|(id, _)| id),
                 drafts,
                 current: self.inline_compose,
                 library: self.side_panel.library_tab,

@@ -86,6 +86,7 @@ impl ReadyApp {
                     Some(window_id)
                 } else if self.app_mode == AppMode::Mail
                     && !self.show_settings
+                    && self.visible_reader().is_none()
                     && self.add_account_wizard.is_none()
                     && self.folder_dialog.is_none()
                     && self.pending_chord.is_none()
@@ -347,6 +348,30 @@ impl ReadyApp {
             && (!command_dispatch::has_command_modifier(&modifiers)
                 || is_text_editing_chord(key, modifiers))
         {
+            return Task::none();
+        }
+
+        // Never run list actions on a hidden selection behind a reader.
+        if let Some(id) = self.reader_for_window(window_id) {
+            if *key == Key::Named(Named::Escape)
+                || (key.as_ref() == Key::Character("w")
+                    && modifiers == iced::keyboard::Modifiers::COMMAND)
+            {
+                return if window_id == self.main_window_id {
+                    self.close_reading_tab(id)
+                } else {
+                    self.handle_window_close(id)
+                };
+            }
+            if is_plain_delete_key(key, modifiers) {
+                return self.dispatch_pop_out_action(id, MailActionIntent::Trash);
+            }
+            if let Some(chord) = command_dispatch::iced_key_to_chord(key, &modifiers)
+                && let ResolveResult::Command(command) = self.binding_table.resolve_chord(&chord)
+                && let Some(action) = Self::reader_command(id, command)
+            {
+                return self.update(action);
+            }
             return Task::none();
         }
 

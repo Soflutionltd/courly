@@ -71,6 +71,8 @@ impl ReadyApp {
                 Task::none()
             }
             SidePanelMessage::DismissTabs => Task::none(),
+            SidePanelMessage::SelectReader(id) => self.select_reading_tab(id),
+            SidePanelMessage::CloseReader(id) => self.close_reading_tab(id),
             SidePanelMessage::SelectDraft(id) => self.select_draft_tab(id),
             SidePanelMessage::CloseDraft(id) => self.close_draft_tab(id),
             SidePanelMessage::CloseCalendar => {

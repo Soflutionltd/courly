@@ -17,7 +17,7 @@ impl ReadyApp {
         let mut compose_windows = self.legacy_draft_files.clone();
         let mut calendar_window = None;
         for (&id, window) in &self.pop_out_windows {
-            if Some(id) == self.inline_compose {
+            if Some(id) == self.inline_compose || self.side_panel.reading_tabs.contains(&id) {
                 continue;
             }
             match window {

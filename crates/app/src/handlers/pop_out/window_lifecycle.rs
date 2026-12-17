@@ -12,6 +12,85 @@ use crate::ui::thread_list::ThreadListMessage;
 use crate::{AppMode, Message, ReadyApp};
 
 impl ReadyApp {
+    // A detached view has its own message target. Never fall back to the
+    // inbox selection when there is no equivalent action in that view.
+    pub(crate) fn reader_command(
+        id: iced::window::Id,
+        command: cmdk::CommandId,
+    ) -> Option<Message> {
+        use cmdk::CommandId as Command;
+        let action = match command {
+            Command::ComposeNew => return Some(Message::Compose),
+            Command::AppSearch => return Some(Message::FocusSearch),
+            Command::ComposeReply => MessageViewMessage::Reply,
+            Command::ComposeReplyAll => MessageViewMessage::ReplyAll,
+            Command::ComposeForward => MessageViewMessage::Forward,
+            Command::EmailTrash => MessageViewMessage::Delete,
+            Command::EmailArchive => MessageViewMessage::Archive,
+            Command::EmailPrint => MessageViewMessage::Print,
+            _ => return None,
+        };
+        Some(Message::PopOut(
+            id,
+            crate::pop_out::PopOutMessage::MessageView(action),
+        ))
+    }
+
+    // A reader shares the detached view's loading, actions and attachment logic.
+    // Its unique ID never names a native window.
+    pub(crate) fn open_reading_tab(&mut self) -> Task<Message> {
+        let Some(msg) = self.reading_pane.thread_messages.first().cloned() else {
+            return Task::none();
+        };
+        if let Some(id) = self.side_panel.reading_tabs.iter().copied().find(|id| {
+            matches!(self.pop_out_windows.get(id), Some(PopOutWindow::MessageView(view))
+                if view.account_id == msg.account_id && view.message_id == msg.id)
+        }) {
+            return self.select_reading_tab(id);
+        }
+        if !self.release_inline_compose() {
+            return Task::none();
+        }
+        let generation = self.next_pop_out_generation();
+        let state = MessageViewState::from_thread_message(
+            &msg,
+            generation,
+            Some(self.sidebar.selection.clone()),
+            self.settings.default_rendering_mode,
+            self.reading_pane.sender_warning_of(&msg.id).cloned(),
+        );
+        let id = iced::window::Id::unique();
+        self.pop_out_windows
+            .insert(id, PopOutWindow::MessageView(Box::new(state)));
+        self.side_panel.reading_tabs.push(id);
+        let show = self.select_reading_tab(id);
+        let load =
+            self.dispatch_message_view_loads(id, generation, msg.account_id, msg.id, Task::none());
+        Task::batch([show, load])
+    }
+
+    pub(crate) fn select_reading_tab(&mut self, id: iced::window::Id) -> Task<Message> {
+        if !self.side_panel.reading_tabs.contains(&id)
+            || !matches!(
+                self.pop_out_windows.get(&id),
+                Some(PopOutWindow::MessageView(_))
+            )
+            || !self.release_inline_compose()
+        {
+            return Task::none();
+        }
+        let show = self.show_mail_view();
+        self.side_panel.active_reader = Some(id);
+        show
+    }
+
+    pub(crate) fn close_reading_tab(&mut self, id: iced::window::Id) -> Task<Message> {
+        if self.side_panel.remove_reader(id) {
+            self.pop_out_windows.remove(&id);
+        }
+        Task::none()
+    }
+
     /// Open a message view pop-out for the message at `message_index` in the
     /// reading pane's thread messages list.
     pub(crate) fn open_message_view_window(&mut self, message_index: usize) -> Task<Message> {
@@ -230,6 +309,7 @@ impl ReadyApp {
         if !self.release_inline_compose() {
             return Task::none();
         }
+        self.side_panel.active_reader = None;
         state.inline = true;
         state.show_cc |= self.settings.compose_always_show_cc;
         state.request_read_receipt = self.settings.compose_request_read_receipt;
@@ -373,6 +453,9 @@ impl ReadyApp {
     /// Remove a compose and close its window; an inline compose just leaves
     /// the reading pane.
     pub(crate) fn close_compose(&mut self, id: iced::window::Id) -> Task<Message> {
+        if self.side_panel.reading_tabs.contains(&id) {
+            return self.close_reading_tab(id);
+        }
         let inline =
             matches!(self.pop_out_windows.remove(&id), Some(PopOutWindow::Compose(s)) if s.inline);
         if self.inline_compose == Some(id) {
@@ -501,7 +584,8 @@ impl ReadyApp {
         let state = ComposeState::new_reply(&self.sidebar.accounts, &mode, &source);
         let thread_id = mv.thread_id.clone();
 
-        let show = self.show_thread_in_main_window(&thread_id);
+        let account_id = mv.account_id.clone();
+        let show = self.show_thread_in_main_window(&account_id, &thread_id);
         let compose = self.open_inline_compose(state, mode);
         Task::batch([show, compose, iced::window::gain_focus(self.main_window_id)])
     }
@@ -509,13 +593,13 @@ impl ReadyApp {
     /// Put the main window on a conversation so its inline compose shows.
     /// A conversation missing from the list leaves nothing selected, and the
     /// reading pane then shows the compose on its own.
-    fn show_thread_in_main_window(&mut self, thread_id: &str) -> Task<Message> {
+    fn show_thread_in_main_window(&mut self, account_id: &str, thread_id: &str) -> Task<Message> {
         let mode = self.show_mail_view();
         let select = match self
             .thread_list
             .threads
             .iter()
-            .position(|thread| thread.id == thread_id)
+            .position(|thread| thread.account_id == account_id && thread.id == thread_id)
         {
             Some(idx) => self.handle_thread_list(ThreadListMessage::SelectThread(idx)),
             None => {
@@ -528,6 +612,7 @@ impl ReadyApp {
 
     /// Leave settings and the calendar so the reading pane is on screen.
     pub(crate) fn show_mail_view(&mut self) -> Task<Message> {
+        self.side_panel.active_reader = None;
         self.side_panel.studio.open = false;
         self.side_panel.library_open = false;
         if self.active_chat.take().is_some() {
@@ -596,4 +681,19 @@ impl ReadyApp {
     ) -> rtsk::generation::GenerationToken<rtsk::generation::PopOut> {
         self.pop_out_generation.next()
     }
+}
+
+#[test]
+fn reader_commands_cannot_fall_back_to_the_hidden_inbox() {
+    let id = iced::window::Id::unique();
+    for command in [
+        cmdk::CommandId::EmailTrash,
+        cmdk::CommandId::EmailArchive,
+        cmdk::CommandId::ComposeReply,
+    ] {
+        assert!(
+            matches!(ReadyApp::reader_command(id, command), Some(Message::PopOut(target, _)) if target == id)
+        );
+    }
+    assert!(ReadyApp::reader_command(id, cmdk::CommandId::EmailPermanentDelete).is_none());
 }

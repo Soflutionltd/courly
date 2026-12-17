@@ -15,6 +15,7 @@ use crate::{Message, ReadyApp};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RowMessageAction {
     Open,
+    OpenTab,
     Reply,
     ReplyAll,
     Forward,
@@ -102,7 +103,7 @@ impl ReadyApp {
             enabled: self.is_command_available(delete_id),
         };
 
-        let main = vec![
+        let mut main = vec![
             plain(
                 RowMenuItem::Open,
                 t!("main.row_menu.open"),
@@ -271,6 +272,16 @@ impl ReadyApp {
             ),
         ];
 
+        if crate::ui::theme::azur::active(&self.theme()) {
+            main.insert(
+                1,
+                plain(
+                    RowMenuItem::OpenTab,
+                    t!("main.row_menu.open_tab"),
+                    single && thread.is_some(),
+                ),
+            );
+        }
         RowMenuPages {
             main,
             snooze,
@@ -281,6 +292,7 @@ impl ReadyApp {
 
     pub(crate) fn handle_row_menu_picked(&mut self, item: RowMenuItem) -> Task<Message> {
         match item {
+            RowMenuItem::OpenTab => self.run_or_hold_row_action(RowMessageAction::OpenTab),
             RowMenuItem::Open => self.run_or_hold_row_action(RowMessageAction::Open),
             RowMenuItem::Reply => self.run_or_hold_row_action(RowMessageAction::Reply),
             RowMenuItem::ReplyAll => self.run_or_hold_row_action(RowMessageAction::ReplyAll),
@@ -366,6 +378,7 @@ impl ReadyApp {
     /// Messages are newest first: index 0 is the latest one.
     fn run_row_message_action(&mut self, action: RowMessageAction) -> Task<Message> {
         match action {
+            RowMessageAction::OpenTab => self.open_reading_tab(),
             RowMessageAction::Open => self.open_message_view_window(0),
             RowMessageAction::Reply => self.handle_compose_action(&ComposeAction::Reply),
             RowMessageAction::ReplyAll => self.handle_compose_action(&ComposeAction::ReplyAll),

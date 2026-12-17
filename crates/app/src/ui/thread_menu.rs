@@ -24,6 +24,7 @@ pub enum RowMenuPage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowMenuItem {
     Open,
+    OpenTab,
     Reply,
     ReplyAll,
     Forward,

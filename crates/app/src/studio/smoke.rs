@@ -147,7 +147,8 @@ struct Preview {
     ),
     id: window::Id,
     composer: crate::pop_out::compose::ComposeState,
-    draft_ids: [window::Id; 2],
+    reader: crate::pop_out::message_view::MessageViewState,
+    draft_ids: [window::Id; 3],
     settings: crate::ui::settings::Settings,
     library: crate::ui::side_panel::library::Browser,
     editor: Workspace,
@@ -176,6 +177,18 @@ pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> 
             size: Size::new(1500., 960.),
             ..Default::default()
         });
+        let mail = mail_sample();
+        let mut reader = crate::pop_out::message_view::MessageViewState::from_thread_message(
+            &mail.1.thread_messages[0],
+            rtsk::generation::GenerationCounter::new().next(),
+            None,
+            crate::pop_out::message_view::RenderingMode::PlainText,
+            None,
+        );
+        reader.subject = Some("Project update".into());
+        reader
+            .body_text
+            .clone_from(&mail.1.thread_messages[0].body_text);
         (
             Preview {
                 id,
@@ -183,14 +196,16 @@ pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> 
                 composer: {
                     let mut compose = crate::pop_out::compose::ComposeState::new(&[]);
                     compose.inline = true;
+                    compose.ai_enabled = true;
                     compose.subject = "Summer schedule".into();
                     compose
                 },
-                draft_ids: [window::Id::unique(), window::Id::unique()],
+                draft_ids: std::array::from_fn(|_| window::Id::unique()),
                 settings: Default::default(),
                 library: Default::default(),
                 sidebar: folder_sample(),
-                mail: mail_sample(),
+                mail,
+                reader,
                 step: 0,
                 folder: folder.clone(),
             },
@@ -250,6 +265,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 "draft-tabs",
                 "tab-menu",
                 "extension-store",
+                "reader-tab",
             ];
             assert!(
                 frame
@@ -406,7 +422,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                         FolderZone::Before,
                     ));
                 }
-                13..=15 => {}
+                13..=16 => {}
                 _ => {
                     return window::resize(id, Size::new(900., 640.))
                         .chain(window::close(id))
@@ -444,7 +460,9 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
                 (state.draft_ids[0], &state.composer.subject),
                 (state.draft_ids[1], ""),
             ],
-            current: Some(state.draft_ids[0]),
+            readers: vec![(state.draft_ids[2], "Project update")],
+            reader: (state.step == 17).then_some(state.draft_ids[2]),
+            current: (state.step != 17).then_some(state.draft_ids[0]),
             calendar: true,
             library: true,
             menu: state.step == 15,
@@ -464,7 +482,9 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
     .map(|_| Tick::Ready);
     if state.step >= 14 {
         let rail = chrome::rail(crate::app::AppMode::Mail, false, false, extensions, true);
-        let body = if extensions {
+        let body = if state.step == 17 {
+            crate::pop_out::message_view::view_message_window(state.draft_ids[2], &state.reader)
+        } else if extensions {
             crate::ui::side_panel::library::view(&state.settings, &state.library, true)
         } else {
             crate::pop_out::compose::view_compose_window(

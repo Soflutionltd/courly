@@ -40,6 +40,8 @@ pub struct SidePanel {
     pub dragging: Option<Module>,
     pub library_tab: bool,
     pub calendar_tab: bool,
+    pub reading_tabs: Vec<iced::window::Id>,
+    pub active_reader: Option<iced::window::Id>,
     pub tab_menu: bool,
     pub library_open: bool,
     pub catalog_view: library::Browser,
@@ -57,6 +59,8 @@ impl SidePanel {
             dragging: None,
             library_tab: false,
             calendar_tab: false,
+            reading_tabs: Vec::new(),
+            active_reader: None,
             tab_menu: false,
             library_open: false,
             catalog_view: Default::default(),
@@ -67,6 +71,21 @@ impl SidePanel {
             my_day: my_day::MyDay::new(jiff::Zoned::now().date()),
             templates: templates::Templates::default(),
         }
+    }
+
+    pub(crate) fn remove_reader(&mut self, id: iced::window::Id) -> bool {
+        let Some(index) = self.reading_tabs.iter().position(|tab| *tab == id) else {
+            return false;
+        };
+        self.reading_tabs.remove(index);
+        if self.active_reader == Some(id) {
+            self.active_reader = self
+                .reading_tabs
+                .get(index)
+                .or_else(|| self.reading_tabs.last())
+                .copied();
+        }
+        true
     }
 
     /// Whether the My Day agenda is on screen and needs fresh events.
@@ -86,6 +105,8 @@ pub enum SidePanelMessage {
     Browse(library::Event),
     ToggleTabs,
     DismissTabs,
+    SelectReader(iced::window::Id),
+    CloseReader(iced::window::Id),
     SelectDraft(iced::window::Id),
     CloseDraft(iced::window::Id),
     CloseCalendar,
@@ -270,4 +291,20 @@ pub fn view<'a>(
             .height(Length::Fill)
             .style(crate::ui::theme::azur::sidebar),
     )
+}
+
+#[test]
+fn closing_readers_never_takes_focus_from_a_draft_or_closes_another_window() {
+    let mut panel = SidePanel::new(false, Module::MyDay);
+    let [first, middle, last, draft] = std::array::from_fn(|_| iced::window::Id::unique());
+    panel.reading_tabs = vec![first, middle, last];
+    assert!(!panel.remove_reader(draft));
+    assert!(panel.remove_reader(first));
+    assert_eq!(panel.active_reader, None);
+    panel.active_reader = Some(middle);
+    assert!(panel.remove_reader(middle));
+    assert_eq!(panel.active_reader, Some(last));
+    assert!(!panel.remove_reader(middle));
+    assert!(panel.remove_reader(last));
+    assert_eq!(panel.active_reader, None);
 }
