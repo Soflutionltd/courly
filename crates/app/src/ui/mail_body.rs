@@ -7,9 +7,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
-use iced::widget::{
-    Space, button, column, container, image, mouse_area, row, scrollable, sensor, stack, text,
-};
+use iced::widget::{Space, button, column, container, image, mouse_area, row, sensor, stack, text};
 use iced::{Alignment, Element, Length, Padding, Vector, mouse};
 use mail_html::{
     Appearance, Bytes, LinkArea, QuoteHeader, RemoteFetcher, RenderRequest, TextLine, Url,
@@ -122,6 +120,37 @@ impl RenderedBody {
     }
 
     /// Cut a render into its cards at `mail.quote_starts`.
+    // Text has already reflowed at the requested zoom. Fit only residual
+    // fixed tables and artwork, keeping pixels and hit boxes in one space.
+    fn fit_to_width(&mut self, width: f32) {
+        if width <= 0.0 || width >= self.width || !width.is_finite() {
+            return;
+        }
+        let ratio = width / self.width;
+        self.width = width;
+        for card in &mut self.cards {
+            card.top *= ratio;
+            card.height *= ratio;
+            for (_, height) in &mut card.tiles {
+                *height *= ratio;
+            }
+            for link in &mut card.links {
+                link.x *= ratio;
+                link.y *= ratio;
+                link.width *= ratio;
+                link.height *= ratio;
+            }
+        }
+        for line in &mut self.text {
+            line.y *= ratio;
+            line.height *= ratio;
+            for cell in &mut line.cells {
+                cell.x *= ratio;
+                cell.width *= ratio;
+            }
+        }
+    }
+
     fn from_mail(mail: mail_html::RenderedMail) -> Self {
         let mut tops = vec![0.0];
         tops.extend(mail.quote_starts.iter().copied());
@@ -611,7 +640,9 @@ pub async fn render(
             appearance: inputs.appearance,
             quote_only: inputs.quote_only,
         });
-        Arc::new(RenderedBody::from_mail(mail))
+        let mut body = RenderedBody::from_mail(mail);
+        body.fit_to_width(inputs.width);
+        Arc::new(body)
     })
     .await;
     result
@@ -692,6 +723,7 @@ pub struct BodyCards<'a, M> {
 
 /// An earlier message quoted at the end of another.
 pub struct QuotedCard<'a, M> {
+    pub snippet: Option<&'a str>,
     /// Who wrote it and when, when the mail quoting it says so.
     pub header: Option<&'a QuoteHeader>,
     pub body: Element<'a, M>,
@@ -838,21 +870,22 @@ fn body_view<'a, M: Clone + 'a>(
         Some(HtmlBodyState {
             rendered: Some(body),
             allow_remote,
-            desired_width,
             link_menu,
             selection,
             selection_menu,
             ..
         }) => {
-            let overflows = desired_width.is_some_and(|w| body.width > w + 1.0);
             let mut pages = body.cards.iter().map(|card| QuotedCard {
+                snippet: body.text[card.lines.clone()]
+                    .iter()
+                    .map(|line| line.text.trim())
+                    .find(|line| !line.is_empty()),
                 header: card.header.as_ref(),
                 body: rendered_page(
                     body,
                     card,
                     link_menu.as_ref(),
                     (*selection, *selection_menu),
-                    overflows,
                     links,
                 ),
             });
@@ -904,7 +937,6 @@ fn rendered_page<'a, M: Clone + 'a>(
     card: &'a BodyCard,
     link_menu: Option<&'a (String, Vector)>,
     (selection, selection_menu): (Option<Selection>, Option<Vector>),
-    overflows: bool,
     links: &Links<'a, M>,
 ) -> Element<'a, M> {
     let from_body = Vector::new(0.0, card.top);
@@ -996,15 +1028,7 @@ fn rendered_page<'a, M: Clone + 'a>(
         }
     }
 
-    if !overflows {
-        return page.into();
-    }
-    scrollable(page)
-        .direction(scrollable::Direction::Horizontal(
-            scrollable::Scrollbar::default(),
-        ))
-        .width(Length::Fill)
-        .into()
+    page.into()
 }
 
 /// The right-click menu of a link: its real address first, so a link
@@ -1262,6 +1286,34 @@ mod tests {
             })
             .collect();
         assert_eq!(names, [None, None, Some("Ann Example")]);
+        let mut fitted = body;
+        fitted.text[1].cells.push(mail_html::TextCell {
+            start: 0,
+            end: 1,
+            x: 80.,
+            width: 10.,
+        });
+        fitted.fit_to_width(300.);
+        assert_eq!(
+            [
+                fitted.width,
+                fitted.cards[1].top,
+                fitted.cards[1].tiles[0].1
+            ],
+            [300., 50., 75.]
+        );
+        let link = &fitted.cards[1].links[0];
+        assert_eq!(
+            [link.x, link.y, link.width, link.height],
+            [2.5, 10., 5., 5.]
+        );
+        let line = &fitted.text[1];
+        assert_eq!(
+            [line.y, line.height, line.cells[0].x, line.cells[0].width],
+            [5., 10., 40., 5.]
+        );
+        fitted.fit_to_width(800.);
+        assert_eq!([fitted.width], [300.]);
     }
 
     #[test]
