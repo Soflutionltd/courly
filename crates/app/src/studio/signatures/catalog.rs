@@ -264,17 +264,14 @@ impl Template {
     }
 }
 
-pub(super) fn previews() -> Result<Arc<Vec<Painting>>, String> {
-    let mut pages = Vec::with_capacity(COLLECTION.len());
-    for template in COLLECTION {
-        let html = template.sample().render(false, false)?;
-        let page = surface::paint(&html, 440., 1.);
-        if page.tiles.is_empty() || page.height <= 0. {
-            return Err(invalid());
-        }
-        pages.push(page);
+pub(super) fn preview(index: usize) -> Result<Arc<Painting>, String> {
+    let template = COLLECTION.get(index).ok_or_else(invalid)?;
+    let html = template.sample().render(false, false)?;
+    let page = surface::paint(&html, 440., 1.);
+    if page.tiles.is_empty() || page.height <= 0. {
+        return Err(invalid());
     }
-    Ok(Arc::new(pages))
+    Ok(Arc::new(page))
 }
 
 // Use table cells and inline styles so the accents also work without external CSS.

@@ -10,6 +10,7 @@ struct Preview {
 enum Tick {
     Ready,
     Capture,
+    Editor(Box<Action>),
     Frame(window::Screenshot),
     Timeout,
 }
@@ -134,9 +135,26 @@ pub fn run_signature_preview() -> iced::Result {
     }
     app.run()
 }
+fn editor_tick(message: Message) -> Tick {
+    let Message::SidePanel(crate::ui::side_panel::SidePanelMessage::Studio(Event::Signatures(
+        action,
+    ))) = message
+    else {
+        panic!("Unexpected preview message");
+    };
+    Tick::Editor(action)
+}
 fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
     let id = state.id;
     match event {
+        Tick::Editor(action) => {
+            let task = state.editor.change(*action).map(editor_tick);
+            if state.editor.loading_gallery {
+                return task;
+            }
+            assert_eq!(state.editor.gallery.len(), catalog::COLLECTION.len());
+            task.chain(Task::done(Tick::Capture))
+        }
         Tick::Ready => {
             let editor = &mut state.editor;
             let (width, zoom) = editor.dimensions();
@@ -189,8 +207,22 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 .save(folder.join(format!(
                     "{}.png",
                     [
-                        "editor", "resize", "style", "rules", "mobile", "close", "social", "html",
-                        "gallery", "template", "inline", "selected", "typed", "cleared"
+                        "editor",
+                        "resize",
+                        "style",
+                        "rules",
+                        "mobile",
+                        "close",
+                        "social",
+                        "html",
+                        "gallery",
+                        "template",
+                        "inline",
+                        "selected",
+                        "typed",
+                        "cleared",
+                        "logo",
+                        "logo-zoom"
                     ][state.step]
                 )))
                 .expect("capture");
@@ -231,8 +263,8 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     editor.html = text_editor::Content::with_text(code);
                 }
                 7 => {
-                    editor.tab = 3;
-                    editor.gallery = Some(catalog::previews().expect("gallery"));
+                    state.step += 1;
+                    return editor.change(Action::Tab(3)).map(editor_tick);
                 }
                 8 => {
                     let _task = editor.change(Action::Template(0));
@@ -265,6 +297,34 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                         "name",
                         text_editor::Action::Edit(text_editor::Edit::Backspace),
                     ));
+                }
+                13 | 14 => {
+                    let zoomed = state.step == 14;
+                    let graphic = editor
+                        .draft
+                        .design
+                        .get(if zoomed { "logo" } else { "banner" })
+                        .to_owned();
+                    let mut draft = Draft {
+                        account: "demo".into(),
+                        name: "Logo".into(),
+                        ..Draft::default()
+                    };
+                    if zoomed {
+                        editor.zoom = 16;
+                        draft.design.sizes.insert("width".into(), 740);
+                        draft.design.put("align", "right");
+                        draft.design.put("opening", "Test\n".repeat(29));
+                    } else {
+                        draft.design.put("opening", "===\n==");
+                    }
+                    editor.replace(draft);
+                    let asset = editor.media_target("logo").prepare(graphic).expect("logo");
+                    state.step += 1;
+                    return editor
+                        .change(Action::File(editor.session, Ok(Some(asset))))
+                        .map(editor_tick)
+                        .chain(Task::done(Tick::Capture));
                 }
                 _ => return window::close(id).chain(iced::exit()),
             }

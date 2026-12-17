@@ -151,7 +151,7 @@ impl Editor {
             return image(handle)
                 .width(width)
                 .height(height)
-                .content_fit(ContentFit::Cover)
+                .content_fit(ContentFit::Contain)
                 .into();
         }
         container(icon::user().size(21).color(BLUE))
@@ -271,6 +271,23 @@ impl Editor {
                     .on_select(|(id, _)| Navigate(Next::Account(id)))
                     .width(Fill)
                     .text_size(13),
+            )
+            .push(
+                ctl(
+                    row![
+                        icon::layout_template().size(crate::ui::layout::ICON_XL),
+                        text(tr("Browse templates", "Parcourir les modèles"))
+                            .size(crate::ui::layout::TEXT_LG)
+                            .font(font::text_semibold()),
+                        space(),
+                        icon::chevron_right().size(crate::ui::layout::ICON_MD)
+                    ]
+                    .spacing(crate::ui::layout::SPACE_XS)
+                    .align_y(Center),
+                    Tab(3),
+                    if self.tab == 3 { 2 } else { 3 },
+                )
+                .width(Fill),
             )
             .push(
                 azur_input(
@@ -441,23 +458,10 @@ impl Editor {
             }
             list = list.push(line);
         }
-        panel(
-            column![
-                scrollable(list.padding(13)).height(Fill),
-                btn(
-                    icon::folder,
-                    tr("Browse templates", "Parcourir les modèles"),
-                    Tab(3),
-                    3
-                )
-            ]
-            .padding(2),
-            WHITE,
-            0.,
-        )
-        .width(width)
-        .height(Fill)
-        .into()
+        panel(scrollable(list.padding(13)).height(Fill), WHITE, 0.)
+            .width(width)
+            .height(Fill)
+            .into()
     }
     fn field(&self, key: &'static str, caption: &str) -> View<'_> {
         column![
@@ -934,6 +938,9 @@ impl Editor {
         ]
         .spacing(SPACE_SM);
         for (index, template) in catalog::COLLECTION.iter().enumerate() {
+            if self.loading_gallery && index >= self.gallery.len() {
+                return layouts.into();
+            }
             let selected = active == template.name;
             let mut heading = row![
                 text(template.name)
@@ -946,7 +953,7 @@ impl Editor {
                 heading = heading.push(icon::check().color(BLUE));
             }
             let mut item = column![heading].spacing(SPACE_XS);
-            if let Some(page) = self.gallery.as_ref().and_then(|pages| pages.get(index)) {
+            if let Some(page) = self.gallery.get(index) {
                 let scale = (width - 4. * SPACE_SM - 2. * SPACE_XS) / page.width;
                 let mut tiles = column![];
                 for (handle, height) in &page.tiles {
@@ -986,16 +993,24 @@ impl Editor {
 
     fn inspector(&self, width: f32) -> View<'_> {
         let mut tabs = row![];
-        for (index, title) in
-            (0u8..).zip([tr("Content", "Contenu"), "Style", tr("Rules", "Règles")])
-        {
+        for (index, title) in (0u8..).zip([
+            tr("Content", "Contenu"),
+            "Style",
+            tr("Rules", "Règles"),
+            tr("Templates", "Modèles"),
+        ]) {
             let selected = self.tab == index;
             let line = if selected { BLUE } else { LINE };
             tabs = tabs.push(
                 column![
                     ctl(
-                        container(label(title, 14).color(if selected { BLUE } else { INK }))
-                            .center_x(Fill),
+                        container(
+                            text(title)
+                                .size(crate::ui::layout::TEXT_LG)
+                                .font(font::text_semibold())
+                                .color(if selected { BLUE } else { INK })
+                        )
+                        .center_x(Fill),
                         Tab(index),
                         0
                     )
@@ -1050,7 +1065,9 @@ impl Editor {
         panel(
             column![
                 tabs,
-                scrollable(container(body).width(Fill).padding(17)).height(Fill)
+                scrollable(container(body).width(Fill).padding(17))
+                    .id("signature-inspector")
+                    .height(Fill)
             ],
             WHITE,
             0.,
@@ -1159,6 +1176,7 @@ impl Editor {
                     };
                     let units = f32::from(self.draft.design.size(dimension)) / rect.width;
                     let outline = container(Space::new())
+                        .id("signature-selected-media")
                         .width(rect.width)
                         .height(rect.height)
                         .style(|_| container::Style {
@@ -1227,6 +1245,7 @@ impl Editor {
         let area = scrollable(
             mouse_area(container(sheet).padding([52, 25]).center_x(Fill)).on_press(Edit(None)),
         )
+        .id("signature-preview")
         .direction(scrollable::Direction::Both {
             vertical: Default::default(),
             horizontal: Default::default(),

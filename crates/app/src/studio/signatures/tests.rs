@@ -773,3 +773,73 @@ fn inline_website_cannot_acquire_a_second_scheme() {
         assert!(!editor.notice.is_empty());
     }
 }
+
+#[test]
+fn imported_media_is_visible_in_a_signature_with_only_a_sign_off() {
+    let folder = tempfile::tempdir().expect("test directory");
+    let path = folder.path().join("graphic.png");
+    image::RgbaImage::from_pixel(1200, 480, image::Rgba([25, 117, 184, 255]))
+        .save(&path)
+        .expect("fixture");
+    for key in ["logo", "photo", "banner", "hand"] {
+        let mut editor = Editor::new(vec![], Draft::default());
+        editor.draft.design.put("opening", "===\n==");
+        editor.right = false;
+        editor.busy = true;
+        let previous = editor.render;
+        let graphic = files::photo(&path, key).expect("read image");
+        let asset = editor
+            .media_target(key)
+            .prepare(graphic.clone())
+            .expect("media");
+        let _task = editor.change(Action::File(editor.session, Ok(Some(asset))));
+        let _stale = editor.change(Action::Rendered(previous, Err(invalid())));
+        assert!(editor.error.is_empty());
+        assert_eq!(editor.section, key);
+        assert!(editor.right && !editor.busy);
+        let design = &editor.draft.design;
+        let page = editor
+            .preview
+            .as_ref()
+            .expect("preview installed with the file");
+        let (iced::advanced::image::Handle::Rgba { pixels, .. }, _) = &page.tiles[0] else {
+            panic!("no pixels")
+        };
+        assert!(
+            pixels.as_chunks::<4>().0.contains(&[25, 117, 184, 255]),
+            "no image pixels for {key}"
+        );
+        assert!(
+            page.areas
+                .iter()
+                .any(|(id, area)| document::TARGETS.get(*id) == Some(&key)
+                    && area.width > 30.
+                    && area.height > 8.
+                    && area.y + area.height <= page.height + 1.),
+            "missing {key}"
+        );
+        assert!(
+            design
+                .render(false, false)
+                .expect("mail")
+                .contains(&graphic)
+        );
+    }
+}
+#[test]
+fn gallery_renders_all_previews() {
+    let mut editor = Editor::new(vec![], Draft::default());
+    editor.right = false;
+    editor.compact_left = true;
+    let _task = editor.change(Action::Tab(3));
+    assert!(editor.right && !editor.compact_left && editor.loading_gallery);
+    for index in 0..catalog::COLLECTION.len() {
+        let page = catalog::preview(index).expect("preview");
+        let _task = editor.change(Action::Gallery(editor.session, Ok(page)));
+        assert_eq!(editor.gallery.len(), index + 1);
+    }
+    assert!(!editor.loading_gallery);
+    let _task = editor.change(Action::Tab(0));
+    let _task = editor.change(Action::Tab(3));
+    assert!(!editor.loading_gallery);
+}

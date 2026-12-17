@@ -1,13 +1,13 @@
 use super::{
-    Design, Draft,
+    Design, Draft, Painting, document,
     document::{LIMIT, invalid},
-    tr,
+    surface, tr,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 #[derive(Clone, Debug)]
 pub enum Import {
-    Asset(&'static str, String),
+    Asset(&'static str, Arc<str>, Arc<Painting>),
     Design(Design, String, bool),
 }
 #[derive(Clone, Copy, Debug)]
@@ -42,12 +42,18 @@ impl Format {
         }
     }
 }
-fn photo(path: &Path, key: &'static str) -> Result<String, String> {
-    let (w, h) = image::image_dimensions(path).map_err(|_| invalid())?;
+pub(super) fn photo(path: &Path, key: &'static str) -> Result<String, String> {
+    use image::ImageDecoder as _;
+    let decoder = image::ImageReader::open(path)
+        .and_then(image::ImageReader::with_guessed_format)
+        .map_err(|_| invalid())?
+        .into_decoder()
+        .map_err(|_| invalid())?;
+    let (w, h) = decoder.dimensions();
     if u64::from(w) * u64::from(h) > 32_000_000 || w == 0 || h == 0 {
         return Err(invalid());
     }
-    let mut img = image::open(path).map_err(|_| invalid())?;
+    let mut img = image::DynamicImage::from_decoder(decoder).map_err(|_| invalid())?;
     if key == "photo" {
         let edge = w.min(h);
         img = img.crop_imm((w - edge) / 2, (h - edge) / 2, edge, edge);
@@ -65,9 +71,38 @@ fn photo(path: &Path, key: &'static str) -> Result<String, String> {
         .map_err(|_| invalid())?;
     Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes)))
 }
-pub async fn read(key: Option<&'static str>) -> Result<Option<Import>, String> {
+// Prepare the image and its actual mail layout in one worker. A thumbnail
+// alone is not evidence that the inserted image fits in the signature.
+pub(super) struct MediaTarget {
+    pub key: &'static str,
+    pub design: Design,
+    pub width: f32,
+    pub zoom: f32,
+    pub dark: bool,
+    pub mobile: bool,
+}
+impl MediaTarget {
+    pub(super) fn prepare(mut self, src: String) -> Result<Import, String> {
+        let src: Arc<str> = src.into();
+        self.design.put(self.key, Arc::clone(&src));
+        let html = self.design.preview(self.dark, self.mobile)?;
+        let page = surface::paint_document(&html, self.width, self.zoom, true);
+        let visible = page.areas.iter().any(|(id, area)| {
+            document::TARGETS.get(*id) == Some(&self.key)
+                && area.width >= 1.
+                && area.height >= 1.
+                && area.y < page.height
+                && area.x < page.width
+        });
+        if !visible || page.tiles.is_empty() {
+            return Err(invalid());
+        }
+        Ok(Import::Asset(self.key, src, Arc::new(page)))
+    }
+}
+pub async fn read(target: Option<MediaTarget>) -> Result<Option<Import>, String> {
     let picker = rfd::AsyncFileDialog::new();
-    let picker = if key.is_some() {
+    let picker = if target.is_some() {
         picker.add_filter("Images", &["png", "jpeg", "jpg", "gif", "webp"])
     } else {
         picker.add_filter(
@@ -83,7 +118,7 @@ pub async fn read(key: Option<&'static str>) -> Result<Option<Import>, String> {
         let meta = std::fs::metadata(path).map_err(|_| invalid())?;
         if !meta.is_file()
             || meta.len()
-                > if key.is_some() {
+                > if target.is_some() {
                     24_000_000
                 } else {
                     LIMIT as u64
@@ -91,12 +126,9 @@ pub async fn read(key: Option<&'static str>) -> Result<Option<Import>, String> {
         {
             return Err(invalid());
         }
-        if let Some(key) = key {
-            let src = photo(path, key)?;
-            if src.len() > LIMIT {
-                return Err(invalid());
-            }
-            return Ok(Some(Import::Asset(key, src)));
+        if let Some(target) = target {
+            let src = photo(path, target.key)?;
+            return target.prepare(src).map(Some);
         }
         let name = path
             .file_stem()

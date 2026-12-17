@@ -186,7 +186,7 @@ pub enum Action {
     StartDrag(Option<usize>),
     Layout(&'static str),
     Template(usize),
-    Gallery(u64, Result<Arc<Vec<Painting>>, String>),
+    Gallery(u64, Result<Arc<Painting>, String>),
     Photo(&'static str),
     File(u64, Result<Option<files::Import>, String>),
     Export(files::Format),
@@ -252,7 +252,7 @@ pub struct Editor {
     dark: bool,
     render: u64,
     preview: Option<Arc<Painting>>,
-    gallery: Option<Arc<Vec<Painting>>>,
+    gallery: Vec<Arc<Painting>>,
     loading_gallery: bool,
     error: String,
     drag: Option<usize>,
@@ -299,7 +299,7 @@ impl Editor {
             dark: false,
             render: 0,
             preview: None,
-            gallery: None,
+            gallery: vec![],
             loading_gallery: false,
             error: String::new(),
             drag: None,
@@ -429,12 +429,53 @@ impl Editor {
             }
             Next::Import => return self.file(None),
         }
-        self.paint()
+        self.render = surface::generation();
+        self.inline_frame = None;
+        self.render_now(self.render)
+    }
+    fn media_target(&self, key: &'static str) -> files::MediaTarget {
+        let (width, zoom) = self.dimensions();
+        files::MediaTarget {
+            key,
+            design: self.draft.design.clone(),
+            width,
+            zoom,
+            dark: self.dark,
+            mobile: self.mobile,
+        }
+    }
+    fn next_preview(&mut self) -> Task<Message> {
+        let index = self.gallery.len();
+        if self.tab != 3 || index >= catalog::COLLECTION.len() || self.loading_gallery {
+            return Task::none();
+        }
+        let session = self.session;
+        self.loading_gallery = true;
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || catalog::preview(index))
+                    .await
+                    .map_err(|_| invalid())?
+            },
+            move |answer| dispatch(Action::Gallery(session, answer)),
+        )
+    }
+    fn reset_inspector() -> Task<Message> {
+        use iced::widget::operation::{AbsoluteOffset, Animation, scroll_to};
+        scroll_to(
+            "signature-inspector",
+            AbsoluteOffset {
+                x: None,
+                y: Some(0.),
+            },
+            Animation::Instant,
+        )
     }
     fn file(&mut self, media: Option<&'static str>) -> Task<Message> {
         self.busy = true;
         let session = self.session;
-        Task::perform(files::read(media), move |value| {
+        let target = media.map(|key| self.media_target(key));
+        Task::perform(files::read(target), move |value| {
             dispatch(Action::File(session, value))
         })
     }
@@ -511,13 +552,39 @@ impl Editor {
             File(session, answer) if session == self.session => {
                 self.busy = false;
                 match answer {
-                    Ok(Some(files::Import::Asset(key, src))) => {
+                    Ok(Some(files::Import::Asset(key, src, page))) => {
                         self.remember();
                         self.draft.design.put(key, src);
+                        self.editing = None;
                         self.section = key;
                         self.compact_left = false;
                         self.right = true;
                         self.tab = 0;
+                        self.render = surface::generation();
+                        self.inline_frame = None;
+                        use iced::widget::operation::{AbsoluteOffset, Animation, scroll_to};
+                        let left = page
+                            .areas
+                            .iter()
+                            .find(|(id, _)| document::TARGETS.get(*id) == Some(&key))
+                            .map(|(_, rect)| rect.x);
+                        self.preview = Some(page);
+                        self.error.clear();
+                        return Task::batch([
+                            Self::reset_inspector(),
+                            scroll_to(
+                                "signature-preview",
+                                AbsoluteOffset { x: left, y: None },
+                                Animation::Instant,
+                            ),
+                            iced::advanced::widget::operate(
+                                crate::ui::scroll_to_child::scroll_to_child(
+                                    "signature-preview".into(),
+                                    "signature-selected-media".into(),
+                                    -crate::ui::layout::SPACE_LG,
+                                ),
+                            ),
+                        ]);
                     }
                     Ok(Some(files::Import::Design(mut design, name, team))) => {
                         if let Some(account) =
@@ -590,7 +657,10 @@ impl Editor {
                 if session == self.session {
                     self.loading_gallery = false;
                     match answer {
-                        Ok(pages) => self.gallery = Some(pages),
+                        Ok(page) => {
+                            self.gallery.push(page);
+                            return self.next_preview();
+                        }
                         Err(error) => self.notice = error,
                     }
                 }
@@ -697,19 +767,7 @@ impl Editor {
                 self.tab = index;
                 self.compact_left = false;
                 self.right = true;
-                if index == 3 && self.gallery.is_none() && !self.loading_gallery {
-                    self.loading_gallery = true;
-                    let session = self.session;
-                    return Task::perform(
-                        async {
-                            tokio::task::spawn_blocking(catalog::previews)
-                                .await
-                                .map_err(|_| invalid())?
-                        },
-                        move |answer| dispatch(Gallery(session, answer)),
-                    );
-                }
-                return Task::none();
+                return Task::batch([Self::reset_inspector(), self.next_preview()]);
             }
             Template(index) => {
                 let Some(template) = catalog::COLLECTION.get(index) else {
@@ -721,6 +779,9 @@ impl Editor {
                 self.editing = None;
                 self.tab = 0;
                 self.section = "identity";
+                self.inline_frame = None;
+                self.render = surface::generation();
+                return Task::batch([Self::reset_inspector(), self.render_now(self.render)]);
             }
             Opening(action) => {
                 let too_long = || {
@@ -800,11 +861,15 @@ impl Editor {
                 self.draft.design = design;
             }
             Section(key) => {
-                self.editing = None;
+                let was_editing = self.editing.take().is_some();
                 self.tab = 0;
                 self.section = key;
                 self.compact_left = false;
                 self.right = true;
+                if was_editing {
+                    return Task::batch([Self::reset_inspector(), self.paint()]);
+                }
+                return Self::reset_inspector();
             }
             ToggleLeft(compact) => {
                 if compact {
@@ -862,7 +927,14 @@ impl Editor {
             Dark => self.dark = !self.dark,
             Mobile(mobile) => self.mobile = mobile,
             Zoom(step) => self.zoom = (self.zoom + step).clamp(5, 16),
-            Photo(key) => return self.file(Some(key)),
+            Photo(key) => {
+                self.editing = None;
+                self.section = key;
+                self.tab = 0;
+                self.compact_left = false;
+                self.right = true;
+                return Task::batch([Self::reset_inspector(), self.file(Some(key))]);
+            }
             Export(format) => {
                 let session = self.session;
                 self.busy = true;
@@ -989,12 +1061,27 @@ async fn load(
     let rows = rtsk::db::queries_extra::db_get_all_signatures(&db)
         .await
         .map_err(|_| read_error())?;
+    use iced::futures::{StreamExt, stream};
+    // Keep requests mailbox-scoped and ordered. Empty mailboxes have nothing to restore.
     let mut list = vec![];
-    for account in accounts {
-        let docs = client
-            .extension_data_list(Some(SIGNATURES.into()), Some(account.id.clone()))
-            .await
-            .map_err(|_| read_error())?;
+    let active = accounts
+        .into_iter()
+        .filter(|account| rows.iter().any(|entry| entry.account_id == account.id));
+    let requests = stream::iter(active)
+        .map(|account| {
+            let client = Arc::clone(&client);
+            async move {
+                let docs = client
+                    .extension_data_list(Some(SIGNATURES.into()), Some(account.id.clone()))
+                    .await
+                    .map_err(|_| read_error())?;
+                Ok::<_, String>((account, docs))
+            }
+        })
+        .buffered(3);
+    iced::futures::pin_mut!(requests);
+    while let Some(answer) = requests.next().await {
+        let (account, docs) = answer?;
         let mut designs = std::collections::HashMap::new();
         for row in docs
             .into_iter()
@@ -1017,13 +1104,15 @@ async fn load(
         }
         let mut used = std::collections::HashSet::new();
         let mut counts = std::collections::HashMap::new();
-        for entry in rows.iter().filter(|s| s.account_id == account.id) {
-            *counts
-                .entry((&entry.name, key(&entry.body_html)))
-                .or_insert(0usize) += 1;
+        let entries = rows
+            .iter()
+            .filter(|s| s.account_id == account.id)
+            .map(|entry| (entry, key(&entry.body_html)))
+            .collect::<Vec<_>>();
+        for (entry, id) in &entries {
+            *counts.entry((&entry.name, id.clone())).or_insert(0usize) += 1;
         }
-        for entry in rows.iter().filter(|s| s.account_id == account.id) {
-            let id = key(&entry.body_html);
+        for (entry, id) in entries {
             // Equal HTML can belong to distinct copies or revisions with different folders.
             let (document_id, next_slot, design, rule) = match designs
                 .get_mut(&id)
