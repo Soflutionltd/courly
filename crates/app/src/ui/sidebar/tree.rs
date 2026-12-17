@@ -1,4 +1,4 @@
-use iced::widget::{Space, button, column, container, mouse_area, row, text, tooltip};
+use iced::widget::{button, column, container, mouse_area, row, text, tooltip};
 use iced::{Alignment, Element, Length, mouse};
 use rust_i18n::t;
 
@@ -38,6 +38,15 @@ pub(super) fn tree_view(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
         .into()
 }
 
+fn section_chevron<'a>(expanded: bool) -> iced::widget::Text<'a> {
+    let chevron = if expanded {
+        icon::chevron_down()
+    } else {
+        icon::chevron_right()
+    };
+    chevron.size(ICON_SM)
+}
+
 fn all_accounts_section(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
     let scope = ViewScope::AllAccounts;
     let key = scope_key(&scope);
@@ -47,14 +56,11 @@ fn all_accounts_section(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
             text(t!("main.sidebar.all_accounts").to_uppercase())
                 .size(TEXT_SM)
                 .font(crate::font::section())
-                .style(text::secondary),
-            Space::new().width(Length::Fill),
-            if expanded {
-                icon::chevron_down()
-            } else {
-                icon::chevron_right()
-            }
-            .size(ICON_SM)
+                .style(text::secondary)
+                .width(Length::Fill)
+                .wrapping(text::Wrapping::None)
+                .ellipsis(text::Ellipsis::End),
+            section_chevron(expanded)
         ]
         .align_y(Alignment::Center),
     )
@@ -176,25 +182,13 @@ fn account_section<'a>(
         .width(Length::Fill)
         .wrapping(text::Wrapping::None)
         .ellipsis(text::Ellipsis::End);
-    let title = row![
-        if expanded {
-            icon::chevron_down()
-        } else {
-            icon::chevron_right()
-        }
-        .size(ICON_SM),
-        widgets::avatar_circle(label, AVATAR_THREAD_CARD),
-        details
-    ]
-    .spacing(SPACE_XS)
-    .align_y(Alignment::Center);
-    let title: Element<'a, SidebarMessage> = match sidebar.account_issues.get(&account.id) {
-        Some(issue) => row![container(title).width(Length::Fill), issue_mark(*issue)]
-            .spacing(SPACE_XXS)
-            .align_y(Alignment::Center)
-            .into(),
-        None => title.into(),
-    };
+    let mut title = row![widgets::avatar_circle(label, AVATAR_THREAD_CARD), details]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center);
+    if let Some(issue) = sidebar.account_issues.get(&account.id) {
+        title = title.push(issue_mark(*issue));
+    }
+    let title = title.push(section_chevron(expanded));
 
     let mut header: Element<'a, SidebarMessage> = mouse_area(
         container(title)
@@ -241,23 +235,15 @@ fn title_row<'a>(
     label: impl text::IntoFragment<'a>,
     text_size: SidebarTextSize,
 ) -> Element<'a, SidebarMessage> {
-    let chevron = if expanded {
-        icon::chevron_down()
-    } else {
-        icon::chevron_right()
-    };
     row![
-        container(
-            chevron
-                .size(ICON_SM)
-                .style(theme::TextClass::Tertiary.style())
-        )
-        .width(SIDEBAR_SECTION_CHEVRON_SLOT)
-        .align_x(Alignment::Center),
         text(label)
             .size(text_size.scale(TEXT_LG))
             .font(crate::font::text_bold())
-            .style(text::base),
+            .style(text::base)
+            .width(Length::Fill)
+            .wrapping(text::Wrapping::None)
+            .ellipsis(text::Ellipsis::End),
+        section_chevron(expanded).style(theme::TextClass::Tertiary.style())
     ]
     .align_y(Alignment::Center)
     .into()

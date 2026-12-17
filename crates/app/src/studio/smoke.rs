@@ -24,6 +24,38 @@ fn folder_sample() -> Sidebar {
             folder("d", "Voyages", None),
         ],
     });
+    sidebar.accounts = ["demo", "team"]
+        .into_iter()
+        .zip(["Camille", "Studio de création et de production"])
+        .enumerate()
+        .map(|(index, (id, name))| crate::db::Account {
+            id: id.into(),
+            email: format!("{id}@example.com"),
+            display_name: Some(name.into()),
+            provider: "imap".into(),
+            account_name: None,
+            account_color: None,
+            last_sync_at: None,
+            token_expires_at: None,
+            is_active: true,
+            sort_order: i64::try_from(index).expect("account order"),
+            is_deleting: false,
+        })
+        .collect();
+    sidebar.tree = Some(crate::ui::sidebar::NavigationTree {
+        all: NavigationState {
+            scope: AccountScope::All,
+            folders: Vec::new(),
+        },
+        accounts: vec![(
+            "demo".into(),
+            sidebar.nav_state.clone().expect("demo folders"),
+        )],
+    });
+    sidebar.collapsed_sections.insert("team".into());
+    sidebar
+        .account_issues
+        .insert("team".into(), crate::ui::status_bar::AccountIssue::Paused);
     let _ = sidebar.update(SidebarMessage::AddSeparatorBelow(
         sidebar.selected_scope.clone(),
         0,
