@@ -602,15 +602,9 @@ fn translate_texts(engine: &Engine, texts: &[String]) -> Result<Vec<String>, Str
     if batched.len() != batch.len() {
         return Err("the translator returned another number of sentences".to_string());
     }
-    let mut batched = batched.into_iter();
-    let mut translated = Vec::with_capacity(sentences.len());
-    for (sentence, fits) in sentences.iter().zip(&fits) {
-        translated.push(match (fits, batched.next()) {
-            (true, Some(sentence)) => sentence,
-            (true, None) => return Err("a sentence was not translated".to_string()),
-            (false, _) => engine.translate_long(sentence),
-        });
-    }
+    let translated = merge_sentences(&sentences, &fits, batched, |sentence| {
+        engine.translate_long(sentence)
+    })?;
     let mut translated = translated.into_iter();
     Ok(texts
         .iter()
@@ -620,6 +614,31 @@ fn translate_texts(engine: &Engine, texts: &[String]) -> Result<Vec<String>, Str
             reassemble(text, spans, &pieces)
         })
         .collect())
+}
+
+/// Long sentences are absent from the batch. Consume a result only for
+/// sentences that actually went into it.
+fn merge_sentences(
+    sentences: &[&str],
+    fits: &[bool],
+    batched: Vec<String>,
+    translate_long: impl Fn(&str) -> String,
+) -> Result<Vec<String>, String> {
+    let mut batched = batched.into_iter();
+    sentences
+        .iter()
+        .zip(fits)
+        .map(|(sentence, fits)| {
+            let translated = if *fits {
+                batched
+                    .next()
+                    .ok_or_else(|| "a sentence was not translated".to_string())?
+            } else {
+                translate_long(sentence)
+            };
+            Ok(translated)
+        })
+        .collect()
 }
 
 /// `segments` translated through the models of `chain`, one after the
@@ -666,6 +685,18 @@ async fn ask(chain: &[PathBuf], segments: Vec<String>) -> Result<Vec<String>, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_sentences_do_not_consume_the_next_short_translation() {
+        let translations = merge_sentences(
+            &["long", "a", "longer", "b"],
+            &[false, true, false, true],
+            vec!["A".into(), "B".into()],
+            str::to_uppercase,
+        )
+        .expect("mixed batch");
+        assert_eq!(translations, ["LONG", "A", "LONGER", "B"]);
+    }
 
     #[test]
     fn a_system_locale_gives_the_language_mails_are_translated_into() {
