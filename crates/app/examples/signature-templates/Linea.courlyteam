@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "layout": "minimal",
+  "fields": {
+    "ink": "#182337",
+    "accent": "#2F5594",
+    "background": "#FFFFFF",
+    "font": "Arial",
+    "title_font": "Arial",
+    "align": "left",
+    "divider": "no"
+  },
+  "order": [
+    "identity",
+    "banner",
+    "button",
+    "note",
+    "legal"
+  ],
+  "sizes": {
+    "size": 13,
+    "name_size": 16,
+    "gap": 5,
+    "radius": 50,
+    "width": 520,
+    "photo_size": 78,
+    "logo_size": 72,
+    "hand_size": 110,
+    "banner_size": 100,
+    "round": 8,
+    "qr_size": 68,
+    "border": 0
+  },
+  "extra": []
+}

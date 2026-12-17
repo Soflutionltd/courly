@@ -14,6 +14,13 @@ enum Tick {
     Timeout,
 }
 pub fn run_signature_preview() -> iced::Result {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--team-templates")
+    {
+        preview_team_templates();
+        return Ok(());
+    }
     rust_i18n::set_locale("fr");
     let boot = || {
         let account = Account {
@@ -219,4 +226,46 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
     )
     .map(|_| Tick::Ready);
     iced::widget::column![bar, state.editor.view(1568.).map(|_| Tick::Ready)].into()
+}
+
+/// Render the examples with the mail renderer and a fictional mailbox.
+fn preview_team_templates() {
+    let mut board = String::from(
+        r#"<body style="margin:0;padding:36px 48px;background:#ffffff;color:#17233a;font:14px Arial"><div style="font-size:23px;font-weight:bold">Courly &nbsp; / &nbsp; Signatures</div>"#,
+    );
+    for name in ["Horizon", "Folio", "Linea"] {
+        let path = format!("crates/app/examples/signature-templates/{name}.courlyteam");
+        let design: Design =
+            serde_json::from_slice(&std::fs::read(path).expect("team example")).expect("design");
+        let mut sample = design.team().expect("team export");
+        sample.put("name", "Taylor Hill");
+        sample.put("email", "taylor@example.com");
+        if name != "Linea" {
+            sample.put("title", "Creative Director");
+            sample.put("site", "https://example.com");
+        }
+        board.push_str(&format!(r#"<div style="margin:30px 0 10px;padding-top:16px;border-top:1px solid #dfe4ea;font-size:12px;letter-spacing:2px;color:#516180">{}</div>"#,name.to_uppercase()));
+        board.push_str(&sample.render(false, false).expect("signature"));
+    }
+    board.push_str("</body>");
+    let (render, _) = mail_html::render_studio(mail_html::RenderRequest {
+        html: board,
+        width: 640.,
+        zoom: 1.,
+        inline_images: Default::default(),
+        remote: None,
+        appearance: Default::default(),
+        quote_only: false,
+    });
+    let width = render.tiles.first().expect("rendered board").px_width;
+    let height = render.tiles.iter().map(|tile| tile.px_height).sum();
+    let bytes = render
+        .tiles
+        .iter()
+        .flat_map(|tile| tile.rgba.iter().copied())
+        .collect();
+    image::RgbaImage::from_raw(width, height, bytes)
+        .expect("board pixels")
+        .save("target/team-templates.png")
+        .expect("preview");
 }

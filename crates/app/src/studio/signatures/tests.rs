@@ -197,3 +197,31 @@ fn sync_refresh_preserves_the_active_mailbox_and_never_replaces_unsaved_edits() 
     assert_eq!(editor.draft.name, "Editing");
     assert!(editor.dirty());
 }
+
+#[test]
+fn team_templates_pick_up_only_the_destination_identity() {
+    for source in [
+        include_str!("../../../examples/signature-templates/Horizon.courlyteam"),
+        include_str!("../../../examples/signature-templates/Folio.courlyteam"),
+        include_str!("../../../examples/signature-templates/Linea.courlyteam"),
+    ] {
+        let template: Design = serde_json::from_str(source).expect("team file");
+        let mut design = template.team().expect("safe team fields");
+        assert_eq!(template, design);
+        design.validate().expect("valid sizes and media");
+        assert!(design.plain().trim().is_empty());
+        design.put("name", "Taylor Hill");
+        design.put("email", "taylor@example.com");
+        for (dark, mobile) in [(false, false), (true, true)] {
+            let html = design.render(dark, mobile).expect("render");
+            assert!(html.contains("Taylor Hill"));
+            assert!(html.contains("mailto:taylor@example.com"));
+            assert!(rtsk::provider::html_sanitizer::supported_template(&html));
+        }
+        let exported = files::Format::Team.serialize(&design).expect("export");
+        assert_eq!(
+            serde_json::from_str::<Design>(&exported).expect("reload"),
+            template
+        );
+    }
+}

@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "layout": "editorial",
+  "fields": {
+    "ink": "#302222",
+    "accent": "#914028",
+    "background": "#FFFFFF",
+    "font": "Arial",
+    "title_font": "Times New Roman",
+    "align": "left",
+    "banner": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABBAAAAAICAYAAABArwwVAAAABmJLR0QA/wD/AP+gvaeTAAAB60lEQVR4nO3dMWsTYRzH8d9dvEuTJkETY0nTBhGLEoimiy11dFBwFuki1LfQxaWbu30bQt1VaCZFXETsZLWVEoXQNkSa2Jicl3MQfAHJNc9pv5/9//C99XkO/pYk1dbXFg63t5+19nanf/3sWgJwKp1JJDRVvqbqvQdKF6ZHOsvvdtT+8Eq9g7oCzwup8GRZjiM3P6tMeVGx9FnTOQAAAIBpbSvQpm/7j/LFqx+t2vraws7myzf94x9cHACQJLmTKd15/ETJ7Pmh5v1uR83aUw36vZDLxsN24srduq9YImU6BQAAAIiClizreuzupcLbduNbxnQNgOjwvb6OW02Vbtwcav7oXU3e98OQq8YnGPgadDuaKF42nQIAAABEQULSjN3a2x3tP2UA/6XG1vuhZ3sH9RBLzOjt//vfAAAAAIQm0G3bdAMARFJgOgAAAACIEEuBfa50sWG6A0D0FCrzQ8+6+dkQS8yIT5VMJwAAAABR8sLOzl156CYneWsD8Fc8lVZ1eWXo+Ux5UbYTD7FovGx3QunKkukMAAAAICqaklYt6c8ax+bnTxutLztFjzWOwKnlJJIqVOZVXV5RMpsb6Sy/21F767V6+3UFXj+kwpNlOa7iF0pKV5bYwAAAAAAEOpKl55JWczNzX38DOXl8NFFXBfkAAAAASUVORK5CYII=",
+    "banner_alt": "",
+    "italic": "yes",
+    "bold": "no",
+    "divider": "no"
+  },
+  "order": [
+    "identity",
+    "banner",
+    "button",
+    "note",
+    "legal"
+  ],
+  "sizes": {
+    "size": 13,
+    "name_size": 32,
+    "gap": 10,
+    "radius": 50,
+    "width": 520,
+    "photo_size": 78,
+    "logo_size": 72,
+    "hand_size": 110,
+    "banner_size": 100,
+    "round": 8,
+    "qr_size": 68,
+    "border": 0
+  },
+  "extra": []
+}
