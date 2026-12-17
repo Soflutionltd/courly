@@ -317,7 +317,7 @@ mod tests {
         for _ in 0..2 {
             state.editor.perform(editor::Action::Click(
                 iced::Point::new(86., 10.),
-                mouse::click::Kind::Single,
+                iced::advanced::mouse::click::Kind::Single,
             ));
             state
                 .editor
