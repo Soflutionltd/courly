@@ -171,6 +171,7 @@ pub enum Action {
     Undo(bool),
     Tab(u8),
     Section(&'static str),
+    Opening(text_editor::Action),
     Html(text_editor::Action),
     ConvertHtml,
     Field(&'static str, String),
@@ -221,6 +222,7 @@ pub struct Editor {
     query: String,
     collapsed: std::collections::BTreeSet<String>,
     editing_folder: bool,
+    opening: text_editor::Content,
     html: text_editor::Content,
     target: Option<(iced::window::Id, String)>,
     requested_id: Option<String>,
@@ -262,6 +264,7 @@ impl Editor {
             query: String::new(),
             collapsed: Default::default(),
             editing_folder: false,
+            opening: text_editor::Content::with_text(draft.design.get("opening")),
             html: text_editor::Content::with_text(draft.design.get("source")),
             target: None,
             requested_id: None,
@@ -303,6 +306,7 @@ impl Editor {
         Task::done(dispatch(Action::Navigate(Next::Close)))
     }
     fn replace(&mut self, draft: Draft) {
+        self.opening = text_editor::Content::with_text(draft.design.get("opening"));
         self.html = text_editor::Content::with_text(draft.design.get("source"));
         self.editing_folder = false;
         self.collapsed.remove(draft.design.get("folder"));
@@ -516,6 +520,7 @@ impl Editor {
                                 design.put("email", account.email.clone());
                             }
                             self.replace(blank);
+                            self.opening = text_editor::Content::with_text(design.get("opening"));
                             self.html = text_editor::Content::with_text(design.get("source"));
                             self.draft.design = design;
                             self.draft.name = name;
@@ -665,6 +670,42 @@ impl Editor {
                 self.compact_left = false;
                 self.right = true;
             }
+            Opening(action) => {
+                let too_long = || {
+                    tr(
+                    "Shorten the sign-off. The last change was not applied.",
+                    "Raccourcissez la formule de politesse. La dernière modification n’a pas été appliquée.",
+                ).to_owned()
+                };
+                if matches!(&action, text_editor::Action::Edit(text_editor::Edit::Paste(value)) if value.len() > document::FIELD_LIMIT)
+                {
+                    self.notice = too_long();
+                    return Task::none();
+                }
+                let edit = action.is_edit();
+                self.opening.perform(action);
+                if edit {
+                    let value = self.opening.text();
+                    let previous = self.draft.design.get("opening");
+                    if value.len() > document::FIELD_LIMIT {
+                        self.opening = text_editor::Content::with_text(previous);
+                        self.notice = too_long();
+                        return Task::none();
+                    }
+                    if value != previous {
+                        self.remember();
+                        if value.is_empty() {
+                            self.draft.design.fields.remove("opening");
+                        } else {
+                            self.draft.design.put("opening", value);
+                        }
+                    }
+                }
+                if self.editing.take().is_some() {
+                    return self.paint();
+                }
+                return Task::none();
+            }
             Html(action) => {
                 let edit = matches!(action, text_editor::Action::Edit(_));
                 if matches!(&action, text_editor::Action::Edit(text_editor::Edit::Paste(value)) if value.len() > document::LIMIT)
@@ -701,6 +742,7 @@ impl Editor {
                 self.remember();
                 let mut design = Design::default();
                 design.put("folder", self.draft.design.get("folder").to_owned());
+                self.opening = text_editor::Content::new();
                 self.html = text_editor::Content::with_text(&source);
                 design.put("source", source);
                 self.draft.design = design;
@@ -782,6 +824,8 @@ impl Editor {
                 };
                 if let Some(prev) = from.pop() {
                     to.push(std::mem::replace(&mut self.draft, prev));
+                    self.opening =
+                        text_editor::Content::with_text(self.draft.design.get("opening"));
                     self.html = text_editor::Content::with_text(self.draft.design.get("source"));
                 }
             }

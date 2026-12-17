@@ -26,6 +26,7 @@ pub const FONTS: [&str; 7] = [
     "Courier New",
 ];
 pub const MEDIA: [&str; 4] = ["photo", "logo", "banner", "hand"];
+pub const FIELD_LIMIT: usize = 4096;
 pub const LIMIT: usize = 2 * 1024 * 1024;
 pub fn invalid() -> String {
     tr(
@@ -253,7 +254,9 @@ impl Design {
             || self.get("folder").chars().count() > 80
             || self.fields.iter().any(|(key, value)| {
                 key.len() > 40
-                    || (value.len() > 4096 && !MEDIA.contains(&key.as_str()) && key != "source")
+                    || (value.len() > FIELD_LIMIT
+                        && !MEDIA.contains(&key.as_str())
+                        && key != "source")
             })
             || self.fields.values().map(|s| s.len()).sum::<usize>() > LIMIT
             || !["left", "center", "right"].contains(&self.get("align"))
@@ -338,6 +341,7 @@ impl Design {
                     .flattened_text(),
             );
         }
+        parts.insert(0, self.get("opening").to_owned());
         parts
             .into_iter()
             .filter(|s| !s.trim().is_empty())
@@ -411,6 +415,13 @@ impl Design {
                 html.push_str(&format!(r#"<tr><td align="{align}" style="{base};padding:{gap}px 0 0">{content}</td></tr>"#));
             }
         };
+        // The studio draws this text with its native multiline editor.
+        if !editing && !self.get("opening").trim().is_empty() {
+            block(format!(
+                r#"<div style="font:16px/1.4 Arial,sans-serif;text-align:left;overflow-wrap:anywhere">{}</div>"#,
+                get("opening").replace('\n', "<br>")
+            ));
+        }
         block(self.get("source").to_owned());
         let img = |key: &str| {
             let src = self.get(key);

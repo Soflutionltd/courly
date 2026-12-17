@@ -61,6 +61,101 @@ fn postal_address_is_editable_without_changing_the_mail_fragment() {
 }
 
 #[test]
+fn editable_sign_off_round_trips_and_does_not_duplicate_in_html() {
+    let mut editor = Editor::new(
+        vec![],
+        Draft {
+            design: sample(),
+            ..Draft::default()
+        },
+    );
+    let before = storage_html(&editor.draft.design, "").expect("message");
+    assert!(editor.opening.is_empty());
+    let _task = editor.change(Action::Edit(Some("name")));
+    let updated = "Merci <équipe> & amis,\nÀ bientôt";
+    let _task = editor.change(Action::Opening(text_editor::Action::Edit(
+        text_editor::Edit::Paste(Arc::new(updated.into())),
+    )));
+    assert!(editor.editing.is_none());
+    let _task = editor.change(Action::Mobile(true));
+    assert_eq!(editor.opening.text(), updated);
+    let design = editor.draft.design.clone();
+    let mail = storage_html(&design, "").expect("message");
+    assert!(mail.contains("Merci &lt;équipe&gt; &amp; amis,<br>À bientôt"));
+    assert!(mail.find("Merci").expect("opening") < mail.find("Clara").expect("identity"));
+    assert!(design.plain().starts_with(updated));
+    assert!(
+        !design
+            .preview(false, false)
+            .expect("preview")
+            .contains("Merci")
+    );
+    assert!(editor.dirty());
+    let restored = Stored::pack(design.clone(), String::new(), &mail)
+        .restore(&mail)
+        .expect("stored design");
+    assert_eq!(restored.design, design);
+    let _task = editor.change(Action::ConvertHtml);
+    assert!(editor.opening.is_empty());
+    assert_eq!(
+        editor
+            .draft
+            .design
+            .render(false, false)
+            .expect("converted HTML")
+            .matches("Merci")
+            .count(),
+        1
+    );
+    let _task = editor.change(Action::Undo(false));
+    assert_eq!(editor.opening.text(), updated);
+    let _task = editor.change(Action::Opening(text_editor::Action::SelectAll));
+    let _task = editor.change(Action::Opening(text_editor::Action::Edit(
+        text_editor::Edit::Backspace,
+    )));
+    assert_eq!(
+        storage_html(&editor.draft.design, "").expect("original HTML"),
+        before
+    );
+    assert!(!editor.dirty());
+    editor.replace(Draft {
+        design: restored.design,
+        ..Draft::default()
+    });
+    assert_eq!(editor.opening.text(), updated);
+    editor.replace(Draft::default());
+    assert!(editor.opening.is_empty());
+}
+
+#[test]
+fn a_text_only_signature_is_valid_and_rejects_oversized_pastes() {
+    let mut editor = Editor::new(vec![], Draft::default());
+    for text in [
+        "Best wishes".to_string(),
+        "a".repeat(document::FIELD_LIMIT + 1),
+    ] {
+        let _task = editor.change(Action::Opening(text_editor::Action::Edit(
+            text_editor::Edit::Paste(Arc::new(text)),
+        )));
+    }
+    assert_eq!(editor.opening.text(), "Best wishes");
+    assert!(editor.draft.design.check_ready().is_ok());
+    assert_eq!(
+        files::Format::Text
+            .serialize(&editor.draft.design)
+            .expect("plain text"),
+        "Best wishes"
+    );
+    assert!(
+        files::Format::Html
+            .serialize(&editor.draft.design)
+            .expect("export HTML")
+            .contains("Best wishes")
+    );
+    assert!(!editor.notice.is_empty());
+}
+
+#[test]
 fn recipient_rules_are_never_sent() {
     let html = storage_html(&sample(), "@example.com").expect("valid signature fixture");
     assert!(html.starts_with("<!--courly-rule:"));

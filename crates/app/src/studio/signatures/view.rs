@@ -1028,20 +1028,23 @@ impl Editor {
         .padding([8, 10]);
         let (width, zoom) = self.dimensions();
         let fg = if self.dark { WHITE } else { INK };
-        let mut content = column![
-            text(tr("Hello,", "Bonjour,")).size(16. * zoom).color(fg),
-            text(tr(
-                "Have a wonderful day.",
-                "Je vous souhaite une très belle journée."
-            ))
-            .size(16. * zoom)
-            .color(fg),
-            text(tr("Kind regards,", "Bien cordialement,"))
-                .size(16. * zoom)
-                .color(fg),
-        ]
-        .spacing(19. * zoom)
-        .width(width * zoom);
+        let opening = iced::widget::text_editor(&self.opening)
+            .on_action(Opening)
+            .placeholder(tr("Add a sign-off…", "Ajouter une formule de politesse…"))
+            .size(crate::ui::layout::TEXT_TITLE * zoom)
+            .height(iced::Length::Shrink)
+            .padding(0)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+            .style(move |_, _| text_editor::Style {
+                background: Color::TRANSPARENT.into(),
+                border: Border::default(),
+                value: fg,
+                placeholder: fg.scale_alpha(0.6),
+                selection: BLUE.scale_alpha(0.28),
+            });
+        let mut content = column![opening]
+            .spacing(crate::ui::layout::SPACE_XS * zoom)
+            .width(width * zoom);
         if let Some(preview) = &self.preview {
             let mut signature = column![];
             for (handle, height) in &preview.tiles {

@@ -193,7 +193,15 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 .expect("capture");
             let editor = &mut state.editor;
             match state.step {
-                0 => editor.section = "banner",
+                0 => {
+                    let _task = editor.change(Action::Opening(text_editor::Action::SelectAll));
+                    let _task = editor.change(Action::Opening(text_editor::Action::Edit(
+                        text_editor::Edit::Paste(Arc::new(
+                            "Bonjour,\nMerci pour votre retour.\nÀ bientôt,".into(),
+                        )),
+                    )));
+                    editor.section = "banner";
+                }
                 1 => {
                     editor.section = "identity";
                     editor.tab = 1;
