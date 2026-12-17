@@ -45,7 +45,20 @@ fn file_in(directory: &Path, account_id: &str, message_id: &str, target: &str) -
 /// The translation of a mail into `target` kept earlier, if any.
 pub(crate) async fn load(account_id: String, message_id: String, target: String) -> Option<String> {
     let file = file_in(&directory()?, &account_id, &message_id, &target);
-    tokio::fs::read_to_string(file).await.ok()
+    read_cached(&file).await
+}
+
+async fn read_cached(file: &Path) -> Option<String> {
+    match tokio::fs::read_to_string(file.with_extension("v2.html")).await {
+        Ok(html) => Some(html),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // Keep earlier translations offline unless the old decoder left
+            // byte pieces behind. New translations can legitimately quote code.
+            let html = tokio::fs::read_to_string(file).await.ok()?;
+            (!html.contains("&lt;0x")).then_some(html)
+        }
+        Err(_) => None,
+    }
 }
 
 /// Keep the translation of a mail into `target`.
@@ -60,7 +73,7 @@ pub(crate) async fn store(account_id: String, message_id: String, target: String
     if !PRUNED.swap(true, Ordering::AcqRel) {
         prune(&directory).await;
     }
-    let file = file_in(&directory, &account_id, &message_id, &target);
+    let file = file_in(&directory, &account_id, &message_id, &target).with_extension("v2.html");
     // Written aside then renamed, so that a reader never sees half a file.
     let partial = file.with_extension("part");
     let written = async {
@@ -168,6 +181,21 @@ async fn translate_one(account_id: String, message_id: String, html: String, tar
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn legacy_byte_pieces_are_retranslated_only_once() {
+        let directory = tempfile::tempdir().expect("cache folder");
+        let file = file_in(directory.path(), "a", "m", "fr");
+        tokio::fs::write(&file, "Hello").await.expect("legacy text");
+        assert_eq!(read_cached(&file).await.as_deref(), Some("Hello"));
+        let escaped = "&lt;0x40&gt;";
+        tokio::fs::write(&file, escaped).await.expect("old output");
+        assert!(read_cached(&file).await.is_none());
+        tokio::fs::write(file.with_extension("v2.html"), escaped)
+            .await
+            .expect("literal example");
+        assert_eq!(read_cached(&file).await.as_deref(), Some(escaped));
+    }
 
     #[test]
     fn each_mail_and_language_has_its_own_file() {

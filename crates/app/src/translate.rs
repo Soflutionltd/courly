@@ -616,6 +616,32 @@ fn translate_texts(engine: &Engine, texts: &[String]) -> Result<Vec<String>, Str
         .collect())
 }
 
+/// Decode SentencePiece byte fallbacks from model output only, before
+/// the HTML writer escapes the translation. Preserve literal code samples.
+fn restore_bytes(source: &str, translation: String) -> String {
+    if !translation.contains("<0x") || source.contains("<0x") {
+        return translation;
+    }
+    static PIECES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?:<0x[0-9A-Fa-f]{2}>)+").expect("valid byte piece pattern")
+    });
+    PIECES
+        .replace_all(&translation, |pieces: &regex::Captures<'_>| {
+            let raw = &pieces[0];
+            let bytes = (3..raw.len())
+                .step_by(6)
+                .map(|index| {
+                    u8::from_str_radix(&raw[index..index + 2], 16).expect("two hex digits")
+                })
+                .collect::<Vec<_>>();
+            match String::from_utf8(bytes) {
+                Ok(text) if !text.chars().any(char::is_control) && source.contains(&text) => text,
+                _ => raw.to_owned(),
+            }
+        })
+        .into_owned()
+}
+
 /// Long sentences are absent from the batch. Consume a result only for
 /// sentences that actually went into it.
 fn merge_sentences(
@@ -636,7 +662,7 @@ fn merge_sentences(
             } else {
                 translate_long(sentence)
             };
-            Ok(translated)
+            Ok(restore_bytes(sentence, translated))
         })
         .collect()
 }
@@ -696,6 +722,23 @@ mod tests {
         )
         .expect("mixed batch");
         assert_eq!(translations, ["LONG", "A", "LONGER", "B"]);
+    }
+
+    #[test]
+    fn translated_byte_pieces_restore_symbols_before_html_escaping() {
+        let translated = restore_bytes(
+            "£12 +1 a@example.org",
+            "<0xC2><0xA3>12 <0x2B>1 a<0x40>example.org".into(),
+        );
+        assert_eq!(translated, "£12 +1 a@example.org");
+        for literal in ["<0xC2>", "<0xFF>", "<0xz!>", "<0xé>", "<0x00>", "<0x41>"] {
+            assert_eq!(restore_bytes("text", literal.into()), literal);
+        }
+        assert_eq!(restore_bytes("literal <0x40> @", "<0x40>".into()), "<0x40>");
+        let text = restore_bytes("<b>", "<0x3C>b<0x3E>".into());
+        let html =
+            rtsk::translate_html::with_translated_text("<p>Test</p>", &[text]).expect("HTML");
+        assert_eq!(html, "<p>&lt;b&gt;</p>");
     }
 
     #[test]
