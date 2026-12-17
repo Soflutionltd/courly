@@ -23,7 +23,7 @@ thiserror.workspace = true
 #    "wgpu", "tokio", "lazy", "advanced", "canvas", "web-colors", "wayland", "x11", "image", "svg",
 #] }
 iced = { path = "../../../sluggrs/repos/iced", default-features = false, features = [
-    "wgpu", "tokio", "advanced", "canvas", "web-colors", "wayland", "image", "svg",
+    "wgpu", "tokio", "advanced", "canvas", "web-colors", "standard-density-text", "wayland", "image", "svg",
 ] }
 dirs = "7"
 system-fonts = { path = "../system-fonts" }

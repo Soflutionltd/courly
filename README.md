@@ -227,7 +227,7 @@ git clone https://github.com/Soflutionltd/courly.git
 git clone https://github.com/Soflutionltd/sluggrs.git
 git -C sluggrs checkout b51be5c7044c801182cafd702b831a9f3edf708c
 git clone https://github.com/Soflutionltd/iced.git sluggrs/repos/iced
-git -C sluggrs/repos/iced checkout 9b74a21dadb0359f32ee3f9e6143b960530476a3
+git -C sluggrs/repos/iced checkout b04887b3ab9df844cda022bc0b3bc2c5588f50f9
 
 cd courly
 cargo +1.99.0 run -p runner --features dev-seed   # demo data, no account needed

@@ -16,7 +16,7 @@ env:
   # the path its manifests name: ../sluggrs and ../sluggrs/repos/iced. They
   # are pinned to the commits the released builds use.
   SLUGGRS_REF: b51be5c7044c801182cafd702b831a9f3edf708c
-  ICED_REF: 9b74a21dadb0359f32ee3f9e6143b960530476a3
+  ICED_REF: b04887b3ab9df844cda022bc0b3bc2c5588f50f9
 
 jobs:
   build:
