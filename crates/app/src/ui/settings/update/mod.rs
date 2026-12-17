@@ -1199,6 +1199,7 @@ impl Settings {
                     editor.dirty = true;
                 }
             }
+            SettingsMessage::SignatureStudio(_) => {} // Handled by ReadyApp after package verification.
             SettingsMessage::SignatureEdit(sig_id) => {
                 if let Some(sig) = self.signatures.iter().find(|s| s.id == sig_id) {
                     self.signature_editor = Some(SignatureEditorState::for_signature(sig));

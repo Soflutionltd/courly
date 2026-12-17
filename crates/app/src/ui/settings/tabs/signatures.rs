@@ -39,6 +39,10 @@ fn signature_list_section(state: &Settings) -> Element<'_, SettingsMessage> {
 /// mirroring the Accounts tab's `accounts_section_body`.
 fn signatures_section_body<'a>(state: &'a Settings) -> RowBuilder<'a> {
     Box::new(move |outer_position| {
+        let studio = state
+            .extensions
+            .shortcut_label(crate::extension_store::SIGNATURES)
+            .is_some();
         let n_sigs = state.signatures.len();
         let internal_n = n_sigs + 1;
 
@@ -52,7 +56,22 @@ fn signatures_section_body<'a>(state: &'a Settings) -> RowBuilder<'a> {
             }
             let internal_pos = position_for(i, internal_n);
             let effective = compose_positions(outer_position, internal_pos);
-            col = col.push(signature_card(sig, &state.managed_accounts, effective));
+            let card = signature_card(sig, &state.managed_accounts, effective, studio);
+            if studio {
+                // Keep the original account controls, clipboard import and deletion reachable.
+                col = col.push(
+                    row![
+                        card,
+                        button(icon::ellipsis().size(ICON_MD))
+                            .padding(PAD_ICON_BTN)
+                            .style(theme::ButtonClass::Action.style())
+                            .on_press(SettingsMessage::SignatureEdit(sig.id.clone()))
+                    ]
+                    .align_y(Alignment::Center),
+                );
+            } else {
+                col = col.push(card);
+            }
         }
 
         if n_sigs > 0 {
@@ -62,13 +81,13 @@ fn signatures_section_body<'a>(state: &'a Settings) -> RowBuilder<'a> {
 
         let add_internal_pos = position_for(internal_n.saturating_sub(1), internal_n);
         let add_effective = compose_positions(outer_position, add_internal_pos);
-        col = col.push(add_signature_button(add_effective));
+        col = col.push(add_signature_button(add_effective, studio));
 
         col.into()
     })
 }
 
-fn add_signature_button<'a>(position: RowPosition) -> Element<'a, SettingsMessage> {
+fn add_signature_button<'a>(position: RowPosition, studio: bool) -> Element<'a, SettingsMessage> {
     button(
         container(
             row![
@@ -87,7 +106,11 @@ fn add_signature_button<'a>(position: RowPosition) -> Element<'a, SettingsMessag
         .center_x(Length::Fill)
         .align_y(Alignment::Center),
     )
-    .on_press(SettingsMessage::SignatureCreate)
+    .on_press(if studio {
+        SettingsMessage::SignatureStudio(None)
+    } else {
+        SettingsMessage::SignatureCreate
+    })
     .padding(PAD_SETTINGS_ROW)
     .style(settings_row_style(position))
     .width(Length::Fill)
@@ -99,22 +122,33 @@ fn signature_card<'a>(
     sig: &'a SignatureEntry,
     accounts: &'a [ManagedAccount],
     position: RowPosition,
+    studio: bool,
 ) -> Element<'a, SettingsMessage> {
     let mut left = row![].spacing(SPACE_SM).align_y(Alignment::Center);
 
-    if let Some(account) = accounts.iter().find(|a| a.id == sig.account_id)
-        && let Some(ref hex) = account.account_color
-    {
+    let account = accounts.iter().find(|a| a.id == sig.account_id);
+    if let Some(hex) = account.and_then(|a| a.account_color.as_ref()) {
         let color = crate::ui::theme::hex_to_color(hex);
         left = left.push(widgets::color_dot::<SettingsMessage>(color));
     }
-
-    left = left.push(
+    let mut identity = column![
         text(&sig.name)
             .size(TEXT_LG)
             .style(text::base)
-            .width(Length::Fill),
-    );
+            .wrapping(text::Wrapping::None)
+            .ellipsis(text::Ellipsis::End)
+    ]
+    .width(Length::Fill);
+    if let Some(account) = account {
+        identity = identity.push(
+            text(&account.email)
+                .size(TEXT_SM)
+                .style(text::secondary)
+                .wrapping(text::Wrapping::None)
+                .ellipsis(text::Ellipsis::End),
+        );
+    }
+    left = left.push(identity);
 
     let mut content = row![left].spacing(SPACE_SM).align_y(Alignment::Center);
 
@@ -158,7 +192,11 @@ fn signature_card<'a>(
             .height(SETTINGS_TOGGLE_ROW_HEIGHT)
             .align_y(Alignment::Center),
     )
-    .on_press(SettingsMessage::SignatureEdit(sig_id))
+    .on_press(if studio {
+        SettingsMessage::SignatureStudio(Some(sig_id))
+    } else {
+        SettingsMessage::SignatureEdit(sig_id)
+    })
     .padding(0)
     .style(settings_row_style(position))
     .width(Length::Fill)

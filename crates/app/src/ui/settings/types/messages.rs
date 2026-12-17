@@ -176,6 +176,7 @@ pub enum SettingsMessage {
     DeleteAccountConfirmed(String),
     DeleteAccountCancelled,
     // Signatures
+    SignatureStudio(Option<String>),
     SignatureEdit(String),                 // signature_id - open editor sheet
     SignatureCreate, // open editor for a new signature (no account preselected)
     SignatureDelete(String), // signature_id - request delete (shows confirm)

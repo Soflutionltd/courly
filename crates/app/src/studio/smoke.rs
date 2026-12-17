@@ -185,6 +185,7 @@ struct Preview {
         crate::ui::reading_pane::ReadingPane,
     ),
     id: window::Id,
+    toolbar: crate::ui::toolbar::Toolbar,
     composer: crate::pop_out::compose::ComposeState,
     reader: crate::pop_out::message_view::MessageViewState,
     draft_ids: [window::Id; 3],
@@ -236,6 +237,42 @@ pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> 
                     is_reply_default: false,
                 });
         }
+        settings.active_tab = crate::ui::settings::Tab::Signatures;
+        settings.managed_accounts = sidebar
+            .accounts
+            .iter()
+            .map(|a| crate::ui::settings::ManagedAccount {
+                id: a.id.clone(),
+                email: a.email.clone(),
+                provider: a.provider.clone(),
+                account_name: None,
+                account_color: None,
+                display_name: a.display_name.clone(),
+                last_sync_at: None,
+                health: Default::default(),
+            })
+            .collect();
+        settings.extensions.templates = crate::ui::side_panel::extensions::Status::Enabled;
+        for raw in [
+            include_str!("../../../../extensions/templates/manifest.json"),
+            include_str!("../../../../extensions/signatures/manifest.json"),
+        ] {
+            let manifest: crate::extension_store::Manifest =
+                serde_json::from_str(raw).expect("fixture manifest");
+            settings.extensions.packages.insert(
+                manifest.id.clone(),
+                crate::extension_store::Installed {
+                    current: crate::extension_store::Entry {
+                        manifest,
+                        sha256: String::new(),
+                    },
+                    file_sha256: String::new(),
+                    previous: None,
+                    blocked: None,
+                    enabled: true,
+                },
+            );
+        }
         let mut reader = crate::pop_out::message_view::MessageViewState::from_thread_message(
             &mail.1.thread_messages[0],
             rtsk::generation::GenerationCounter::new().next(),
@@ -251,10 +288,11 @@ pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> 
             Preview {
                 id,
                 editor,
+                toolbar: Default::default(),
                 composer: {
                     let mut compose = crate::pop_out::compose::ComposeState::new(&sidebar.accounts);
                     compose.inline = true;
-                    compose.signature_menu = true;
+                    compose.from_dropdown_open = true;
                     compose.ai_enabled = true;
                     compose.subject = "Summer schedule".into();
                     compose
@@ -325,6 +363,9 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 "tab-menu",
                 "extension-store",
                 "reader-tab",
+                "extensions-wide",
+                "extensions-compact",
+                "settings-signatures",
             ];
             assert!(
                 frame
@@ -493,7 +534,12 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                         FolderZone::Before,
                     ));
                 }
-                13..=16 => {}
+                13..=17 | 19 => {}
+                18 => {
+                    state
+                        .toolbar
+                        .update(crate::ui::toolbar::ToolbarMessage::ToggleExtensions);
+                }
                 _ => {
                     return window::resize(id, Size::new(900., 640.))
                         .chain(window::close(id))
@@ -551,6 +597,30 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         None,
     )
     .map(|_| Tick::Ready);
+    if state.step == 20 {
+        return state.settings.view().map(|_| Tick::Ready);
+    }
+    if matches!(state.step, 18 | 19) {
+        let toolbar = crate::ui::toolbar::toolbar(
+            &state.toolbar,
+            &cmdk::CommandRegistry::new(),
+            &cmdk::CommandContext::default(),
+            (false, &state.settings.extensions, true),
+            &state.sidebar.selection,
+            None,
+            None,
+        );
+        return iced::widget::column![
+            bar,
+            iced::widget::container(toolbar.map(|_| Tick::Ready)).width(if state.step == 18 {
+                1450.
+            } else {
+                610.
+            }),
+            state.mail.0.view().map(|_| Tick::Ready)
+        ]
+        .into();
+    }
     if state.step >= 14 {
         let rail = chrome::rail(crate::app::AppMode::Mail, false, false, extensions, true);
         let body = if state.step == 17 {
@@ -566,7 +636,6 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
                 state.draft_ids[0],
                 &state.composer,
                 None,
-                true,
                 &state.settings.signatures,
                 true,
             )

@@ -63,7 +63,7 @@ impl ReadyApp {
             return Task::none();
         }
         let request = uuid::Uuid::new_v4();
-        state.signature_menu = false;
+        state.from_dropdown_open = false;
         state.manual_signature = true;
         state.pending_signature = Some(request);
         self.handle_pop_out_message(

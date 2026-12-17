@@ -28,9 +28,9 @@ impl ReadyApp {
             && let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id)
         {
             match event {
-                ComposeMessage::SignatureMenu => {
-                    state.signature_menu = !state.signature_menu;
-                    return if state.signature_menu {
+                ComposeMessage::ToggleFromDropdown => {
+                    state.from_dropdown_open = !state.from_dropdown_open;
+                    return if state.from_dropdown_open {
                         crate::handlers::signatures::load_signatures_async(&self.db)
                             .map(Message::SignatureOp)
                     } else {
@@ -39,7 +39,7 @@ impl ReadyApp {
                 }
                 ComposeMessage::AutoSignature => {
                     state.manual_signature = false;
-                    state.signature_menu = false;
+                    state.from_dropdown_open = false;
                     return self.resolve_compose_signature(window_id);
                 }
                 ComposeMessage::PickSignature(id) => {
@@ -66,7 +66,7 @@ impl ReadyApp {
                     return self.set_draft_signature(window_id, &account, &email, id.clone(), body);
                 }
                 ComposeMessage::EditSignature => {
-                    state.signature_menu = false;
+                    state.from_dropdown_open = false;
                     let Some((account, email)) = state
                         .from_account
                         .as_ref()

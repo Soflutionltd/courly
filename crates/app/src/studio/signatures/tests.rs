@@ -342,3 +342,74 @@ fn incomplete_links_are_editable_but_not_ready_for_a_message() {
     imported.put("source", r#"<img src="https://example.com/logo.png">"#);
     assert!(imported.check_ready().is_ok());
 }
+
+#[test]
+fn html_conversion_preserves_unfinished_links() {
+    for missing in ["url", "instagram"] {
+        let mut design = sample();
+        design.put("button", "Book");
+        design.put(missing, "");
+        let mut editor = Editor::new(
+            vec![],
+            Draft {
+                design: design.clone(),
+                ..Draft::default()
+            },
+        );
+        let _task = editor.change(Action::ConvertHtml);
+        assert_eq!(editor.draft.design, design);
+        assert!(!editor.notice.is_empty());
+        assert!(editor.html.text().is_empty());
+    }
+}
+
+#[test]
+fn edit_html_then_undo_restores_the_original_blocks() {
+    let mut editor = Editor::new(
+        vec![],
+        Draft {
+            design: sample(),
+            ..Draft::default()
+        },
+    );
+    editor.draft.design.put("folder", "Work");
+    let original = editor.draft.design.clone();
+    let _task = editor.change(Action::ConvertHtml);
+    assert!(editor.html.text().contains("Clara"));
+    assert_eq!(editor.draft.design.get("name"), "");
+    assert_eq!(editor.draft.design.get("folder"), "Work");
+    let _task = editor.change(Action::Html(text_editor::Action::Edit(
+        text_editor::Edit::Paste(Arc::new("<script>bad()</script>".into())),
+    )));
+    assert!(editor.draft.design.render(false, false).is_err());
+    let _task = editor.change(Action::Undo(false));
+    assert!(editor.draft.design.render(false, false).is_ok());
+    let _task = editor.change(Action::Undo(false));
+    assert_eq!(editor.draft.design, original);
+    assert!(editor.html.text().is_empty());
+}
+
+#[test]
+fn settings_open_the_requested_signature_and_can_create_a_new_one() {
+    let account = Account {
+        id: "work".into(),
+        email: "work@example.com".into(),
+        name: "Work".into(),
+    };
+    let mut editor = Editor::new(vec![account.clone()], Draft::new(&account));
+    let mut alpha = Draft::new(&account);
+    alpha.id = Some("first".into());
+    alpha.new_mail = true;
+    let mut beta = Draft::new(&account);
+    beta.id = Some("second".into());
+    editor.requested_id = beta.id.clone();
+    let _task = editor.change(Action::Loaded(
+        editor.session,
+        Ok(vec![alpha, beta.clone()]),
+    ));
+    assert_eq!(editor.draft.id, beta.id);
+    editor.create_on_load = true;
+    let _task = editor.change(Action::Loaded(editor.session, Ok(vec![beta])));
+    assert!(editor.draft.id.is_none());
+    assert_eq!(editor.draft.account, "work");
+}

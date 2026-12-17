@@ -178,7 +178,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 .save(folder.join(format!(
                     "{}.png",
                     [
-                        "editor", "resize", "style", "rules", "mobile", "close", "social"
+                        "editor", "resize", "style", "rules", "mobile", "close", "social", "html"
                     ][state.step]
                 )))
                 .expect("capture");
@@ -203,6 +203,12 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     editor.mobile = false;
                     editor.dark = false;
                     editor.section = "social";
+                }
+                6 => {
+                    editor.section = "source";
+                    let code = "<p><strong>Atelier</strong></p>";
+                    editor.draft.design.put("source", code);
+                    editor.html = text_editor::Content::with_text(code);
                 }
                 _ => return window::close(id).chain(iced::exit()),
             }

@@ -109,6 +109,7 @@ fn flag<'a>(title: &str, key: &'static str, selected: bool) -> View<'a> {
 }
 pub(super) fn title(key: &str) -> &'static str {
     match key {
+        "source" => "HTML",
         "identity" => tr("Identity", "Identité"),
         "photo" => tr("Photo", "Photo"),
         "logo" => "Logo",
@@ -168,7 +169,9 @@ impl Editor {
         let mut bar = row![
             btn(
                 icon::arrow_left,
-                if full {
+                if full && self.from_settings {
+                    tr("Back to settings", "Retour aux paramètres")
+                } else if full {
                     tr("Return to mail", "Retour au courrier")
                 } else {
                     ""
@@ -195,6 +198,15 @@ impl Editor {
         }
         bar = bar
             .push(space())
+            .push(ctl(
+                text("HTML").size(13),
+                Section("source"),
+                if self.section == "source" && self.tab == 0 {
+                    2
+                } else {
+                    0
+                },
+            ))
             .push(btn(icon::undo, "", Undo(false), 0))
             .push(btn(icon::redo, "", Undo(true), 0))
             .push(btn(
@@ -539,7 +551,8 @@ impl Editor {
     fn content(&self) -> View<'_> {
         let mut form = column![].spacing(10);
         for key in [
-            "identity", "logo", "hand", "social", "banner", "button", "qr", "note", "eco", "legal",
+            "source", "identity", "logo", "hand", "social", "banner", "button", "qr", "note",
+            "eco", "legal",
         ] {
             let active = self.section == key || key == "identity" && self.section == "photo";
             form = form.push(
@@ -564,6 +577,18 @@ impl Editor {
                 continue;
             }
             match key {
+                "source" => {
+                    form = form.push(text(tr("Paste a signature fragment above the visual blocks, or convert the whole signature to edit its HTML.", "Collez du HTML au-dessus des blocs visuels ou convertissez toute la signature pour modifier son code.")).size(12))
+                        .push(iced::widget::text_editor(&self.html).font(iced::Font::MONOSPACE).size(12).padding(8).height(230).on_action(Html));
+                    if self.draft.design.get("source").is_empty() {
+                        form = form.push(btn(
+                            icon::file_text,
+                            tr("Convert blocks to HTML", "Convertir les blocs en HTML"),
+                            ConvertHtml,
+                            3,
+                        ));
+                    }
+                }
                 "identity" => {
                     form = form
                         .push(self.media("photo"))

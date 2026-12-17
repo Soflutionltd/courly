@@ -30,14 +30,13 @@ pub fn view_compose_window<'a>(
     window_id: iced::window::Id,
     state: &'a ComposeState,
     answered_attachments: Option<Element<'a, Message>>,
-    templates: bool,
     signatures: &'a [crate::ui::settings::SignatureEntry],
     can_edit_signature: bool,
 ) -> Element<'a, Message> {
-    let header = compose_header(window_id, state);
+    let header = compose_header(window_id, state, signatures, can_edit_signature);
     let toolbar = formatting_toolbar(window_id, state);
     let body = compose_body(window_id, state, answered_attachments);
-    let actions = compose_actions(window_id, state, templates);
+    let actions = compose_actions(window_id, state);
     let mut content = column![].spacing(SPACE_0);
     if state.inline {
         let mut heading = row![
@@ -71,14 +70,6 @@ pub fn view_compose_window<'a>(
     }
 
     content = content.push(crate::ui::widgets::divider()).push(actions);
-    if state.signature_menu {
-        content = content.push(widgets::divider()).push(signature_bar(
-            window_id,
-            state,
-            signatures,
-            can_edit_signature,
-        ));
-    }
     if state.ai_enabled && state.ai_menu_open {
         content = content.push(crate::ui::widgets::divider());
         content = content.push(ai_rewrite_bar(window_id, state));
@@ -214,6 +205,8 @@ fn file_drop_target<'a>() -> Element<'a, Message> {
 fn compose_header<'a>(
     window_id: iced::window::Id,
     state: &'a ComposeState,
+    signatures: &'a [crate::ui::settings::SignatureEntry],
+    can_edit_signature: bool,
 ) -> Element<'a, Message> {
     // No boxes: each field sits on the header itself and a hairline closes
     // its row, as in Apple Mail and Outlook.
@@ -238,7 +231,12 @@ fn compose_header<'a>(
     let mut fields = column![].spacing(SPACE_0);
 
     fields = fields
-        .push(field_row(build_from_row(window_id, state)))
+        .push(field_row(build_from_row(
+            window_id,
+            state,
+            signatures,
+            can_edit_signature,
+        )))
         .push(widgets::divider())
         .push(recipient_row(
             RecipientField::To,
@@ -339,8 +337,10 @@ fn compose_header<'a>(
 fn build_from_row<'a>(
     window_id: iced::window::Id,
     state: &'a ComposeState,
+    signatures: &'a [crate::ui::settings::SignatureEntry],
+    can_edit_signature: bool,
 ) -> Element<'a, Message> {
-    let from_picker = from_account_picker(window_id, state);
+    let from_picker = from_account_picker(window_id, state, signatures, can_edit_signature);
 
     let from_label = container(
         text(t!("compose.from"))
@@ -391,6 +391,8 @@ fn build_from_row<'a>(
 fn from_account_picker<'a>(
     window_id: iced::window::Id,
     state: &'a ComposeState,
+    signatures: &'a [crate::ui::settings::SignatureEntry],
+    can_edit_signature: bool,
 ) -> Element<'a, Message> {
     let main_text = match state.from_account.as_ref() {
         Some(a) => match a.display_name.as_deref() {
@@ -444,7 +446,6 @@ fn from_account_picker<'a>(
         return trigger.into();
     }
 
-    let selected_id = state.from_account.as_ref().map(|a| a.id.clone());
     let mut items = column![].spacing(SPACE_XXS).width(Length::Fill);
     for account in &state.from_accounts {
         let item_main = match account.display_name.as_deref() {
@@ -452,7 +453,9 @@ fn from_account_picker<'a>(
             _ => account.email.clone(),
         };
         let item_meta = account.account_name.clone().unwrap_or_default();
-        let is_selected = selected_id.as_deref() == Some(account.id.as_str());
+        let is_selected = state.from_account.as_ref().is_some_and(|sender| {
+            sender.id == account.id && sender.email.eq_ignore_ascii_case(&account.email)
+        });
         let acc = account.clone();
         let item = button(
             row![
@@ -490,7 +493,22 @@ fn from_account_picker<'a>(
         items = items.push(item);
     }
 
-    let menu = container(items)
+    if state.from_account.is_some() {
+        items = items
+            .push(widgets::divider())
+            .push(
+                text(t!("settings.tabs.signatures"))
+                    .size(TEXT_SM)
+                    .style(text::secondary),
+            )
+            .push(signature_bar(
+                window_id,
+                state,
+                signatures,
+                can_edit_signature,
+            ));
+    }
+    let menu = container(iced::widget::scrollable(items).height(Length::Shrink.max(330.)))
         .padding(PAD_DROPDOWN)
         .style(theme::ContainerClass::SelectMenu.style())
         .width(Length::Fill);
@@ -929,9 +947,8 @@ fn quote_cards<'a>(
 fn compose_actions<'a>(
     window_id: iced::window::Id,
     state: &'a ComposeState,
-    templates: bool,
 ) -> Element<'a, Message> {
-    iced::widget::responsive(move |size| action_row(window_id, state, size.width, templates))
+    iced::widget::responsive(move |size| action_row(window_id, state, size.width))
         .height(Length::Shrink)
         .into()
 }
@@ -997,25 +1014,10 @@ fn action_row<'a>(
     window_id: iced::window::Id,
     state: &'a ComposeState,
     width: f32,
-    templates: bool,
 ) -> Element<'a, Message> {
     use iced::widget::tooltip;
-    let full = width
-        >= COMPOSE_FOOTER_ALL_LABELS
-            + COMPOSE_SIGNATURE_EXTRA
-            + if templates {
-                COMPOSE_TEMPLATE_EXTRA
-            } else {
-                0.
-            };
-    let regular = width
-        >= COMPOSE_FOOTER_MAIN_LABELS
-            + COMPOSE_SIGNATURE_EXTRA
-            + if templates {
-                COMPOSE_TEMPLATE_EXTRA
-            } else {
-                0.
-            };
+    let full = width >= COMPOSE_FOOTER_ALL_LABELS;
+    let regular = width >= COMPOSE_FOOTER_MAIN_LABELS;
     let narrow = width < COMPOSE_FOOTER_COMPACT;
     let message = |action| Message::PopOut(window_id, PopOutMessage::Compose(action));
     let tool = |glyph: iced::widget::Text<'a>,
@@ -1131,31 +1133,6 @@ fn action_row<'a>(
         ),
     ]
     .align_y(Alignment::Center);
-    actions = actions.push(tool(
-        icon::pencil(),
-        t!("settings.signatures.body"),
-        full,
-        state.signature_menu,
-        ComposeMessage::SignatureMenu,
-    ));
-    if templates {
-        let mut face = row![theme::azur::templates(ICON_RAIL)]
-            .align_y(Alignment::Center)
-            .spacing(SPACE_XS);
-        if width >= COMPOSE_TEMPLATE_LABELS {
-            face = face.push(text(t!("ext.name")).size(TEXT_MD));
-        }
-        actions = actions.push(
-            button(face)
-                .style(theme::ButtonClass::Secondary.style())
-                .padding(PAD_ICON_BTN)
-                .on_press(Message::SidePanel(
-                    crate::ui::side_panel::SidePanelMessage::Show(
-                        crate::ui::side_panel::Module::Templates,
-                    ),
-                )),
-        );
-    }
     if state.inline {
         actions = actions.push(tool(
             icon::external_link(),

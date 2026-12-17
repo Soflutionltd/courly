@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{Message, ReadyApp, extension_store::SIGNATURES, service_client::ServiceClient};
 use document::{Design, LAYOUTS, invalid};
-use iced::Task;
+use iced::{Task, widget::text_editor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -171,6 +171,8 @@ pub enum Action {
     Undo(bool),
     Tab(u8),
     Section(&'static str),
+    Html(text_editor::Action),
+    ConvertHtml,
     Field(&'static str, String),
     Size(&'static str, u16),
     Add,
@@ -212,8 +214,12 @@ pub struct Editor {
     query: String,
     collapsed: std::collections::BTreeSet<String>,
     editing_folder: bool,
+    html: text_editor::Content,
     target: Option<(iced::window::Id, String)>,
     requested_id: Option<String>,
+    create_on_load: bool,
+    loading: bool,
+    from_settings: bool,
     draft: Draft,
     original: Draft,
     history: Vec<Draft>,
@@ -249,8 +255,12 @@ impl Editor {
             query: String::new(),
             collapsed: Default::default(),
             editing_folder: false,
+            html: text_editor::Content::with_text(draft.design.get("source")),
             target: None,
             requested_id: None,
+            create_on_load: false,
+            loading: false,
+            from_settings: false,
             original: draft.clone(),
             draft,
             history: vec![],
@@ -286,6 +296,7 @@ impl Editor {
         Task::done(dispatch(Action::Navigate(Next::Close)))
     }
     fn replace(&mut self, draft: Draft) {
+        self.html = text_editor::Content::with_text(draft.design.get("source"));
         self.editing_folder = false;
         self.collapsed.remove(draft.design.get("folder"));
         self.editing = None;
@@ -367,6 +378,20 @@ impl Editor {
                 self.collapsed.clear();
                 let desired = self.requested_id.take();
                 if let Some(account) = self.accounts.iter().find(|a| a.id == id) {
+                    if desired.is_some()
+                        && !self
+                            .list
+                            .iter()
+                            .any(|entry| entry.account == id && entry.id == desired)
+                    {
+                        self.replace(Draft::new(account));
+                        self.notice = tr(
+                            "This signature is no longer available.",
+                            "Cette signature n’est plus disponible.",
+                        )
+                        .into();
+                        return self.paint();
+                    }
                     self.replace(
                         self.list
                             .iter()
@@ -450,10 +475,14 @@ impl Editor {
                 return Task::none();
             }
             Loaded(session, answer) if session == self.session => {
+                self.loading = false;
                 self.busy = false;
                 match answer {
                     Ok(list) => {
                         self.list = list;
+                        if std::mem::take(&mut self.create_on_load) {
+                            return self.select(Next::New);
+                        }
                         return self.select(Next::Account(self.draft.account.clone()));
                     }
                     Err(error) => self.notice = error,
@@ -480,6 +509,7 @@ impl Editor {
                                 design.put("email", account.email.clone());
                             }
                             self.replace(blank);
+                            self.html = text_editor::Content::with_text(design.get("source"));
                             self.draft.design = design;
                             self.draft.name = name;
                         }
@@ -632,6 +662,46 @@ impl Editor {
                 self.compact_left = false;
                 self.right = true;
             }
+            Html(action) => {
+                let edit = matches!(action, text_editor::Action::Edit(_));
+                if matches!(&action, text_editor::Action::Edit(text_editor::Edit::Paste(value)) if value.len() > document::LIMIT)
+                {
+                    self.notice = invalid();
+                    return Task::none();
+                }
+                self.html.perform(action);
+                if !edit {
+                    return Task::none();
+                }
+                let source = self.html.text();
+                if source.len() > document::LIMIT {
+                    self.html = text_editor::Content::with_text(self.draft.design.get("source"));
+                    self.notice = invalid();
+                    return Task::none();
+                }
+                self.remember();
+                self.draft.design.put("source", source);
+            }
+            ConvertHtml => {
+                if let Err(message) = self.draft.design.check_ready() {
+                    self.notice = message;
+                    return Task::none();
+                }
+                let Ok(source) = self.draft.design.render(false, false) else {
+                    self.notice = invalid();
+                    return Task::none();
+                };
+                if !rtsk::provider::html_sanitizer::supported_template(&source) {
+                    self.notice = invalid();
+                    return Task::none();
+                }
+                self.remember();
+                let mut design = Design::default();
+                design.put("folder", self.draft.design.get("folder").to_owned());
+                self.html = text_editor::Content::with_text(&source);
+                design.put("source", source);
+                self.draft.design = design;
+            }
             Section(key) => {
                 self.editing = None;
                 self.tab = 0;
@@ -709,6 +779,7 @@ impl Editor {
                 };
                 if let Some(prev) = from.pop() {
                     to.push(std::mem::replace(&mut self.draft, prev));
+                    self.html = text_editor::Content::with_text(self.draft.design.get("source"));
                 }
             }
             edit => {
@@ -1094,6 +1165,8 @@ impl ReadyApp {
         editor.target = self
             .inline_compose_for_selected_thread()
             .and_then(|(window, state)| Some((window, state.from_account.as_ref()?.email.clone())));
+        editor.from_settings = self.show_settings;
+        editor.loading = true;
         editor.busy = true;
         let session = editor.session;
         self.side_panel.studio = Studio {
@@ -1107,6 +1180,59 @@ impl ReadyApp {
             move |answer| dispatch(Action::Loaded(session, answer)),
         )
     }
+    pub(crate) fn open_settings_signature(&mut self, id: Option<String>) -> Task<Message> {
+        let account = if let Some(ref key) = id {
+            let Some(sig) = self.settings.signatures.iter().find(|sig| &sig.id == key) else {
+                return crate::handlers::signatures::load_signatures_async(&self.db)
+                    .map(Message::SignatureOp);
+            };
+            sig.account_id.clone()
+        } else {
+            let Some(account) = self
+                .sidebar
+                .selected_account_index()
+                .and_then(|i| self.sidebar.accounts.get(i))
+                .or_else(|| self.sidebar.accounts.first())
+            else {
+                return Task::none();
+            };
+            account.id.clone()
+        };
+        let open = self.open_panel_extension(SIGNATURES.into());
+        let Some(editor) = self.side_panel.studio.signatures.as_mut() else {
+            return open;
+        };
+        if editor.dirty() || editor.pending.is_some() {
+            editor.notice = tr(
+                "Save or discard the current edits first.",
+                "Enregistrez ou abandonnez les modifications en cours.",
+            )
+            .into();
+            return open;
+        }
+        let Some(sender) = editor.accounts.iter().find(|a| a.id == account) else {
+            return open;
+        };
+        if editor.busy && !editor.loading {
+            return open;
+        }
+        editor.from_settings = true;
+        editor.target = None;
+        editor.requested_id = id;
+        if editor.busy {
+            editor.create_on_load = editor.requested_id.is_none();
+            editor.replace(Draft::new(sender));
+            return open;
+        }
+        let select = if editor.requested_id.is_some() {
+            Next::Account(account)
+        } else {
+            editor.replace(Draft::new(sender));
+            Next::New
+        };
+        Task::batch([open, editor.select(select)])
+    }
+
     pub(crate) fn edit_draft_signature(
         &mut self,
         window: iced::window::Id,
@@ -1125,6 +1251,11 @@ impl ReadyApp {
                 return open;
             }
             if let Some(sender) = editor.accounts.iter().find(|a| a.id == account) {
+                if editor.busy && !editor.loading {
+                    return open;
+                }
+                editor.from_settings = false;
+                editor.create_on_load = false;
                 editor.target = Some((window, email));
                 editor.requested_id = signature;
                 if editor.busy {
@@ -1203,6 +1334,9 @@ impl ReadyApp {
             (window, email)
         };
         let apply = self.set_draft_signature(window, &account, &email, signature, Some(body));
+        if let Some(editor) = self.side_panel.studio.signatures.as_mut() {
+            editor.from_settings = false;
+        }
         let show = self.show_mail_view();
         let focus = if self.inline_compose == Some(window) {
             self.main_window_id

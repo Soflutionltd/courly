@@ -330,8 +330,12 @@ impl ToolbarDrag {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ToolbarMenu {
+    Extensions,
     /// Right-click on a button, `offset` from its corner.
-    Item { index: usize, offset: Vector },
+    Item {
+        index: usize,
+        offset: Vector,
+    },
     /// Right-click on empty toolbar space, at this window position.
     Background(Point),
 }
@@ -351,6 +355,7 @@ pub struct Toolbar {
 
 #[derive(Debug, Clone)]
 pub enum ToolbarMessage {
+    ToggleExtensions,
     ToggleOverflow,
     CloseOverflow,
     /// A button picked from the "…" menu.
@@ -388,6 +393,12 @@ pub enum ToolbarEvent {
 impl Toolbar {
     pub fn update(&mut self, message: ToolbarMessage) -> Option<ToolbarEvent> {
         match message {
+            ToolbarMessage::ToggleExtensions => {
+                self.menu = (!matches!(self.menu, Some(ToolbarMenu::Extensions)))
+                    .then_some(ToolbarMenu::Extensions);
+                self.overflow_open = false;
+                None
+            }
             ToolbarMessage::ToggleOverflow => {
                 self.overflow_open = !self.overflow_open;
                 self.menu = None;
@@ -403,6 +414,7 @@ impl Toolbar {
                 None
             }
             ToolbarMessage::OpenExtension(id) => {
+                self.menu = None;
                 self.overflow_open = false;
                 Some(ToolbarEvent::OpenExtension(id))
             }

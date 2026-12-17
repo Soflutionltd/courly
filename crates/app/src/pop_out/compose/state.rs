@@ -197,7 +197,6 @@ pub struct ComposeState {
     pub y: Option<f32>,
 
     // Signature tracking
-    pub signature_menu: bool,
     pub manual_signature: bool,
     pub active_signature_id: Option<String>,
     pub pending_signature: Option<uuid::Uuid>,
@@ -320,7 +319,6 @@ impl ComposeState {
             format_bar: crate::ui::widgets::FormatBarState::default(),
             emoji_picker_query: String::new(),
             emoji_picker_category: EmojiCategory::Smileys,
-            signature_menu: false,
             manual_signature: false,
             pending_signature: None,
             active_signature_id: None,
@@ -500,7 +498,6 @@ impl ComposeState {
             format_bar: crate::ui::widgets::FormatBarState::default(),
             emoji_picker_query: String::new(),
             emoji_picker_category: EmojiCategory::Smileys,
-            signature_menu: false,
             manual_signature,
             pending_signature: None,
             active_signature_id: draft.signature_id.clone(),

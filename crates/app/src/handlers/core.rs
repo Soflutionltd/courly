@@ -1324,6 +1324,7 @@ impl ReadyApp {
             SettingsMessage::ThemeChanged(_) | SettingsMessage::ThemeSelected(_) => {
                 self.sidebar.folder_query.clear();
             }
+            SettingsMessage::SignatureStudio(id) => return self.open_settings_signature(id),
             SettingsMessage::Market(action) => return self.market(action),
             SettingsMessage::MarketReady(result) => return self.market_ready(result),
             SettingsMessage::Extension(_) if self.settings.marketplace.busy => return Task::none(),

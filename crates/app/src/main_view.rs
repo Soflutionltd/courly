@@ -31,7 +31,6 @@ impl ReadyApp {
                     window_id,
                     state,
                     None,
-                    false,
                     &self.settings.signatures,
                     self.window
                         .extensions
@@ -543,8 +542,6 @@ impl ReadyApp {
                                     id,
                                     state,
                                     attachments,
-                                    self.window.extensions.enabled()
-                                        && self.window.extensions.compose,
                                     &self.settings.signatures,
                                     self.window
                                         .extensions

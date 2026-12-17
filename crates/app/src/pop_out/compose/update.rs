@@ -159,7 +159,6 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         }
         ComposeMessage::FromAccountChanged(account) => {
             state.manual_signature = false;
-            state.signature_menu = false;
             state.draft_dirty = true;
             state.from_account = Some(account);
             state.from_dropdown_open = false;
@@ -880,10 +879,9 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         ComposeMessage::DismissRejectedFile => {
             state.rejected_file = None;
         }
-        ComposeMessage::SignatureMenu => state.signature_menu = !state.signature_menu,
         ComposeMessage::AutoSignature
         | ComposeMessage::EditSignature
-        | ComposeMessage::PickSignature(_) => state.signature_menu = false,
+        | ComposeMessage::PickSignature(_) => state.from_dropdown_open = false,
         ComposeMessage::SignatureResolved {
             request,
             signature_id,

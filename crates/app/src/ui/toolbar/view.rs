@@ -101,6 +101,7 @@ pub fn toolbar<'a>(
         .map(HangingMenu::Move)
         .or(category_menu.map(HangingMenu::Categorize));
     let buttons = resolve(state, registry, ctx, extensions);
+    let shortcuts = extension_shortcuts(state, extensions);
     let labels = if state.layout.labels == LabelMode::Adaptive {
         LabelMode::Always
     } else {
@@ -110,7 +111,7 @@ pub fn toolbar<'a>(
         if state.customizing {
             editable_bar(state, &buttons, labels, size)
         } else {
-            live_bar(state, &buttons, labels, size, hanging, azur)
+            live_bar(state, &buttons, labels, size, hanging, azur, &shortcuts)
         }
     })
     .height(Length::Shrink);
@@ -133,21 +134,6 @@ pub fn toolbar<'a>(
         content = content.push(not_junk_button(registry, ctx, labels));
     }
     content = content.push(bar);
-    if azur
-        && extensions.enabled()
-        && extensions.pinned
-        && !state.layout.items.contains(&ToolbarItem::Extension(
-            crate::extension_store::TEMPLATES.into(),
-        ))
-    {
-        content = content.push(
-            button(theme::azur::templates(AZUR_SMALL_ICON))
-                .on_press(Message::SidePanel(SidePanelMessage::Show(
-                    crate::ui::side_panel::Module::Templates,
-                )))
-                .style(theme::ButtonClass::BareIcon.style()),
-        );
-    }
     let content = content.push(side_panel_toggle(side_panel_open));
 
     let mut ribbon = anchored_overlay(
@@ -288,6 +274,76 @@ impl<'a> HangingMenu<'a> {
     }
 }
 
+// Manually placed shortcuts keep their saved positions. The signature editor lives in Settings.
+fn extension_shortcuts(state: &Toolbar, extensions: &Registry) -> Vec<(ToolbarItem, String)> {
+    use crate::extension_store::{SIGNATURES, TEMPLATES};
+    let mut shortcuts = extensions
+        .packages
+        .keys()
+        .filter_map(|id| {
+            let item = ToolbarItem::Extension(id.clone());
+            if id == SIGNATURES
+                || state.layout.items.contains(&item)
+                || (id == TEMPLATES && !extensions.compose)
+            {
+                return None;
+            }
+            Some((item, extensions.shortcut_label(id)?))
+        })
+        .collect::<Vec<_>>();
+    shortcuts
+        .sort_by_key(|(item, _)| !matches!(item,ToolbarItem::Extension(id) if id == TEMPLATES));
+    shortcuts
+}
+
+fn extension_menu<'a>(
+    state: &Toolbar,
+    shortcuts: &[(ToolbarItem, String)],
+) -> Element<'a, Message> {
+    let trigger = button(
+        row![
+            icon::puzzle().size(ICON_MD),
+            icon::chevron_down().size(ICON_SM)
+        ]
+        .spacing(SPACE_XXS)
+        .align_y(Alignment::Center),
+    )
+    .on_press(toolbar_message(ToolbarMessage::ToggleExtensions))
+    .padding(PAD_ICON_BTN)
+    .style(theme::ButtonClass::Action.style());
+    if !matches!(state.menu, Some(ToolbarMenu::Extensions)) {
+        return trigger.into();
+    }
+    let entries: Vec<_> = shortcuts
+        .iter()
+        .map(|(item, label)| menu_row(item.icon(), label.clone(), activate(item, true)))
+        .collect();
+    anchored_overlay(trigger)
+        .popup(
+            container(
+                scrollable(column(entries).spacing(SPACE_XXXS)).height(Length::Shrink.max(330.)),
+            )
+            .padding(PAD_DROPDOWN)
+            .style(theme::ContainerClass::SelectMenu.style()),
+        )
+        .position(AnchorPosition::BelowRight)
+        .popup_width(TOOLBAR_MENU_WIDTH)
+        .on_dismiss(toolbar_message(ToolbarMessage::CloseMenu))
+        .into()
+}
+
+fn extension_width(widths: &[f32], remaining: f32, menu_width: f32) -> (f32, bool) {
+    if widths.is_empty() {
+        return (0., false);
+    }
+    let expanded = widths.iter().sum::<f32>();
+    if expanded <= remaining {
+        (expanded, false)
+    } else {
+        (menu_width, true)
+    }
+}
+
 /// The buttons that fit, then "…" with the rest, the add-ins and
 /// "Customize toolbar". An open menu hangs under its own button, or under
 /// "…" when that button is not on the bar.
@@ -298,6 +354,7 @@ fn live_bar<'a>(
     size: Size,
     hanging: Option<HangingMenu<'a>>,
     azur: bool,
+    shortcuts: &[(ToolbarItem, String)],
 ) -> Element<'a, Message> {
     let labels_at = |index: usize| {
         if azur && state.layout.labels == LabelMode::Adaptive && index >= 5 {
@@ -306,18 +363,33 @@ fn live_bar<'a>(
             labels
         }
     };
-    let room = size.width - more_button_width() - SPACE_XXS;
-    let mut used = 0.0;
-    let mut shown = 0;
-    for resolved in buttons {
-        let width = button_width(&resolved.label, labels_at(shown))
-            + if shown > 0 { SPACE_XXS } else { 0.0 };
-        if used + width > room {
-            break;
-        }
-        used += width;
-        shown += 1;
-    }
+    let room = size.width
+        - more_button_width()
+        - SPACE_XXS
+        - if shortcuts.is_empty() { 0. } else { SPACE_XXS };
+    let widths = buttons
+        .iter()
+        .enumerate()
+        .map(|(i, row)| button_width(&row.label, labels_at(i)) + if i > 0 { SPACE_XXS } else { 0. })
+        .collect::<Vec<_>>();
+    let shortcut_widths = shortcuts
+        .iter()
+        .map(|(_, label)| button_width(label, LabelMode::Always) + SPACE_XXS)
+        .collect::<Vec<_>>();
+    let menu_width = more_button_width() + ICON_SM + 2. * SPACE_XXS;
+    let (reserved, compact) = extension_width(
+        &shortcut_widths,
+        room - widths.iter().sum::<f32>(),
+        menu_width,
+    );
+    let mut free = room - reserved;
+    let shown = widths
+        .iter()
+        .take_while(|width| {
+            free -= **width;
+            free >= 0.
+        })
+        .count();
 
     let owner_shown = hanging.is_some_and(|menu| {
         buttons[..shown]
@@ -328,6 +400,21 @@ fn live_bar<'a>(
     for (slot, resolved) in buttons[..shown].iter().enumerate() {
         let menu = hanging.filter(|menu| resolved.item == menu.item());
         bar = bar.push(bar_button(state, resolved, labels_at(slot), menu));
+    }
+    if !shortcuts.is_empty() {
+        bar = bar.push(Space::new().width(Length::Fill));
+        if compact {
+            bar = bar.push(extension_menu(state, shortcuts));
+        } else {
+            for (item, label) in shortcuts {
+                bar = bar.push(
+                    button(button_face(item.icon(), label, LabelMode::Always, true))
+                        .padding(PAD_ICON_BTN)
+                        .style(theme::ButtonClass::Action.style())
+                        .on_press_maybe(activate(item, false)),
+                );
+            }
+        }
     }
     let menu = hanging.filter(|_| !owner_shown);
     bar.push(more_button(state, &buttons[shown..], menu)).into()
@@ -762,4 +849,31 @@ fn button_width(label: &str, labels: LabelMode) -> f32 {
 
 fn more_button_width() -> f32 {
     PAD_ICON_BTN.left + ICON_MD + PAD_ICON_BTN.right + TOOLBAR_MEASURE_SLACK
+}
+
+#[cfg(test)]
+mod extension_tests {
+    use super::*;
+    #[test]
+    fn extensions_collapse_together_without_reserving_an_empty_menu() {
+        assert_eq!(extension_width(&[], 0., 34.), (0., false));
+        assert_eq!(extension_width(&[70., 85.], 155., 34.), (155., false));
+        assert_eq!(extension_width(&[70., 85.], 154., 34.), (34., true));
+        assert_eq!(extension_width(&[70.], -15., 34.), (34., true));
+    }
+    #[test]
+    fn only_one_menu_is_open_and_picking_an_extension_closes_it() {
+        let mut toolbar = Toolbar::default();
+        toolbar.update(ToolbarMessage::ToggleOverflow);
+        toolbar.update(ToolbarMessage::ToggleExtensions);
+        assert!(!toolbar.overflow_open);
+        assert_eq!(toolbar.menu, Some(ToolbarMenu::Extensions));
+        toolbar.update(ToolbarMessage::OpenExtension(
+            crate::extension_store::TEMPLATES.into(),
+        ));
+        assert!(toolbar.menu.is_none());
+        toolbar.update(ToolbarMessage::ToggleExtensions);
+        assert!(toolbar.escape());
+        assert!(toolbar.menu.is_none());
+    }
 }
