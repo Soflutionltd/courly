@@ -110,12 +110,20 @@ fn top_title_row<'a>(
 }
 
 fn account_label(account: &Account) -> &str {
-    account
-        .account_name
-        .as_deref()
-        .or(account.display_name.as_deref())
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or(&account.email)
+    [
+        account.account_name.as_deref(),
+        account.display_name.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::trim)
+    .find(|name| !name.is_empty() && !name.contains('@'))
+    .unwrap_or_else(|| {
+        account
+            .email
+            .split_once('@')
+            .map_or(&account.email, |(local, _)| local)
+    })
 }
 
 /// The mark on the title of an account in a standing state that needs the
@@ -162,23 +170,12 @@ fn account_section<'a>(
         !sidebar.folder_query.is_empty() || !sidebar.collapsed_sections.contains(&account.id);
     let label = account_label(account);
 
-    let mut details = column![
-        text(label)
-            .size(sidebar.text_size.scale(TEXT_LG))
-            .font(crate::font::text_bold())
-            .wrapping(text::Wrapping::None)
-            .ellipsis(text::Ellipsis::End)
-    ]
-    .width(Length::Fill);
-    if expanded && label != account.email {
-        details = details.push(
-            text(&account.email)
-                .size(sidebar.text_size.scale(TEXT_SM))
-                .style(theme::TextClass::Muted.style())
-                .wrapping(text::Wrapping::None)
-                .ellipsis(text::Ellipsis::End),
-        );
-    }
+    let details = text(label)
+        .size(sidebar.text_size.scale(TEXT_LG))
+        .font(crate::font::text_semibold())
+        .width(Length::Fill)
+        .wrapping(text::Wrapping::None)
+        .ellipsis(text::Ellipsis::End);
     let title = row![
         if expanded {
             icon::chevron_down()

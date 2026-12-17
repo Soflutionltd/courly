@@ -276,8 +276,9 @@ fn compose_header<'a>(
     let subject_row = row![
         container(
             text(t!("compose.subject"))
-                .size(TEXT_SM)
-                .style(theme::TextClass::Tertiary.style())
+                .size(TEXT_LG)
+                .font(crate::font::text_semibold())
+                .style(theme::TextClass::Muted.style())
         )
         .width(COMPOSE_LABEL_WIDTH)
         .align_y(Alignment::Center),
@@ -289,7 +290,7 @@ fn compose_header<'a>(
     .spacing(SPACE_XS)
     .align_y(Alignment::Center);
     // The rule under the header closes the subject row.
-    fields = fields.push(field_row(subject_row.into()));
+    fields = fields.push(container(subject_row).padding([SPACE_SM, 0.]));
 
     if state.missing_draft_files {
         let acknowledge = Message::PopOut(
@@ -335,8 +336,9 @@ fn build_from_row<'a>(
 
     let from_label = container(
         text(t!("compose.from"))
-            .size(TEXT_SM)
-            .style(theme::TextClass::Tertiary.style()),
+            .size(TEXT_LG)
+            .font(crate::font::text_semibold())
+            .style(theme::TextClass::Muted.style()),
     )
     .width(COMPOSE_LABEL_WIDTH)
     .align_y(Alignment::Center);
@@ -576,8 +578,9 @@ fn build_recipient_row_inner<'a>(
     row![
         container(
             text(label)
-                .size(TEXT_SM)
-                .style(theme::TextClass::Tertiary.style())
+                .size(TEXT_LG)
+                .font(crate::font::text_semibold())
+                .style(theme::TextClass::Muted.style())
         )
         .width(COMPOSE_LABEL_WIDTH)
         .align_y(Alignment::Center),

@@ -5,7 +5,7 @@ use crate::{
     Message,
     pop_out::PopOutMessage,
     ui::{
-        layout::{PAD_INPUT, TEXT_LG},
+        layout::{PAD_INPUT, TEXT_TITLE},
         theme,
     },
 };
@@ -129,7 +129,7 @@ impl Widget<Message, Theme, Renderer> for Subject<'_> {
         state.editor.update(
             limits.bounds(),
             renderer.font(),
-            TEXT_LG.into(),
+            TEXT_TITLE.into(),
             renderer.line_height(),
             text::Wrapping::None,
             text::Alignment::Default,
@@ -296,7 +296,7 @@ mod tests {
         editor.update(
             Size::new(320., 25.),
             iced::Font::default(),
-            TEXT_LG.into(),
+            TEXT_TITLE.into(),
             text::LineHeight::default(),
             text::Wrapping::None,
             text::Alignment::Default,
