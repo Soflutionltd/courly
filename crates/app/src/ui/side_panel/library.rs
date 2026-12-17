@@ -16,7 +16,7 @@ use crate::{
     },
 };
 use iced::widget::{
-    Space, button, column, container, responsive, row, scrollable, svg, text, text_input,
+    Space, button, checkbox, column, container, responsive, row, scrollable, svg, text, text_input,
 };
 use iced::{Alignment, Element, Length};
 use rust_i18n::t;
@@ -383,64 +383,151 @@ fn grid_columns(width: f32) -> usize {
     }
 }
 
-fn card<'a>(settings: &'a Settings, meta: &'a Manifest, list: bool) -> Element<'a, Message> {
-    let local = settings.extensions.packages.get(&meta.id);
-    let mut heading = row![
-        (if meta.id == crate::extension_store::SIGNATURES {
-            icon::pencil()
-        } else {
-            icon::puzzle()
-        })
-        .size(ICON_HERO)
-        .style(theme::TextClass::Accent.style()),
-        column![
-            text(&meta.name)
-                .size(TEXT_TITLE)
-                .font(crate::font::text_semibold()),
-            text(format!("{} · v{}", meta.publisher, meta.version))
-                .size(TEXT_SM)
-                .style(text::secondary)
-        ]
-        .spacing(SPACE_XXS)
-    ]
-    .spacing(SPACE_SM)
-    .align_y(Alignment::Center);
-    if list {
-        heading =
-            heading.push(container(text(description(meta)).size(TEXT_LG)).width(Length::Fill));
-    } else {
-        heading = heading.push(Space::new().width(Length::Fill));
+fn logo<'a>(id: &str) -> Element<'a, Message> {
+    match id {
+        TEMPLATES => azur::templates(SPACE_XXL),
+        crate::extension_store::SIGNATURES => svg(svg::Handle::from_memory(include_bytes!(
+            "../../../../../assets/azur/signatures.svg"
+        )))
+        .width(SPACE_XXL)
+        .height(SPACE_XXL)
+        .into(),
+        _ => icon::puzzle()
+            .size(ICON_HERO)
+            .style(theme::TextClass::Accent.style())
+            .into(),
     }
-    let details = browse(Event::Details(meta.id.clone()));
-    if local.is_some_and(|pkg| pkg.enabled) {
+}
+
+fn entry<'a>(
+    settings: &'a Settings,
+    meta: Option<&'a Manifest>,
+    list: bool,
+) -> Element<'a, Message> {
+    // Templates can be known locally before a signed catalog is available.
+    let id = meta.map_or(TEMPLATES, |manifest| manifest.id.as_str());
+    let local = settings.extensions.packages.get(id);
+    let (installed, enabled) = if id == TEMPLATES {
+        (
+            settings.extensions.templates != Status::Absent,
+            settings.extensions.enabled(),
+        )
+    } else {
+        (
+            local.is_some(),
+            local.is_some_and(|package| package.enabled),
+        )
+    };
+    let idle = !settings.marketplace.busy;
+    let details = || browse(Event::Details(id.to_owned()));
+    let name = match meta {
+        Some(manifest) if id != TEMPLATES => manifest.name.clone(),
+        _ => t!("ext.name").into_owned(),
+    };
+    let mut heading = row![
+        text(name)
+            .size(TEXT_TITLE)
+            .font(crate::font::text_semibold())
+    ]
+    .align_y(Alignment::Center)
+    .spacing(SPACE_XS);
+    if let Some(manifest) = meta {
         heading = heading.push(
-            button(small_label(t!("ext.open")))
-                .padding(PAD_BUTTON)
-                .style(ButtonClass::Nav { active: true }.style())
-                .on_press_maybe(
-                    (!settings.marketplace.busy).then(|| market(Action::Launch(meta.id.clone()))),
-                ),
+            text(format!("v{}", manifest.version))
+                .size(TEXT_SM)
+                .style(text::secondary),
         );
     }
-    let mut body = column![heading, rating(settings, &meta.id)].spacing(SPACE_SM);
-    if !list {
-        body = body.push(text(description(meta)).size(TEXT_LG));
-    }
-    body = body.push(
-        button(text(t!("azur.details")).size(TEXT_MD))
+    let control = checkbox(enabled)
+        .size(ICON_RAIL)
+        .spacing(SPACE_XS)
+        .on_toggle_maybe(idle.then_some(move |on| {
+            if !installed {
+                market(Action::Install(id.to_owned()))
+            } else if id == TEMPLATES {
+                Message::Settings(SettingsMessage::Extension(extensions::Change::Enable(on)))
+            } else {
+                market(Action::Toggle(id.to_owned(), on))
+            }
+        }));
+    let control = iced::widget::tooltip(
+        control,
+        text(if installed {
+            t!("ext.active")
+        } else {
+            t!("ext.add")
+        })
+        .size(TEXT_MD),
+        iced::widget::tooltip::Position::Top,
+    )
+    .style(theme::ContainerClass::SelectMenu.style());
+    let mut info = column![
+        button(heading)
+            .padding(0)
             .style(ButtonClass::Action.style())
-            .on_press(details),
+            .on_press(details()),
+        rating(settings, id)
+    ]
+    .spacing(SPACE_XS);
+    if list {
+        let summary = match meta {
+            Some(manifest) if id != TEMPLATES => description(manifest).to_owned(),
+            _ => t!("ext.description").into_owned(),
+        };
+        info = info.push(text(summary).size(TEXT_MD).style(text::secondary));
+    }
+    let mut actions = row![].spacing(SPACE_SM).align_y(Alignment::Center);
+    if enabled {
+        actions = actions.push(
+            button(small_label(t!("ext.open")))
+                .style(ButtonClass::Action.style())
+                .padding(0)
+                .on_press_maybe(idle.then(|| market(Action::Launch(id.to_owned())))),
+        );
+    } else if !installed {
+        actions = actions.push(
+            button(small_label(t!("ext.add")))
+                .style(ButtonClass::Action.style())
+                .padding(0)
+                .on_press_maybe(idle.then(|| market(Action::Install(id.to_owned())))),
+        );
+    }
+    actions = actions.push(
+        button(small_label(t!("azur.details")))
+            .style(ButtonClass::Action.style())
+            .padding(0)
+            .on_press(details()),
     );
-    container(body)
-        .padding(SPACE_MD)
-        .width(Length::Fill)
-        .style(azur::tile)
-        .into()
+    row![
+        button(logo(id))
+            .padding(0)
+            .style(ButtonClass::Action.style())
+            .on_press(details()),
+        info.push(actions).width(Length::Fill),
+        control
+    ]
+    .spacing(SPACE_SM)
+    .width(Length::Fill)
+    .into()
 }
+
 pub fn view<'a>(
     settings: &'a Settings,
     state: &'a Browser,
     composing: bool,
+) -> Element<'a, Message> {
+    responsive(move |size| {
+        let available = size.width - AZUR_SIDEBAR - 1. - 2. * AZUR_GUTTER;
+        content(settings, state, composing, available)
+    })
+    .into()
+}
+
+fn content<'a>(
+    settings: &'a Settings,
+    state: &'a Browser,
+    composing: bool,
+    available: f32,
 ) -> Element<'a, Message> {
     let market_state = &settings.marketplace;
     let registry = &settings.extensions;
@@ -496,7 +583,7 @@ pub fn view<'a>(
     let mut body = column![header].spacing(SPACE_LG);
     if show_template
         && state.filter != Filter::Updates
-        && state.details.as_deref().is_none_or(|id| id == TEMPLATES)
+        && state.details.as_deref() == Some(TEMPLATES)
     {
         body = body.push(feature(
             settings,
@@ -514,9 +601,14 @@ pub fn view<'a>(
                 .on_press_maybe((!market_state.busy).then(|| market(act)))
         };
         let mut detail = column![
-            text(&meta.name)
-                .size(TEXT_HEADING)
-                .font(crate::font::text_bold()),
+            row![
+                logo(id),
+                text(&meta.name)
+                    .size(TEXT_HEADING)
+                    .font(crate::font::text_bold())
+            ]
+            .align_y(Alignment::Center)
+            .spacing(SPACE_SM),
             rating(settings, id),
             text(description(meta)).size(TEXT_LG),
             text(format!("{} · v{}", meta.publisher, meta.version)).size(TEXT_MD),
@@ -528,7 +620,7 @@ pub fn view<'a>(
             detail = detail.push(
                 row![
                     text(t!("ext.active")),
-                    iced::widget::toggler(local.enabled)
+                    checkbox(local.enabled)
                         .on_toggle(move |on| market(Action::Toggle(key.clone(), on)))
                 ]
                 .spacing(SPACE_XS),
@@ -676,7 +768,7 @@ pub fn view<'a>(
         if settings.extension_save_failed {
             body = body.push(text(t!("ext.save_failed")).size(TEXT_LG));
         }
-        let mut matching: Vec<_> = entries
+        let matching = entries
             .into_values()
             .filter(|meta| {
                 (if meta.id == crate::extension_store::SIGNATURES {
@@ -689,90 +781,33 @@ pub fn view<'a>(
                         .iter()
                         .any(|value| value.to_lowercase().contains(&query))
             })
+            .map(Some);
+        let visible: Vec<_> = show_template
+            .then_some(template)
+            .into_iter()
+            .chain(matching)
             .collect();
-        if show_template && (matching.is_empty() || state.list) {
-            let heading = row![
-                azur::templates(SPACE_XXL),
-                column![
-                    text(t!("ext.name"))
-                        .size(TEXT_TITLE)
-                        .font(crate::font::text_semibold()),
-                    text(t!("azur.writing"))
-                        .size(TEXT_MD)
-                        .style(text::secondary)
-                ]
-                .spacing(SPACE_XXS)
-                .width(Length::Fill),
-                button(small_label(t!("azur.details")))
-                    .on_press(browse(Event::Details(TEMPLATES.into())))
-                    .style(ButtonClass::Nav { active: true }.style())
-                    .padding(PAD_BUTTON)
-            ]
-            .spacing(SPACE_SM)
-            .align_y(Alignment::Center);
-            let version = if let Some(p) = registry.packages.get(TEMPLATES) {
-                t!("ext.version", version = p.current.manifest.version.as_str())
-            } else {
-                t!("ext.download")
-            };
-            let tile = column![
-                heading,
-                rating(settings, TEMPLATES),
-                text(t!("ext.description")).size(TEXT_LG),
-                text(version).size(TEXT_MD).style(text::secondary)
-            ]
-            .spacing(SPACE_MD);
-            body = body.push(
-                container(tile)
-                    .padding(SPACE_MD)
-                    .width(if state.list {
-                        Length::Fill
-                    } else {
-                        Length::Fill.max(u32::from(AZUR_TILE))
-                    })
-                    .style(azur::tile),
-            );
-        } else if matching.is_empty() {
+        if visible.is_empty() {
             body = body.push(
                 text(t!("azur.no_match"))
                     .size(TEXT_LG)
                     .style(text::secondary),
             );
         }
-        if let Some(position) = matching
-            .iter()
-            .position(|meta| meta.id == crate::extension_store::SIGNATURES)
-        {
-            let signatures = matching.remove(position);
-            body = body.push(card(settings, signatures, false));
-        }
-        if !matching.is_empty() {
-            body = body.push(
-                responsive(move |size| {
-                    let columns = if state.list {
-                        1
-                    } else {
-                        grid_columns(size.width)
-                    };
-                    let mut grid = column![].spacing(SPACE_MD);
-                    for group in matching.chunks(columns) {
-                        let mut line = row![].spacing(SPACE_MD);
-                        for meta in group {
-                            line = line.push(card(
-                                settings,
-                                meta,
-                                state.list && size.width > f32::from(AZUR_FEATURE_ART),
-                            ));
-                        }
-                        for _ in group.len()..columns {
-                            line = line.push(Space::new().width(Length::Fill));
-                        }
-                        grid = grid.push(line);
-                    }
-                    grid
-                })
-                .height(Length::Shrink),
-            );
+        let columns = if state.list {
+            1
+        } else {
+            grid_columns(available)
+        };
+        for group in visible.chunks(columns) {
+            let mut line = row![].spacing(SPACE_XL);
+            for meta in group {
+                line = line.push(entry(settings, *meta, state.list));
+            }
+            for _ in group.len()..columns {
+                line = line.push(Space::new().width(Length::Fill));
+            }
+            body = body.push(line);
         }
     }
     let page = scrollable(

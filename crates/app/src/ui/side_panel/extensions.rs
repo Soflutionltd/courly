@@ -239,7 +239,17 @@ pub(super) fn catalog_content(
             row![
                 text(label).size(TEXT_LG),
                 Space::new().width(Length::Fill),
-                toggler(value).on_toggle(move |v| SettingsMessage::Extension(change(v)))
+                if surface == Surface::TemplateDetails {
+                    Element::from(
+                        iced::widget::checkbox(value)
+                            .size(ICON_RAIL)
+                            .on_toggle(move |v| SettingsMessage::Extension(change(v))),
+                    )
+                } else {
+                    Element::from(
+                        toggler(value).on_toggle(move |v| SettingsMessage::Extension(change(v))),
+                    )
+                }
             ]
             .align_y(Alignment::Center)
         };
