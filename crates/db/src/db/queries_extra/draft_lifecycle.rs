@@ -12,7 +12,7 @@ use rusqlite::{Connection, params};
 use super::super::from_row::FromRow;
 use crate::db::WriteTarget;
 
-/// Persist a draft as 'pending' (upsert - retries update the existing row).
+/// Keep an in-flight send intact so the next claim cannot send it twice.
 #[allow(clippy::too_many_arguments)]
 pub fn persist_draft_pending_sync(
     conn: &impl WriteTarget,
@@ -39,7 +39,8 @@ pub fn persist_draft_pending_sync(
            to_addresses = ?3, cc_addresses = ?4, bcc_addresses = ?5, \
            subject = ?6, body_html = ?7, reply_to_message_id = ?8, \
            thread_id = ?9, from_email = ?10, attachments = ?11, \
-           updated_at = unixepoch(), sync_status = 'pending'",
+           updated_at = unixepoch(), sync_status = 'pending' \
+         WHERE local_drafts.sync_status <> 'sending'",
         params![
             id,
             account_id,
@@ -176,7 +177,8 @@ pub fn mark_draft_synced_if_unmodified_sync(
     conn.execute(
         "UPDATE local_drafts \
          SET remote_draft_id = ?1, \
-             sync_status = CASE WHEN updated_at = ?3 THEN 'synced' ELSE sync_status END \
+             sync_status = CASE WHEN sync_status = 'pending' AND updated_at = ?3 \
+                                THEN 'synced' ELSE sync_status END \
          WHERE id = ?2",
         params![remote_draft_id, draft_id, expected_updated_at],
     )
@@ -226,6 +228,52 @@ mod tests {
         )
         .expect("seed drafts");
         conn
+    }
+
+    #[test]
+    fn in_flight_send_survives_duplicate_submission_and_late_draft_sync() {
+        let conn = setup_db();
+        let write = crate::db::WriteConn::from_raw(&conn);
+        let submit = |subject: &str| {
+            persist_draft_pending_sync(
+                &write,
+                "local",
+                "acc-1",
+                "user@example.com",
+                "",
+                "",
+                Some(subject),
+                "Body",
+                None,
+                None,
+                "acc-1@example.com",
+                "[]",
+            )
+            .expect("persist");
+            mark_draft_sending_sync(&write, "local").expect("claim")
+        };
+        assert!(submit("First"));
+        assert!(!submit("Duplicate"));
+        let timestamp = conn
+            .query_row(
+                "SELECT updated_at FROM local_drafts WHERE id = 'local'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("timestamp");
+        mark_draft_synced_if_unmodified_sync(&write, "local", "remote", timestamp)
+            .expect("late sync");
+        assert!(!submit("Another duplicate"));
+        let row: (String, String, String) = conn
+            .query_row(
+                "SELECT subject, sync_status, remote_draft_id FROM local_drafts WHERE id = 'local'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("in-flight draft");
+        assert_eq!(row, ("First".into(), "sending".into(), "remote".into()));
+        mark_draft_failed_sync(&write, "local").expect("fail");
+        assert!(submit("Retry"));
     }
 
     #[test]
