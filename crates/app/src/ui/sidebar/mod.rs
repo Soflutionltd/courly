@@ -1214,8 +1214,7 @@ impl Sidebar {
             .into()
     }
     pub(crate) fn folder_content(&self, external_switcher: bool) -> Element<'_, SidebarMessage> {
-        let header_row = (!external_switcher && !self.shared_mailboxes.is_empty())
-            .then(|| self.account_switcher());
+        let header_row = (!external_switcher).then(|| self.account_switcher());
         let mut scroll_content = column![Space::new().height(SPACE_XXS)]
             .spacing(0)
             .width(Length::Fill);
@@ -1274,6 +1273,9 @@ impl Sidebar {
 
         let mut scroll_area = crate::ui::anchored_overlay::anchored_overlay(
             scrollable(scroll_content)
+                .direction(iced::widget::scrollable::Direction::Vertical(
+                    iced::widget::scrollable::Scrollbar::hidden(),
+                ))
                 .spacing(SCROLLBAR_SPACING)
                 .height(Length::Fill),
         )
@@ -1294,7 +1296,6 @@ impl Sidebar {
                     .spacing(SPACE_XS),
             )
             .padding(PAD_SIDEBAR)
-            .style(crate::ui::theme::azur::sidebar)
             .width(Length::Fill)
             .height(Length::Fill),
         )

@@ -13,6 +13,8 @@ use iced::widget::text::LineHeight;
 // Preserve the current font selection on all other platforms.
 const BUNDLED_UI_FONT: &str = if cfg!(windows) {
     "Inter Variable"
+} else if cfg!(target_os = "macos") {
+    "Geist"
 } else {
     "Inter"
 };
@@ -23,7 +25,7 @@ static UI_FONT_FAMILY: OnceLock<&'static str> = OnceLock::new();
 /// Set the UI font family detected from the system.
 ///
 /// Must be called once before the iced app starts. If never called (or called
-/// with `None`), the bundled Inter font is used.
+/// with `None`), the bundled UI font is used.
 pub fn set_system_ui_font(family: Option<String>) {
     let name: &'static str = match family {
         Some(f) if f != BUNDLED_UI_FONT => Box::leak(f.into_boxed_str()),
@@ -39,6 +41,17 @@ fn ui_family() -> &'static str {
 // ── Font constants ───────────────────────────────────────
 
 pub const ICON: iced::Font = iced::Font::new("lucide");
+
+pub fn section() -> iced::Font {
+    if cfg!(target_os = "macos") {
+        iced::Font {
+            weight: Weight::Medium,
+            ..iced::Font::new("Geist Mono")
+        }
+    } else {
+        text_semibold()
+    }
+}
 
 pub fn text() -> iced::Font {
     iced::Font::new(ui_family())
@@ -111,8 +124,15 @@ pub fn resolve_line_height(font_size: f32) -> f32 {
 
 pub fn load() -> Vec<Cow<'static, [u8]>> {
     let mut fonts = Vec::with_capacity(3);
-    // Only register the bundled Inter variable fonts (~1.75 MiB) when no
-    // system UI font was detected and Inter is actually the active UI family.
+    #[cfg(target_os = "macos")]
+    for face in [
+        include_bytes!("../fonts/Geist-Regular.ttf").as_slice(),
+        include_bytes!("../fonts/Geist-Medium.ttf").as_slice(),
+        include_bytes!("../fonts/Geist-SemiBold.ttf").as_slice(),
+        include_bytes!("../fonts/GeistMono-Medium.ttf").as_slice(),
+    ] {
+        fonts.push(Cow::Borrowed(face));
+    }
     if ui_family() == BUNDLED_UI_FONT {
         fonts.push(Cow::Borrowed(
             include_bytes!("../fonts/InterVariable.ttf").as_slice(),
@@ -152,10 +172,26 @@ mod tests {
     #[test]
     fn bundled_font_count_matches_active_ui_family() {
         let loaded = load();
+        let extra_faces = if cfg!(target_os = "macos") { 4 } else { 0 };
+        #[cfg(target_os = "macos")]
+        {
+            let mut db = iced::advanced::graphics::text::cosmic_text::fontdb::Database::new();
+            for face in &loaded[..extra_faces] {
+                db.load_font_data(face.to_vec());
+            }
+            for (family, count) in [("Geist", 3), ("Geist Mono", 1)] {
+                assert_eq!(
+                    db.faces()
+                        .filter(|face| face.families.iter().any(|(name, _)| name == family))
+                        .count(),
+                    count
+                );
+            }
+        }
         if ui_family() == BUNDLED_UI_FONT {
-            assert_eq!(loaded.len(), 3);
+            assert_eq!(loaded.len(), 3 + extra_faces);
         } else {
-            assert_eq!(loaded.len(), 1);
+            assert_eq!(loaded.len(), 1 + extra_faces);
         }
     }
 }

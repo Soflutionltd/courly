@@ -105,6 +105,7 @@ pub enum ThreadListMessage {
     SearchInput(String),
     /// The user pressed Enter in the search bar.
     SearchSubmit,
+    QuickFilter(Option<&'static str>),
     /// A press in the search field, which keeps the press for its focus.
     SearchFieldPressed,
     /// Move selection up by one.
@@ -180,6 +181,7 @@ pub enum ThreadListEvent {
     SearchQueryChanged(String),
     /// The user pressed Enter - execute search immediately.
     SearchExecute,
+    QuickFilter(Option<&'static str>),
     SearchFieldPressed,
     /// Thread deselected.
     ThreadDeselected,
@@ -265,6 +267,7 @@ pub struct ThreadList {
     /// The last index that was clicked/toggled, used as anchor for shift-click range select.
     pub last_selected_anchor: Option<usize>,
     pub folder_name: String,
+    pub(crate) inbox_filters: bool,
     /// Sent and Drafts name each row by its recipients, like Outlook.
     pub shows_recipients: bool,
     /// The list shows the Drafts folder, where every row has the same
@@ -324,6 +327,7 @@ impl ThreadList {
             selected_threads: HashSet::new(),
             last_selected_anchor: None,
             folder_name: t!("main.folder.inbox").into_owned(),
+            inbox_filters: false,
             shows_recipients: false,
             in_drafts: false,
             scope_name: t!("main.thread_list.scope_all").into_owned(),
@@ -922,6 +926,9 @@ impl Component for ThreadList {
                 Task::none(),
                 Some(ThreadListEvent::SearchQueryChanged(query)),
             ),
+            ThreadListMessage::QuickFilter(query) => {
+                (Task::none(), Some(ThreadListEvent::QuickFilter(query)))
+            }
             ThreadListMessage::SearchSubmit => (Task::none(), Some(ThreadListEvent::SearchExecute)),
             ThreadListMessage::SearchFieldPressed => {
                 (Task::none(), Some(ThreadListEvent::SearchFieldPressed))
@@ -1156,6 +1163,44 @@ fn thread_list_header<'a>(state: &'a ThreadList) -> Element<'a, ThreadListMessag
         .into()
     });
 
+    let quick_filter = move |query: Option<&'static str>| {
+        let active = match query {
+            Some(query) => *mode == ThreadListMode::Search && state.search_query == query,
+            None => *mode == ThreadListMode::Scope,
+        };
+        let (glyph, label) = match query {
+            None => (icon::inbox(), t!("main.thread_list.scope_all")),
+            Some("is:unread") => (icon::mail(), t!("main.thread_list.unread")),
+            _ => (icon::star(), t!("main.folder.starred")),
+        };
+        let mut face = button(
+            row![glyph.size(ICON_SM), text(label).size(TEXT_LG)]
+                .spacing(SPACE_XXS)
+                .align_y(iced::Alignment::Center),
+        )
+        .style(theme::ButtonClass::Nav { active }.style())
+        .padding(PAD_ICON_BTN);
+        if !active {
+            face = face.on_press(ThreadListMessage::QuickFilter(query));
+        }
+        face
+    };
+    let filters = || -> Element<'a, ThreadListMessage> {
+        iced::widget::responsive(move |size| -> Element<'_, ThreadListMessage> {
+            let mut filters = row![quick_filter(None), quick_filter(Some("is:unread"))]
+                .spacing(SPACE_XXS)
+                .align_y(iced::Alignment::Center);
+            if size.width >= THREAD_LIST_MIN_WIDTH + SPACE_XL {
+                filters = filters.push(quick_filter(Some("is:starred")));
+            }
+            filters
+                .push(Space::new().width(Length::Fill))
+                .push((*mode == ThreadListMode::Scope).then(|| order_buttons(state.oldest_first)))
+                .into()
+        })
+        .height(AZUR_BAR_BUTTON)
+        .into()
+    };
     let context_row: Element<'a, ThreadListMessage> = if selection_count > 1 {
         // Multi-selection: show count and deselect link.
         let count_text = text(t!("main.thread_list.selected", count = selection_count))
@@ -1174,6 +1219,8 @@ fn thread_list_header<'a>(state: &'a ThreadList) -> Element<'a, ThreadListMessag
         row![count_text, Space::new().width(Length::Fill), deselect_link,]
             .align_y(iced::Alignment::Center)
             .into()
+    } else if *mode == ThreadListMode::Scope && state.inbox_filters {
+        filters()
     } else {
         match mode {
             ThreadListMode::Scope => row![
@@ -1234,6 +1281,15 @@ fn thread_list_header<'a>(state: &'a ThreadList) -> Element<'a, ThreadListMessag
     let mut header_col = column![].spacing(SPACE_XXS);
     if let Some(label) = staleness {
         header_col = header_col.push(label);
+    }
+    if selection_count <= 1
+        && state.inbox_filters
+        && *mode == ThreadListMode::Search
+        && matches!(state.search_query.as_str(), "is:unread" | "is:starred")
+        && !search_covers_all
+        && pinned_search_updated_at.is_none()
+    {
+        header_col = header_col.push(filters());
     }
     header_col = header_col.push(context_row);
 
@@ -1402,6 +1458,9 @@ fn thread_list_body(state: &ThreadList) -> Element<'_, ThreadListMessage> {
         }
     }
     scrollable(list)
+        .direction(iced::widget::scrollable::Direction::Vertical(
+            iced::widget::scrollable::Scrollbar::hidden(),
+        ))
         .id(THREAD_LIST_SCROLL_ID)
         .spacing(SCROLLBAR_SPACING)
         .height(Length::Fill)
@@ -1444,8 +1503,8 @@ fn date_group_header<'a>(group: DateGroup, folded: bool) -> Element<'a, ThreadLi
             .width(THREAD_GROUP_CHEVRON_SLOT)
             .align_x(iced::Alignment::Center),
             text(group.label().to_uppercase())
-                .size(TEXT_XS)
-                .font(crate::font::text_semibold())
+                .size(TEXT_SM)
+                .font(crate::font::section())
                 .style(theme::TextClass::Tertiary.style()),
         ]
         .spacing(SPACE_XXS)

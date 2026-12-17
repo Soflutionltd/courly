@@ -45,25 +45,23 @@ pub const TEXT_TITLE: f32 = 16.0;
 /// 18px - Page titles, thread subject
 pub const TEXT_HEADING: f32 = 18.0;
 pub const TEXT_LIBRARY_HEADING: f32 = 28.0;
-pub const AZUR_LIST_RATIO: f32 = 0.216;
-pub const AZUR_RAIL: f32 = 52.0;
-pub const AZUR_SIDEBAR: f32 = 222.0;
-pub const AZUR_HEADER: f32 = 49.0;
+pub const AZUR_LIST_RATIO: f32 = 0.28;
+pub const AZUR_RAIL: f32 = 49.0;
+pub const AZUR_SIDEBAR: f32 = 248.0;
+pub const AZUR_HEADER: f32 = 57.0;
 pub const AZUR_SECTION: f32 = 10.0;
-pub const AZUR_MARK: f32 = 3.0;
 pub const AZUR_SMALL_ICON: f32 = 20.0;
 pub const AZUR_GUTTER: f32 = 44.0;
 pub const AZUR_FEATURE: f32 = 198.0;
 pub const AZUR_FEATURE_ART: u16 = 590;
 pub const AZUR_TAB_LABEL: u32 = 131;
 pub const AZUR_ACTIVE_TAB_MIN: f32 = 224.;
-pub const THREAD_REPLY_LABELS: f32 = 414.;
 pub const COMPOSE_TEMPLATE_LABELS: f32 = 590.;
 pub const COMPOSE_TEMPLATE_EXTRA: f32 = 198.;
 pub const AZUR_TILE: u16 = 350;
-pub const AZUR_SEARCH: u32 = 680;
-pub const AZUR_TABS: f32 = 465.0;
-pub const AZUR_SUBJECT: f32 = 24.0;
+pub const AZUR_SEARCH: u32 = 620;
+pub const AZUR_TABS: f32 = 660.0;
+pub const AZUR_SUBJECT: f32 = 26.0;
 pub const AZUR_BAR_BUTTON: f32 = 37.0;
 
 // ── Icon sizes ─────────────────────────────────────────
@@ -147,7 +145,7 @@ pub const RADIUS_SM: f32 = 4.0;
 pub const RADIUS_MD: f32 = 6.0;
 /// 8px - Cards, floating menus, badges, primary button
 pub const RADIUS_LG: f32 = 8.0;
-pub const RADIUS_MESSAGE: f32 = 14.0;
+pub const RADIUS_MESSAGE: f32 = 18.0;
 
 // ── Item heights ────────────────────────────────────────
 
@@ -200,8 +198,8 @@ pub const DROPDOWN_TRIGGER_HEIGHT: f32 = 40.0;
 
 // ── Panel widths ────────────────────────────────────────
 
-pub const SIDEBAR_WIDTH: f32 = 180.0;
-pub const THREAD_LIST_WIDTH: f32 = 378.0;
+pub const SIDEBAR_WIDTH: f32 = AZUR_SIDEBAR;
+pub const THREAD_LIST_WIDTH: f32 = 468.0;
 pub const SIDE_PANEL_WIDTH: f32 = 252.0;
 
 /// Label dot diameter on thread cards (line 3 indicators)
@@ -215,11 +213,11 @@ pub const UNREAD_DOT_SIZE: f32 = 6.0;
 pub const UNREAD_DOT_GAP: f32 = SPACE_XS;
 
 /// Thread card fixed height (three lines + padding)
-pub const THREAD_CARD_HEIGHT: f32 = 68.0;
+pub const THREAD_CARD_HEIGHT: f32 = 108.0;
 /// Thread card height at compact density: three lines, no gaps.
-pub const THREAD_CARD_HEIGHT_COMPACT: f32 = 56.0;
+pub const THREAD_CARD_HEIGHT_COMPACT: f32 = 78.0;
 /// Thread card height at spacious density.
-pub const THREAD_CARD_HEIGHT_SPACIOUS: f32 = 82.0;
+pub const THREAD_CARD_HEIGHT_SPACIOUS: f32 = 120.0;
 /// Thickness of the line between two sidebar sections.
 pub const SECTION_BREAK_THICKNESS: f32 = 2.0;
 /// Thickness of a user-added sidebar separator.
@@ -338,9 +336,9 @@ pub const PAD_ICON_BTN: Padding = Padding {
 
 /// Nav / sidebar item.
 pub const PAD_NAV_ITEM: Padding = Padding {
-    top: PANE_GAP,
+    top: SPACE_XS,
     right: 8.0,
-    bottom: PANE_GAP,
+    bottom: SPACE_XS,
     left: 8.0,
 };
 
@@ -353,8 +351,8 @@ pub const PAD_NAV_ITEM_COMPACT: Padding = Padding {
 
 /// Sidebar folder row at spacious density.
 pub const PAD_NAV_ITEM_SPACIOUS: Padding = Padding {
-    top: SPACE_XS,
-    bottom: SPACE_XS,
+    top: SPACE_SM,
+    bottom: SPACE_SM,
     ..PAD_NAV_ITEM
 };
 
@@ -408,7 +406,7 @@ pub const PAD_CARD: Padding = Padding {
 
 /// Thread card internal content.
 pub const PAD_THREAD_CARD: Padding = Padding {
-    top: 8.0,
+    top: SPACE_MD,
     right: 12.0,
     bottom: 8.0,
     left: 12.0,
@@ -509,9 +507,9 @@ impl Density {
     /// Gap between the sender, subject and snippet lines of a thread card.
     pub fn thread_card_line_gap(self) -> f32 {
         match self {
-            Self::Compact => SPACE_0,
-            Self::Comfortable => SPACE_XXXS,
-            Self::Spacious => SPACE_XXS,
+            Self::Compact => SPACE_XXS,
+            Self::Comfortable => SPACE_XS,
+            Self::Spacious => SPACE_SM,
         }
     }
 

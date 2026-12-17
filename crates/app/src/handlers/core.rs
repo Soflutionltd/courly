@@ -286,6 +286,15 @@ impl ReadyApp {
                 self.begin_thread_drag();
                 Task::none()
             }
+            ThreadListEvent::QuickFilter(None) => self.handle_search_clear(),
+            ThreadListEvent::QuickFilter(Some(query)) => {
+                if !self.thread_list.inbox_filters {
+                    return Task::none();
+                }
+                self.search_scope.filter_inbox(iced::time::Instant::now());
+                let focus = self.handle_search_here(query.to_owned());
+                Task::batch([focus, self.handle_search_execute()])
+            }
             ThreadListEvent::SearchQueryChanged(query) => {
                 self.update(Message::SearchQueryChanged(query))
             }
@@ -2502,6 +2511,11 @@ impl ReadyApp {
                 .unwrap_or(folder_id.as_str())
                 .to_string(),
         };
+        self.thread_list.inbox_filters =
+            matches!(
+                self.sidebar.selected_scope,
+                ViewScope::AllAccounts | ViewScope::Account(_)
+            ) && matches!(self.sidebar.selection, types::SidebarSelection::Inbox);
         let folder_id = self.sidebar.selection.navigation_folder_id();
         let shows_recipients = matches!(folder_id.as_deref(), Some("SENT" | "DRAFT" | "OUTBOX"));
         let in_drafts = folder_id.as_deref() == Some("DRAFT");

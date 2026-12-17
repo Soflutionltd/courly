@@ -13,16 +13,15 @@ pub fn active(theme: &Theme) -> bool {
     theme.seed() == SEED
 }
 
-pub const TITLE: Color = Color::from_rgb8(230, 235, 241);
-pub const LINE: Color = Color::from_rgb8(221, 228, 237);
-pub const SUBTLE: Color = Color::from_rgb8(96, 108, 125);
-pub const INK: Color = Color::from_rgb8(54, 65, 81);
-pub const LINK: Color = Color::from_rgb8(6, 87, 190);
-pub const HOVER: Color = Color::from_rgb8(238, 243, 249);
-pub const SELECTED: Color = Color::from_rgb8(225, 236, 252);
-pub const OUTLINE: Color = Color::from_rgb8(198, 223, 253);
-pub const PANEL: Color = Color::from_rgb8(239, 242, 246);
-pub const READER: Color = Color::from_rgb8(244, 246, 249);
+pub const TITLE: Color = Color::from_rgb8(251, 251, 253);
+pub const LINE: Color = Color::from_rgb8(228, 228, 233);
+pub const SUBTLE: Color = Color::from_rgb8(108, 107, 120);
+pub const INK: Color = Color::from_rgb8(43, 42, 51);
+pub const LINK: Color = Color::from_rgb8(53, 86, 145);
+pub const HOVER: Color = Color::from_rgb8(243, 244, 249);
+pub const SELECTED: Color = Color::from_rgb8(234, 242, 255);
+pub const PANEL: Color = Color::from_rgb8(221, 218, 228);
+pub const READER: Color = Color::from_rgb8(255, 255, 255);
 
 fn surface(theme: &Theme, color: Color) -> container::Style {
     container::Style {
@@ -32,25 +31,38 @@ fn surface(theme: &Theme, color: Color) -> container::Style {
 }
 
 pub fn sidebar(theme: &Theme) -> container::Style {
-    surface(theme, PANEL)
+    let mut style = surface(theme, PANEL);
+    if active(theme) {
+        let wash = iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI))
+            .add_stop(0.0, PANEL)
+            .add_stop(0.55, Color::from_rgb8(234, 223, 224))
+            .add_stop(1.0, Color::from_rgb8(246, 221, 215));
+        style.background = Some(wash.into());
+    }
+    style
 }
 
 pub fn reader(theme: &Theme) -> container::Style {
     surface(theme, READER)
 }
 
-pub fn folder(id: &str) -> Color {
-    match id {
-        "INBOX" => Color::from_rgb8(46, 126, 223),
-        "STARRED" => Color::from_rgb8(207, 142, 35),
-        "SENT" | "OUTBOX" => Color::from_rgb8(65, 142, 214),
-        "DRAFT" => Color::from_rgb8(151, 116, 183),
-        "archive" => Color::from_rgb8(128, 115, 181),
-        "SPAM" => Color::from_rgb8(214, 131, 52),
-        "TRASH" => Color::from_rgb8(211, 96, 92),
-        "SCHEDULED" | "SNOOZED" => Color::from_rgb8(90, 125, 179),
-        _ => SUBTLE,
+pub fn folder(_: &str) -> Color {
+    INK
+}
+
+pub fn compose(theme: &Theme, status: iced::widget::button::Status) -> iced::widget::button::Style {
+    let mut style = super::ButtonClass::Primary.style()(theme, status);
+    if active(theme) {
+        style.background = Some(
+            match status {
+                iced::widget::button::Status::Hovered => INK,
+                _ => Color::from_rgb8(62, 61, 72),
+            }
+            .into(),
+        );
+        style.text_color = Color::WHITE;
     }
+    style
 }
 
 pub fn initials(color: Color) -> (Color, Color) {
@@ -71,7 +83,7 @@ pub fn feature(_: &Theme) -> container::Style {
 }
 
 pub fn rail(theme: &Theme) -> container::Style {
-    surface(theme, Color::WHITE)
+    sidebar(theme)
 }
 pub fn line(theme: &Theme) -> container::Style {
     surface(theme, LINE)

@@ -80,6 +80,7 @@ pub enum SidePanelMessage {
     Browse(library::Event),
     CloseEditor,
     NewMail,
+    Inbox,
     BackToMail,
     Drag(Option<Module>),
     Move(Module),

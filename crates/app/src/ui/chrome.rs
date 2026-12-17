@@ -181,19 +181,31 @@ pub fn workspace_bar<'a>(
         let mut group = row![].align_y(Alignment::Center).spacing(SPACE_XXS);
         let editing = studio.is_some_and(|(active, _)| active);
         let mut tabs = Vec::new();
-        if studio.is_some() || library || composing || mode == AppMode::Calendar {
+        let mail = !editing && !library && mode == AppMode::Mail;
+        let inbox = t!("main.folder.inbox");
+        let other_folder = !folder.is_empty() && folder != inbox.as_ref() && !composing;
+        tabs.push((
+            icon::inbox(),
+            inbox,
+            mail && !composing && !other_folder,
+            Message::SidePanel(Panel::Inbox),
+            None,
+        ));
+        if composing || other_folder {
             tabs.push((
                 icon::mail(),
                 if composing {
                     t!("azur.draft")
-                } else if folder.is_empty() {
-                    t!("main.folder.inbox")
                 } else {
                     std::borrow::Cow::Borrowed(folder)
                 },
-                !editing && !library && mode == AppMode::Mail,
+                mail,
                 Message::SetAppMode(AppMode::Mail),
-                composing.then_some(Message::SidePanel(Panel::CloseEditor)),
+                Some(Message::SidePanel(if composing {
+                    Panel::CloseEditor
+                } else {
+                    Panel::Inbox
+                })),
             ));
         }
         if library {
@@ -258,9 +270,13 @@ pub fn workspace_bar<'a>(
             if let Some(close) = close {
                 tab = tab.push(widgets::nav_icon_button(icon::x(), false, close));
             }
-            group = group.push(container(tab).style(move |theme| {
+            group = group.push(container(tab).style(move |_| {
                 if active {
-                    theme::azur::tile(theme)
+                    container::Style {
+                        background: Some(theme::azur::SELECTED.into()),
+                        border: iced::border::rounded(RADIUS_LG),
+                        ..Default::default()
+                    }
                 } else {
                     Default::default()
                 }
@@ -286,16 +302,13 @@ pub fn workspace_bar<'a>(
             SPACE_SM
         })),
         tabs,
+        widgets::nav_icon_button(icon::plus(), false, Message::SidePanel(Panel::NewMail)),
+        drag_area(Length::Fixed(SPACE_SM)),
     ]
-    .width(Length::Fill)
+    .width(Length::FillPortion(3))
     .height(Length::Fill);
-    let right = row![drag_area(Length::Fill)]
+    let right = row![drag_area(Length::Fixed(SPACE_SM))]
         .extend(trailing)
-        .push(widgets::nav_icon_button(
-            icon::plus(),
-            false,
-            Message::SidePanel(Panel::NewMail),
-        ))
         .push(Space::new().width(SPACE_XS))
         .extend(profile.map(Element::from))
         .push(drag_area(Length::Fixed(SPACE_MD)))
@@ -304,7 +317,7 @@ pub fn workspace_bar<'a>(
     let bar = row![
         left,
         container(search).width(Length::FillPortion(2).max(AZUR_SEARCH)),
-        right.width(Length::Fill)
+        right.width(Length::Shrink)
     ]
     .height(Length::Fill)
     .align_y(Alignment::Center);
@@ -336,7 +349,7 @@ pub fn folders<'a>(
         )
         .center(Length::Fill),
     )
-    .style(theme::ButtonClass::Primary.style())
+    .style(theme::azur::compose)
     .on_press(Message::Compose)
     .height(AZUR_BAR_BUTTON)
     .width(Length::Fill);
@@ -358,13 +371,14 @@ pub fn folders<'a>(
         column![
             new,
             switcher,
-            container(field)
+            (!query.is_empty()).then(|| container(field)
                 .padding([0., SPACE_XS])
-                .style(theme::ContainerClass::TitleSearchField.style())
+                .style(theme::ContainerClass::TitleSearchField.style()))
         ]
         .spacing(SPACE_SM),
     )
-    .padding(AZUR_SECTION)
-    .style(theme::azur::sidebar);
-    column![head, content].height(Length::Fill).into()
+    .padding([AZUR_SECTION, SPACE_MD]);
+    container(column![head, content].height(Length::Fill))
+        .style(theme::azur::sidebar)
+        .into()
 }

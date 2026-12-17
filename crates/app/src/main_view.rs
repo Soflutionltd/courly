@@ -397,7 +397,7 @@ impl ReadyApp {
             self.move_menu.as_ref(),
             self.category_menu.as_ref(),
         );
-        let folders = pane(self.sidebar.folder_content(azur).map(Message::Sidebar));
+        let folders = self.sidebar.folder_content(azur).map(Message::Sidebar);
         let sidebar = container(if azur {
             ui::chrome::folders(
                 self.sidebar.account_switcher().map(Message::Sidebar),
@@ -405,7 +405,7 @@ impl ReadyApp {
                 &self.sidebar.folder_query,
             )
         } else {
-            folders
+            pane(folders)
         })
         .width(self.sidebar_width)
         .height(Length::Fill);

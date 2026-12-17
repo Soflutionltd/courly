@@ -1650,6 +1650,7 @@ impl ReadyApp {
 
     /// Clear all search-related state without restoring pre-search threads.
     pub(crate) fn clear_search_state(&mut self) {
+        self.search_scope.finish_filter(iced::time::Instant::now());
         self.search_sender = None;
         self.search_query.reset(String::new());
         self.thread_list.search_query.clear();
@@ -1666,6 +1667,7 @@ impl ReadyApp {
     /// This avoids the O(n) clone on every search entry and ensures the
     /// thread list reflects any changes that happened during the search.
     pub(crate) fn restore_folder_view(&mut self) -> Task<Message> {
+        self.search_scope.finish_filter(iced::time::Instant::now());
         self.pending_search = None;
         self.thread_list.mode = ThreadListMode::Scope;
         self.search_sender = None;

@@ -3,7 +3,7 @@ use iced::widget::{button, container};
 use iced::{Color, Theme, border};
 
 use super::color::mix;
-use crate::ui::layout::{RADIUS_LG, RADIUS_MD, RADIUS_SM, STARRED_BG_ALPHA};
+use crate::ui::layout::{RADIUS_LG, RADIUS_MD, RADIUS_MESSAGE, RADIUS_SM, STARRED_BG_ALPHA};
 
 /// All custom button styles used in the app.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -278,7 +278,7 @@ fn style_thread_card_button(
         return button::Style {
             background: Some(azur::SELECTED.into()),
             text_color: p.background.base.text,
-            border: border::rounded(RADIUS_LG).color(azur::OUTLINE).width(1),
+            border: border::rounded(RADIUS_MESSAGE),
             ..Default::default()
         };
     }

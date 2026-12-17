@@ -178,7 +178,7 @@ pub fn thread_card<'a, M: Clone + 'a>(
     let emphasis_font = if thread.is_read {
         font::text()
     } else {
-        font::text_bold()
+        font::text_semibold()
     };
 
     let subject_style: fn(&Theme) -> text::Style = if thread.is_read {
@@ -275,12 +275,8 @@ pub fn thread_card<'a, M: Clone + 'a>(
         container(highlighted_line(
             sender.clone(),
             highlight_terms,
-            TEXT_LG,
-            if thread.is_read {
-                font::text_semibold()
-            } else {
-                font::text_bold()
-            },
+            crate::ui::layout::TEXT_XL,
+            font::text_semibold(),
             text::base,
         ))
         .width(Length::Fill)
@@ -336,7 +332,7 @@ pub fn thread_card<'a, M: Clone + 'a>(
         container(highlighted_line(
             subject,
             highlight_terms,
-            TEXT_LG,
+            crate::ui::layout::TEXT_XL,
             emphasis_font,
             subject_style,
         ))
@@ -404,7 +400,7 @@ pub fn thread_card<'a, M: Clone + 'a>(
         container(highlighted_line(
             Cow::Borrowed(snippet),
             highlight_terms,
-            TEXT_SM,
+            TEXT_LG,
             font::text(),
             text::secondary,
         ))
@@ -499,22 +495,7 @@ pub fn thread_card<'a, M: Clone + 'a>(
             .style(),
         )
         .width(Length::Fill);
-    if selected {
-        let marker = container(
-            container(Space::new())
-                .width(crate::ui::layout::AZUR_MARK)
-                .height(density.thread_card_height() - crate::ui::layout::SPACE_LG)
-                .style(|t| iced::widget::container::Style {
-                    background: theme::azur::active(t).then_some(t.seed().primary.into()),
-                    border: iced::border::rounded(SPACE_XXXS),
-                    ..Default::default()
-                }),
-        )
-        .center_y(density.thread_card_height());
-        iced::widget::stack![tile, marker].into()
-    } else {
-        tile.into()
-    }
+    tile.into()
 }
 
 /// The date of a row of the mail list: the time today, the day this week,
@@ -647,6 +628,36 @@ fn row_action<'a, M: Clone + 'a>(
         .into()
 }
 
+pub fn folded_message_card<'a, M: Clone + 'a>(msg: &'a ThreadMessage, toggle: M) -> Element<'a, M> {
+    let sender = sender_or_unknown(msg.from_name.as_deref(), msg.from_address.as_deref());
+    let avatar = sender_avatar(&sender, msg.from_address.as_deref(), AVATAR_MESSAGE_CARD);
+    let line = row![
+        avatar,
+        text(sender)
+            .size(TEXT_LG)
+            .font(font::text_semibold())
+            .width(Length::Shrink.max(180))
+            .wrapping(text::Wrapping::None)
+            .ellipsis(text::Ellipsis::End),
+        text(msg.snippet.as_deref().unwrap_or_default())
+            .size(TEXT_LG)
+            .style(text::secondary)
+            .width(Length::Fill)
+            .wrapping(text::Wrapping::None)
+            .ellipsis(text::Ellipsis::End),
+        text(list_date(msg.date)).size(TEXT_MD),
+        icon::chevron_down().size(ICON_SM),
+    ]
+    .spacing(SPACE_SM)
+    .align_y(Alignment::Center);
+    button(message_card_frame(line.into()))
+        .padding(0)
+        .width(Length::Fill)
+        .style(theme::ButtonClass::BareTransparent.style())
+        .on_press(toggle)
+        .into()
+}
+
 pub fn message_card<'a, M: 'a>(thread: &'a Thread) -> Element<'a, M> {
     let sender = sender_or_unknown(thread.from_name.as_deref(), thread.from_address.as_deref());
 
@@ -736,6 +747,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     on_note_commitment: impl Fn(usize) -> M,
     on_recipients: impl Fn(usize, Option<usize>) -> M,
     on_quote_action: impl Fn(usize, usize, QuoteAction) -> M,
+    toggle: M,
 ) -> Element<'a, M> {
     let sender_name = sender_or_unknown(msg.from_name.as_deref(), msg.from_address.as_deref());
     let sender_email_str = msg.from_address.as_deref().unwrap_or("");
@@ -860,6 +872,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
                 .align_y(Alignment::Center),
                 message_actions,
                 pop_out_btn,
+                header_icon_button(icon::chevron_up(), toggle),
             ]
             .align_y(Alignment::Center)
             .spacing(SPACE_XS),
@@ -923,10 +936,10 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     if let Some(invite) = invite {
         card_content = card_content.push(invite);
     }
-    card_content = card_content.push(body);
     if let Some(attachments) = attachments {
         card_content = card_content.push(attachments);
     }
+    card_content = card_content.push(body);
 
     let card = message_card_frame(card_content.into());
     if quoted.is_empty() {
@@ -1344,6 +1357,16 @@ fn unsubscribe_banner<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     use crate::unsubscribe::UnsubscribeStatus;
 
+    if matches!(status, UnsubscribeStatus::Ready) && mail_to.is_none() {
+        return container(
+            button(text(t!("main.reading_pane.unsubscribe")).size(TEXT_MD))
+                .on_press(on_unsubscribe)
+                .padding(PAD_ICON_BTN)
+                .style(theme::ButtonClass::Secondary.style()),
+        )
+        .align_right(Length::Fill)
+        .into();
+    }
     let (message, action) = match status {
         // Leaving by mail sends a message under the user's name: the bar
         // says to whom before the button is pressed.

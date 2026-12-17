@@ -27,7 +27,124 @@ fn folder_sample() -> Sidebar {
     sidebar
 }
 
+fn mail_sample() -> (
+    crate::ui::thread_list::ThreadList,
+    crate::ui::reading_pane::ReadingPane,
+) {
+    use crate::db::{Thread, ThreadAttachment, ThreadMessage};
+    use crate::ui::reading_pane::{ReadingPane, ReadingPaneMessage};
+    let mut list = crate::ui::thread_list::ThreadList::new();
+    let mut pane = ReadingPane::new();
+    let account_id = "account";
+    let id = "thread";
+    let sample = Thread {
+        id: id.to_string(),
+        account_id: account_id.to_string(),
+        subject: None,
+        snippet: None,
+        last_message_at: None,
+        message_count: 1,
+        is_read: true,
+        is_starred: false,
+        is_replied: false,
+        is_forwarded: false,
+        is_undelivered: false,
+        is_pinned: false,
+        is_muted: false,
+        is_flag_complete: false,
+        has_attachments: false,
+        label_paints: Vec::new(),
+        from_name: None,
+        from_address: None,
+        to_addresses: None,
+        is_local_draft: false,
+        match_kind: None,
+        also_matched: Vec::new(),
+        folder_name: None,
+        message_id: None,
+        match_message_id: None,
+    };
+    let rows = [
+        ("Camille", "Collection été"),
+        ("Rivages", "La lettre de mai"),
+        ("Service", "Confirmation"),
+        ("Atelier", "Invitation"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (sender, subject))| Thread {
+        id: format!("thread-{index}"),
+        from_name: Some(sender.to_owned()),
+        subject: Some(subject.to_owned()),
+        last_message_at: Some(
+            jiff::Timestamp::now().as_millisecond()
+                - i64::try_from(index).expect("sample index") * 3_600_000,
+        ),
+        snippet: Some("Voici les deux pistes pour la collection.".into()),
+        is_pinned: index == 0,
+        has_attachments: index == 0,
+        is_read: index != 2,
+        ..sample.clone()
+    })
+    .collect();
+    list.inbox_filters = true;
+    list.set_threads(rows);
+    list.selected_thread = Some(0);
+    pane.set_thread(list.threads.first());
+    let latest = ThreadMessage {
+        id: "m1".to_owned(),
+        thread_id: "thread".to_owned(),
+        account_id: "account".to_owned(),
+        from_name: Some("Camille".into()),
+        from_address: Some("ann@example.com".to_owned()),
+        to_addresses: None,
+        cc_addresses: None,
+        date: None,
+        subject: None,
+        message_id_header: None,
+        snippet: None,
+        body_html: None,
+        body_text: Some(
+            "Bonjour,\n\nVoici les deux pistes pour la collection.\n\nBonne journée !".into(),
+        ),
+        is_read: true,
+        is_starred: false,
+        is_replied: false,
+        is_forwarded: false,
+        has_meeting_invite: false,
+        meeting_invite_method: None,
+        meeting_invite_uid: None,
+        list_unsubscribe: None,
+        list_unsubscribe_post: None,
+        auth_results: None,
+        in_junk: false,
+        is_own_message: false,
+    };
+    pane.thread_messages.push(latest.clone());
+    pane.thread_messages.push(ThreadMessage {
+        id: "m2".into(),
+        snippet: Some("Voici une autre idée.".into()),
+        from_name: Some("Noé".into()),
+        ..latest
+    });
+    pane.thread_attachments.push(ThreadAttachment {
+        id: "pdf".into(),
+        message_id: "m1".into(),
+        filename: Some("Collection.pdf".into()),
+        mime_type: Some("application/pdf".into()),
+        size: Some(425000),
+        from_name: None,
+        date: None,
+    });
+    let _ = pane.update(ReadingPaneMessage::ToggleMessage("m2".into()));
+    (list, pane)
+}
+
 struct Preview {
+    mail: (
+        crate::ui::thread_list::ThreadList,
+        crate::ui::reading_pane::ReadingPane,
+    ),
     id: window::Id,
     editor: Workspace,
     sidebar: Sidebar,
@@ -60,6 +177,7 @@ pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> 
                 id,
                 editor,
                 sidebar: folder_sample(),
+                mail: mail_sample(),
                 step: 0,
                 folder: folder.clone(),
             },
@@ -319,7 +437,17 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
             "",
         )
         .map(|_| Tick::Ready);
-        return iced::widget::column![bar, iced::widget::container(sidebar).width(240)].into();
+        let list = state.mail.0.view().map(|_| Tick::Ready);
+        let reader = state.mail.1.view().map(|_| Tick::Ready);
+        return iced::widget::column![
+            bar,
+            iced::widget::row![
+                iced::widget::container(sidebar).width(crate::ui::layout::AZUR_SIDEBAR),
+                iced::widget::container(list).width(crate::ui::layout::THREAD_LIST_WIDTH),
+                iced::widget::container(reader).width(iced::Length::Fill)
+            ]
+        ]
+        .into();
     }
     iced::widget::column![bar, state.editor.view(1500.).map(|_| Tick::Ready)].into()
 }

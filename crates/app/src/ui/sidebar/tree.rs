@@ -28,22 +28,6 @@ pub(super) fn tree_view(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
         )
         .on_enter(SidebarMessage::PointerSection(None))
     ];
-    if !accounts.is_empty() {
-        sections = sections.push(
-            container(
-                row![
-                    text(t!("azur.accounts").to_uppercase())
-                        .size(TEXT_SM)
-                        .font(crate::font::text_semibold())
-                        .style(text::secondary),
-                    Space::new().width(Length::Fill),
-                    widgets::add_button(SidebarMessage::AddAccount)
-                ]
-                .align_y(Alignment::Center),
-            )
-            .padding([SPACE_XXS, SPACE_XS]),
-        );
-    }
     for (position, account) in accounts.iter().enumerate() {
         let is_last = position + 1 == accounts.len();
         sections = sections.push(account_section(sidebar, account, gap_below(is_last)));
@@ -62,7 +46,7 @@ fn all_accounts_section(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
         row![
             text(t!("main.sidebar.all_accounts").to_uppercase())
                 .size(TEXT_SM)
-                .font(crate::font::text_semibold())
+                .font(crate::font::section())
                 .style(text::secondary),
             Space::new().width(Length::Fill),
             if expanded {
@@ -110,24 +94,19 @@ pub(super) fn sole_scope_section(sidebar: &Sidebar) -> Element<'_, SidebarMessag
     section.into()
 }
 
-/// First section title of the sidebar, with the add-account button.
+/// The switcher above the tree owns the add-account action.
 fn top_title_row<'a>(
     expanded: bool,
     label: impl text::IntoFragment<'a>,
     text_size: SidebarTextSize,
     on_toggle: SidebarMessage,
 ) -> Element<'a, SidebarMessage> {
-    row![
-        button(title_row(expanded, label, text_size))
-            .on_press(on_toggle)
-            .padding(PAD_SIDEBAR_SECTION_TITLE)
-            .style(theme::ButtonClass::Ghost.style())
-            .width(Length::Fill),
-        widgets::add_button(SidebarMessage::AddAccount),
-    ]
-    .spacing(SPACE_XXS)
-    .align_y(Alignment::Center)
-    .into()
+    button(title_row(expanded, label, text_size))
+        .on_press(on_toggle)
+        .padding(PAD_SIDEBAR_SECTION_TITLE)
+        .style(theme::ButtonClass::Ghost.style())
+        .width(Length::Fill)
+        .into()
 }
 
 fn account_label(account: &Account) -> &str {

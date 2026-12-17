@@ -83,6 +83,7 @@ pub enum ReadingPaneMessage {
     /// Navigate to the previous message in the thread (expand it).
     PrevMessage,
     ToggleStar,
+    ToggleMessage(String),
     /// User clicked a hyperlink in the HTML body; open it in the system browser.
     LinkClicked(String),
     /// A link in the HTML body of the message at this index.
@@ -376,6 +377,7 @@ const PREFETCH_DELAY: std::time::Duration = std::time::Duration::from_millis(500
 
 pub struct ReadingPane {
     pub thread_messages: Vec<ThreadMessage>,
+    folded_messages: std::collections::HashSet<String>,
     pub thread_attachments: Vec<ThreadAttachment>,
     /// The attachments of messages quoted at the end of the conversation's
     /// messages but stored outside it, found in the mailbox. Kept apart: a
@@ -1008,6 +1010,7 @@ impl ReadingPane {
     pub fn new() -> Self {
         Self {
             thread_messages: Vec::new(),
+            folded_messages: Default::default(),
             thread_attachments: Vec::new(),
             quote_attachments: Vec::new(),
             quote_originals: HashMap::new(),
@@ -1063,6 +1066,7 @@ impl ReadingPane {
             is_starred: t.is_starred,
         });
         self.thread_messages.clear();
+        self.folded_messages.clear();
         self.thread_attachments.clear();
         self.forget_quote_originals();
         self.thread_labels.clear();
@@ -1204,6 +1208,16 @@ impl ReadingPane {
             != detail.messages.first().map(|message| &message.thread_id)
         {
             self.forget_quote_originals();
+            self.folded_messages.clear();
+            if let Some(latest) = detail.messages.iter().max_by_key(|message| message.date) {
+                self.folded_messages.extend(
+                    detail
+                        .messages
+                        .iter()
+                        .filter(|message| message.id != latest.id)
+                        .map(|message| message.id.clone()),
+                );
+            }
         }
         self.thread_messages = detail.messages;
         self.thread_attachments = detail.attachments;
@@ -1284,15 +1298,18 @@ impl ReadingPane {
     /// down to it. Nothing moves when it is the message already on top, or
     /// when it is not in the conversation.
     pub fn open_on_match(&mut self, message_id: &str) -> Task<ReadingPaneMessage> {
-        self.match_target = self
+        let index = self
             .thread_messages
             .iter()
-            .position(|message| message.id == message_id)
-            .filter(|index| *index > 0)
-            .map(|index| MatchTarget {
-                aim: Aim::Card(index, 0.0),
-                until: std::time::Instant::now() + MATCH_FOLLOW,
-            });
+            .position(|message| message.id == message_id);
+        if index.is_some() {
+            self.focused_message = index;
+            self.folded_messages.remove(message_id);
+        }
+        self.match_target = index.filter(|index| *index > 0).map(|index| MatchTarget {
+            aim: Aim::Card(index, 0.0),
+            until: std::time::Instant::now() + MATCH_FOLLOW,
+        });
         self.scroll_to_match()
     }
 
@@ -1306,7 +1323,11 @@ impl ReadingPane {
         anchor: Option<(usize, f32)>,
     ) -> Task<ReadingPaneMessage> {
         let aim = match anchor {
-            Some((index, below)) if index < self.thread_messages.len() => Aim::Card(index, below),
+            Some((index, below)) if index < self.thread_messages.len() => {
+                self.focused_message = Some(index);
+                self.folded_messages.remove(&self.thread_messages[index].id);
+                Aim::Card(index, below)
+            }
             _ if offset > 0.0 => Aim::Offset(offset),
             _ => {
                 self.match_target = None;
@@ -1316,6 +1337,16 @@ impl ReadingPane {
         self.match_target = Some(MatchTarget {
             aim,
             until: std::time::Instant::now() + RESUME_FOLLOW,
+        });
+        self.scroll_to_match()
+    }
+
+    fn focus_card(&mut self, index: usize) -> Task<ReadingPaneMessage> {
+        self.focused_message = Some(index);
+        self.folded_messages.remove(&self.thread_messages[index].id);
+        self.match_target = Some(MatchTarget {
+            aim: Aim::Card(index, 0.0),
+            until: std::time::Instant::now() + MATCH_FOLLOW,
         });
         self.scroll_to_match()
     }
@@ -1686,8 +1717,7 @@ impl Component for ReadingPane {
                     Some(_) => return (Task::none(), None),
                     None => 0,
                 };
-                self.focused_message = Some(next);
-                (Task::none(), None)
+                (self.focus_card(next), None)
             }
             ReadingPaneMessage::PrevMessage => {
                 if self.thread_messages.is_empty() {
@@ -1698,7 +1728,27 @@ impl Component for ReadingPane {
                     Some(_) => return (Task::none(), None),
                     None => self.thread_messages.len() - 1,
                 };
-                self.focused_message = Some(prev);
+                (self.focus_card(prev), None)
+            }
+            ReadingPaneMessage::ToggleMessage(id) => {
+                if let Some(index) = self
+                    .thread_messages
+                    .iter()
+                    .position(|message| message.id == id)
+                {
+                    self.match_target = None;
+                    if self.folded_messages.remove(&id) {
+                        self.focused_message = Some(index);
+                    } else {
+                        self.folded_messages.insert(id);
+                        if self.focused_message == Some(index) {
+                            self.focused_message = self
+                                .thread_messages
+                                .iter()
+                                .position(|message| !self.folded_messages.contains(&message.id));
+                        }
+                    }
+                }
                 (Task::none(), None)
             }
             ReadingPaneMessage::ToggleStar => (Task::none(), Some(ReadingPaneEvent::ToggleStar)),
@@ -2393,65 +2443,30 @@ fn thread_header<'a, M: Clone + 'a>(
         star_btn = star_btn.on_press(wrap(ReadingPaneMessage::ToggleStar));
     }
 
-    let mut info_row = row![
-        container(
-            text(message_count_label(pane.thread_messages.len()))
-                .size(TEXT_SM)
-                .style(theme::TextClass::Tertiary.style()),
-        )
-        .align_y(Alignment::Center),
-    ]
-    .spacing(SPACE_XS)
-    .align_y(Alignment::Center);
-
-    // Label group pills.
+    let mut detail = message_count_label(pane.thread_messages.len());
     for label in &pane.thread_labels {
-        let paint = label.paint;
-        info_row = info_row.push(
-            container(text(&label.name).size(TEXT_XS).color(paint.fg()))
-                .padding(Padding {
-                    top: 2.0,
-                    right: 6.0,
-                    bottom: 2.0,
-                    left: 6.0,
-                })
-                .style(move |_theme: &iced::Theme| container::Style {
-                    background: Some(paint.bg().into()),
-                    border: iced::Border {
-                        radius: RADIUS_LG.into(),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }),
-        );
+        detail.push_str(" · ");
+        detail.push_str(&label.name);
     }
-
-    info_row = info_row.push(Space::new().width(Length::Fill));
-    for action in actions {
-        info_row = info_row.push(action);
-    }
-
+    let heading = container(iced::widget::tooltip(
+        text(subject)
+            .size(AZUR_SUBJECT)
+            .font(crate::font::text_semibold())
+            .style(text::base),
+        container(text(detail).size(TEXT_MD))
+            .padding(PAD_BADGE)
+            .style(theme::ContainerClass::MessageCard.style()),
+        iced::widget::tooltip::Position::Bottom,
+    ))
+    .width(Length::Fill);
     container(
-        column![
-            row![
-                container(
-                    text(subject)
-                        .size(AZUR_SUBJECT)
-                        .font(crate::font::text_bold())
-                        .style(text::base)
-                )
-                .width(Length::Fill),
-                star_btn,
-            ]
+        row![heading, star_btn]
+            .extend(actions)
+            .spacing(SPACE_XXS)
             .align_y(Alignment::Center),
-            info_row,
-        ]
-        .spacing(SPACE_XXS),
     )
-    .padding(Padding {
-        bottom: SPACE_XXS,
-        ..PAD_CONTENT
-    })
+    .padding([SPACE_MD, SPACE_LG])
+    .width(Length::Fill)
     .into()
 }
 
@@ -2470,8 +2485,13 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
     let first_message_date = pane.thread_messages.last().and_then(|m| m.date);
     let mut msg_col = column![].spacing(SPACE_SM).padding(messages_pad);
 
-    // Every message of the conversation is shown in full: none is folded.
     for (i, msg) in pane.thread_messages.iter().enumerate() {
+        let toggle = ReadingPaneMessage::ToggleMessage(msg.id.clone());
+        if pane.folded_messages.contains(&msg.id) {
+            let card = widgets::folded_message_card(msg, toggle);
+            msg_col = msg_col.push(container(card).id(message_card_id(i)));
+            continue;
+        }
         let html_body = msg.body_html.as_ref().map(|_| {
             super::mail_body::view_with_commitments(
                 pane.html_bodies.get(i),
@@ -2596,69 +2616,18 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
             ReadingPaneMessage::NoteCommitment,
             ReadingPaneMessage::ShowRecipients,
             ReadingPaneMessage::ActOnQuote,
+            toggle,
         );
         // The card carries an id so the view can scroll to this message.
         msg_col = msg_col.push(container(card).id(message_card_id(i)));
     }
 
-    if !pane.thread_messages.is_empty() {
-        let latest = pane
-            .thread_messages
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, m)| m.date)
-            .map_or(0, |(index, _)| index);
-        msg_col = msg_col.push(
-            iced::widget::responsive(move |size| {
-                let mut actions = row![].spacing(SPACE_XS);
-                for (glyph, label, event, primary) in [
-                    (
-                        icon::reply(),
-                        t!("compose.reply"),
-                        ReadingPaneMessage::Reply(latest),
-                        true,
-                    ),
-                    (
-                        icon::reply_all(),
-                        t!("compose.reply_all"),
-                        ReadingPaneMessage::ReplyAll(latest),
-                        false,
-                    ),
-                    (
-                        icon::forward(),
-                        t!("compose.forward"),
-                        ReadingPaneMessage::Forward(latest),
-                        false,
-                    ),
-                ] {
-                    let mut face = row![glyph.size(ICON_XL)]
-                        .spacing(SPACE_XS)
-                        .align_y(Alignment::Center);
-                    if size.width > THREAD_REPLY_LABELS || primary {
-                        face = face.push(text(label).size(TEXT_LG));
-                    }
-                    actions = actions.push(
-                        button(face)
-                            .padding(PAD_BUTTON)
-                            .style(
-                                if primary {
-                                    theme::ButtonClass::Primary
-                                } else {
-                                    theme::ButtonClass::Secondary
-                                }
-                                .style(),
-                            )
-                            .on_press(event),
-                    );
-                }
-                actions
-            })
-            .height(Length::Shrink),
-        );
-    }
     msg_col = msg_col.push(Space::new().height(SPACE_MD));
 
     scrollable(msg_col)
+        .direction(iced::widget::scrollable::Direction::Vertical(
+            iced::widget::scrollable::Scrollbar::hidden(),
+        ))
         .id(MESSAGE_LIST_ID)
         .spacing(SCROLLBAR_SPACING)
         .height(Length::Fill)
@@ -2838,6 +2807,41 @@ mod tests {
             code: "en".to_owned(),
             name: "anglais".to_owned(),
         }
+    }
+
+    #[test]
+    fn folding_and_keyboard_navigation_keep_the_right_message_focused() {
+        let mut pane = pane_with_one_message();
+        pane.thread_messages.push(ThreadMessage {
+            id: "m2".into(),
+            ..pane.thread_messages[0].clone()
+        });
+        let _ = pane.update(ReadingPaneMessage::ToggleMessage("m2".into()));
+        let _ = pane.update(ReadingPaneMessage::ToggleMessage("m2".into()));
+        assert_eq!(pane.focused_message, Some(1));
+        let _ = pane.update(ReadingPaneMessage::ToggleMessage("m2".into()));
+        assert_eq!(pane.focused_message, Some(0));
+        let _ = pane.update(ReadingPaneMessage::NextMessage);
+        assert!(pane.folded_messages.is_empty());
+        assert_eq!(pane.focused_message, Some(1));
+        let _ = pane.update(ReadingPaneMessage::PrevMessage);
+        assert_eq!(pane.focused_message, Some(0));
+    }
+
+    #[test]
+    fn search_and_restore_open_a_folded_message() {
+        let mut pane = pane_with_one_message();
+        let id = pane.thread_messages[0].id.clone();
+        let _ = pane.update(ReadingPaneMessage::ToggleMessage(id.clone()));
+        assert!(pane.folded_messages.contains(&id));
+        let _ = pane.open_on_match(&id);
+        assert!(pane.folded_messages.is_empty());
+        let _ = pane.update(ReadingPaneMessage::ToggleMessage(id.clone()));
+        let _ = pane.resume_at(0., Some((0, 0.)));
+        assert!(pane.folded_messages.is_empty());
+        let _ = pane.update(ReadingPaneMessage::ToggleMessage(id));
+        pane.set_thread(None);
+        assert!(pane.folded_messages.is_empty());
     }
 
     #[test]

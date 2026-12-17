@@ -78,6 +78,7 @@ pub struct SearchScopeState {
     /// When a narrowed choice expires back to every mailbox.
     pub reset_deadline: Option<iced::time::Instant>,
     pub menu_open: bool,
+    before_filter: Option<(SearchScopeChoice, Option<iced::time::Instant>)>,
 }
 
 impl SearchScopeState {
@@ -86,8 +87,26 @@ impl SearchScopeState {
         self.choice.effective(accounts)
     }
 
+    pub(crate) fn filter_inbox(&mut self, now: iced::time::Instant) {
+        let saved = self
+            .before_filter
+            .take()
+            .unwrap_or_else(|| (self.choice.clone(), self.reset_deadline));
+        self.set_choice(SearchScopeChoice::ActiveFolder, now);
+        self.before_filter = Some(saved);
+    }
+
+    pub(crate) fn finish_filter(&mut self, now: iced::time::Instant) {
+        if let Some((choice, deadline)) = self.before_filter.take() {
+            self.choice = choice;
+            self.reset_deadline = deadline;
+            self.reset_if_expired(now);
+        }
+    }
+
     /// Update the scope and arm or clear the inactivity reset deadline.
     pub fn set_choice(&mut self, choice: SearchScopeChoice, now: iced::time::Instant) {
+        self.before_filter = None;
         self.choice = choice;
         self.reset_deadline = if self.choice == SearchScopeChoice::AllMailboxes {
             None
@@ -105,6 +124,7 @@ impl SearchScopeState {
 
     /// Revert to every mailbox immediately.
     pub fn reset(&mut self) {
+        self.before_filter = None;
         self.choice = SearchScopeChoice::AllMailboxes;
         self.reset_deadline = None;
     }
@@ -197,6 +217,8 @@ pub(crate) fn scope_button<'a>(
         if theme::azur::active(theme) {
             let mut style = theme::ButtonClass::Nav { active: true }.style()(theme, status);
             style.border.radius = crate::ui::layout::RADIUS_MD.into();
+            style.background = Some(theme::azur::HOVER.into());
+            style.text_color = theme::azur::INK;
             style
         } else {
             theme::ButtonClass::Primary.style()(theme, status)
@@ -359,6 +381,21 @@ mod tests {
             sort_order: 0,
             is_deleting: false,
         }
+    }
+
+    #[test]
+    fn quick_filters_restore_scope_unless_explicitly_changed() {
+        let now = iced::time::Instant::now();
+        let mut scope = SearchScopeState::default();
+        scope.filter_inbox(now);
+        scope.filter_inbox(now);
+        assert_eq!(scope.choice, SearchScopeChoice::ActiveFolder);
+        scope.finish_filter(now);
+        assert_eq!(scope.choice, SearchScopeChoice::AllMailboxes);
+        scope.filter_inbox(now);
+        scope.set_choice(SearchScopeChoice::ActiveFolder, now);
+        scope.finish_filter(now);
+        assert_eq!(scope.choice, SearchScopeChoice::ActiveFolder);
     }
 
     #[test]

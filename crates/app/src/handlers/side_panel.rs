@@ -45,6 +45,16 @@ impl ReadyApp {
                 self.side_panel.catalog_view.update(event);
                 Task::none()
             }
+            SidePanelMessage::Inbox => {
+                if !self.release_inline_compose() {
+                    return Task::none();
+                }
+                let show = self.update(Message::SetAppMode(crate::app::AppMode::Mail));
+                let inbox = self.update(Message::Sidebar(
+                    crate::ui::sidebar::SidebarMessage::Select(types::SidebarSelection::Inbox),
+                ));
+                Task::batch([show, inbox])
+            }
             SidePanelMessage::NewMail => {
                 let show = self.update(Message::SetAppMode(crate::app::AppMode::Mail));
                 Task::batch([show, self.update(Message::Compose)])
