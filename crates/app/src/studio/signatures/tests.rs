@@ -527,3 +527,94 @@ fn settings_open_the_requested_signature_and_can_create_a_new_one() {
     assert!(editor.draft.id.is_none());
     assert_eq!(editor.draft.account, "work");
 }
+
+#[test]
+fn the_collection_preserves_content_and_can_be_undone_in_one_step() {
+    assert!(catalog::COLLECTION.len() >= 15);
+    let mut names = std::collections::BTreeSet::new();
+    let mut designs = std::collections::BTreeSet::new();
+    let mut design = sample();
+    design.put("name", "Taylor Hill");
+    design.put("opening", "Best wishes,");
+    design.put("folder", "Work");
+    design.put("instagram", "https://example.com/photos");
+    design.put("company", "Example");
+    design.put("address", "12 Example Street");
+    design.put("legal", "Private");
+    let draft = Draft {
+        account: "work".into(),
+        rule: "@example.com".into(),
+        new_mail: true,
+        design,
+        ..Draft::default()
+    };
+    let mut editor = Editor::new(vec![], draft.clone());
+    for (index, template) in catalog::COLLECTION.iter().enumerate() {
+        assert!(names.insert(template.name));
+        let example = template.sample();
+        example.check_ready().expect("ready sample");
+        let preview = example.render(false, false).expect("sample markup");
+        assert!(rtsk::provider::html_sanitizer::supported_template(&preview));
+        let mut blank = Design::default();
+        template.apply(&mut blank);
+        assert!(blank.plain().is_empty());
+        assert!(blank.check_ready().is_err());
+        let _task = editor.change(Action::Template(index));
+        let styled = &editor.draft.design;
+        assert_eq!(styled.get("collection"), template.name);
+        assert_eq!(styled.get("folder"), "Work");
+        assert_eq!(styled.plain(), draft.design.plain());
+        assert_eq!(editor.draft.account, draft.account);
+        assert_eq!(editor.draft.rule, draft.rule);
+        assert!(editor.draft.new_mail);
+        assert_eq!(editor.opening.text(), "Best wishes,");
+        let body = styled.render(false, false).expect("render");
+        assert!(
+            rtsk::provider::html_sanitizer::supported_template(&body),
+            "{}",
+            template.name
+        );
+        assert!(body.contains("Taylor Hill"));
+        assert!(!body.contains("Clara Marin"));
+        assert!(!body.contains("data-azur"));
+        assert!(designs.insert(body.clone()));
+        let restored = Stored::pack(styled.clone(), String::new(), &body)
+            .restore(&body)
+            .expect("reopen");
+        assert_eq!(&restored.design, styled);
+        let team = styled.team().expect("team");
+        assert_eq!(team.get("collection"), template.name);
+        assert_eq!(team.get("email"), "");
+        for dark in [true, false] {
+            let preview = styled.preview(dark, true).expect("mobile");
+            assert!(preview.contains("data-azur"));
+        }
+        let _task = editor.change(Action::Undo(false));
+        assert_eq!(editor.draft, draft);
+    }
+}
+
+#[test]
+fn template_initials_are_escaped_and_yield_to_real_images() {
+    let mut design = sample();
+    design.put("name", "<smith &co");
+    design.put("qr", "");
+    for template in catalog::COLLECTION {
+        template.apply(&mut design);
+        let body = design.render(false, false).expect("safe initials");
+        assert!(!body.contains("<&"));
+        if template.name == "Studio" {
+            assert!(body.contains("&lt;&amp;"));
+            let mut portrait = design.clone();
+            portrait.put(
+                "photo",
+                document::png(&image::DynamicImage::new_rgb8(48, 48)).expect("image"),
+            );
+            let mail = portrait.render(false, false).expect("photo");
+            assert!(mail.contains("data:image/png"));
+            assert!(!mail.contains("&lt;&amp;"));
+        }
+        design.preset("professional");
+        assert!(design.get("collection").is_empty());
+    }
+}

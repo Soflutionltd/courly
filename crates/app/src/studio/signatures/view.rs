@@ -918,6 +918,72 @@ impl Editor {
         }
         form.into()
     }
+    fn template_gallery(&self, width: f32) -> View<'_> {
+        use crate::ui::layout::{SPACE_SM, SPACE_XS, TEXT_MD, TEXT_TITLE, TEXT_XL};
+        let active = self.draft.design.get("collection");
+        let mut layouts = column![
+            text(tr("Templates", "Modèles"))
+                .font(font::text_semibold())
+                .size(TEXT_TITLE),
+            text(tr(
+                "Choose a design. Only your own details, links and buttons will appear.",
+                "Choisissez un modèle. Seuls vos coordonnées, liens et boutons seront repris."
+            ))
+            .size(TEXT_MD)
+            .color(INK),
+        ]
+        .spacing(SPACE_SM);
+        for (index, template) in catalog::COLLECTION.iter().enumerate() {
+            let selected = active == template.name;
+            let mut heading = row![
+                text(template.name)
+                    .font(font::text_semibold())
+                    .size(TEXT_XL),
+                space()
+            ]
+            .align_y(Center);
+            if selected {
+                heading = heading.push(icon::check().color(BLUE));
+            }
+            let mut item = column![heading].spacing(SPACE_XS);
+            if let Some(page) = self.gallery.as_ref().and_then(|pages| pages.get(index)) {
+                let scale = (width - 4. * SPACE_SM - 2. * SPACE_XS) / page.width;
+                let mut tiles = column![];
+                for (handle, height) in &page.tiles {
+                    tiles = tiles.push(
+                        image(handle.clone())
+                            .width(page.width * scale)
+                            .height(*height * scale)
+                            .content_fit(ContentFit::Fill),
+                    );
+                }
+                item = item.push(tiles);
+            }
+            layouts = layouts.push(
+                ctl(item, Template(index), if selected { 2 } else { 5 })
+                    .padding(SPACE_SM)
+                    .width(Fill),
+            );
+        }
+        layouts = layouts.push(label(tr("Basic layouts", "Dispositions simples"), 14));
+        for layout in LAYOUTS {
+            layouts = layouts.push(
+                ctl(
+                    row![icon::layout_template(), label(title(layout), 14)].spacing(SPACE_XS),
+                    Layout(layout),
+                    if active.is_empty() && self.draft.design.layout == layout {
+                        2
+                    } else {
+                        3
+                    },
+                )
+                .width(Fill)
+                .padding(SPACE_SM),
+            );
+        }
+        layouts.into()
+    }
+
     fn inspector(&self, width: f32) -> View<'_> {
         let mut tabs = row![];
         for (index, title) in
@@ -970,13 +1036,7 @@ impl Editor {
                         tr("Match a single recipient or an exact domain. Leave blank for no rule.","Pour un destinataire unique ou un domaine exact. Laissez vide pour désactiver la règle.")
                     }).size(12)).into()
             }
-            3=>{
-                let mut layouts=column![label(tr("Templates","Modèles"),16)].spacing(10);
-                for layout in LAYOUTS{
-                    layouts=layouts.push(ctl(row![icon::layout_template(),label(title(layout),14)].spacing(10),Layout(layout),if self.draft.design.layout==layout{2}else{3}).width(Fill).padding(15));
-                }
-                layouts.into()
-            }
+            3=>self.template_gallery(width),
             _=>column![
                 label(tr("Export signature","Exporter la signature"),15),
                 btn(icon::edit,tr("Editable Courly file","Fichier Courly modifiable"),Export(files::Format::Courly),3),

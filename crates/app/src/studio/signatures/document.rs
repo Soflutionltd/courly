@@ -177,6 +177,7 @@ impl Design {
             .clamp(10, 28)
     }
     pub fn preset(&mut self, layout: &str) {
+        self.fields.remove("collection");
         self.layout = layout.into();
         let (font, ink, accent, gap, title) = match layout {
             "compact" => ("Arial", "#24364D", "#136CE6", 7, 18),
@@ -214,6 +215,7 @@ impl Design {
                     | "font"
                     | "title_font"
                     | "align"
+                    | "collection"
                     | "company"
                     | "logo"
                     | "logo_alt"
@@ -453,6 +455,7 @@ impl Design {
                 escape(label)
             )
         };
+        let collection = self.get("collection");
         let mut contacts = Vec::new();
         for (key, prefix) in [("phone", "tel:"), ("email", "mailto:"), ("site", "")] {
             let value = self.get(key);
@@ -516,13 +519,30 @@ impl Design {
                 get("title")
             ));
         }
-        identity.push_str(&contacts.join(
-            if self.layout == "compact" || self.layout == "minimal" {
-                " &nbsp; "
-            } else {
-                "<br>"
-            },
-        ));
+        if matches!(collection, "Velours" | "Plume" | "Iris")
+            && !identity.is_empty()
+            && !contacts.is_empty()
+        {
+            let width = match collection {
+                "Plume" => "36px",
+                "Iris" => "60px",
+                _ => "100%",
+            };
+            identity.push_str(&format!(r#"<div style="width:{width};border-top:1px solid {accent};margin:7px auto 7px {};font-size:1px">&nbsp;</div>"#, if align == "center" { "auto" } else { "0" }));
+        }
+        let details = contacts.join(if self.layout == "compact" || self.layout == "minimal" {
+            " &nbsp; "
+        } else {
+            "<br>"
+        });
+        if matches!(collection, "Signal" | "Bureau" | "Atlas") && !mobile {
+            if !brand.is_empty() && !details.is_empty() {
+                brand.push_str("<br>");
+            }
+            brand.push_str(&details);
+        } else {
+            identity.push_str(&details);
+        }
         let mut columns = vec![img("photo"), identity, brand];
         if self.layout == "editorial" {
             columns.rotate_right(1);
@@ -552,6 +572,7 @@ impl Design {
             }
             inner.push_str("</tr></table>");
         }
+        let mut inner = super::catalog::frame(self, inner, accent, bg);
         for kind in &self.order {
             match kind.as_str() {
                 "identity" => block(std::mem::take(&mut inner)),

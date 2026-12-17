@@ -22,6 +22,7 @@ pub fn run_signature_preview() -> iced::Result {
         return Ok(());
     }
     rust_i18n::set_locale("fr");
+    preview_collection();
     let boot = || {
         let account = Account {
             id: "demo".into(),
@@ -187,7 +188,8 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 .save(folder.join(format!(
                     "{}.png",
                     [
-                        "editor", "resize", "style", "rules", "mobile", "close", "social", "html"
+                        "editor", "resize", "style", "rules", "mobile", "close", "social", "html",
+                        "gallery", "template"
                     ][state.step]
                 )))
                 .expect("capture");
@@ -226,6 +228,13 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     let code = "<p><strong>Atelier</strong></p>";
                     editor.draft.design.put("source", code);
                     editor.html = text_editor::Content::with_text(code);
+                }
+                7 => {
+                    editor.tab = 3;
+                    editor.gallery = Some(catalog::previews().expect("gallery"));
+                }
+                8 => {
+                    let _task = editor.change(Action::Template(0));
                 }
                 _ => return window::close(id).chain(iced::exit()),
             }
@@ -286,9 +295,29 @@ fn preview_team_templates() {
         board.push_str(&sample.render(false, false).expect("signature"));
     }
     board.push_str("</body>");
+    render_sheet(board, 640., "target/team-templates.png");
+}
+
+fn preview_collection() {
+    let mut board = String::from(
+        r#"<body style="margin:0;padding:24px 36px 48px;background:#ffffff;color:#17233a;font:14px Arial"><div style="font-size:29px;font-weight:bold;padding:16px 16px 30px">Courly &nbsp; / &nbsp; Signatures</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0">"#,
+    );
+    for row in catalog::COLLECTION.chunks(3) {
+        board.push_str("<tr>");
+        for template in row {
+            let html = template.sample().render(false, false).expect("sample");
+            board.push_str(&format!(r#"<td width="33%" valign="top" style="vertical-align:top;padding:0 16px 35px"><div style="border-top:1px solid #DCE1E8;padding:15px 0;font-weight:bold;letter-spacing:1px;color:#516180">{}</div>{html}</td>"#, template.name.to_uppercase()));
+        }
+        board.push_str("</tr>");
+    }
+    board.push_str("</table></body>");
+    render_sheet(board, 1500., "target/Courly-Signatures-15.png");
+}
+
+fn render_sheet(board: String, width: f32, path: &str) {
     let (render, _) = mail_html::render_studio(mail_html::RenderRequest {
         html: board,
-        width: 640.,
+        width,
         zoom: 1.,
         inline_images: Default::default(),
         remote: None,
@@ -304,6 +333,6 @@ fn preview_team_templates() {
         .collect();
     image::RgbaImage::from_raw(width, height, bytes)
         .expect("board pixels")
-        .save("target/team-templates.png")
+        .save(path)
         .expect("preview");
 }

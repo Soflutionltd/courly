@@ -1,4 +1,5 @@
 //! Native signature workspace. Only the mail fragment travels to recipients.
+mod catalog;
 mod document;
 mod files;
 #[cfg(feature = "dev-seed")]
@@ -182,6 +183,8 @@ pub enum Action {
     Move(usize, usize),
     StartDrag(Option<usize>),
     Layout(&'static str),
+    Template(usize),
+    Gallery(u64, Result<Arc<Vec<Painting>>, String>),
     Photo(&'static str),
     File(u64, Result<Option<files::Import>, String>),
     Export(files::Format),
@@ -245,6 +248,8 @@ pub struct Editor {
     dark: bool,
     render: u64,
     preview: Option<Arc<Painting>>,
+    gallery: Option<Arc<Vec<Painting>>>,
+    loading_gallery: bool,
     error: String,
     drag: Option<usize>,
     editing: Option<&'static str>,
@@ -287,6 +292,8 @@ impl Editor {
             dark: false,
             render: 0,
             preview: None,
+            gallery: None,
+            loading_gallery: false,
             error: String::new(),
             drag: None,
             editing: None,
@@ -577,6 +584,16 @@ impl Editor {
                     }
                 }
             }
+            Gallery(session, answer) => {
+                if session == self.session {
+                    self.loading_gallery = false;
+                    match answer {
+                        Ok(pages) => self.gallery = Some(pages),
+                        Err(error) => self.notice = error,
+                    }
+                }
+                return Task::none();
+            }
             Paint(id) if id == self.render => return self.render_now(id),
             Rendered(id, output) if id == self.render => {
                 match output {
@@ -669,6 +686,30 @@ impl Editor {
                 self.tab = index;
                 self.compact_left = false;
                 self.right = true;
+                if index == 3 && self.gallery.is_none() && !self.loading_gallery {
+                    self.loading_gallery = true;
+                    let session = self.session;
+                    return Task::perform(
+                        async {
+                            tokio::task::spawn_blocking(catalog::previews)
+                                .await
+                                .map_err(|_| invalid())?
+                        },
+                        move |answer| dispatch(Gallery(session, answer)),
+                    );
+                }
+                return Task::none();
+            }
+            Template(index) => {
+                let Some(template) = catalog::COLLECTION.get(index) else {
+                    self.notice = invalid();
+                    return Task::none();
+                };
+                self.remember();
+                template.apply(&mut self.draft.design);
+                self.editing = None;
+                self.tab = 0;
+                self.section = "identity";
             }
             Opening(action) => {
                 let too_long = || {
