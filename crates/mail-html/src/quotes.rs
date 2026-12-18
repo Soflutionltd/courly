@@ -75,7 +75,7 @@ pub(crate) fn frame_quotes(
         .leading
         .filter(|_| quote_only)
         .and_then(|frame| quote_header::find(document, frame));
-    let frames: HashSet<NodeId> = quotes
+    let mut frames: HashSet<NodeId> = quotes
         .whole
         .iter()
         .chain(&quotes.text_only)
@@ -102,6 +102,15 @@ pub(crate) fn frame_quotes(
         placed_after.insert(around, quote);
     }
     drop(mutator);
+
+    // Outlook mobile can wrap one quoted message in two reference
+    // containers. Moving the inner message out leaves an empty frame
+    // which would otherwise claim a card before the actual sender.
+    for outer in placed_after.keys() {
+        if !shows_something(document, *outer) {
+            frames.remove(outer);
+        }
+    }
 
     let cards = closing_frames(document, &frames);
     let card_set: HashSet<NodeId> = cards.iter().copied().collect();

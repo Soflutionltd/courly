@@ -1533,6 +1533,46 @@ mod tests {
     }
 
     #[test]
+    fn outlook_mobile_nested_wrappers_keep_the_quoted_sender() {
+        let mail = render_html(
+            r#"<body style="margin:0"><p>The reply</p>
+               <div id="ms-outlook-mobile-signature">Mobile signature</div>
+               <div id="mail-editor-reference-message-container" class="ms-outlook-mobile-reference-message">
+               <div id="mail-editor-reference-message-container">
+               <hr><div id="divRplyFwdMsg"><span><b>De&nbsp;:</b> Ann Lee &lt;ann@example.org&gt;<br>
+               <b>Envoyé&nbsp;:</b> Thursday, 17 December, 2026 10:00 AM<br>
+               <b>À&nbsp;:</b> Bob &lt;bob@example.org&gt;<br>
+               <b>Objet&nbsp;:</b> Re: Order</span><div>&nbsp;</div></div>
+               <p>The earlier message</p></div></div></body>"#,
+        );
+        assert_quote_cards(&mail, "Mobile signature", &["The earlier message"]);
+        let header = mail.quote_headers[0].as_ref().expect("the quoted sender");
+        assert_eq!(header.name.as_deref(), Some("Ann Lee"));
+        assert_eq!(header.address.as_deref(), Some("ann@example.org"));
+        assert!(mail.text.iter().all(|line| !line.text.contains("Objet")));
+    }
+
+    #[test]
+    fn outlook_mobile_keeps_distinct_messages_inside_nested_wrappers() {
+        let mail = render_html(
+            r#"<body style="margin:0"><div>The reply</div>
+               <div id="mail-editor-reference-message-container">
+               <div>From: Ann &lt;ann@example.org&gt;<br>Subject: Order</div>
+               <p>The follow-up</p>
+               <div id="mail-editor-reference-message-container">
+               <div>From: Bob &lt;bob@example.org&gt;<br>Subject: Order</div>
+               <p>The original</p></div></div></body>"#,
+        );
+        assert_quote_cards(&mail, "The reply", &["The follow-up", "The original"]);
+        let senders: Vec<_> = mail
+            .quote_headers
+            .iter()
+            .map(|header| header.as_ref().and_then(|author| author.name.as_deref()))
+            .collect();
+        assert_eq!(senders, [Some("Ann"), Some("Bob")]);
+    }
+
+    #[test]
     fn a_new_outlook_quote_is_a_card_with_its_header_lines() {
         let mail = render_html(
             r#"<body style="margin:0"><div>The reply</div>
