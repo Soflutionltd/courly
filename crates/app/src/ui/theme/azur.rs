@@ -46,8 +46,8 @@ pub fn reader(theme: &Theme) -> container::Style {
     surface(theme, READER)
 }
 
-pub fn folder(_: &str) -> Color {
-    INK
+pub fn conversation(theme: &Theme) -> container::Style {
+    surface(theme, Color::from_rgb8(248, 249, 251))
 }
 
 pub fn compose(theme: &Theme, status: iced::widget::button::Status) -> iced::widget::button::Style {
@@ -149,7 +149,13 @@ mod tests {
             style(ContainerClass::MessageCard).background,
             Some(Color::WHITE.into())
         );
-        assert_eq!(style(ContainerClass::MessageCard).border.color, LINE);
+        let card = style(ContainerClass::MessageCard);
+        assert_eq!(card.border.color, LINE);
+        assert_eq!(card.border.width, 0.);
+        assert_ne!(conversation(&light).background, card.background);
+        assert!(card.shadow.blur_radius > 0. && card.shadow.offset.y > 0.);
+        assert!(card.shadow.color.a > 0. && card.shadow.color.a < 0.2);
+        assert!(conversation(&theme::dark_theme()).background.is_none());
     }
 
     #[test]

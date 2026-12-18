@@ -31,7 +31,7 @@ pub(super) fn pinned_public_folders_section(sidebar: &Sidebar) -> Element<'_, Si
                     .line_height(line)
                     .style(text::secondary),
                 text(label)
-                    .size(sidebar.text_size.scale(TEXT_LG))
+                    .size(sidebar.text_size.scale(TEXT_XL))
                     .line_height(line)
                     .font(crate::ui::widgets::mailbox_font(active))
                     .wrapping(text::Wrapping::None)

@@ -11,9 +11,10 @@ use crate::font;
 use crate::icon;
 use crate::ui::label_paint::LabelPaint;
 use crate::ui::layout::{
-    AVATAR_MESSAGE_CARD, Density, ICON_SM, ICON_XS, PAD_BADGE, PAD_BODY, PAD_CARD, PAD_HTML_BODY,
-    PAD_ICON_BTN, PAD_REMOTE_BANNER, SPACE_SM, SPACE_XS, SPACE_XXS, SPACE_XXXS, TEXT_LG, TEXT_MD,
-    TEXT_SM, TEXT_XS, THREAD_GROUP_CHEVRON_SLOT, UNREAD_DOT_GAP, UNREAD_DOT_SIZE,
+    AVATAR_MESSAGE_CARD, CONVERSATION_GAP, Density, ICON_SM, ICON_XS, PAD_BADGE, PAD_BODY,
+    PAD_CONVERSATION, PAD_HTML_BODY, PAD_ICON_BTN, PAD_REMOTE_BANNER, SPACE_SM, SPACE_XS,
+    SPACE_XXS, SPACE_XXXS, TEXT_LG, TEXT_MD, TEXT_SM, TEXT_XS, THREAD_GROUP_CHEVRON_SLOT,
+    UNREAD_DOT_GAP, UNREAD_DOT_SIZE,
 };
 use crate::ui::theme::{self, RowActionTone};
 
@@ -708,7 +709,7 @@ pub fn message_card<'a, M: 'a>(thread: &'a Thread) -> Element<'a, M> {
     let body = container(text(body_text).size(TEXT_LG).style(text::secondary)).padding(PAD_BODY);
 
     container(column![header, body].spacing(SPACE_XS))
-        .padding(PAD_CARD)
+        .padding(PAD_CONVERSATION)
         .width(Length::Fill)
         .style(theme::ContainerClass::MessageCard.style())
         .into()
@@ -951,11 +952,11 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     }
     let card = message_card_frame(card_content.into());
     // Each earlier message quoted at the end of this one is a card of its
-    // own under it: same width, same outline, a gap between them. A quoted
+    // own under it: same width, same frame, a gap between them. A quoted
     // message the conversation holds is left out: it has its own card
     // further down, with its attachments and the buttons that answer it,
     // and shown here too it would be read twice.
-    let mut cards = column![card].spacing(SPACE_XS);
+    let mut cards = column![card].spacing(CONVERSATION_GAP);
     let mut senders = quoted_senders.into_iter();
     let mut quoted_attachments = quoted_attachments.into_iter();
     for (position, quoted_message) in quoted.into_iter().enumerate().take(shown) {
@@ -1031,13 +1032,13 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     match motion {
         Some(slide) => slide.vertical(
             cards.into(),
-            AVATAR_MESSAGE_CARD + PAD_CARD.top + PAD_CARD.bottom,
+            AVATAR_MESSAGE_CARD + PAD_CONVERSATION.top + PAD_CONVERSATION.bottom,
         ),
         None => container(cards).width(Length::Fill).into(),
     }
 }
 
-// Let the rounded outline follow the visible height throughout the fold.
+// Let the rounded frame follow the visible height throughout the fold.
 fn sliding_frame<'a, M: 'a>(
     content: Element<'a, M>,
     slide: Option<crate::ui::motion::Slide>,
@@ -1114,10 +1115,10 @@ fn recipients_row<'a, M: Clone + 'a>(
     )
 }
 
-/// The outline and padding every message of a conversation is shown in.
+/// The frame and padding every message of a conversation is shown in.
 pub fn message_card_frame<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
     container(content)
-        .padding(PAD_CARD)
+        .padding(PAD_CONVERSATION)
         .width(Length::Fill)
         .style(theme::ContainerClass::MessageCard.style())
         .into()

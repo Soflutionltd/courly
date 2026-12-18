@@ -2314,10 +2314,14 @@ fn thread_view_with_commands<'a>(
     }
 
     col = col.push(message_list(pane, accounts, stable_width).map(Message::ReadingPane));
-    container(col)
+    conversation_frame(col.into())
+}
+
+fn conversation_frame<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
+    container(content)
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(theme::azur::reader)
+        .style(theme::azur::conversation)
         .into()
 }
 
@@ -2483,7 +2487,7 @@ fn thread_view<'a>(
     ));
 
     col = col.push(message_list(pane, accounts, true));
-    col.into()
+    conversation_frame(col.into())
 }
 
 fn thread_header<'a, M: Clone + 'a>(
@@ -2562,7 +2566,7 @@ fn message_list<'a>(
 ) -> Element<'a, ReadingPaneMessage> {
     let messages_pad = Padding::from([SPACE_XS, SPACE_LG]);
     let first_message_date = pane.thread_messages.last().and_then(|m| m.date);
-    let mut msg_col = column![].spacing(SPACE_SM).padding(messages_pad);
+    let mut msg_col = column![].spacing(CONVERSATION_GAP).padding(messages_pad);
 
     let motion = pane.fold_motion.current();
     for (i, msg) in pane.thread_messages.iter().enumerate() {

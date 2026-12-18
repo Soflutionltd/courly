@@ -77,7 +77,7 @@ pub fn nav_button_noted<'a, M: Clone + 'a>(
     badge: Option<NavBadge>,
     on_press: M,
 ) -> Element<'a, M> {
-    button(nav_row(ico, label, note, active, size, badge, None))
+    button(nav_row(ico, label, note, active, size, badge))
         .on_press(on_press)
         .padding(0)
         .style(theme::ButtonClass::Nav { active }.style())
@@ -94,31 +94,7 @@ pub fn nav_button_content<'a, M: 'a>(
     size: NavSize,
     badge: Option<NavBadge>,
 ) -> Element<'a, M> {
-    nav_row(ico, label, None, active, size, badge, None)
-}
-
-pub fn folder_button_content<'a, M: 'a>(
-    id: &str,
-    ico: iced::widget::Text<'a>,
-    label: impl text::IntoFragment<'a>,
-    active: bool,
-    size: NavSize,
-    badge: Option<NavBadge>,
-) -> Element<'a, M> {
-    nav_row(Some(ico), label, None, active, size, badge, Some(id))
-}
-
-fn folder_asset(id: &str) -> Option<&'static [u8]> {
-    Some(match id {
-        "INBOX" => include_bytes!("../../../../../assets/azur/inbox.svg"),
-        "STARRED" => include_bytes!("../../../../../assets/azur/star.svg"),
-        "SENT" => include_bytes!("../../../../../assets/azur/send.svg"),
-        "archive" => include_bytes!("../../../../../assets/azur/archive.svg"),
-        "TRASH" => include_bytes!("../../../../../assets/azur/trash.svg"),
-        "SPAM" => include_bytes!("../../../../../assets/azur/alert.svg"),
-        "DRAFT" => include_bytes!("../../../../../assets/azur/draft.svg"),
-        _ => return None,
-    })
+    nav_row(ico, label, None, active, size, badge)
 }
 
 pub fn mailbox_font(selected: bool) -> iced::Font {
@@ -134,8 +110,10 @@ pub fn mailbox_count<'a, M: 'a>(count: i64, selected: bool) -> Element<'a, M> {
     font.weight = iced::font::Weight::Medium;
     text(count.to_string())
         .font(font)
-        .size(crate::ui::layout::TEXT_SM)
-        .line_height(text::LineHeight::Absolute(14.0.into()))
+        .size(TEXT_MD)
+        .line_height(text::LineHeight::Absolute(
+            crate::ui::layout::TEXT_XL.into(),
+        ))
         .style(if selected {
             theme::TextClass::Accent.style()
         } else {
@@ -151,7 +129,6 @@ fn nav_row<'a, M: 'a>(
     active: bool,
     size: NavSize,
     badge: Option<NavBadge>,
-    folder: Option<&str>,
 ) -> Element<'a, M> {
     let label_style: fn(&Theme) -> text::Style = if active {
         theme::TextClass::Accent.style()
@@ -188,38 +165,12 @@ fn nav_row<'a, M: 'a>(
     let mut content = row![].spacing(gap).align_y(Alignment::Center);
 
     if let Some(ico) = ico {
-        let asset = folder.and_then(folder_asset);
-        let tint = folder.map(theme::azur::folder);
-        if let Some(bytes) = asset {
-            let filled = iced::widget::svg(iced::widget::svg::Handle::from_memory(bytes))
-                .width(icon_size)
-                .height(icon_size)
-                .style(move |theme, _| iced::widget::svg::Style {
-                    color: if theme::azur::active(theme) {
-                        tint
-                    } else {
-                        Some(
-                            icon_style(theme)
-                                .color
-                                .unwrap_or_else(|| theme.palette().background.base.text),
-                        )
-                    },
-                });
-            content = content.push(filled);
+        let ico = if sidebar {
+            ico.line_height(text::LineHeight::Absolute(icon_size.into()))
         } else {
-            let ico = if sidebar {
-                ico.line_height(text::LineHeight::Absolute(icon_size.into()))
-            } else {
-                ico
-            };
-            content = content.push(ico.size(icon_size).style(move |theme: &Theme| {
-                if theme::azur::active(theme) && !active && tint.is_some() {
-                    text::Style { color: tint }
-                } else {
-                    icon_style(theme)
-                }
-            }));
-        }
+            ico
+        };
+        content = content.push(ico.size(icon_size).style(icon_style));
     }
 
     let label = text(label);

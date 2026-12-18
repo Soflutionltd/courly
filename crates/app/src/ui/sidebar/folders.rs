@@ -268,7 +268,7 @@ pub(super) fn folder_row_content<'a>(
         )
         .push(
             text(&folder.name)
-                .size(text_size.scale(TEXT_LG))
+                .size(text_size.scale(TEXT_XL))
                 .line_height(line)
                 .font(widgets::mailbox_font(active))
                 .wrapping(text::Wrapping::None)

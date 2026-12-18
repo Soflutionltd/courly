@@ -203,7 +203,7 @@ fn account_section<'a>(
     let label = account_label(account);
 
     let details = text(label)
-        .size(sidebar.text_size.scale(TEXT_LG))
+        .size(sidebar.text_size.scale(TEXT_XL))
         .font(crate::font::text_semibold())
         .width(Length::Fill)
         .wrapping(text::Wrapping::None)
@@ -261,7 +261,7 @@ fn title_row<'a>(
 ) -> Element<'a, SidebarMessage> {
     row![
         text(label)
-            .size(text_size.scale(TEXT_LG))
+            .size(text_size.scale(TEXT_XL))
             .font(crate::font::text_bold())
             .style(text::base)
             .width(Length::Fill)

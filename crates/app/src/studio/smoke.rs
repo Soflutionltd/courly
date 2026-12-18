@@ -45,7 +45,24 @@ fn folder_sample() -> Sidebar {
     sidebar.tree = Some(crate::ui::sidebar::NavigationTree {
         all: NavigationState {
             scope: AccountScope::All,
-            folders: Vec::new(),
+            folders: [
+                ("INBOX", 14),
+                ("SENT", 0),
+                ("DRAFT", 3),
+                ("TRASH", 12),
+                ("SPAM", 2),
+                ("archive", 0),
+                ("SNOOZED", 1),
+            ]
+            .into_iter()
+            .map(|(id, count)| {
+                serde_json::from_value(json!({
+                    "id": id, "name": id, "folderKind": "Universal",
+                    "unreadCount": { "universal": count },
+                }))
+                .expect("unified folder")
+            })
+            .collect(),
         },
         accounts: vec![(
             "demo".into(),

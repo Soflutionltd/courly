@@ -873,7 +873,7 @@ fn compose_body<'a>(
             .style(page.style())
             .into(),
     )]
-    .spacing(SPACE_XS);
+    .spacing(CONVERSATION_GAP);
 
     // The message answered, and each one it quotes, in cards of their own
     // under the reply, as the conversation shows them. They are sent with

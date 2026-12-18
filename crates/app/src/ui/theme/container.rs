@@ -375,9 +375,12 @@ fn style_message_card_container(theme: &Theme) -> container::Style {
     if azur::active(theme) {
         return container::Style {
             background: Some(azur::SEED.background.into()),
-            border: border::rounded(crate::ui::layout::RADIUS_MESSAGE)
-                .color(azur::LINE)
-                .width(1),
+            border: border::rounded(crate::ui::layout::CONVERSATION_RADIUS).color(azur::LINE),
+            shadow: iced::Shadow {
+                color: Color::from_rgb8(26, 37, 55).scale_alpha(0.14),
+                offset: iced::Vector::new(0., 2.),
+                blur_radius: 5.,
+            },
             ..Default::default()
         };
     }

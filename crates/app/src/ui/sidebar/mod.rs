@@ -409,7 +409,7 @@ impl SidebarTextSize {
     /// Folder rows, as `nav_button_content` draws them.
     pub fn nav(self, density: Density) -> widgets::NavSize {
         widgets::NavSize::Sized {
-            text: self.scale(TEXT_LG),
+            text: self.scale(TEXT_XL),
             icon: self.scale(MAILBOX_ICON),
             pad: density.nav_item_padding(),
         }
@@ -1445,6 +1445,28 @@ mod tests {
     use super::*;
     use rtsk::db::queries_extra::navigation::NavigationFolder;
     use rtsk::db::types::AccountScope;
+
+    #[test]
+    fn folder_pitch_tracks_density_and_text_size() {
+        for (density, pitch) in [
+            (Density::Compact, 32.),
+            (Density::Comfortable, 36.),
+            (Density::Spacious, 44.),
+        ] {
+            for (size, delta) in [("XSmall", -2.), ("Default", 0.), ("XLarge", 2.)] {
+                let widgets::NavSize::Sized { text, icon, pad } =
+                    SidebarTextSize::from_setting(size).nav(density)
+                else {
+                    panic!("Expected a sized folder row");
+                };
+                assert_eq!(text, TEXT_XL + delta);
+                assert_eq!(
+                    icon + pad.top + pad.bottom + density.nav_row_gap(),
+                    pitch + delta
+                );
+            }
+        }
+    }
 
     #[test]
     fn text_size_setting_shifts_every_sidebar_size() {

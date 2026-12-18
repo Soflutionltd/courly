@@ -142,9 +142,8 @@ pub(super) fn nav_items<'a>(
                 crate::icon::folder()
             };
             rows = rows.push(
-                iced::widget::button(widgets::folder_button_content(
-                    &folder.id,
-                    glyph,
+                iced::widget::button(widgets::nav_button_content(
+                    Some(glyph),
                     folder_display_name(folder),
                     active,
                     sidebar.text_size.nav(sidebar.density),
@@ -192,9 +191,8 @@ pub(super) fn nav_items<'a>(
                 if let Some(folder) = universal.iter().find(|f| f.id == *id) {
                     let selection = universal_folder_selection(&folder.id);
                     let active = in_scope && sidebar_nav_selection_is_active(sidebar, &selection);
-                    let content = widgets::folder_button_content(
-                        &folder.id,
-                        universal_folder_icon(&folder.id),
+                    let content = widgets::nav_button_content(
+                        Some(universal_folder_icon(&folder.id)),
                         folder_display_name(folder),
                         active,
                         sidebar.text_size.nav(sidebar.density),

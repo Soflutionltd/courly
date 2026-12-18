@@ -238,7 +238,7 @@ pub const PAD_SIDEBAR_SECTION_TITLE: Padding = Padding {
 /// the name is indented by the same width.
 pub const SIDEBAR_SECTION_CHEVRON_SLOT: f32 = 16.0;
 /// Space between the sections of the all-accounts tree.
-pub const SIDEBAR_SECTION_GAP: f32 = SPACE_SM;
+pub const SIDEBAR_SECTION_GAP: f32 = SPACE_MD;
 /// Date group header above thread cards ("Today", "Yesterday", ...).
 pub const PAD_THREAD_GROUP_HEADER: Padding = Padding {
     top: 10.0,
@@ -333,9 +333,9 @@ pub const PAD_ICON_BTN: Padding = Padding {
 };
 
 /// Mailbox geometry at the default text size, in logical points.
-pub const MAILBOX_ROW: f32 = 30.;
+pub const MAILBOX_ROW: f32 = 36.;
 pub const MAILBOX_ICON: f32 = 16.;
-pub const MAILBOX_GAP: f32 = 10.;
+pub const MAILBOX_GAP: f32 = 11.;
 
 /// Nav / sidebar item.
 pub const PAD_NAV_ITEM: Padding = Padding {
@@ -347,8 +347,8 @@ pub const PAD_NAV_ITEM: Padding = Padding {
 
 /// Sidebar folder row at compact density.
 pub const PAD_NAV_ITEM_COMPACT: Padding = Padding {
-    top: SPACE_XXXS,
-    bottom: SPACE_XXXS,
+    top: 7.,
+    bottom: 7.,
     ..PAD_NAV_ITEM
 };
 
@@ -399,7 +399,17 @@ pub const PAD_CONTENT: Padding = Padding {
     left: 24.0,
 };
 
-/// Card internal padding (message cards, elevated panels).
+/// Keep the same insets while a conversation card opens or closes.
+pub const PAD_CONVERSATION: Padding = Padding {
+    top: 18.,
+    right: 20.,
+    bottom: 18.,
+    left: 20.,
+};
+pub const CONVERSATION_GAP: f32 = 15.;
+pub const CONVERSATION_RADIUS: f32 = 13.;
+
+/// Card internal padding (elevated panels).
 pub const PAD_CARD: Padding = Padding {
     top: 12.0,
     right: 16.0,
@@ -473,7 +483,7 @@ impl Density {
             Self::Comfortable => (MAILBOX_ROW - MAILBOX_ICON) / 2.,
             Self::Spacious => PAD_NAV_ITEM_SPACIOUS.top,
         };
-        Padding::new(vertical).left(MAILBOX_GAP).right(MAILBOX_GAP)
+        Padding::new(vertical).left(SPACE_SM).right(10.)
     }
 
     /// Gap between two folder rows of the sidebar.
