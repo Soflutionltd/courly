@@ -46,6 +46,13 @@ pub enum Event {
     Details(String),
 }
 impl Browser {
+    fn show_feature(&self) -> bool {
+        match self.details.as_deref() {
+            Some(id) => id == TEMPLATES && self.filter != Filter::Updates,
+            None => self.filter == Filter::All && self.query.trim().is_empty(),
+        }
+    }
+
     pub fn update(&mut self, event: Event) {
         match event {
             Event::Search(value) => {
@@ -581,10 +588,7 @@ fn content<'a>(
         );
     }
     let mut body = column![header].spacing(SPACE_LG);
-    if show_template
-        && state.filter != Filter::Updates
-        && state.details.as_deref() == Some(TEMPLATES)
-    {
+    if show_template && state.show_feature() {
         body = body.push(feature(
             settings,
             state,
@@ -833,6 +837,33 @@ fn content<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn feature_stays_on_the_catalog_home_and_template_details() {
+        let mut browser = Browser::default();
+        for list in [true, false] {
+            browser.update(Event::List(list));
+            assert!(browser.show_feature());
+        }
+        browser.update(Event::Search("temp".into()));
+        assert!(!browser.show_feature());
+        browser.update(Event::Details(TEMPLATES.into()));
+        assert!(browser.show_feature());
+        browser.update(Event::Details(TEMPLATES.into()));
+        assert!(!browser.show_feature());
+        for filter in [
+            Filter::Installed,
+            Filter::Updates,
+            Filter::Writing,
+            Filter::Other,
+        ] {
+            browser.update(Event::Select(filter));
+            assert!(!browser.show_feature());
+        }
+        browser.update(Event::Select(Filter::All));
+        browser.update(Event::Details(crate::extension_store::SIGNATURES.into()));
+        assert!(!browser.show_feature());
+    }
+
     #[test]
     fn changing_library_views_never_keeps_stale_details() {
         let mut browser = Browser::default();
