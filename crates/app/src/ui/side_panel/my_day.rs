@@ -26,6 +26,7 @@ const FOLDED_WEEKS: u8 = 2;
 const MONTH_WEEKS: u8 = 6;
 
 pub struct MyDay {
+    pub daily: super::daily::Daily,
     /// Month the unfolded mini calendar shows.
     pub year: i32,
     pub month: u32,
@@ -40,6 +41,7 @@ pub struct MyDay {
 
 #[derive(Debug, Clone)]
 pub enum MyDayMessage {
+    Daily(super::daily::Event),
     PrevMonth,
     NextMonth,
     SelectDate(Date),
@@ -57,8 +59,19 @@ pub enum MyDayMessage {
 }
 
 impl MyDay {
+    pub(crate) fn reset_scope(&mut self) {
+        self.generation += 1;
+        self.daily.page = None;
+        self.daily.generation += 1;
+        self.daily.commitments = None;
+        self.daily.confirm = None;
+        self.events.clear();
+        self.dates_with_events.clear();
+    }
+
     pub fn new(today: Date) -> Self {
         Self {
+            daily: Default::default(),
             year: i32::from(today.year()),
             month: u32::from(today.month().unsigned_abs()),
             start: today,
@@ -332,6 +345,10 @@ pub fn view<'a>(
         }
         for event in events {
             agenda = agenda.push(event_row(event, day));
+        }
+        if offset == 0 {
+            agenda =
+                agenda.push(super::daily::overview(&state.daily, day).map(MyDayMessage::Daily));
         }
     }
 

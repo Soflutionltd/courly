@@ -14,6 +14,7 @@ use rtsk::scope::ViewScope;
 use types::{FolderId, SidebarSelection};
 
 mod favorites;
+pub mod focus;
 mod folders;
 mod labels;
 mod nav;
@@ -39,6 +40,8 @@ use smart::smart_folders;
 
 #[derive(Debug, Clone)]
 pub enum SidebarMessage {
+    ToggleFocus,
+    Focus(focus::Change),
     FilterFolders(String),
     SelectAccount(usize),
     SelectAllAccounts,
@@ -265,6 +268,7 @@ pub fn shows_tree(scope: &ViewScope, account_count: usize) -> bool {
 #[derive(Debug, Clone)]
 #[allow(dead_code)] // shared-mailbox / public-folder routing is wired one variant at a time
 pub enum SidebarEvent {
+    Focus(focus::Change),
     AccountSelected(usize),
     AllAccountsSelected,
     SelectionChanged(SidebarSelection),
@@ -323,6 +327,8 @@ pub struct Sidebar {
     motion: super::motion::Motion<Branch>,
     pub folder_query: String,
     pub accounts: Vec<Account>,
+    pub focus: focus::Focus,
+    pub focus_open: bool,
     pub nav_state: Option<NavigationState>,
     pub tree: Option<NavigationTree>,
     /// Folded tree sections, by scope key.
@@ -464,6 +470,8 @@ impl Sidebar {
     pub fn new() -> Self {
         Self {
             accounts: Vec::new(),
+            focus: Default::default(),
+            focus_open: false,
             folder_query: String::new(),
             nav_state: None,
             tree: None,
@@ -504,11 +512,15 @@ impl Sidebar {
     /// counts: every one for all accounts, those of the account otherwise.
     pub(super) fn held_send_count(&self, scope: &ViewScope) -> i64 {
         let count = match scope {
-            ViewScope::AllAccounts => self.held_sends.len(),
+            ViewScope::AllAccounts => self
+                .held_sends
+                .iter()
+                .filter(|id| self.focus.allows(id))
+                .count(),
             ViewScope::Account(account_id) => self
                 .held_sends
                 .iter()
-                .filter(|held| *held == account_id)
+                .filter(|held| *held == account_id && self.focus.allows(held))
                 .count(),
             _ => 0,
         };
@@ -742,8 +754,17 @@ impl Component for Sidebar {
 
     fn update(&mut self, message: SidebarMessage) -> (Task<SidebarMessage>, Option<SidebarEvent>) {
         match message {
+            SidebarMessage::ToggleFocus => {
+                self.focus_open = !self.focus_open;
+                (Task::none(), None)
+            }
+            SidebarMessage::Focus(change) => (Task::none(), Some(SidebarEvent::Focus(change))),
             SidebarMessage::SelectAccount(idx) => {
-                let Some(account) = self.accounts.get(idx).filter(|a| !a.is_deleting) else {
+                let Some(account) = self
+                    .accounts
+                    .get(idx)
+                    .filter(|a| !a.is_deleting && self.focus.allows(&a.id))
+                else {
                     return (Task::none(), None);
                 };
                 self.single_account = true;
@@ -773,6 +794,15 @@ impl Component for Sidebar {
                     let next = match current_idx {
                         Some(idx) => (idx + 1) % self.accounts.len(),
                         None => 0,
+                    };
+                    let Some(next) = (0..self.accounts.len())
+                        .map(|offset| (next + offset) % self.accounts.len())
+                        .find(|index| {
+                            !self.accounts[*index].is_deleting
+                                && self.focus.allows(&self.accounts[*index].id)
+                        })
+                    else {
+                        return (Task::none(), None);
                     };
                     let account_id = self.accounts[next].id.clone();
                     self.selected_scope = ViewScope::Account(account_id);
@@ -1271,10 +1301,14 @@ impl Sidebar {
         if !self.shared_mailboxes.is_empty() {
             controls = controls.push(scope::folders_toggle(self.folders_expanded));
         }
-        controls
-            .push(container(scope_dropdown(self)).width(Length::Fill))
-            .push(widgets::add_button(SidebarMessage::AddAccount))
-            .into()
+        column![
+            focus::control(self),
+            controls
+                .push(container(scope_dropdown(self)).width(Length::Fill))
+                .push(widgets::add_button(SidebarMessage::AddAccount))
+        ]
+        .spacing(SPACE_XXS)
+        .into()
     }
     pub(crate) fn folder_content(&self, external_switcher: bool) -> Element<'_, SidebarMessage> {
         let header_row = (!external_switcher).then(|| self.account_switcher());
@@ -2207,6 +2241,25 @@ mod tests {
         assert_eq!(sidebar.selected_scope, ViewScope::Account("atelier".into()));
         let _ = sidebar.update(SidebarMessage::SelectAllAccounts);
         assert!(sidebar.show_all_sections());
+    }
+
+    #[test]
+    fn focus_scopes_bulk_actions_and_pending_counts() {
+        use super::focus::{Change, Profile};
+        let mut sidebar = tree_sidebar();
+        sidebar.focus.apply(Change::Select(Some(Profile::Work)));
+        sidebar
+            .focus
+            .apply(Change::Show(Profile::Work, "camille".into(), false));
+        sidebar.held_sends = vec!["atelier".into(), "camille".into()];
+        assert_eq!(
+            super::nav::scope_accounts(&sidebar, &ViewScope::AllAccounts),
+            ["atelier"]
+        );
+        assert_eq!(sidebar.held_send_count(&ViewScope::AllAccounts), 1);
+        assert!(sidebar.update(SidebarMessage::SelectAccount(0)).1.is_none());
+        let _ = sidebar.update(SidebarMessage::CycleAccount);
+        assert_eq!(sidebar.selected_scope, ViewScope::Account("atelier".into()));
     }
 
     fn tree_sidebar() -> Sidebar {

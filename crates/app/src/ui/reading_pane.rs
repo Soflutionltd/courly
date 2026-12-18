@@ -1099,6 +1099,19 @@ impl ReadingPane {
     }
 
     /// Return the currently loaded thread id, if any.
+    pub(crate) fn note_target(&self) -> Option<(String, String, String)> {
+        self.current_thread.as_ref().map(|thread| {
+            (
+                thread.account_id.clone(),
+                thread.id.clone(),
+                thread
+                    .subject
+                    .clone()
+                    .unwrap_or_else(|| t!("main.no_subject").into_owned()),
+            )
+        })
+    }
+
     pub fn current_thread_id(&self) -> Option<&str> {
         self.current_thread.as_ref().map(|t| t.id.as_str())
     }
@@ -2257,6 +2270,22 @@ fn thread_view_with_commands<'a>(
     // Reply, Reply All and Forward live in each message's header; the
     // conversation-wide actions sit on the thread header's info line.
     let mut header_actions: Vec<Element<'a, Message>> = Vec::new();
+    header_actions.push(
+        button(
+            row![
+                icon::pencil().size(ICON_MD),
+                text(t!("daily.note")).size(TEXT_SM)
+            ]
+            .spacing(SPACE_XXS)
+            .align_y(Alignment::Center),
+        )
+        .padding(PAD_CHIP)
+        .style(theme::ButtonClass::Chip { active: false }.style())
+        .on_press(crate::ui::side_panel::daily::message(
+            crate::ui::side_panel::daily::Event::Note,
+        ))
+        .into(),
+    );
     if pane.ai_enabled && !pane.thread_messages.is_empty() {
         let summarize_btn = button(
             row![

@@ -19,7 +19,11 @@ use super::{RowMenuAnchor, Sidebar, SidebarMessage, SidebarTextSize};
 pub(super) fn tree_view(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
     // The gap under a section is part of it, as in Outlook: a right-click
     // there creates a folder in the account above, never the one below.
-    let accounts: Vec<&Account> = sidebar.accounts.iter().filter(|a| !a.is_deleting).collect();
+    let accounts: Vec<&Account> = sidebar
+        .accounts
+        .iter()
+        .filter(|a| !a.is_deleting && sidebar.focus.allows(&a.id))
+        .collect();
     let gap_below = |is_last: bool| if is_last { 0.0 } else { SIDEBAR_SECTION_GAP };
     let mut sections = column![
         mouse_area(
@@ -105,7 +109,12 @@ pub(super) fn sole_scope_section(sidebar: &Sidebar) -> Element<'_, SidebarMessag
         ViewScope::Account(id) => sidebar.accounts.iter().find(|a| a.id == *id),
         _ => None,
     }
-    .or_else(|| sidebar.accounts.iter().find(|a| !a.is_deleting));
+    .or_else(|| {
+        sidebar
+            .accounts
+            .iter()
+            .find(|a| !a.is_deleting && sidebar.focus.allows(&a.id))
+    });
     let label = account.map_or_else(
         || t!("main.sidebar.all_accounts"),
         |account| account_label(account).into(),

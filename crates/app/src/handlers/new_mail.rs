@@ -49,7 +49,8 @@ impl ReadyApp {
         if first_look && prefs.notifications_enabled {
             crate::desktop_notifications::request_authorization();
         }
-        let new = self.new_mail.take_new(rows);
+        let mut new = self.new_mail.take_new(rows);
+        new.retain(|row| self.sidebar.focus.allows(&row.account_id));
         // The newest code goes to the clipboard as it arrives, when asked:
         // it then pastes straight into the app that awaits it.
         let copied = prefs
@@ -62,6 +63,7 @@ impl ReadyApp {
             .iter()
             .map(|row| (row.account_id.clone(), row.message_id.clone()))
             .collect();
+        let new_arrived = !new.is_empty();
         let wanted: Vec<NewMailRow> = new
             .into_iter()
             .filter(|row| crate::new_mail::should_notify(prefs, row))
@@ -75,7 +77,12 @@ impl ReadyApp {
             .discard(),
             _ => Task::none(),
         };
-        Task::batch([copy, translate])
+        let items = if new_arrived {
+            self.reload_daily_items()
+        } else {
+            Task::none()
+        };
+        Task::batch([copy, translate, items])
     }
 
     /// Show the thread a clicked notification points at: select it when the
@@ -95,6 +102,9 @@ impl ReadyApp {
         account_id: String,
         thread_id: String,
     ) -> Task<Message> {
+        if !self.sidebar.focus.allows(&account_id) {
+            return Task::none();
+        }
         if self.show_settings {
             self.close_settings();
         }

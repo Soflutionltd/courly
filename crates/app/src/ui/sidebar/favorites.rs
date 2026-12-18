@@ -60,6 +60,13 @@ pub(super) fn folder_scope(folder: &FavoriteFolder) -> ViewScope {
 /// The folder as the column knows it now, renamed or not; `None` once it
 /// is gone.
 fn resolve<'a>(sidebar: &'a Sidebar, folder: &FavoriteFolder) -> Option<&'a NavigationFolder> {
+    if folder
+        .account_id
+        .as_ref()
+        .is_some_and(|id| !sidebar.focus.allows(id))
+    {
+        return None;
+    }
     sidebar
         .section_nav(&folder_scope(folder))?
         .folders

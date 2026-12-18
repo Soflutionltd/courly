@@ -604,7 +604,8 @@ impl ReadyApp {
         }
 
         match result.results {
-            Ok(threads) => {
+            Ok(mut threads) => {
+                threads.retain(|thread| self.sidebar.focus.allows(&thread.account_id));
                 self.thread_list.mode = ThreadListMode::Search;
                 self.thread_list.search_covers_all = match &result.resolved.execution {
                     SearchExecution::Query {

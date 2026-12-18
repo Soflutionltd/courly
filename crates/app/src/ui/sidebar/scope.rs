@@ -99,6 +99,9 @@ pub(super) fn scope_dropdown(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
     });
 
     for (idx, acc) in sidebar.accounts.iter().enumerate() {
+        if !sidebar.focus.allows(&acc.id) {
+            continue;
+        }
         let name = acc
             .account_name
             .as_deref()
@@ -117,6 +120,9 @@ pub(super) fn scope_dropdown(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
 
     // Shared/delegated mailboxes
     for sm in &sidebar.shared_mailboxes {
+        if !sidebar.focus.allows(&sm.account_id) {
+            continue;
+        }
         let name = sm.display_name.as_deref().unwrap_or(&sm.mailbox_id);
         let selected = matches!(
             scope,
@@ -136,6 +142,9 @@ pub(super) fn scope_dropdown(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
 
     // Pinned public folders
     for pf in &sidebar.pinned_public_folders {
+        if !sidebar.focus.allows(&pf.account_id) {
+            continue;
+        }
         let selected = matches!(
             scope,
             ViewScope::PublicFolder { account_id, folder_id }

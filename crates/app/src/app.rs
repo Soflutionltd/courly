@@ -552,7 +552,11 @@ impl ReadyApp {
 
         let mut app = Self {
             db,
-            sidebar: Sidebar::new(),
+            sidebar: {
+                let mut sidebar = Sidebar::new();
+                sidebar.focus = window.focus.clone();
+                sidebar
+            },
             thread_list: ThreadList::new(),
             reading_pane: ReadingPane::new(),
             settings: {

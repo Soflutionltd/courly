@@ -153,6 +153,8 @@ impl ReadyApp {
         &mut self,
         result: Result<Vec<crate::ui::settings::Subscription>, String>,
     ) {
+        self.side_panel.my_day.daily.news_loading = false;
+        self.side_panel.my_day.daily.news_failed = result.is_err();
         let mut loaded = match result {
             Ok(loaded) => loaded,
             Err(error) => {

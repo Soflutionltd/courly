@@ -25,7 +25,23 @@ impl ReadyApp {
         &self.sidebar.selected_scope
     }
 
+    fn mail_scope(&self) -> AccountScope {
+        if self.sidebar.focus.active() {
+            AccountScope::Multiple(
+                self.sidebar
+                    .accounts
+                    .iter()
+                    .filter(|a| !a.is_deleting && self.sidebar.focus.allows(&a.id))
+                    .map(|a| a.id.clone())
+                    .collect(),
+            )
+        } else {
+            AccountScope::All
+        }
+    }
+
     pub(crate) fn fire_navigation_load(&self, load_gen: GenerationToken<Nav>) -> Task<Message> {
+        let mail_scope = self.mail_scope();
         let db = Arc::clone(&self.db);
         let view_scope = self.sidebar.selected_scope.clone();
         let nav_task = Task::perform(
@@ -47,7 +63,7 @@ impl ReadyApp {
                             folders: Vec::new(),
                         })
                     }
-                    ViewScope::AllAccounts => load_navigation(db, AccountScope::All).await,
+                    ViewScope::AllAccounts => load_navigation(db, mail_scope).await,
                     ViewScope::Account(account_id) => {
                         load_navigation(db, AccountScope::Single(account_id.clone())).await
                     }
@@ -62,14 +78,22 @@ impl ReadyApp {
     /// Loads one folder section per account (plus the unified one) when the
     /// sidebar shows them as a tree; otherwise clears the tree.
     fn fire_navigation_tree_load(&self, load_gen: GenerationToken<Nav>) -> Task<Message> {
+        let mail_scope = self.mail_scope();
         let account_ids: Vec<String> = self
             .sidebar
             .accounts
             .iter()
-            .filter(|a| !a.is_deleting)
+            .filter(|a| !a.is_deleting && self.sidebar.focus.allows(&a.id))
             .map(|a| a.id.clone())
             .collect();
-        if !crate::ui::sidebar::shows_tree(&self.sidebar.selected_scope, account_ids.len()) {
+        if !crate::ui::sidebar::shows_tree(
+            &self.sidebar.selected_scope,
+            self.sidebar
+                .accounts
+                .iter()
+                .filter(|account| !account.is_deleting)
+                .count(),
+        ) {
             return Task::done(Message::NavigationTreeLoaded(load_gen, Ok(None)));
         }
         let db = Arc::clone(&self.db);
@@ -77,7 +101,7 @@ impl ReadyApp {
             async move {
                 let tree = db
                     .with_read(move |conn| {
-                        let all = get_folder_navigation(conn, &AccountScope::All)?;
+                        let all = get_folder_navigation(conn, &mail_scope)?;
                         let accounts = account_ids
                             .into_iter()
                             .map(|id| {
@@ -112,6 +136,7 @@ impl ReadyApp {
         &self,
         load_gen: GenerationToken<Nav>,
     ) -> Task<Message> {
+        let mail_scope = self.mail_scope();
         let db = Arc::clone(&self.db);
         let view_scope = self.sidebar.selected_scope.clone();
         let selection = self.sidebar.selection.clone();
@@ -172,14 +197,8 @@ impl ReadyApp {
                             .map(|threads| in_order(threads, order))
                     }
                     ViewScope::AllAccounts => {
-                        load_personal_scope_threads(
-                            db,
-                            AccountScope::All,
-                            selection,
-                            &grouping,
-                            order,
-                        )
-                        .await
+                        load_personal_scope_threads(db, mail_scope, selection, &grouping, order)
+                            .await
                     }
                     ViewScope::Account(account_id) => {
                         load_personal_scope_threads(

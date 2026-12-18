@@ -1,6 +1,7 @@
 //! The panel right of the mail view. It shows one module at a time and
 //! opens or closes only when the user asks: no window size folds it.
 
+pub mod daily;
 pub mod extensions;
 pub mod library;
 pub mod my_day;
@@ -154,20 +155,26 @@ fn panel_message(message: SidePanelMessage) -> Message {
     Message::SidePanel(message)
 }
 
+pub struct Sources<'a> {
+    pub calendars: Vec<my_day::AccountCalendars<'a>>,
+    pub subscriptions: &'a [crate::ui::settings::Subscription],
+    pub focus: &'a crate::ui::sidebar::focus::Focus,
+}
+
 pub fn view<'a>(
     registry: &'a extensions::Registry,
     panel: &'a SidePanel,
     compose_visible: bool,
     active: Option<&str>,
     week_start: Weekday,
-    calendars: Vec<my_day::AccountCalendars<'a>>,
+    sources: Sources<'a>,
     accounts: &[(&'a str, &'a str)],
 ) -> Element<'a, Message> {
     let mut tabs = row![].spacing(SPACE_XXS).align_y(Alignment::Center);
     for module in registry.tabs() {
         let active = panel.workspace.is_none() && module == panel.module;
         let caption = match module {
-            Module::MyDay => rust_i18n::t!("main.menu_bar.calendar"),
+            Module::MyDay => rust_i18n::t!("daily.title"),
             Module::Templates => rust_i18n::t!("ext.name"),
         };
         let cell = container(
@@ -210,7 +217,7 @@ pub fn view<'a>(
             .into(),
         None => {
             let caption = match panel.module {
-                Module::MyDay => rust_i18n::t!("main.menu_bar.calendar"),
+                Module::MyDay => rust_i18n::t!("daily.title"),
                 Module::Templates => rust_i18n::t!("ext.name"),
             };
             let mark: Element<'_, Message> =
@@ -248,7 +255,15 @@ pub fn view<'a>(
     )
     .padding(PAD_SIDE_PANEL);
 
-    let body = if let Some(id) = &panel.workspace
+    let body = if let Some(page) = panel.my_day.daily.page {
+        daily::page(
+            &panel.my_day.daily,
+            page,
+            sources.subscriptions,
+            sources.focus,
+        )
+        .map(daily::message)
+    } else if let Some(id) = &panel.workspace
         && let Some(local) = registry.packages.get(id).filter(|local| local.enabled)
     {
         let meta = &local.current.manifest;
@@ -281,7 +296,7 @@ pub fn view<'a>(
             .into()
     } else {
         match panel.module {
-            Module::MyDay => my_day::view(&panel.my_day, week_start, calendars)
+            Module::MyDay => my_day::view(&panel.my_day, week_start, sources.calendars)
                 .map(|message| panel_message(SidePanelMessage::MyDay(message))),
             Module::Templates => templates::view(&panel.templates, accounts, registry, active)
                 .map(|message| panel_message(SidePanelMessage::Templates(message))),
@@ -295,7 +310,11 @@ pub fn view<'a>(
             .spacing(SCROLLBAR_SPACING)
             .height(Length::Fill),
     ];
-    if panel.shows_templates() && registry.enabled() && compose_visible {
+    if panel.my_day.daily.page.is_none()
+        && panel.shows_templates()
+        && registry.enabled()
+        && compose_visible
+    {
         content = content.push(widgets::divider());
         for (label, copy) in [
             (rust_i18n::t!("ext.advanced"), false),
@@ -314,7 +333,7 @@ pub fn view<'a>(
         container(content)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(crate::ui::theme::azur::sidebar),
+            .style(crate::ui::theme::azur::reader),
     )
 }
 

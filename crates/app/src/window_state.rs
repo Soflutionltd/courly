@@ -14,6 +14,8 @@ const MAX_COORDINATE: f32 = 100_000.0;
 /// Persisted window geometry. Saved as JSON in the app data directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WindowState {
+    #[serde(default)]
+    pub focus: crate::ui::sidebar::focus::Focus,
     pub width: f32,
     pub height: f32,
     pub x: Option<f32>,
@@ -41,6 +43,7 @@ fn default_thread_list_width() -> f32 {
 impl Default for WindowState {
     fn default() -> Self {
         Self {
+            focus: Default::default(),
             width: DEFAULT_WIDTH,
             height: DEFAULT_HEIGHT,
             x: None,

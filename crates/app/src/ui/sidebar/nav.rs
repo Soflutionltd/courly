@@ -417,11 +417,11 @@ pub(super) fn holds_messages(folder_id: &str) -> bool {
 /// The accounts a system row of `scope` covers.
 pub(super) fn scope_accounts(sidebar: &Sidebar, scope: &ViewScope) -> Vec<String> {
     match scope {
-        ViewScope::Account(id) => vec![id.clone()],
+        ViewScope::Account(id) if sidebar.focus.allows(id) => vec![id.clone()],
         ViewScope::AllAccounts => sidebar
             .accounts
             .iter()
-            .filter(|a| !a.is_deleting)
+            .filter(|a| !a.is_deleting && sidebar.focus.allows(&a.id))
             .map(|a| a.id.clone())
             .collect(),
         _ => Vec::new(),

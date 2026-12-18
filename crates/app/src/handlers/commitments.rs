@@ -212,9 +212,7 @@ impl ReadyApp {
                 self.commitment_dialog = None;
                 self.status_bar
                     .show_confirmation(t!("main.commitment.saved").into_owned());
-                if self.commitment_list.is_some() {
-                    return self.load_commitments();
-                }
+                return self.refresh_commitments();
             }
         }
         Task::none()
@@ -225,7 +223,22 @@ impl ReadyApp {
         self.load_commitments()
     }
 
+    fn refresh_commitments(&mut self) -> Task<Message> {
+        let list = if self.commitment_list.is_some() {
+            self.load_commitments()
+        } else {
+            Task::none()
+        };
+        Task::batch([list, self.reload_daily_items()])
+    }
+
     fn load_commitments(&self) -> Task<Message> {
+        self.fetch_commitments()
+            .map(|result| Message::CommitmentList(CommitmentListMessage::Loaded(result)))
+    }
+
+    pub(crate) fn fetch_commitments(&self) -> Task<Result<CommitmentsLoaded, String>> {
+        let focus = self.sidebar.focus.clone();
         let db = std::sync::Arc::clone(&self.db);
         let now = jiff::Timestamp::now().as_second();
         let closed_since = now - CLOSED_SHOWN_FOR;
@@ -247,7 +260,15 @@ impl ReadyApp {
                 })
                 .await
             },
-            |result| Message::CommitmentList(CommitmentListMessage::Loaded(result)),
+            move |result| {
+                result.map(|mut loaded| {
+                    loaded.items.retain(|entry| focus.allows(&entry.account_id));
+                    loaded
+                        .to_answer
+                        .retain(|entry| focus.allows(&entry.account_id));
+                    loaded
+                })
+            },
         )
     }
 
@@ -287,7 +308,7 @@ impl ReadyApp {
             }
             CommitmentListMessage::Loaded(Err(error))
             | CommitmentListMessage::Written(Err(error)) => list.error = Some(error),
-            CommitmentListMessage::Written(Ok(())) => return self.load_commitments(),
+            CommitmentListMessage::Written(Ok(())) => return self.refresh_commitments(),
             CommitmentListMessage::Close => self.commitment_list = None,
             CommitmentListMessage::SetDone(id, done) => {
                 let Some(params) = list.find(&id).map(|item| save_params_of(item, done)) else {

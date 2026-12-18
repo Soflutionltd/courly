@@ -47,6 +47,22 @@ impl ReadyApp {
 
     pub(crate) fn handle_sidebar_event(&mut self, event: SidebarEvent) -> Task<Message> {
         match event {
+            SidebarEvent::Focus(change) => {
+                if !self.release_inline_compose() {
+                    return Task::none();
+                }
+                self.sidebar.focus.apply(change);
+                self.side_panel.my_day.reset_scope();
+                self.window.focus = self.sidebar.focus.clone();
+                self.sidebar.tree = None;
+                self.sidebar.nav_state = None;
+                self.thread_list.set_threads(Vec::new());
+                Task::batch([
+                    self.handle_sidebar(SidebarMessage::SelectAllAccounts),
+                    self.reload_my_day(),
+                    self.schedule_window_save(),
+                ])
+            }
             SidebarEvent::AccountSelected(_idx) => {
                 self.leave_compose_for_another_place();
                 self.reset_view_state();
@@ -2509,6 +2525,9 @@ impl ReadyApp {
         }
         if first_load {
             self.resume_main_view();
+            if self.sidebar.focus.active() {
+                let _ = self.sidebar.update(SidebarMessage::SelectAllAccounts);
+            }
         }
         self.status = format!("Loaded {} accounts", self.sidebar.accounts.len());
         let sig_task =

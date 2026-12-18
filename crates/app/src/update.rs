@@ -79,6 +79,7 @@ impl ReadyApp {
                 if self.current_view_is_outbox() {
                     threads.splice(0..0, self.held_send_rows());
                 }
+                threads.retain(|thread| self.sidebar.focus.allows(&thread.account_id));
                 log::info!("Loaded {} threads", threads.len());
                 self.status = format!("{} threads", threads.len());
                 let now = std::time::Instant::now();

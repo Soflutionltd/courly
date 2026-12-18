@@ -28,6 +28,7 @@ impl ReadyApp {
         if id == crate::extension_store::SIGNATURES {
             return self.open_workspace(&id);
         }
+        self.side_panel.my_day.daily.page = None;
         if id == crate::extension_store::TEMPLATES {
             self.side_panel.workspace = None;
             self.side_panel.module = crate::ui::side_panel::Module::Templates;
@@ -122,6 +123,7 @@ impl ReadyApp {
             SidePanelMessage::Toggle => self.set_side_panel(!self.side_panel.open),
             SidePanelMessage::Close => self.set_side_panel(false),
             SidePanelMessage::Show(module) => {
+                self.side_panel.my_day.daily.page = None;
                 self.side_panel.dragging = None;
                 if !self.window.extensions.tabs().any(|m| m == module)
                     && !(module == Module::Templates
@@ -159,7 +161,7 @@ impl ReadyApp {
         }
         self.set_side_panel(self.side_panel.open)
     }
-    fn set_side_panel(&mut self, open: bool) -> Task<Message> {
+    pub(super) fn set_side_panel(&mut self, open: bool) -> Task<Message> {
         // Clamping on a narrow window can also change the two left columns.
         (self.sidebar_width, self.thread_list_width) = self
             .side_panel
@@ -189,14 +191,29 @@ impl ReadyApp {
         }
         let (generation, from, to) = self.side_panel.my_day.begin_load(self.calendar.week_start);
         let db = Arc::clone(&self.db);
-        Task::perform(
+        let items = self.reload_daily_items();
+        let events = Task::perform(
             async move { db.load_calendar_events_for_view(from, to).await },
             move |result| {
                 Message::SidePanel(SidePanelMessage::MyDay(MyDayMessage::Loaded(
                     generation, result,
                 )))
             },
-        )
+        );
+        Task::batch([events, items])
+    }
+
+    pub(super) fn reload_daily_items(&mut self) -> Task<Message> {
+        if !self.window.extensions.calendar || !self.side_panel.shows_my_day() {
+            return Task::none();
+        }
+        self.side_panel.my_day.daily.generation += 1;
+        let generation = self.side_panel.my_day.daily.generation;
+        self.fetch_commitments().map(move |loaded| {
+            crate::ui::side_panel::daily::message(crate::ui::side_panel::daily::Event::Items(
+                generation, loaded,
+            ))
+        })
     }
 
     fn handle_my_day(&mut self, message: MyDayMessage) -> Task<Message> {
@@ -237,7 +254,9 @@ impl ReadyApp {
             MyDayMessage::OpenEvent(event_id) => {
                 self.handle_calendar(CalendarMessage::EventClicked(event_id))
             }
-            MyDayMessage::Loaded(generation, Ok(events)) => {
+            MyDayMessage::Daily(event) => self.handle_daily(event),
+            MyDayMessage::Loaded(generation, Ok(mut events)) => {
+                events.retain(|event| self.sidebar.focus.allows(&event.account_id));
                 my_day.finish_load(generation, events);
                 Task::none()
             }
@@ -252,7 +271,7 @@ impl ReadyApp {
                 if my_day.roll_over(Zoned::now().date()) {
                     self.reload_my_day()
                 } else {
-                    Task::none()
+                    self.reload_daily_items()
                 }
             }
             MyDayMessage::ToggleCalendar(calendar_id, visible) => self.handle_calendar(

@@ -607,7 +607,22 @@ impl ReadyApp {
                     self.inline_compose_for_selected_thread().is_some(),
                     self.template_account(),
                     self.calendar.week_start,
-                    ui::side_panel::my_day::by_account(&self.calendar.calendars, &accounts),
+                    ui::side_panel::Sources {
+                        calendars: ui::side_panel::my_day::by_account(
+                            &self.calendar.calendars,
+                            &accounts
+                        )
+                        .into_iter()
+                        .filter_map(|mut group| {
+                            group
+                                .calendars
+                                .retain(|calendar| self.sidebar.focus.allows(&calendar.account_id));
+                            (!group.calendars.is_empty()).then_some(group)
+                        })
+                        .collect(),
+                        subscriptions: &self.settings.subscriptions,
+                        focus: &self.sidebar.focus,
+                    },
                     &accounts,
                 ))
                 .width(self.extension_width())
