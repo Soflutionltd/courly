@@ -60,16 +60,18 @@ pub(crate) async fn handle_update(
     let write_db = boot_state.write_db_state()?;
     write_db
         .with_write(move |conn| {
-            // The wire's `body_text: Option<String>` collapses the
-            // underlying API's `Option<Option<String>>` to "no change"
-            // / "set to text." Set-to-NULL is not exposed because
-            // today's UI never needs it; if it ever does, add a
-            // sentinel like `clear_body_text: bool`.
+            // Keep the text alternative current without touching it on a defaults-only update.
+            let body_text = params.body_text.or_else(|| {
+                params
+                    .body_html
+                    .as_deref()
+                    .map(db::db::queries_extra::html_to_plain_text)
+            });
             let p = db::db::queries_extra::UpdateSignatureParams {
                 id: params.id,
                 name: params.name,
                 body_html: params.body_html,
-                body_text: params.body_text.map(Some),
+                body_text: body_text.map(Some),
                 is_default: params.is_default,
                 is_reply_default: params.is_reply_default,
             };
