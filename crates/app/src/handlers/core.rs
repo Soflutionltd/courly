@@ -366,7 +366,9 @@ impl ReadyApp {
                                 (draft.account_id.clone(), draft.id.clone());
                             self.delete_local_draft(account_id, draft_id)
                         }
-                        ThreadRowAction::Pin | ThreadRowAction::Flag => Task::none(),
+                        ThreadRowAction::Pin
+                        | ThreadRowAction::Flag
+                        | ThreadRowAction::CopyCode => Task::none(),
                     };
                 }
 
@@ -374,6 +376,7 @@ impl ReadyApp {
                 let in_trash =
                     crate::command_dispatch::build_context(self).thread_in_trash == Some(true);
                 let (intent, command) = match action {
+                    ThreadRowAction::CopyCode => return Task::none(),
                     ThreadRowAction::Pin => (MailActionIntent::TogglePin, CommandId::EmailPin),
                     ThreadRowAction::Flag => (MailActionIntent::ToggleStar, CommandId::EmailStar),
                     ThreadRowAction::Trash => {

@@ -1008,6 +1008,17 @@ impl Component for ThreadList {
                 self.typeahead.visible = false;
                 (Task::none(), None)
             }
+            ThreadListMessage::RowAction {
+                index,
+                action: widgets::ThreadRowAction::CopyCode,
+            } => {
+                let task = self
+                    .threads
+                    .get(index)
+                    .and_then(crate::ui::widgets::list_code)
+                    .map_or_else(Task::none, |code| iced::clipboard::write(code).discard());
+                (task, None)
+            }
             ThreadListMessage::RowAction { index, action } => {
                 if self.threads.get(index).is_none() {
                     return (Task::none(), None);
@@ -1899,6 +1910,27 @@ mod tests {
 
         threads.restore_threads(&hidden.threads);
         assert_eq!(ids(&threads), ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn copying_a_code_preserves_the_selection() {
+        let mut threads = ThreadList::new();
+        threads.set_threads(list(&["a", "b"]));
+        threads.selected_thread = Some(0);
+        threads.threads[1].subject = Some("Your verification code is 482913".into());
+        threads.threads[1].last_message_at = Some(jiff::Timestamp::now().as_millisecond());
+        assert_eq!(
+            crate::ui::widgets::list_code(&threads.threads[1]).as_deref(),
+            Some("482913")
+        );
+        let (_, event) = threads.update(ThreadListMessage::RowAction {
+            index: 1,
+            action: widgets::ThreadRowAction::CopyCode,
+        });
+        assert!(event.is_none());
+        assert_eq!(threads.selected_thread, Some(0));
+        threads.threads[1].last_message_at = Some(0);
+        assert!(crate::ui::widgets::list_code(&threads.threads[1]).is_none());
     }
 
     #[test]

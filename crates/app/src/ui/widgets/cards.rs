@@ -94,6 +94,18 @@ pub enum ThreadRowAction {
     Pin,
     Trash,
     Flag,
+    CopyCode,
+}
+
+pub(crate) fn list_code(thread: &Thread) -> Option<String> {
+    if thread.is_local_draft || thread.is_held_send() {
+        return None;
+    }
+    crate::ui::reading_pane::fresh_verification_code(
+        thread.last_message_at,
+        thread.subject.as_deref(),
+        thread.snippet.as_deref().unwrap_or_default(),
+    )
 }
 
 /// What a thread row shows beyond the thread itself.
@@ -410,6 +422,25 @@ pub fn thread_card<'a, M: Clone + 'a>(
         .into()
     };
 
+    let snippet_slot = if !in_drafts
+        && !shows_recipients
+        && let Some(code) = list_code(thread)
+    {
+        container(
+            button(
+                row![icon::copy().size(ICON_SM), text(code).size(TEXT_MD)]
+                    .spacing(SPACE_XXS)
+                    .align_y(Alignment::Center),
+            )
+            .style(theme::ButtonClass::Chip { active: true }.style())
+            .padding(PAD_BADGE)
+            .on_press(on_action(index, ThreadRowAction::CopyCode)),
+        )
+        .width(Length::Fill)
+        .into()
+    } else {
+        snippet_slot
+    };
     let snippet_row = row![snippet_slot, indicators]
         .spacing(SPACE_XS)
         .align_y(Alignment::Center);
