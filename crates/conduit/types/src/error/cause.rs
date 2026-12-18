@@ -594,6 +594,7 @@ pub enum GraphSignal {
     GenericFileError,
     PreconditionFailed,
     NotFound,
+    ErrorItemNotFound,
     Unknown { code: String },
 }
 
@@ -616,6 +617,7 @@ impl GraphSignal {
             Self::GenericFileError => "GenericFileError",
             Self::PreconditionFailed => "PreconditionFailed",
             Self::NotFound => "NotFound",
+            Self::ErrorItemNotFound => "ErrorItemNotFound",
             Self::Unknown { code } => code.as_str(),
         }
     }

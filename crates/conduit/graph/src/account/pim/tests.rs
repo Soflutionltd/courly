@@ -33,6 +33,46 @@ use conduit_types::{
     AccountErrorKind, CursorScope, ObjectType, RecoveryClass, RemediationAction, RequestErrorKind,
 };
 
+#[tokio::test]
+async fn draft_discard_only_confirms_a_missing_item_for_an_explicit_graph_miss() {
+    use conduit_types::{DraftHandle, ResourceKind};
+    use reqwest::StatusCode;
+
+    let client = GraphClient::new("token");
+    let missing = json!({"error": {"code": "ErrorItemNotFound"}});
+    client.script_rest([
+        ScriptedRestResponse::json(StatusCode::NOT_FOUND, missing.clone()),
+        ScriptedRestResponse::empty(StatusCode::NOT_FOUND),
+        ScriptedRestResponse::json(
+            StatusCode::NOT_FOUND,
+            json!({"error": {"code": "ErrorFolderNotFound"}}),
+        ),
+        ScriptedRestResponse::json(StatusCode::FORBIDDEN, missing),
+    ]);
+    let account = GraphAccount::new_for_tests(client.clone(), PushMode::GraphSubscriptions);
+    let draft = DraftHandle("draft-1".into());
+    let error = draft_discard(account.clone(), draft.clone())
+        .await
+        .expect_err("the draft is already gone");
+    assert_eq!(
+        error.kind(),
+        &AccountErrorKind::NotFound(ResourceKind::Draft)
+    );
+    for _ in 0..3 {
+        let error = draft_discard(account.clone(), draft.clone())
+            .await
+            .expect_err("keep the local draft when deletion is uncertain");
+        assert!(!matches!(error.kind(), AccountErrorKind::NotFound(_)));
+    }
+    let requests = client.take_rest_requests();
+    assert_eq!(requests.len(), 4);
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.url.ends_with("/me/messages/draft-1"))
+    );
+}
+
 // The single-id hydration door must reach the EWS arm for a public
 // item. Before this, `message_hydrate` fell through to
 // `/me/messages/{native}` and the server answered

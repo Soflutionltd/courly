@@ -767,7 +767,23 @@ fn classify(
             ),
             None => server_error_tuple(404),
         },
-        GraphSignal::Unknown { .. } => classify_by_status(ctx, code, retry_hint),
+        // Discard has no message scope. Only an explicit item miss confirms
+        // the draft is gone. A missing mailbox or route must keep the local copy.
+        GraphSignal::ErrorItemNotFound
+            if ctx.operation == AccountOperation::DraftDiscard && code == 404 =>
+        {
+            (
+                AccountErrorKind::NotFound(ResourceKind::Draft),
+                Cause::Request(RequestCause::NotFound {
+                    what: ResourceKind::Draft,
+                    id: id_from_scope(ctx.scope.as_ref()),
+                }),
+                false,
+            )
+        }
+        GraphSignal::ErrorItemNotFound | GraphSignal::Unknown { .. } => {
+            classify_by_status(ctx, code, retry_hint)
+        }
         // GraphSignal is #[non_exhaustive] from conduit-types; new
         // variants land here unhandled and fall through to status-based
         // classification until explicit dispatch is added.

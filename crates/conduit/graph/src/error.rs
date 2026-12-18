@@ -241,6 +241,7 @@ pub(crate) fn classify_code(code: &str) -> GraphSignal {
         "GenericFileError" => GraphSignal::GenericFileError,
         "PreconditionFailed" => GraphSignal::PreconditionFailed,
         "NotFound" => GraphSignal::NotFound,
+        "ErrorItemNotFound" => GraphSignal::ErrorItemNotFound,
         other => GraphSignal::Unknown {
             code: other.to_string(),
         },
@@ -331,6 +332,7 @@ mod tests {
     fn classifies_known_codes() {
         for (token, want) in [
             ("Gone", "Gone"),
+            ("ErrorItemNotFound", "ErrorItemNotFound"),
             ("ResyncRequired", "ResyncRequired"),
             ("InvalidDeltaToken", "InvalidDeltaToken"),
             ("SyncStateNotFound", "SyncStateNotFound"),
@@ -346,6 +348,7 @@ mod tests {
             let signal = classify_code(token);
             let label = match signal {
                 GraphSignal::Gone => "Gone",
+                GraphSignal::ErrorItemNotFound => "ErrorItemNotFound",
                 GraphSignal::ResyncRequired => "ResyncRequired",
                 GraphSignal::InvalidDeltaToken => "InvalidDeltaToken",
                 GraphSignal::SyncStateNotFound => "SyncStateNotFound",
