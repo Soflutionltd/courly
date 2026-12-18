@@ -1,7 +1,7 @@
 use crate::db::ReadConn;
 use crate::db::queries_extra::{get_account_sync, get_all_accounts_sync};
 use crate::db::types::DbAccount;
-use crate::provider::crypto::{StoredSecret, decrypt_value, is_encrypted};
+use crate::provider::crypto::StoredSecret;
 
 use super::types::{
     AccountBasicInfo, AccountCaldavSettingsInfo, AccountOAuthCredentials, CaldavConnectionInfo,
@@ -53,13 +53,8 @@ pub fn get_caldav_connection_info(
         .caldav_password
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| "CalDAV credentials not configured".to_string())?;
-    let password = if is_encrypted(&password_raw) {
-        decrypt_value(encryption_key, &password_raw).unwrap_or(password_raw)
-    } else {
-        password_raw
-    };
-    let username = account
-        .caldav_username
+    let password = StoredSecret::parse(password_raw)?.decrypt(encryption_key)?;
+    let username = StoredSecret::decrypt_optional(account.caldav_username, encryption_key)?
         .filter(|value| !value.trim().is_empty())
         .unwrap_or(account.email);
 
@@ -86,26 +81,17 @@ pub fn get_caldav_settings_info(
     account_id: &str,
     encryption_key: &[u8; 32],
 ) -> Result<Option<AccountCaldavSettingsInfo>, String> {
-    get_account_sync(conn, account_id).map(|account| {
-        account.map(|account| {
-            let caldav_password = account.caldav_password.map(|raw| {
-                if is_encrypted(&raw) {
-                    decrypt_value(encryption_key, &raw).unwrap_or(raw)
-                } else {
-                    raw
-                }
-            });
-
-            AccountCaldavSettingsInfo {
-                id: account.id,
-                email: account.email,
-                caldav_url: account.caldav_url,
-                caldav_username: account.caldav_username,
-                caldav_password,
-                calendar_provider: account.calendar_provider,
-            }
-        })
-    })
+    let Some(account) = get_account_sync(conn, account_id)? else {
+        return Ok(None);
+    };
+    Ok(Some(AccountCaldavSettingsInfo {
+        id: account.id,
+        email: account.email,
+        caldav_url: account.caldav_url,
+        caldav_username: StoredSecret::decrypt_optional(account.caldav_username, encryption_key)?,
+        caldav_password: StoredSecret::decrypt_optional(account.caldav_password, encryption_key)?,
+        calendar_provider: account.calendar_provider,
+    }))
 }
 
 pub fn get_oauth_credentials(

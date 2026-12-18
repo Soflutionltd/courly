@@ -10,6 +10,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+zeroize = "1"
 service-api = { path = "../service-api" }
 action-types = { path = "../action-types" }
 cal = { path = "../calendar" }

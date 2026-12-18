@@ -12,7 +12,7 @@
 //! `common::crypto::encrypt_value` before calling the DB-layer write.
 //! The `AccountCredentials::Encrypted` variant exists for the (rare)
 //! case where the caller already holds ciphertext; both shapes hit the
-//! same DB column with the same `enc:base64iv:base64ct` form.
+//! same DB column with the same `base64iv:base64ct` form.
 
 use std::sync::Arc;
 
@@ -67,6 +67,19 @@ pub(crate) async fn handle_update(
 ) -> Result<Value, ServiceError> {
     let write_db = boot_state.write_db_state()?;
 
+    let seal = |value: &str| {
+        let key = boot_state
+            .encryption_key()
+            .ok_or_else(|| ServiceError::Internal("credential key unavailable".into()))?;
+        common::crypto::encrypt_value(&key, value).map_err(ServiceError::Internal)
+    };
+    let caldav_username = params.caldav_username.as_deref().map(seal).transpose()?;
+    let caldav_password = params
+        .caldav_password
+        .as_ref()
+        .map(|value| seal(value.expose()))
+        .transpose()?;
+
     // Attachments roadmap review: if the patch flips
     // `cache_attachments_enabled` from 0 to 1, fire a backfill kick
     // so historical attachments inside the retention window populate
@@ -102,8 +115,8 @@ pub(crate) async fn handle_update(
                 display_name: params.display_name,
                 account_color: params.account_color,
                 caldav_url: params.caldav_url,
-                caldav_username: params.caldav_username,
-                caldav_password: params.caldav_password,
+                caldav_username,
+                caldav_password,
                 cache_attachments_enabled: params.cache_attachments_enabled,
             };
             db::db::queries_extra::update_account_sync(conn, &id, update)
@@ -290,7 +303,15 @@ pub(crate) async fn handle_create(
             refresh_token,
             imap_password,
             smtp_password,
-        } => (access_token, refresh_token, imap_password, smtp_password),
+        } => {
+            for password in [&imap_password, &smtp_password].into_iter().flatten() {
+                let _verified = zeroize::Zeroizing::new(
+                    common::crypto::decrypt_value(&key, password)
+                        .map_err(|_| ServiceError::Internal("invalid encrypted password".into()))?,
+                );
+            }
+            (access_token, refresh_token, imap_password, smtp_password)
+        }
     };
     let (oauth_client_secret, _, _, _) =
         encrypt_optional_credentials(key, p.oauth_client_secret, None, None, None).await?;

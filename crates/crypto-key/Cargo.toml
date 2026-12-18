@@ -17,5 +17,8 @@ getrandom = { version = "0.4.2", features = ["std"] }
 log = "0.4"
 zeroize = "1"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7"
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

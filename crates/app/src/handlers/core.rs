@@ -1958,7 +1958,7 @@ impl ReadyApp {
             account_color: params.account_color,
             caldav_url: params.caldav_url,
             caldav_username: params.caldav_username,
-            caldav_password: params.caldav_password,
+            caldav_password: params.caldav_password.map(service_api::RedactedString::new),
             cache_attachments_enabled: params.cache_attachments_enabled,
         };
         Task::perform(

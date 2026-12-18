@@ -1952,6 +1952,7 @@ dependencies = [
  "getrandom 0.4.3",
  "libc",
  "log",
+ "security-framework",
  "zeroize",
 ]
 
@@ -8273,6 +8274,7 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "xxhash-rust",
+ "zeroize",
  "zip",
 ]
 

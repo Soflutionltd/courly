@@ -31,6 +31,11 @@
 //!   `dev-seed` writes a non-zero deterministic pattern, so no profile
 //!   needs to make an exception.
 
+#[cfg(target_os = "macos")]
+mod keychain;
+#[cfg(target_os = "macos")]
+pub use keychain::load_or_migrate;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::path::{Path, PathBuf};
 use zeroize::{Zeroize, Zeroizing};
@@ -178,6 +183,14 @@ pub fn load_encryption_key(app_data_dir: &Path) -> Result<SecretKey, LoadError> 
     // intermediate buffers that drop normally otherwise.
     let contents: Zeroizing<String> = Zeroizing::new(open_and_read(&path)?);
 
+    #[cfg(target_os = "macos")]
+    if let Some(slot) = contents.strip_prefix(keychain::PREFIX) {
+        return keychain::read(slot, &path);
+    }
+    decode(&contents, path)
+}
+
+fn decode(contents: &str, path: PathBuf) -> Result<SecretKey, LoadError> {
     let trimmed = contents.trim();
     let decoded: Zeroizing<Vec<u8>> =
         Zeroizing::new(STANDARD.decode(trimmed).map_err(LoadError::InvalidBase64)?);
@@ -373,7 +386,7 @@ fn open_and_read(path: &Path) -> Result<String, LoadError> {
 mod tests {
     use super::*;
 
-    fn temp_dir(suffix: &str) -> std::io::Result<PathBuf> {
+    pub(super) fn temp_dir(suffix: &str) -> std::io::Result<PathBuf> {
         let path = std::env::current_dir()?.join("target").join(format!(
             "crypto-key-test-{}-{}-{}",
             std::process::id(),

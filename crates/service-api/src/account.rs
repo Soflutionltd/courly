@@ -16,9 +16,8 @@
 //! that already hold ciphertext (today: tests; future: any path
 //! where the UI receives a pre-encrypted credential blob).
 //!
-//! `caldav_password` on `account.update` is still passed through
-//! verbatim (the column does not currently store ciphertext for the
-//! caldav path); this is documented drift, tracked separately.
+//! The service encrypts the DAV password on update. An omitted
+//! password keeps the existing credential intact.
 
 use serde::{Deserialize, Serialize};
 
@@ -46,7 +45,7 @@ pub struct AccountUpdateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caldav_username: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub caldav_password: Option<String>,
+    pub caldav_password: Option<RedactedString>,
     /// Attachments roadmap Phase 6: per-account offline-cache master
     /// switch. `Some(false)` disables prefetch + post-sync sweep for
     /// this account; `Some(true)` re-enables and the next sync /
@@ -309,9 +308,10 @@ mod tests {
             account_color: Some("#abcdef".into()),
             caldav_url: Some("https://example.com/dav".into()),
             caldav_username: Some("atle".into()),
-            caldav_password: Some("secret".into()),
+            caldav_password: Some(RedactedString::new("secret")),
             cache_attachments_enabled: Some(false),
         };
+        assert!(!format!("{original:?}").contains("secret"));
         let json = serde_json::to_value(&original).expect("serialize");
         let recovered: AccountUpdateParams = serde_json::from_value(json).expect("deserialize");
         assert_eq!(original, recovered);

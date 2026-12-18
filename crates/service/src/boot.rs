@@ -15,6 +15,8 @@
 //! `run_service_blocking` in `lib.rs` is the only caller that converts
 //! the boot exit code into an actual `std::process::exit`.
 
+mod passwords;
+
 use crate::boot_progress;
 use crate::dispatch::DispatchConfig;
 use crypto_key::SecretKey;
@@ -1264,7 +1266,16 @@ async fn run_boot_sequence_inner(
 
     let key = match tokio::task::spawn_blocking({
         let dir = app_data_dir.clone();
-        move || crypto_key::load_or_create_encryption_key(&dir)
+        #[cfg(target_os = "macos")]
+        let use_keychain = !state.config().mcp_token_in_memory
+            && std::env::args_os().any(|arg| arg == "--service");
+        move || {
+            #[cfg(target_os = "macos")]
+            if use_keychain {
+                return crypto_key::load_or_migrate(&dir);
+            }
+            crypto_key::load_or_create_encryption_key(&dir)
+        }
     })
     .await
     {
@@ -1290,15 +1301,23 @@ async fn run_boot_sequence_inner(
     let migrate_outcome = tokio::task::spawn_blocking({
         let dir = app_data_dir.clone();
         let progress_tx = out_tx.clone();
-        move || open_db_and_migrate(&dir, &progress_tx)
+        move || {
+            let mut outcome = open_db_and_migrate(&dir, &progress_tx)?;
+            passwords::migrate(&mut outcome.conn, key.expose())
+                .map_err(|_| "account password migration failed".to_owned())?;
+            Ok::<_, String>((outcome, key))
+        }
     })
     .await;
 
-    let MigrateOutcome {
-        conn,
-        schema_version,
-        migrations_applied,
-    } = match migrate_outcome {
+    let (
+        MigrateOutcome {
+            conn,
+            schema_version,
+            migrations_applied,
+        },
+        key,
+    ) = match migrate_outcome {
         Ok(Ok(result)) => result,
         Ok(Err(error)) => {
             log::error!(

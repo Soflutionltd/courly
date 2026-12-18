@@ -2689,7 +2689,8 @@ fn request_params_from_lua(
                 account_color: get_string_field(state, params_idx, "account_color")?,
                 caldav_url: get_string_field(state, params_idx, "caldav_url")?,
                 caldav_username: get_string_field(state, params_idx, "caldav_username")?,
-                caldav_password: get_string_field(state, params_idx, "caldav_password")?,
+                caldav_password: get_string_field(state, params_idx, "caldav_password")?
+                    .map(service_api::RedactedString::new),
                 cache_attachments_enabled: get_bool_field(
                     state,
                     params_idx,
