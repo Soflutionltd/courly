@@ -7,6 +7,7 @@ use iced::{Element, Event, Length, Rectangle, Renderer, Size, Theme, mouse, wind
 
 const OPEN: Duration = Duration::from_millis(200);
 const CLOSE: Duration = Duration::from_millis(150);
+const FRAME_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 60);
 
 #[cfg(target_os = "macos")]
 fn reduced() -> bool {
@@ -50,6 +51,13 @@ impl Slide {
 
     fn running(self, now: Instant) -> bool {
         now.saturating_duration_since(self.started) < self.duration
+    }
+
+    // Occluded windows can deliver immediate redraws without display pacing.
+    // Wake once per frame, or sooner for the final layout of a short reversal.
+    fn next_frame(self, now: Instant) -> Option<Instant> {
+        let end = self.started + self.duration;
+        (now < end).then(|| (now + FRAME_INTERVAL).min(end))
     }
 
     pub(crate) fn horizontal<'a, M: 'a>(self, content: Element<'a, M>) -> Element<'a, M> {
@@ -202,16 +210,16 @@ impl<M> Widget<M, Theme, Renderer> for Reveal<'_, M> {
         viewport: &Rectangle,
     ) {
         if let Event::Window(window::Event::RedrawRequested(now)) = event {
-            if !self.slide.running(*now) {
+            let Some(next) = self.slide.next_frame(*now) else {
                 // Drop the wrapper and any folded descendants in one final view.
                 shell.invalidate_widgets();
                 return;
-            }
+            };
             // Iced can replay the same redraw after layout.
             if *now > self.measured {
                 shell.invalidate_layout();
             }
-            shell.request_redraw();
+            shell.request_redraw_at(next);
         }
         if let Some(clip) = layout.bounds().intersection(viewport) {
             let (inner, child) = layout
@@ -317,6 +325,17 @@ impl<M> Widget<M, Theme, Renderer> for Reveal<'_, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn redraws_are_spaced_and_stop_at_the_deadline() {
+        let now = Instant::now();
+        let slide = Slide::new(true, None, now, false).expect("motion enabled");
+        let end = now + OPEN;
+        assert_eq!(slide.next_frame(now), Some(now + FRAME_INTERVAL));
+        assert_eq!(slide.next_frame(end - Duration::from_millis(1)), Some(end));
+        assert_eq!(slide.next_frame(end), None);
+        assert_eq!(slide.next_frame(end + FRAME_INTERVAL), None);
+    }
+
     #[test]
     fn both_directions_stop_and_reduced_motion_never_starts() {
         let now = Instant::now();
