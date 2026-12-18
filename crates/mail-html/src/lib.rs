@@ -42,6 +42,7 @@ use num_traits::ToPrimitive as _;
 use peniko::Fill;
 use peniko::color::{AlphaColor, Hsl, LinearSrgb, Srgb};
 use peniko::kurbo::Rect;
+use taffy::CoreStyle as _;
 
 /// Device pixel ratio used for normal-length emails.
 const HIDPI_SCALE: f32 = 2.0;
@@ -122,6 +123,7 @@ table[style*="collapse" i] { border-collapse: separate !important; border-spacin
    the whole message. `fit_wide_images` marks them and gives them their
    proportions. */
 img[data-courly-fit] { max-width: 100% !important; height: auto !important; }
+table[data-courly-stack] { height: auto !important; }
 
 /* Only the reader marks runs that spill out of the pane. Preserve hard
    line breaks, colours, font sizes and the structure of the original. */
@@ -414,12 +416,41 @@ fn fit_wide_images(document: &mut BaseDocument, width: f32) {
     }
 }
 
-/// An authored nowrap or a long translated sentence inside a fixed-width
-/// wrapper can extend beyond even the raster limit. Reflow once, before
-/// painting and measuring link/selection coordinates, without touching
-/// unrelated wide images, tables or the Studio canvas.
-fn fit_overflowing_text(document: &mut BaseDocument, width: f32) {
+/// A cell is measured at the sum of its sections' natural heights. A
+/// table that then takes 100% of that cell can push later sections below
+/// the raster. Only relax full-height tables in stacks that actually spill.
+fn fit_stacked_tables(
+    document: &BaseDocument,
+    cell: &blitz_dom::Node,
+    stacked: &mut std::collections::HashSet<NodeId>,
+) {
+    let sections = cell.children.iter().filter_map(|&child| {
+        let table = document.get_node(child)?;
+        (table.data.is_element_with_tag_name(&local_name!("table"))
+            && table.final_layout().size.height > 0.0)
+            .then_some(table)
+    });
+    let height = cell.final_layout().size.height;
+    if !sections.clone().skip(1).any(|table| {
+        let bounds = table.final_layout();
+        bounds.location.y + bounds.size.height > height + 0.5
+    }) {
+        return;
+    }
+    for table in sections {
+        if table.primary_styles().is_some()
+            && table.layout_style().size().height == taffy::Dimension::percent(1.0)
+        {
+            stacked.insert(table.id);
+        }
+    }
+}
+
+/// Reflow overflowing text and stacked tables together before painting
+/// and measuring link/selection coordinates. Leave Studio untouched.
+fn fit_mail_content(document: &mut BaseDocument, width: f32) {
     let mut pending = vec![document.root_element().id];
+    let mut stacked = std::collections::HashSet::new();
     let mut wrap = std::collections::HashSet::new();
     let mut shrink = std::collections::HashSet::new();
     let mut visited = std::collections::HashSet::new();
@@ -429,6 +460,12 @@ fn fit_overflowing_text(document: &mut BaseDocument, width: f32) {
         };
         if let Some(children) = node.layout_children.borrow().as_ref() {
             pending.extend(children.iter().copied());
+        }
+        if node.children.len() > 1
+            && (node.data.is_element_with_tag_name(&local_name!("td"))
+                || node.data.is_element_with_tag_name(&local_name!("th")))
+        {
+            fit_stacked_tables(document, node, &mut stacked);
         }
         let Some(inline) = node
             .element_data()
@@ -469,12 +506,16 @@ fn fit_overflowing_text(document: &mut BaseDocument, width: f32) {
             }
         }
     }
-    if wrap.is_empty() {
+    if wrap.is_empty() && stacked.is_empty() {
         return;
     }
     {
         let mut mutator = document.mutate();
-        for (nodes, name) in [(wrap, "data-courly-wrap"), (shrink, "data-courly-shrink")] {
+        for (nodes, name) in [
+            (wrap, "data-courly-wrap"),
+            (shrink, "data-courly-shrink"),
+            (stacked, "data-courly-stack"),
+        ] {
             let attribute = QualName::new(None, ns!(), LocalName::from(name));
             for id in nodes {
                 mutator.set_attribute(id, attribute.clone(), "");
@@ -571,7 +612,7 @@ fn render_measured(
     }
 
     if boxes.is_none() {
-        fit_overflowing_text(&mut document, width);
+        fit_mail_content(&mut document, width);
     }
     let (mut content_width, mut content_height) = content_size(&document, width, zoom);
     let scale = if content_height > HIDPI_MAX_HEIGHT {
@@ -1132,6 +1173,48 @@ mod tests {
     fn light_mode_paints_the_email_unchanged() {
         let mail = render_html(r#"<body style="margin:0"><div style="height:40px"></div></body>"#);
         assert_eq!(pixel(&mail, 100, 20), [255, 255, 255]);
+    }
+
+    #[test]
+    fn full_height_tables_stacked_in_a_cell_keep_all_sections_visible() {
+        let mail = render_html(
+            r#"<style>.section { height: 100% !important }</style>
+            <table width="100%"><tr><td>
+              <table width="100%" height="100%"><tr><td style="height:72px">Heading</td></tr></table>
+              <table width="100%" style="height:100%"><tr><td style="height:96px;background:#eef0f2">
+                <a href="https://example.org/details">Details</a>
+              </td></tr></table>
+              <table width="100%" class="section"><tr><td style="height:60px;background:#dae0e6">
+                <a href="https://example.org/help">Help</a>
+              </td></tr></table>
+            </td></tr></table>"#,
+        );
+        let heading = text_line(&mail, "Heading");
+        let details = text_line(&mail, "Details");
+        let help = text_line(&mail, "Help");
+        assert!(heading.y + heading.height <= details.y);
+        assert!(details.y + details.height <= help.y);
+        assert!(help.y + help.height <= mail.height);
+        assert_eq!(background_beside(&mail, details), [238, 240, 242]);
+        assert_eq!(background_beside(&mail, help), [218, 224, 230]);
+        assert_eq!(mail.links.len(), 2);
+        for (link, line) in mail.links.iter().zip([details, help]) {
+            assert!(link.y + link.height <= mail.height);
+            assert!(link.y < line.y + line.height && link.y + link.height > line.y);
+        }
+    }
+
+    #[test]
+    fn full_height_tables_do_not_push_a_fixed_footer_out_of_view() {
+        let mail = render_html(
+            r#"<table width="100%"><tr><td style="height:280px">
+               <table height="100%"><tr><td>Heading</td></tr></table>
+               <table height="94"><tr><td><a href="https://example.org/help">Help</a></td></tr></table>
+               </td></tr></table>"#,
+        );
+        let link = &mail.links[0];
+        assert!(link.y + link.height <= mail.height);
+        assert!(link.y > text_line(&mail, "Heading").y + 40.0);
     }
 
     #[test]
