@@ -29,7 +29,7 @@ pub struct PastedSignature {
 }
 
 /// Whether pasted HTML is a laid out signature to keep as it is, as opposed
-/// to a few styled words that paste as text.
+/// to styled words the editor can insert directly at the caret.
 pub fn is_laid_out(html: &str) -> bool {
     let lower = html.to_ascii_lowercase();
     lower.contains("<img") || lower.contains("<table")
@@ -54,6 +54,12 @@ pub async fn import_pasted_signature(
 ) -> Result<PastedSignature, String> {
     let body = crate::pop_out::compose::embeddable_body(&html);
     let content_ids = cid_sources(&body);
+    if content_ids.is_empty() {
+        return Ok(PastedSignature {
+            html: body,
+            missing_images: 0,
+        });
+    }
     let lookup_ids = content_ids.clone();
     let candidates = db
         .with_read(move |conn| inline_image_hashes(conn, &lookup_ids, source.as_ref()))
@@ -98,7 +104,7 @@ fn cid_sources(html: &str) -> Vec<String> {
 }
 
 /// For each content id, the hashes of the synced inline attachments carrying
-/// it, those of the `source` message first, then newest first. Several are
+/// it in this mailbox, the original message first, then newest first. Several are
 /// returned because the image store may have dropped the bytes of some.
 fn inline_image_hashes(
     conn: &rtsk::db::ReadConn<'_>,
@@ -109,7 +115,7 @@ fn inline_image_hashes(
         .prepare(
             "SELECT lower(hex(content_hash))
              FROM attachments
-             WHERE content_id = ?1 AND content_hash IS NOT NULL
+             WHERE content_id = ?1 AND account_id = ?2 AND content_hash IS NOT NULL
              GROUP BY content_hash
              ORDER BY max(account_id = ?2 AND message_id = ?3) DESC, max(rowid) DESC
              LIMIT 4",
