@@ -92,7 +92,7 @@ pub fn get_list_senders_sync(
         conn,
         "SELECT m.account_id, a.email AS account_email,
                 LOWER(m.from_address) AS from_address, m.from_name,
-                COUNT(*) AS message_count, MAX(m.date) AS latest_date,
+                COUNT(*) AS message_count, SUM(CASE WHEN m.is_read = 1 THEN 1 ELSE 0 END) AS read_count, MAX(m.date) AS latest_date,
                 m.id AS latest_message_id, m.subject AS latest_subject,
                 m.list_unsubscribe, m.list_unsubscribe_post, m.auth_results
          FROM accounts a

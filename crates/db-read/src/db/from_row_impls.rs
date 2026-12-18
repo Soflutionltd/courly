@@ -404,6 +404,7 @@ impl_from_row!(DbListSender {
     from_address,
     from_name,
     message_count,
+    read_count,
     latest_message_id,
     latest_subject,
     list_unsubscribe,

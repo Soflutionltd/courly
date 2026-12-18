@@ -439,14 +439,12 @@ impl Component for Settings {
                 self.sheet_anim.go_mut(false, Instant::now());
                 return (Task::none(), Some(SettingsEvent::LoadMigrations));
             }
-            SettingsMessage::LeaveList(message_id) => {
+            SettingsMessage::LeaveList(account_id, message_id) => {
                 use crate::unsubscribe::UnsubscribeStatus;
 
-                let Some(subscription) = self
-                    .subscriptions
-                    .iter_mut()
-                    .find(|subscription| subscription.message_id == message_id)
-                else {
+                let Some(subscription) = self.subscriptions.iter_mut().find(|subscription| {
+                    subscription.account_id == account_id && subscription.message_id == message_id
+                }) else {
                     return (Task::none(), None);
                 };
                 if matches!(
@@ -1831,4 +1829,29 @@ mod label_editor_tests {
         editor.label_id = "Label_12".to_owned();
         assert!(!editor.name_is_locked());
     }
+}
+
+#[test]
+fn leaving_one_list_does_not_target_a_matching_id_in_another_account() {
+    use crate::unsubscribe::{UnsubscribeMethod, UnsubscribeStatus};
+    let mut settings = Settings::default();
+    for account in ["home", "work"] {
+        settings.subscriptions.push(Subscription {
+            account_id: account.into(),
+            account_email: format!("{account}@example.org"),
+            address: "list@example.org".into(),
+            name: None,
+            count: 10,
+            read_count: 0,
+            message_id: "shared".into(),
+            method: UnsubscribeMethod::Page {
+                url: format!("https://example.org/{account}"),
+            },
+            status: UnsubscribeStatus::Ready,
+        });
+    }
+    let (_, event) = settings.update(SettingsMessage::LeaveList("work".into(), "shared".into()));
+    assert!(matches!(event,Some(SettingsEvent::LeaveList {account_id,..}) if account_id=="work"));
+    assert_eq!(settings.subscriptions[0].status, UnsubscribeStatus::Ready);
+    assert_eq!(settings.subscriptions[1].status, UnsubscribeStatus::Working);
 }

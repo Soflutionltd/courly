@@ -22,8 +22,10 @@ impl ReadyApp {
     ) -> Task<Message> {
         match method {
             UnsubscribeMethod::OneClick { url } => {
+                let account_id = account_id.to_owned();
                 Task::perform(crate::unsubscribe::post_one_click(url), move |result| {
                     Message::UnsubscribeFinished {
+                        account_id: account_id.clone(),
                         message_id: message_id.clone(),
                         result,
                     }
@@ -39,8 +41,10 @@ impl ReadyApp {
                     .iter()
                     .find(|account| account.id == account_id)
                     .map(|account| account.email.clone());
+                let account_id = account_id.to_owned();
                 Task::perform(crate::unsubscribe::visit_page(url, email), move |result| {
                     Message::UnsubscribeFinished {
+                        account_id: account_id.clone(),
                         message_id: message_id.clone(),
                         result,
                     }
@@ -52,6 +56,7 @@ impl ReadyApp {
     /// The one-click POST or the background page visit answered, or failed to.
     pub(crate) fn handle_unsubscribe_finished(
         &mut self,
+        account_id: &str,
         message_id: &str,
         result: Result<UnsubscribeStatus, String>,
     ) -> Task<Message> {
@@ -62,12 +67,17 @@ impl ReadyApp {
                 UnsubscribeStatus::Failed(error)
             }
         };
-        self.finish_unsubscribe(message_id, status);
+        self.finish_unsubscribe(account_id, message_id, status);
         Task::none()
     }
 
     /// Settle leaving a list in the pane and the status bar.
-    pub(crate) fn finish_unsubscribe(&mut self, message_id: &str, status: UnsubscribeStatus) {
+    pub(crate) fn finish_unsubscribe(
+        &mut self,
+        account_id: &str,
+        message_id: &str,
+        status: UnsubscribeStatus,
+    ) {
         let toast = match &status {
             UnsubscribeStatus::Done => Some(t!("main.action.unsubscribed")),
             UnsubscribeStatus::Requested => Some(t!("main.reading_pane.unsubscribe_requested")),
@@ -79,15 +89,13 @@ impl ReadyApp {
         if let Some(toast) = toast {
             self.status_bar.show_confirmation(toast.into_owned());
         }
-        if let Some(subscription) = self
-            .settings
-            .subscriptions
-            .iter_mut()
-            .find(|subscription| subscription.message_id == message_id)
-        {
+        if let Some(subscription) = self.settings.subscriptions.iter_mut().find(|subscription| {
+            subscription.account_id == account_id && subscription.message_id == message_id
+        }) {
             subscription.status = status.clone();
         }
-        self.reading_pane.finish_unsubscribe(message_id, status);
+        self.reading_pane
+            .finish_unsubscribe(account_id, message_id, status);
     }
 
     /// Read the mailing lists of the last months for the Settings list:
@@ -127,6 +135,7 @@ impl ReadyApp {
                             address: row.from_address,
                             name: row.from_name.filter(|name| !name.trim().is_empty()),
                             count: row.message_count,
+                            read_count: row.read_count,
                             message_id: row.latest_message_id,
                             method,
                             status: UnsubscribeStatus::Ready,
@@ -179,6 +188,7 @@ impl ReadyApp {
             .find(|account| account.id == account_id)
         else {
             self.finish_unsubscribe(
+                account_id,
                 &message_id,
                 UnsubscribeStatus::Failed(
                     t!("main.reading_pane.unsubscribe_no_account").into_owned(),

@@ -21,6 +21,8 @@ fn mail_db() -> rusqlite::Connection {
             ('s1', 'acct', 'shop@example.net', 'Shop', 'Sale', 200, '<mailto:out@example.net>',
              NULL, NULL),
             ('p1', 'acct', 'marc@example.org', 'Marc', 'Lunch', 250, NULL, NULL, NULL);
+        ALTER TABLE messages ADD COLUMN is_read INTEGER DEFAULT 0;
+        UPDATE messages SET is_read = 1 WHERE id IN ('n1','n3');
         ",
     )
     .expect("fixtures");
@@ -53,6 +55,8 @@ fn list_senders_are_counted_since_the_bound_with_their_latest_message() {
         senders[0].list_unsubscribe_post.as_deref(),
         Some("List-Unsubscribe=One-Click")
     );
+    assert_eq!(senders[0].read_count, 1);
+    assert_eq!(senders[1].read_count, 0);
     assert_eq!(senders[0].account_email, "lea@example.org");
 }
 
@@ -62,4 +66,5 @@ fn the_limit_keeps_the_busiest_senders() {
     let senders = get_list_senders_sync(&ReadConn::from_raw(&conn), 0, 1).expect("senders");
     assert_eq!(senders.len(), 1);
     assert_eq!(senders[0].message_count, 3);
+    assert_eq!(senders[0].read_count, 2);
 }

@@ -418,7 +418,7 @@ pub struct ReadingPane {
     unsubscribe_methods: HashMap<String, crate::unsubscribe::UnsubscribeMethod>,
     /// Lists left or being left this session, by message id. Kept across
     /// threads so reopening a message still shows it as done.
-    unsubscribe_status: HashMap<String, crate::unsubscribe::UnsubscribeStatus>,
+    unsubscribe_status: HashMap<(String, String), crate::unsubscribe::UnsubscribeStatus>,
     /// The one-time code of each recent verification email, by message id.
     verification_codes: HashMap<String, String>,
     /// The message whose code was just copied, for the button's feedback.
@@ -1450,19 +1450,20 @@ impl ReadingPane {
         use crate::unsubscribe::UnsubscribeStatus;
 
         let method = self.unsubscribe_methods.get(message_id)?.clone();
-        if matches!(
-            self.unsubscribe_status.get(message_id),
-            Some(UnsubscribeStatus::Working | UnsubscribeStatus::Done)
-        ) {
-            return None;
-        }
         let account_id = self
             .thread_messages
             .iter()
             .find(|msg| msg.id == message_id)?
             .account_id
             .clone();
-        self.insert_unsubscribe_status(message_id, UnsubscribeStatus::Working);
+        if matches!(
+            self.unsubscribe_status
+                .get(&(account_id.clone(), message_id.to_owned())),
+            Some(UnsubscribeStatus::Working | UnsubscribeStatus::Done)
+        ) {
+            return None;
+        }
+        self.finish_unsubscribe(&account_id, message_id, UnsubscribeStatus::Working);
         Some(ReadingPaneEvent::Unsubscribe {
             message_id: message_id.to_string(),
             account_id,
@@ -1497,26 +1498,19 @@ impl ReadingPane {
     /// Settle leaving the list of the message with this id.
     pub fn finish_unsubscribe(
         &mut self,
+        account_id: &str,
         message_id: &str,
         status: crate::unsubscribe::UnsubscribeStatus,
     ) {
-        self.insert_unsubscribe_status(message_id, status);
-    }
-
-    fn insert_unsubscribe_status(
-        &mut self,
-        message_id: &str,
-        status: crate::unsubscribe::UnsubscribeStatus,
-    ) {
+        let key = (account_id.to_owned(), message_id.to_owned());
         const MAX_UNSUBSCRIBE_STATUS: usize = 512;
         if self.unsubscribe_status.len() >= MAX_UNSUBSCRIBE_STATUS
-            && !self.unsubscribe_status.contains_key(message_id)
+            && !self.unsubscribe_status.contains_key(&key)
             && let Some(evict) = self.unsubscribe_status.keys().next().cloned()
         {
             self.unsubscribe_status.remove(&evict);
         }
-        self.unsubscribe_status
-            .insert(message_id.to_string(), status);
+        self.unsubscribe_status.insert(key, status);
     }
 
     /// Settle the in-flight response of an invite card.
@@ -2620,7 +2614,7 @@ fn message_list<'a>(
         let unsubscribe = pane.unsubscribe_methods.get(&msg.id).map(|method| {
             let status = pane
                 .unsubscribe_status
-                .get(&msg.id)
+                .get(&(msg.account_id.clone(), msg.id.clone()))
                 .cloned()
                 .unwrap_or(crate::unsubscribe::UnsubscribeStatus::Ready);
             let mail_to = match method {

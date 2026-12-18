@@ -27,7 +27,7 @@ pub(crate) enum SendOrigin {
     /// A compose closed during the undo delay; reopened if the send fails.
     Detached(Box<ComposeState>),
     /// The `mailto:` unsubscribe of the message with this id.
-    Unsubscribe(String),
+    Unsubscribe((String, String)),
 }
 
 /// A sent message held back for the undo delay.
@@ -537,8 +537,9 @@ impl ReadyApp {
                 Task::none()
             }
             SendOrigin::Detached(compose) => self.restore_compose(compose, Some(status)),
-            SendOrigin::Unsubscribe(message_id) => {
+            SendOrigin::Unsubscribe((account_id, message_id)) => {
                 self.finish_unsubscribe(
+                    &account_id,
                     &message_id,
                     crate::unsubscribe::UnsubscribeStatus::Failed(status),
                 );
@@ -555,7 +556,7 @@ impl ReadyApp {
         request: service_api::actions::SendRequest,
     ) -> Task<Message> {
         self.dispatch_send(
-            SendOrigin::Unsubscribe(message_id),
+            SendOrigin::Unsubscribe((request.account_id.clone(), message_id)),
             service_api::PlanId::new_v7(),
             request,
             None,
@@ -614,7 +615,7 @@ impl ReadyApp {
                 // The message left the outbox, sent or back in its compose.
                 Task::batch([settled, self.refresh_outbox()])
             }
-            SendOrigin::Unsubscribe(message_id) => {
+            SendOrigin::Unsubscribe((account_id, message_id)) => {
                 let status = match outcome {
                     service_api::actions::ActionOutcome::Success
                     | service_api::actions::ActionOutcome::NoOp => {
@@ -625,7 +626,7 @@ impl ReadyApp {
                         crate::unsubscribe::UnsubscribeStatus::Failed(error.user_message())
                     }
                 };
-                self.finish_unsubscribe(&message_id, status);
+                self.finish_unsubscribe(&account_id, &message_id, status);
                 Task::none()
             }
         }

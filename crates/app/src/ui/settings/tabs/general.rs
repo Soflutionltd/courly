@@ -292,7 +292,10 @@ fn subscriptions_section(state: &Settings) -> iced::Element<'_, SettingsMessage>
         );
         let leave = |label: std::borrow::Cow<'static, str>| -> iced::Element<'_, SettingsMessage> {
             button(text(label).size(TEXT_SM).style(text::danger))
-                .on_press(SettingsMessage::LeaveList(subscription.message_id.clone()))
+                .on_press(SettingsMessage::LeaveList(
+                    subscription.account_id.clone(),
+                    subscription.message_id.clone(),
+                ))
                 .padding(PAD_ICON_BTN)
                 .style(theme::ButtonClass::Action.style())
                 .into()

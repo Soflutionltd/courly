@@ -437,6 +437,7 @@ pub struct Subscription {
     pub name: Option<String>,
     /// Messages received from it over the period the list covers.
     pub count: i64,
+    pub read_count: i64,
     /// The sender's latest message: leaving the list acts on it.
     pub message_id: String,
     pub(crate) method: crate::unsubscribe::UnsubscribeMethod,

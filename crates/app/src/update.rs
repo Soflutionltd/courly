@@ -811,9 +811,11 @@ impl ReadyApp {
                 uncertain,
             } => self.handle_send_dispatch_failed(send_id, &error, uncertain),
             Message::DelayedSendDue(send_id) => self.dispatch_delayed_send(send_id),
-            Message::UnsubscribeFinished { message_id, result } => {
-                self.handle_unsubscribe_finished(&message_id, result)
-            }
+            Message::UnsubscribeFinished {
+                account_id,
+                message_id,
+                result,
+            } => self.handle_unsubscribe_finished(&account_id, &message_id, result),
             Message::NewMailLoaded(result) => self.handle_new_mail_loaded(result),
             Message::DesktopNotificationClicked(identifier) => {
                 match crate::desktop_notifications::copied_code(&identifier) {

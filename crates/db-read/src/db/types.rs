@@ -575,6 +575,7 @@ pub struct DbListSender {
     pub from_address: String,
     pub from_name: Option<String>,
     pub message_count: i64,
+    pub read_count: i64,
     pub latest_message_id: String,
     pub latest_subject: Option<String>,
     pub list_unsubscribe: Option<String>,

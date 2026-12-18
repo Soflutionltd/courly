@@ -127,7 +127,7 @@ pub enum SettingsMessage {
     Backup(BackupMsg),
     // Subscriptions
     /// The user asked to leave the list whose latest message has this id.
-    LeaveList(String),
+    LeaveList(String, String),
     // Translator
     /// Download the translation models of the language with this code.
     DownloadLanguage(String),

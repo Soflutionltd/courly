@@ -410,6 +410,7 @@ pub enum Message {
     /// The one-click POST or the background page visit of this message
     /// answered.
     UnsubscribeFinished {
+        account_id: String,
         message_id: String,
         result: Result<crate::unsubscribe::UnsubscribeStatus, String>,
     },
