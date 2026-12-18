@@ -160,7 +160,11 @@ impl ReadyApp {
         self.set_side_panel(self.side_panel.open)
     }
     fn set_side_panel(&mut self, open: bool) -> Task<Message> {
-        self.side_panel.open = open;
+        // Clamping on a narrow window can also change the two left columns.
+        (self.sidebar_width, self.thread_list_width) = self
+            .side_panel
+            .toggle_widths(open, (self.sidebar_width, self.thread_list_width));
+        self.side_panel.set_open(open);
         self.clamp_panel_widths();
         self.window.side_panel_open = open;
         self.window.side_panel_module = self.side_panel.module;

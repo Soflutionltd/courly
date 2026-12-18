@@ -378,6 +378,7 @@ const PREFETCH_DELAY: std::time::Duration = std::time::Duration::from_millis(500
 
 pub struct ReadingPane {
     pub thread_messages: Vec<ThreadMessage>,
+    fold_motion: super::motion::Motion<(String, Option<usize>)>,
     folded_messages: std::collections::HashSet<String>,
     open_quotes: std::collections::HashMap<String, std::collections::HashSet<usize>>,
     pub thread_attachments: Vec<ThreadAttachment>,
@@ -1012,6 +1013,7 @@ impl ReadingPane {
     pub fn new() -> Self {
         Self {
             thread_messages: Vec::new(),
+            fold_motion: Default::default(),
             folded_messages: Default::default(),
             open_quotes: Default::default(),
             thread_attachments: Vec::new(),
@@ -1069,6 +1071,7 @@ impl ReadingPane {
             is_starred: t.is_starred,
         });
         self.thread_messages.clear();
+        self.fold_motion = Default::default();
         self.folded_messages.clear();
         self.open_quotes.clear();
         self.thread_attachments.clear();
@@ -1771,10 +1774,12 @@ impl Component for ReadingPane {
                 (self.focus_card(prev), None)
             }
             ReadingPaneMessage::ToggleQuote(id, position) => {
-                let open = self.open_quotes.entry(id).or_default();
+                let open = self.open_quotes.entry(id.clone()).or_default();
                 if !open.remove(&position) {
                     open.insert(position);
                 }
+                self.fold_motion
+                    .start((id, Some(position)), open.contains(&position));
                 (Task::none(), None)
             }
             ReadingPaneMessage::ToggleMessage(id) => {
@@ -1784,7 +1789,9 @@ impl Component for ReadingPane {
                     .position(|message| message.id == id)
                 {
                     self.match_target = None;
-                    if self.folded_messages.remove(&id) {
+                    let opening = self.folded_messages.remove(&id);
+                    self.fold_motion.start((id.clone(), None), opening);
+                    if opening {
                         self.focused_message = Some(index);
                     } else {
                         self.folded_messages.insert(id);
@@ -2221,15 +2228,22 @@ impl ReadingPane {
         registry: &CommandRegistry,
         binding_table: &BindingTable,
         ctx: &CommandContext,
+        stable_width: bool,
     ) -> Element<'_, Message> {
         if let Some(held) = &self.held_send {
             return held_send_view(held).map(Message::ReadingPane);
         }
         match self.current_thread.as_ref() {
             None => empty_reading_pane().map(Message::ReadingPane),
-            Some(thread_ref) => {
-                thread_view_with_commands(self, thread_ref, accounts, registry, binding_table, ctx)
-            }
+            Some(thread_ref) => thread_view_with_commands(
+                self,
+                thread_ref,
+                accounts,
+                registry,
+                binding_table,
+                ctx,
+                stable_width,
+            ),
         }
     }
 }
@@ -2242,6 +2256,7 @@ fn thread_view_with_commands<'a>(
     registry: &CommandRegistry,
     binding_table: &BindingTable,
     ctx: &CommandContext,
+    stable_width: bool,
 ) -> Element<'a, Message> {
     let mut col = column![].spacing(0).width(Length::Fill);
 
@@ -2298,7 +2313,7 @@ fn thread_view_with_commands<'a>(
         col = col.push(card.map(Message::ReadingPane));
     }
 
-    col = col.push(message_list(pane, accounts).map(Message::ReadingPane));
+    col = col.push(message_list(pane, accounts, stable_width).map(Message::ReadingPane));
     container(col)
         .width(Length::Fill)
         .height(Length::Fill)
@@ -2464,7 +2479,7 @@ fn thread_view<'a>(
         Vec::new(),
     ));
 
-    col = col.push(message_list(pane, accounts));
+    col = col.push(message_list(pane, accounts, true));
     col.into()
 }
 
@@ -2540,14 +2555,21 @@ fn message_count_label(count: usize) -> String {
 fn message_list<'a>(
     pane: &'a ReadingPane,
     accounts: &[crate::db::Account],
+    stable_width: bool,
 ) -> Element<'a, ReadingPaneMessage> {
     let messages_pad = Padding::from([SPACE_XS, SPACE_LG]);
     let first_message_date = pane.thread_messages.last().and_then(|m| m.date);
     let mut msg_col = column![].spacing(SPACE_SM).padding(messages_pad);
 
+    let motion = pane.fold_motion.current();
     for (i, msg) in pane.thread_messages.iter().enumerate() {
         let toggle = ReadingPaneMessage::ToggleMessage(msg.id.clone());
-        if pane.folded_messages.contains(&msg.id) {
+        let moving = |quote| {
+            motion
+                .and_then(|((id, part), slide)| (id == &msg.id && *part == quote).then_some(slide))
+        };
+        let slide = moving(None);
+        if slide.is_none() && pane.folded_messages.contains(&msg.id) {
             let card = widgets::folded_message_card(msg, toggle);
             msg_col = msg_col.push(container(card).id(message_card_id(i)));
             continue;
@@ -2557,7 +2579,7 @@ fn message_list<'a>(
                 pane.html_bodies.get(i),
                 msg.body_text.as_deref(),
                 &pane.search_highlight_terms,
-                move |width| ReadingPaneMessage::HtmlBodyResized(i, width),
+                stable_width.then_some(move |width| ReadingPaneMessage::HtmlBodyResized(i, width)),
                 move |action| ReadingPaneMessage::BodyLink(i, action),
                 move |action| ReadingPaneMessage::BodySelect(i, action),
                 ReadingPaneMessage::ShowRemoteImages(i),
@@ -2683,8 +2705,10 @@ fn message_list<'a>(
                         .get(&msg.id)
                         .is_some_and(|open| open.contains(&position)),
                     ReadingPaneMessage::ToggleQuote(msg.id.clone(), position),
+                    moving(Some(position)),
                 )
             },
+            slide,
             toggle,
         );
         // The card carries an id so the view can scroll to this message.

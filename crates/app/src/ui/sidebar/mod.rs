@@ -312,7 +312,15 @@ pub enum SidebarEvent {
 
 // ── State ──────────────────────────────────────────────
 
+#[derive(PartialEq)]
+enum Branch {
+    Folder(String),
+    Account(String),
+    All,
+}
+
 pub struct Sidebar {
+    motion: super::motion::Motion<Branch>,
     pub folder_query: String,
     pub accounts: Vec<Account>,
     pub nav_state: Option<NavigationState>,
@@ -459,6 +467,7 @@ impl Sidebar {
             folder_query: String::new(),
             nav_state: None,
             tree: None,
+            motion: Default::default(),
             collapsed_sections: HashSet::new(),
             account_issues: std::collections::HashMap::new(),
             section_drag: None,
@@ -785,6 +794,7 @@ impl Component for Sidebar {
             }
             SidebarMessage::ToggleFolders => {
                 self.folders_expanded = !self.folders_expanded;
+                self.motion.start(Branch::All, self.folders_expanded);
                 self.row_menu = None;
                 (Task::none(), None)
             }
@@ -811,9 +821,7 @@ impl Component for Sidebar {
                 )
             }
             SidebarMessage::ToggleFolderExpand(folder_id) => {
-                if !self.collapsed_folders.remove(&folder_id) {
-                    self.collapsed_folders.insert(folder_id);
-                }
+                self.toggle_branch(&folder_id, true);
                 (Task::none(), None)
             }
             SidebarMessage::Compose => (Task::none(), Some(SidebarEvent::Compose)),
@@ -896,7 +904,7 @@ impl Component for Sidebar {
                     })
                     && self.can_nest(&scope, source, &id)
                 {
-                    self.collapsed_folders.remove(&id);
+                    self.toggle_branch(&id, false);
                 }
                 (Task::none(), None)
             }
@@ -1007,9 +1015,7 @@ impl Component for Sidebar {
                             })
                         {
                             let selected = folders::is_folder_active(self, &scope, folder);
-                            if !self.collapsed_folders.remove(&id) && selected {
-                                self.collapsed_folders.insert(id.clone());
-                            }
+                            self.toggle_branch(&id, selected);
                         }
                         self.select_in(scope, universal_folder_selection(&id))
                     }
@@ -1134,9 +1140,11 @@ impl Component for Sidebar {
                 (Task::none(), Some(SidebarEvent::Folder(command)))
             }
             SidebarMessage::ToggleSection(key) => {
-                if !self.collapsed_sections.remove(&key) {
-                    self.collapsed_sections.insert(key);
+                let opening = self.collapsed_sections.remove(&key);
+                if !opening {
+                    self.collapsed_sections.insert(key.clone());
                 }
+                self.motion.start(Branch::Account(key), opening);
                 (Task::none(), None)
             }
             SidebarMessage::SectionPress(id) => {
@@ -1242,6 +1250,17 @@ impl Component for Sidebar {
     }
 }
 impl Sidebar {
+    fn toggle_branch(&mut self, id: &str, can_close: bool) {
+        let opening = self.collapsed_folders.remove(id);
+        if !opening {
+            if !can_close {
+                return;
+            }
+            self.collapsed_folders.insert(id.to_owned());
+        }
+        self.motion.start(Branch::Folder(id.to_owned()), opening);
+    }
+
     fn show_all_sections(&self) -> bool {
         self.shows_tree()
             && !(self.single_account && matches!(self.selected_scope, ViewScope::Account(_)))
@@ -1282,14 +1301,28 @@ impl Sidebar {
                 tree::sole_scope_section(self)
             });
             scroll_content = scroll_content.push(widgets::section_break());
-        } else if self.folders_expanded {
-            scroll_content = scroll_content.push(Space::new().height(SPACE_XS));
-            scroll_content = scroll_content.push(if self.show_all_sections() {
-                tree::tree_view(self)
-            } else {
-                nav_items(self, &self.selected_scope)
-            });
-            scroll_content = scroll_content.push(widgets::section_break());
+        } else {
+            let slide = self
+                .motion
+                .current()
+                .and_then(|(key, slide)| (*key == Branch::All).then_some(slide));
+            if self.folders_expanded || slide.is_some() {
+                let folders = if self.show_all_sections() {
+                    tree::tree_view(self)
+                } else {
+                    nav_items(self, &self.selected_scope)
+                };
+                let group = column![
+                    Space::new().height(SPACE_XS),
+                    folders,
+                    widgets::section_break()
+                ]
+                .into();
+                scroll_content = scroll_content.push(match slide {
+                    Some(slide) => slide.vertical(group, 0.0),
+                    None => container(group).width(Length::Fill).into(),
+                });
+            }
         }
         // What follows the accounts belongs to none of them.
         let mut after_accounts = column![].spacing(0).width(Length::Fill);

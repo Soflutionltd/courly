@@ -748,7 +748,8 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     on_note_commitment: impl Fn(usize) -> M,
     on_recipients: impl Fn(usize, Option<usize>) -> M,
     on_quote_action: impl Fn(usize, usize, QuoteAction) -> M,
-    quote_state: impl Fn(usize) -> (bool, M),
+    quote_state: impl Fn(usize) -> (bool, M, Option<crate::ui::motion::Slide>),
+    motion: Option<crate::ui::motion::Slide>,
     toggle: M,
 ) -> Element<'a, M> {
     let sender_name = sender_or_unknown(msg.from_name.as_deref(), msg.from_address.as_deref());
@@ -944,24 +945,24 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     }
     card_content = card_content.push(body);
 
-    let card = message_card_frame(card_content.into());
-    if quoted.is_empty() {
-        return card;
+    let shown = quotes_shown(&quoted_senders, quoted.len());
+    if shown == 0 {
+        return sliding_frame(card_content.into(), motion);
     }
+    let card = message_card_frame(card_content.into());
     // Each earlier message quoted at the end of this one is a card of its
     // own under it: same width, same outline, a gap between them. A quoted
     // message the conversation holds is left out: it has its own card
     // further down, with its attachments and the buttons that answer it,
     // and shown here too it would be read twice.
-    let shown = quotes_shown(&quoted_senders, quoted.len());
     let mut cards = column![card].spacing(SPACE_XS);
     let mut senders = quoted_senders.into_iter();
     let mut quoted_attachments = quoted_attachments.into_iter();
     for (position, quoted_message) in quoted.into_iter().enumerate().take(shown) {
         let sender = senders.next().flatten();
         let attachments = quoted_attachments.next().flatten();
-        let (open, toggle_quote) = quote_state(position);
-        if !open {
+        let (open, toggle_quote, slide) = quote_state(position);
+        if !open && slide.is_none() {
             let name = sender
                 .as_ref()
                 .map(|s| s.name.clone())
@@ -1022,11 +1023,29 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
         let body = container(container(quoted_message.body).padding(PAD_HTML_BODY))
             .width(Length::Fill)
             .style(body_class.style());
-        cards = cards.push(message_card_frame(
+        cards = cards.push(sliding_frame(
             column![header, attachments, body].spacing(SPACE_XS).into(),
+            slide,
         ));
     }
-    cards.into()
+    match motion {
+        Some(slide) => slide.vertical(
+            cards.into(),
+            AVATAR_MESSAGE_CARD + PAD_CARD.top + PAD_CARD.bottom,
+        ),
+        None => container(cards).width(Length::Fill).into(),
+    }
+}
+
+// Let the rounded outline follow the visible height throughout the fold.
+fn sliding_frame<'a, M: 'a>(
+    content: Element<'a, M>,
+    slide: Option<crate::ui::motion::Slide>,
+) -> Element<'a, M> {
+    message_card_frame(match slide {
+        Some(slide) => slide.vertical(content, AVATAR_MESSAGE_CARD),
+        None => container(content).width(Length::Fill).into(),
+    })
 }
 
 /// How many of a message's quotes get a card under it: the ones before the

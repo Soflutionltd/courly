@@ -47,6 +47,31 @@ fn section_chevron<'a>(expanded: bool) -> iced::widget::Text<'a> {
     chevron.size(ICON_SM)
 }
 
+fn section_rows<'a>(
+    sidebar: &'a Sidebar,
+    scope: &ViewScope,
+    expanded: bool,
+    single: bool,
+) -> Option<Element<'a, SidebarMessage>> {
+    let motion = sidebar.motion.current().and_then(|(branch, slide)| {
+        let matches = match branch {
+            super::Branch::Account(id) => !single && *id == scope_key(scope),
+            super::Branch::All => single,
+            super::Branch::Folder(_) => false,
+        };
+        (matches && sidebar.folder_query.is_empty()).then_some(slide)
+    });
+    if let Some(slide) = motion {
+        Some(slide.vertical(nav_items(sidebar, scope), 0.0))
+    } else {
+        expanded.then(|| {
+            container(nav_items(sidebar, scope))
+                .width(Length::Fill)
+                .into()
+        })
+    }
+}
+
 fn all_accounts_section(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
     let scope = ViewScope::AllAccounts;
     let key = scope_key(&scope);
@@ -69,9 +94,7 @@ fn all_accounts_section(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
     .style(theme::ButtonClass::Ghost.style())
     .on_press(SidebarMessage::ToggleSection(key));
     let mut section = column![header].spacing(SPACE_XXS);
-    if expanded {
-        section = section.push(nav_items(sidebar, &scope));
-    }
+    section = section.extend(section_rows(sidebar, &scope, expanded, false));
     section.into()
 }
 
@@ -94,9 +117,12 @@ pub(super) fn sole_scope_section(sidebar: &Sidebar) -> Element<'_, SidebarMessag
         SidebarMessage::ToggleFolders,
     );
     let mut section = column![header].spacing(SPACE_XXS);
-    if sidebar.folders_expanded {
-        section = section.push(nav_items(sidebar, &sidebar.selected_scope));
-    }
+    section = section.extend(section_rows(
+        sidebar,
+        &sidebar.selected_scope,
+        sidebar.folders_expanded,
+        true,
+    ));
     section.into()
 }
 
@@ -221,9 +247,7 @@ fn account_section<'a>(
     }
 
     let mut section = column![header].spacing(SPACE_XXS);
-    if expanded {
-        section = section.push(nav_items(sidebar, &scope));
-    }
+    section = section.extend(section_rows(sidebar, &scope, expanded, false));
     mouse_area(container(section).padding(iced::Padding::ZERO.bottom(gap_below)))
         .on_enter(SidebarMessage::SectionHover(account.id.clone()))
         .into()

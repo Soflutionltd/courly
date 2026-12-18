@@ -193,6 +193,7 @@ struct Preview {
     library: crate::ui::side_panel::library::Browser,
     editor: Workspace,
     sidebar: Sidebar,
+    panel: crate::ui::side_panel::SidePanel,
     step: usize,
     folder: std::path::PathBuf,
 }
@@ -306,6 +307,7 @@ pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> 
                 settings,
                 library: Default::default(),
                 sidebar,
+                panel: crate::ui::side_panel::SidePanel::new(false, Default::default()),
                 mail,
                 reader,
                 step: 0,
@@ -335,6 +337,12 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
     let id = state.id;
     match event {
         // An invisible window needs one frame for uploads, then a fresh layout.
+        Tick::Ready if matches!(state.step, 22 | 24) => Task::perform(
+            async { tokio::time::sleep(std::time::Duration::from_millis(32)).await },
+            std::convert::identity,
+        )
+        .then(move |()| window::screenshot(id))
+        .map(Tick::Frame),
         Tick::Ready => Task::perform(
             async { tokio::time::sleep(std::time::Duration::from_millis(450)).await },
             std::convert::identity,
@@ -371,6 +379,11 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 "extensions-wide",
                 "extensions-compact",
                 "settings-signatures",
+                "motion-before",
+                "motion-opening",
+                "motion-open",
+                "motion-closing",
+                "motion-closed",
             ];
             assert!(
                 frame
@@ -539,7 +552,22 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                         FolderZone::Before,
                     ));
                 }
-                13..=17 | 19 => {}
+                13..=17 | 19 | 22 | 24 => {}
+                20 => {
+                    let _ = state.sidebar.update(SidebarMessage::DragCancel);
+                    let _ = state
+                        .sidebar
+                        .update(SidebarMessage::ToggleFolderExpand("b".into()));
+                }
+                21 | 23 => {
+                    state.panel.set_open(state.step == 21);
+                    let _ = state
+                        .sidebar
+                        .update(SidebarMessage::ToggleFolderExpand("b".into()));
+                    let _ = state.mail.1.update(
+                        crate::ui::reading_pane::ReadingPaneMessage::ToggleMessage("m2".into()),
+                    );
+                }
                 18 => {
                     state
                         .toolbar
@@ -626,7 +654,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         ]
         .into();
     }
-    if state.step >= 14 {
+    if (14..=17).contains(&state.step) {
         let rail = chrome::rail(crate::app::AppMode::Mail, false, false, extensions, true);
         let body = if state.step == 17 {
             crate::pop_out::message_view::view_message_window(
@@ -664,20 +692,38 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
             .1
             .view_for_accounts(&state.sidebar.accounts)
             .map(|_| Tick::Ready);
-        return iced::widget::column![
-            bar,
-            iced::widget::row![
-                iced::widget::container(sidebar).width(crate::ui::layout::AZUR_SIDEBAR),
-                crate::ui::widgets::pane_separator(crate::app::Divider::Sidebar, false),
-                iced::widget::container(list).width(crate::ui::layout::THREAD_LIST_WIDTH),
-                crate::ui::widgets::pane_separator(
-                    crate::app::Divider::ThreadList,
-                    state.step == 12
-                ),
-                iced::widget::container(reader).width(iced::Length::Fill)
-            ]
-        ]
-        .into();
+        let slide = state.panel.slide.current().map(|(_, slide)| slide);
+        let mut panes = iced::widget::row![
+            iced::widget::container(sidebar).width(crate::ui::layout::AZUR_SIDEBAR),
+            crate::ui::widgets::pane_separator(crate::app::Divider::Sidebar, false),
+            crate::ui::motion::resize(
+                list,
+                slide,
+                state.panel.open,
+                crate::ui::layout::THREAD_LIST_WIDTH,
+                1500. * crate::ui::layout::AZUR_LIST_RATIO
+            ),
+            crate::ui::widgets::pane_separator(crate::app::Divider::ThreadList, state.step == 12),
+            iced::widget::container(reader).width(iced::Length::Fill)
+        ];
+        if state.panel.open || slide.is_some() {
+            let panel = crate::ui::side_panel::view(
+                &state.settings.extensions,
+                &state.panel,
+                false,
+                None,
+                jiff::civil::Weekday::Monday,
+                Vec::new(),
+                &[],
+            )
+            .map(|_| Tick::Ready);
+            let panel = iced::widget::container(panel)
+                .width(crate::ui::layout::SIDE_PANEL_WIDTH)
+                .height(iced::Length::Fill)
+                .into();
+            panes = panes.push(crate::ui::motion::panel(panel, slide));
+        }
+        return iced::widget::column![bar, panes].into();
     }
     iced::widget::column![bar, state.editor.view(1500.).map(|_| Tick::Ready)].into()
 }

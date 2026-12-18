@@ -18,6 +18,7 @@ pub mod layout;
 pub mod mail_body;
 pub mod mail_selection;
 pub mod modal_overlay;
+pub(crate) mod motion;
 pub mod move_menu;
 pub mod palette;
 pub mod pane_card;

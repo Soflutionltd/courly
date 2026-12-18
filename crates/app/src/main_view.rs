@@ -476,17 +476,31 @@ impl ReadyApp {
             self.category_menu.as_ref(),
         );
         let folders = self.sidebar.folder_content(azur).map(Message::Sidebar);
-        let sidebar = container(if azur {
-            ui::chrome::folders(
-                self.sidebar.account_switcher().map(Message::Sidebar),
-                folders,
-                &self.sidebar.folder_query,
-            )
+        let slide = self.side_panel.slide.current().map(|(_, slide)| slide);
+        let current = (self.sidebar_width, self.thread_list_width);
+        let previous = slide
+            .and(self.side_panel.previous_widths)
+            .unwrap_or(current);
+        let ((closed_sidebar, closed_list), (open_sidebar, open_list)) = if self.side_panel.open {
+            (previous, current)
         } else {
-            pane(folders)
-        })
-        .width(self.sidebar_width)
-        .height(Length::Fill);
+            (current, previous)
+        };
+        let sidebar = ui::motion::resize(
+            if azur {
+                ui::chrome::folders(
+                    self.sidebar.account_switcher().map(Message::Sidebar),
+                    folders,
+                    &self.sidebar.folder_query,
+                )
+            } else {
+                pane(folders)
+            },
+            slide,
+            self.side_panel.open,
+            closed_sidebar,
+            open_sidebar,
+        );
         let divider_sidebar = self.build_divider(Divider::Sidebar);
 
         let mut panes: Element<'_, Message> = if self.active_chat.is_some() {
@@ -511,19 +525,20 @@ impl ReadyApp {
                     .into(),
                 None => results,
             };
-            let thread_list = container(pane(results))
-                .width(
-                    if azur
-                        && self.side_panel.open
-                        && self.thread_list_width == ui::layout::THREAD_LIST_WIDTH
-                    {
-                        (self.window.width * ui::layout::AZUR_LIST_RATIO)
-                            .clamp(THREAD_LIST_MIN_WIDTH, self.thread_list_width)
-                    } else {
-                        self.thread_list_width
-                    },
-                )
-                .height(Length::Fill);
+            let open_width =
+                if azur && (open_list - ui::layout::THREAD_LIST_WIDTH).abs() < f32::EPSILON {
+                    (self.window.width * ui::layout::AZUR_LIST_RATIO)
+                        .clamp(THREAD_LIST_MIN_WIDTH, open_list)
+                } else {
+                    open_list
+                };
+            let thread_list = ui::motion::resize(
+                pane(results),
+                slide,
+                self.side_panel.open,
+                closed_list,
+                open_width,
+            );
             let divider_thread = self.build_divider(Divider::ThreadList);
             let reading_pane = match self.inline_compose_for_selected_thread() {
                 Some((id, state)) => {
@@ -557,6 +572,7 @@ impl ReadyApp {
                     &self.registry,
                     &self.binding_table,
                     &ctx,
+                    slide.is_none(),
                 )),
             };
             row![thread_list, divider_thread, reading_pane]
@@ -567,7 +583,9 @@ impl ReadyApp {
         if !azur && let Some((folders, divider)) = sidebar.take() {
             panes = row![folders, divider, panes].height(Length::Fill).into();
         }
-        let panes: Element<'_, Message> = if self.side_panel.open {
+        // Keep the first child stable across toggles to preserve scroll and draft focus.
+        let mut split = row![panes].height(Length::Fill);
+        if self.side_panel.open || slide.is_some() {
             let accounts: Vec<(&str, &str)> = self
                 .sidebar
                 .accounts
@@ -581,8 +599,7 @@ impl ReadyApp {
                     (account.id.as_str(), name)
                 })
                 .collect();
-            row![
-                panes,
+            let panel: Element<'_, Message> = row![
                 self.build_divider(Divider::Extensions),
                 container(ui::side_panel::view(
                     &self.window.extensions,
@@ -596,11 +613,12 @@ impl ReadyApp {
                 .width(self.extension_width())
                 .height(Length::Fill),
             ]
+            .width(self.extension_width() + DIVIDER_WIDTH)
             .height(Length::Fill)
-            .into()
-        } else {
-            panes
-        };
+            .into();
+            split = split.push(ui::motion::panel(panel, slide));
+        }
+        let panes: Element<'_, Message> = split.into();
 
         let body: Element<'_, Message> = if let Some((folders, divider)) = sidebar {
             row![
@@ -711,6 +729,10 @@ impl ReadyApp {
             - 2.0 * DIVIDER_WIDTH
             - self.side_panel_used();
 
+        if self.dragging.is_some() {
+            self.side_panel.slide = Default::default();
+            self.side_panel.previous_widths = None;
+        }
         match self.dragging {
             Some(Divider::Extensions) => {
                 self.window.extensions.width =

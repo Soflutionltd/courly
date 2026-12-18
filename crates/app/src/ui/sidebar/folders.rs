@@ -105,28 +105,51 @@ impl AccountForest<'_> {
         let id_to_folder: HashMap<&str, &NavigationFolder> =
             self.folders.iter().map(|f| (f.id.as_str(), *f)).collect();
 
-        root.descendants
-            .iter()
-            .filter(|node| {
-                !is_hidden_by_collapsed_ancestor(node.folder, &id_to_folder, |id| {
-                    sidebar.folder_collapsed(scope, id)
-                })
-            })
-            .map(|node| {
-                let tree_state = Some((
-                    self.has_children(node.folder),
-                    sidebar.folder_collapsed(scope, &node.folder.id),
-                ));
-                let indent = TREE_INDENT * f32::from(node.depth);
-                folder_row(
-                    sidebar,
-                    (scope, root_index),
-                    node.folder,
-                    indent,
-                    tree_state,
-                )
-            })
-            .collect()
+        let active = sidebar.motion.current().and_then(|(key, slide)| match key {
+            super::Branch::Folder(id) => Some((id.as_str(), slide)),
+            _ => None,
+        });
+        let mut rows = Vec::new();
+        let mut branch = Vec::new();
+        let mut insert_at = 0;
+        let gap = sidebar.density.nav_row_gap();
+        for node in &root.descendants {
+            let mut moving = false;
+            if is_hidden_by_collapsed_ancestor(node.folder, &id_to_folder, |id| {
+                if active.is_some_and(|(target, _)| id == target) {
+                    moving = true;
+                    return false;
+                }
+                sidebar.folder_collapsed(scope, id)
+            }) {
+                continue;
+            }
+            let tree_state = Some((
+                self.has_children(node.folder),
+                sidebar.folder_collapsed(scope, &node.folder.id),
+            ));
+            let row = folder_row(
+                sidebar,
+                (scope, root_index),
+                node.folder,
+                TREE_INDENT * f32::from(node.depth),
+                tree_state,
+            );
+            if moving {
+                insert_at = rows.len();
+                branch.push(row);
+            } else {
+                rows.push(row);
+            }
+        }
+        // Depth-first order makes all visible descendants a single contiguous block.
+        if let Some((_, slide)) = active
+            && !branch.is_empty()
+        {
+            let group = iced::widget::Column::with_children(branch).spacing(gap);
+            rows.insert(insert_at, slide.vertical(group.into(), 0.0));
+        }
+        rows
     }
 }
 
@@ -197,7 +220,7 @@ fn tree_sort<'a>(folders: &[&'a NavigationFolder]) -> Vec<TreeNode<'a>> {
 fn is_hidden_by_collapsed_ancestor(
     folder: &NavigationFolder,
     id_to_folder: &HashMap<&str, &NavigationFolder>,
-    collapsed: impl Fn(&str) -> bool,
+    mut collapsed: impl FnMut(&str) -> bool,
 ) -> bool {
     let mut current_parent = folder.parent_id.as_deref();
     let mut depth = 0u16;

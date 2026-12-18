@@ -754,7 +754,7 @@ pub fn view_cards<'a, M: Clone + 'a>(
     body_view(
         state,
         fallback_text,
-        on_width,
+        Some(on_width),
         &Links::OpenOnly(Rc::new(on_link)),
         on_show_remote,
     )
@@ -820,7 +820,7 @@ pub fn view_with_link_menu<'a, M: Clone + 'a>(
     body_view(
         state,
         fallback_text,
-        on_width,
+        Some(on_width),
         &Links::WithMenu {
             on_link: Rc::new(on_link),
             on_select: Rc::new(on_select),
@@ -838,7 +838,7 @@ pub fn view_with_commitments<'a, M: Clone + 'a>(
     state: Option<&'a HtmlBodyState>,
     fallback_text: Option<&'a str>,
     search_terms: &'a [String],
-    on_width: impl Fn(f32) -> M + 'a,
+    on_width: Option<impl Fn(f32) -> M + 'a>,
     on_link: impl Fn(LinkAction) -> M + 'a,
     on_select: impl Fn(SelectAction) -> M + 'a,
     on_show_remote: M,
@@ -860,7 +860,7 @@ pub fn view_with_commitments<'a, M: Clone + 'a>(
 fn body_view<'a, M: Clone + 'a>(
     state: Option<&'a HtmlBodyState>,
     fallback_text: Option<&'a str>,
-    on_width: impl Fn(f32) -> M + 'a,
+    on_width: Option<impl Fn(f32) -> M + 'a>,
     links: &Links<'a, M>,
     on_show_remote: M,
 ) -> BodyCards<'a, M> {
@@ -917,12 +917,19 @@ fn body_view<'a, M: Clone + 'a>(
             .into(),
     };
 
-    let on_width = Rc::new(on_width);
-    let on_resize = Rc::clone(&on_width);
-    let message = sensor(container(content).width(Length::Fill))
-        .on_show(move |size| on_width(size.width))
-        .on_resize(move |size| on_resize(size.width))
-        .into();
+    // Keep the sensor and its last stable measurement during a panel slide.
+    // Once settled, it emits at most one new width instead of a render per frame.
+    let sensor = sensor(container(content).width(Length::Fill));
+    let message = if let Some(on_width) = on_width {
+        let on_width = Rc::new(on_width);
+        let on_resize = Rc::clone(&on_width);
+        sensor
+            .on_show(move |size| on_width(size.width))
+            .on_resize(move |size| on_resize(size.width))
+    } else {
+        sensor
+    }
+    .into();
     BodyCards {
         message,
         message_header,
