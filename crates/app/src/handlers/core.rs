@@ -631,6 +631,24 @@ impl ReadyApp {
         let source = (account_id.clone(), msg.id.clone());
 
         let open = self.open_settings(crate::ui::settings::Tab::Signatures);
+        if self.settings.signature_dirty()
+            || self.settings.signature_page.waiting
+            || self.settings.signature_page.saving
+        {
+            self.settings.signature_page.notice = Some(t!("settings.prefs.draft").into_owned());
+            return open;
+        }
+        if !self
+            .settings
+            .managed_accounts
+            .iter()
+            .any(|a| a.id == account_id)
+        {
+            self.settings.signature_page.notice =
+                Some(t!("settings.signatures.account_required").into_owned());
+            return open;
+        }
+        self.settings.signature_page.account = account_id.clone();
         let create = self.update(Message::Settings(SettingsMessage::SignatureCreate));
         let account = self.update(Message::Settings(
             SettingsMessage::SignatureEditorAccountChanged(account_id),
@@ -773,7 +791,10 @@ impl ReadyApp {
         self.settings.settings_filter.clear();
         self.settings.preferred_scope = self.search_scope_in_effect();
         self.settings.active_tab = tab;
-        if !self.settings.signature_dirty() {
+        if !self.settings.signature_dirty()
+            && !self.settings.signature_page.waiting
+            && !self.settings.signature_page.saving
+        {
             self.settings.signature_page.account = self
                 .sidebar
                 .selected_account_index()
