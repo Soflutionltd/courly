@@ -1,4 +1,4 @@
-<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 590 198"><defs><g id="sun"><g>
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" viewBox="-18 -18 644 216"><defs><g id="sun"><g>
 <defs><linearGradient id="coast00" x2="0" y2="100%"><stop offset="0" stop-color="#76bfea"/><stop offset="0.5" stop-color="#c2e8fa"/><stop offset="1" stop-color="#fff2c7"/></linearGradient><linearGradient id="coast01" x2="0" y2="100%"><stop offset="0" stop-color="#4ba7bb"/><stop offset="1" stop-color="#086588"/></linearGradient>
 </defs>
 <path fill="url(#coast00)" d="M0 0h500v168H0z"/>

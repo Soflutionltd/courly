@@ -45,11 +45,20 @@ pub enum Event {
     List(bool),
     Details(String),
 }
+#[derive(Debug, PartialEq, Eq)]
+enum Banner {
+    Artwork,
+    TemplateDetails,
+}
+
 impl Browser {
-    fn show_feature(&self) -> bool {
+    fn banner(&self) -> Option<Banner> {
         match self.details.as_deref() {
-            Some(id) => id == TEMPLATES && self.filter != Filter::Updates,
-            None => self.filter == Filter::All && self.query.trim().is_empty(),
+            None if self.filter == Filter::All && self.query.trim().is_empty() => {
+                Some(Banner::Artwork)
+            }
+            Some(TEMPLATES) if self.filter != Filter::Updates => Some(Banner::TemplateDetails),
+            _ => None,
         }
     }
 
@@ -290,11 +299,17 @@ fn studio_preview<'a>() -> Element<'a, Message> {
         .into()
 }
 
-fn feature<'a>(
-    settings: &'a Settings,
-    state: &'a Browser,
-    version: Option<&'a str>,
-) -> Element<'a, Message> {
+fn card_artwork<'a>(height: f32) -> Element<'a, Message> {
+    svg(svg::Handle::from_memory(
+        include_bytes!("../../../../../assets/azur/feature.svg").as_slice(),
+    ))
+    .width(Length::Fill)
+    .height(height)
+    .content_fit(iced::ContentFit::Contain)
+    .into()
+}
+
+fn template_header<'a>(settings: &'a Settings, version: Option<&'a str>) -> Element<'a, Message> {
     responsive(move |size| {
         let mut actions = row![].align_y(Alignment::Center).spacing(SPACE_XS);
         if settings.extensions.enabled() {
@@ -309,16 +324,10 @@ fn feature<'a>(
             );
         }
         actions = actions.push(
-            button(small_label(
-                if state.details.as_deref() == Some(TEMPLATES) {
-                    t!("settings.common.back")
-                } else {
-                    t!("azur.details")
-                },
-            ))
-            .style(ButtonClass::Secondary.style())
-            .padding(PAD_BUTTON)
-            .on_press(browse(Event::Details(TEMPLATES.into()))),
+            button(small_label(t!("settings.common.back")))
+                .style(ButtonClass::Secondary.style())
+                .padding(PAD_BUTTON)
+                .on_press(browse(Event::Details(TEMPLATES.into()))),
         );
         if let Some(version) = version {
             actions = actions.push(
@@ -355,13 +364,8 @@ fn feature<'a>(
         ]
         .align_y(Alignment::Center);
         if size.width >= 2. * f32::from(AZUR_TILE) {
-            let art = svg(svg::Handle::from_memory(
-                include_bytes!("../../../../../assets/azur/feature.svg").as_slice(),
-            ))
-            .width(Length::Fill)
-            .height(AZUR_FEATURE)
-            .content_fit(iced::ContentFit::Contain);
-            banner = banner.push(container(art).width(Length::FillPortion(1)));
+            banner =
+                banner.push(container(card_artwork(AZUR_FEATURE)).width(Length::FillPortion(1)));
         }
         container(banner)
             .width(Length::Fill)
@@ -588,12 +592,24 @@ fn content<'a>(
         );
     }
     let mut body = column![header].spacing(SPACE_LG);
-    if show_template && state.show_feature() {
-        body = body.push(feature(
-            settings,
-            state,
-            template.map(|meta| meta.version.as_str()),
-        ));
+    match state.banner() {
+        Some(Banner::Artwork) => {
+            let width = available.clamp(0., f32::from(AZUR_FEATURE_ART));
+            let height = width * AZUR_FEATURE / f32::from(AZUR_FEATURE_ART);
+            body = body.push(
+                container(card_artwork(height))
+                    .width(Length::Fill)
+                    .clip(true)
+                    .style(azur::feature),
+            );
+        }
+        Some(Banner::TemplateDetails) if show_template => {
+            body = body.push(template_header(
+                settings,
+                template.map(|meta| meta.version.as_str()),
+            ));
+        }
+        _ => {}
     }
     if let Some(id) = state.details.as_deref().filter(|id| *id != TEMPLATES)
         && let Some(meta) = entries.get(id)
@@ -841,18 +857,18 @@ fn content<'a>(
 mod tests {
     use super::*;
     #[test]
-    fn feature_stays_on_the_catalog_home_and_template_details() {
+    fn catalog_artwork_never_promotes_a_specific_extension() {
         let mut browser = Browser::default();
         for list in [true, false] {
             browser.update(Event::List(list));
-            assert!(browser.show_feature());
+            assert_eq!(browser.banner(), Some(Banner::Artwork));
         }
         browser.update(Event::Search("temp".into()));
-        assert!(!browser.show_feature());
+        assert_eq!(browser.banner(), None);
         browser.update(Event::Details(TEMPLATES.into()));
-        assert!(browser.show_feature());
+        assert_eq!(browser.banner(), Some(Banner::TemplateDetails));
         browser.update(Event::Details(TEMPLATES.into()));
-        assert!(!browser.show_feature());
+        assert_eq!(browser.banner(), None);
         for filter in [
             Filter::Installed,
             Filter::Updates,
@@ -860,11 +876,13 @@ mod tests {
             Filter::Other,
         ] {
             browser.update(Event::Select(filter));
-            assert!(!browser.show_feature());
+            assert_eq!(browser.banner(), None);
         }
         browser.update(Event::Select(Filter::All));
         browser.update(Event::Details(crate::extension_store::SIGNATURES.into()));
-        assert!(!browser.show_feature());
+        assert_eq!(browser.banner(), None);
+        browser.update(Event::Details(crate::extension_store::SIGNATURES.into()));
+        assert_eq!(browser.banner(), Some(Banner::Artwork));
     }
 
     #[test]
