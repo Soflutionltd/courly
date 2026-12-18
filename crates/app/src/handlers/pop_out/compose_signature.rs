@@ -102,7 +102,7 @@ impl ReadyApp {
         let from_email = Some(account.email.clone());
         let is_reply = matches!(
             state.mode,
-            ComposeMode::Reply { .. } | ComposeMode::ReplyAll { .. }
+            ComposeMode::Reply { .. } | ComposeMode::ReplyAll { .. } | ComposeMode::Forward { .. }
         );
 
         let recipient = single_recipient(state).map(str::to_owned);
