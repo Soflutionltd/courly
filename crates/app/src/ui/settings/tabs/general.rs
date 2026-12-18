@@ -196,6 +196,12 @@ pub(super) fn reading_tab(state: &Settings) -> iced::Element<'_, SettingsMessage
         ],
     ));
 
+    col.into()
+}
+pub(super) fn privacy_tab(state: &Settings) -> iced::Element<'_, SettingsMessage> {
+    let mut col = column![]
+        .spacing(SPACE_LG)
+        .width(Length::Fill.max(SETTINGS_CONTENT_MAX_WIDTH));
     let privacy_help_id = "privacy-security";
     let privacy_help_visible = state.hovered_help.as_deref() == Some(privacy_help_id);
     col = col.push(section_with_help(
@@ -233,14 +239,14 @@ pub(super) fn reading_tab(state: &Settings) -> iced::Element<'_, SettingsMessage
                 state.auto_translate,
                 SettingsMessage::ToggleAutoTranslate,
             ),
-            toggle_row(
-                tr(t!("settings.general.search_history")),
-                t!("settings.general.search_history_description"),
-                state.search_history,
-                SettingsMessage::ToggleSearchHistory,
-            ),
         ],
     ));
+    col.into()
+}
+pub(super) fn junk_tab(state: &Settings) -> iced::Element<'_, SettingsMessage> {
+    let mut col = column![]
+        .spacing(SPACE_LG)
+        .width(Length::Fill.max(SETTINGS_CONTENT_MAX_WIDTH));
     col = col.push(blocked_senders_section(state));
     col = col.push(subscriptions_section(state));
 

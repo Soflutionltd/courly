@@ -18,6 +18,15 @@ pub enum SettingsMessage {
     Extension(crate::ui::side_panel::extensions::Change),
     Close,
     SelectTab(Tab),
+    FilterSettings(String),
+    SearchIn(crate::ui::search_scope::SearchScopeChoice),
+    CalendarShortcut(Box<crate::ui::calendar::CalendarMessage>),
+    VacationPortal(String),
+    SignaturePage(super::SignatureCommand),
+    SignatureDetails(
+        uuid::Uuid,
+        Result<std::collections::BTreeMap<String, super::SignatureDetail>, String>,
+    ),
     #[cfg(target_os = "macos")]
     SetDefaultMail,
     #[cfg(target_os = "macos")]
@@ -372,6 +381,15 @@ pub enum SettingsEvent {
     OpenFontManager,
     /// Request the App to save a signature (insert or update) via core CRUD.
     SaveSignature(SignatureSaveRequest),
+    SignatureDefault {
+        id: String,
+        reply: bool,
+        enabled: bool,
+    },
+    TrySignature {
+        account: String,
+        body: String,
+    },
     /// Request the App to embed the images of a signature pasted as HTML,
     /// which it answers with `SignatureEditorHtmlPasted`.
     ImportPastedSignature(String),
@@ -539,6 +557,9 @@ pub enum SelectField {
     UndoDelay,
     MarkAsRead,
     SignatureAccount,
+    SignatureMailbox,
+    NewDefault,
+    ReplyDefault,
     ContactAccount,
     DateDisplay,
     EmailBodyBg,

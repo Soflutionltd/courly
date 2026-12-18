@@ -275,6 +275,15 @@ impl ReadyApp {
                 // Escape inside the discard-changes confirm dialog cancels
                 // the deferred dismissal (returns the user to the editor)
                 // instead of re-triggering the same close request.
+                if self.settings.signature_page.deferred.is_some() {
+                    self.settings.signature_page.deferred = None;
+                    return Task::none();
+                }
+                if !self.settings.settings_filter.is_empty() && self.settings.active_sheet.is_none()
+                {
+                    self.settings.settings_filter.clear();
+                    return Task::none();
+                }
                 if self.settings.pending_discard.is_some() {
                     return self.update(Message::Settings(
                         crate::ui::settings::SettingsMessage::CancelDiscardEditorChanges,

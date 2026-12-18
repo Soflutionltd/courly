@@ -635,6 +635,7 @@ impl ReadyApp {
         let account = self.update(Message::Settings(
             SettingsMessage::SignatureEditorAccountChanged(account_id),
         ));
+        self.settings.signature_page.waiting = true;
         let import = Task::perform(
             crate::signature_html::import_pasted_signature(
                 Arc::clone(&self.db),
@@ -769,7 +770,18 @@ impl ReadyApp {
         self.settings
             .sheet_anim
             .go_mut(false, iced::time::Instant::now());
+        self.settings.settings_filter.clear();
+        self.settings.preferred_scope = self.search_scope_in_effect();
         self.settings.active_tab = tab;
+        if !self.settings.signature_dirty() {
+            self.settings.signature_page.account = self
+                .sidebar
+                .selected_account_index()
+                .and_then(|i| self.sidebar.accounts.get(i))
+                .map(|a| a.id.clone())
+                .unwrap_or_default();
+            self.settings.refresh_signature_selection();
+        }
         let extensions = if tab == crate::ui::settings::Tab::Extensions {
             self.market(crate::extension_store::Action::Browse)
         } else {
@@ -780,6 +792,7 @@ impl ReadyApp {
         self.settings.begin_editing();
         Task::batch([
             extensions,
+            self.signature_details(),
             self.refresh_managed_accounts(),
             self.load_agent_server_status(),
             self.load_subscriptions(),
@@ -790,6 +803,9 @@ impl ReadyApp {
 
     pub(crate) fn handle_managed_accounts_refreshed(&mut self, accounts: &[db::Account]) {
         self.settings.managed_accounts = accounts.iter().map(managed_account).collect();
+        if self.settings.signature_editor.is_none() {
+            self.settings.refresh_signature_selection();
+        }
     }
 
     pub(crate) fn refresh_managed_accounts(&self) -> Task<Message> {
@@ -1324,7 +1340,34 @@ impl ReadyApp {
             SettingsMessage::ThemeChanged(_) | SettingsMessage::ThemeSelected(_) => {
                 self.sidebar.folder_query.clear();
             }
-            SettingsMessage::SignatureStudio(id) => return self.open_settings_signature(id),
+            SettingsMessage::SearchIn(scope) => {
+                self.settings.preferred_scope = scope.clone();
+                return self.set_search_scope(scope);
+            }
+            SettingsMessage::CalendarShortcut(action) => {
+                let switch = self.update(Message::SetAppMode(AppMode::Calendar));
+                if self.calendar_pop_out_id().is_some() {
+                    return switch;
+                }
+                let calendar = self.update(Message::Calendar(action));
+                return Task::batch([switch, calendar]);
+            }
+            SettingsMessage::VacationPortal(provider) => {
+                let url = match provider.as_str() {
+                    "graph" => "https://outlook.office.com/mail/options/mail/automaticReplies",
+                    "gmail_api" => "https://mail.google.com/mail/#settings/general",
+                    _ => return Task::none(),
+                };
+                crate::ui::reading_pane::open_url_in_browser(url);
+                return Task::none();
+            }
+            SettingsMessage::SignatureStudio(id)
+                if !self.settings.signature_page.waiting
+                    && !self.settings.signature_page.saving
+                    && !self.settings.signature_dirty() =>
+            {
+                return self.open_settings_signature(id);
+            }
             SettingsMessage::Market(action) => return self.market(action),
             SettingsMessage::MarketReady(result) => return self.market_ready(result),
             SettingsMessage::Extension(_) if self.settings.marketplace.busy => return Task::none(),
@@ -1333,6 +1376,11 @@ impl ReadyApp {
         let browse = matches!(
             msg,
             SettingsMessage::SelectTab(crate::ui::settings::Tab::Extensions)
+        );
+        let details = matches!(
+            &msg,
+            SettingsMessage::SelectTab(ui::settings::Tab::Signatures)
+                | SettingsMessage::SignaturePage(ui::settings::SignatureCommand::Account(_))
         );
         let extension_change = matches!(msg, SettingsMessage::Extension(_));
         let (task, event) = self.settings.update(msg);
@@ -1351,6 +1399,9 @@ impl ReadyApp {
             task.map(Message::Settings),
             self.forget_search_history_if_off(),
         ];
+        if details {
+            tasks.push(self.signature_details());
+        }
         if let Some(evt) = event {
             tasks.push(self.handle_settings_event(evt));
         }
@@ -1395,6 +1446,48 @@ impl ReadyApp {
             SettingsEvent::SaveAccountChanges { account_id, params } => {
                 self.handle_save_account_changes(account_id, params)
             }
+            SettingsEvent::SignatureDefault { id, reply, enabled } => {
+                let Some(client) = self.service_client.clone() else {
+                    return Task::done(Message::SignatureOp(
+                        handlers::SignatureResult::UpdatedAck(Err("Service unavailable".into())),
+                    ));
+                };
+                let params = service_api::SignatureUpdateParams {
+                    id,
+                    name: None,
+                    body_html: None,
+                    body_text: None,
+                    is_default: (!reply).then_some(enabled),
+                    is_reply_default: reply.then_some(enabled),
+                };
+                Task::perform(
+                    async move {
+                        client
+                            .update_signature(params)
+                            .await
+                            .map_err(|e| e.to_string())
+                    },
+                    |ack| Message::SignatureOp(handlers::SignatureResult::UpdatedAck(ack)),
+                )
+            }
+            SettingsEvent::TrySignature { account, body } => {
+                let Some(sender) = self.sidebar.accounts.iter().find(|a| a.id == account) else {
+                    return Task::none();
+                };
+                let email = sender.email.clone();
+                let state = pop_out::compose::ComposeState::new(&self.sidebar.accounts)
+                    .with_from(Some(&(account.clone(), email.clone())));
+                let previous = self.inline_compose;
+                let open = self.open_inline_compose(state, ComposeMode::New);
+                let Some(id) = self.inline_compose.filter(|id| Some(*id) != previous) else {
+                    self.settings.signature_page.notice =
+                        Some(t!("settings.prefs.busy").into_owned());
+                    return open;
+                };
+                self.close_settings();
+                let apply = self.set_draft_signature(id, &account, &email, None, Some(body));
+                Task::batch([open, apply, self.show_mail_view()])
+            }
             SettingsEvent::SaveSignature(req) => {
                 handlers::signatures::handle_save_signature(self.service_client.clone(), req)
                     .map(Message::SignatureOp)
@@ -1404,7 +1497,10 @@ impl ReadyApp {
                     Arc::clone(&self.db),
                     self.inline_image_store.clone(),
                     html,
-                    None,
+                    self.settings
+                        .signature_editor
+                        .as_ref()
+                        .map(|editor| (editor.account_id.clone(), String::new())),
                 ),
                 |result| {
                     Message::Settings(
@@ -1571,16 +1667,36 @@ impl ReadyApp {
         match result {
             handlers::SignatureResult::Loaded(Ok(sigs)) => {
                 self.settings.signatures = sigs;
+                self.settings.refresh_signature_selection();
+                self.signature_details()
+            }
+            handlers::SignatureResult::Loaded(Err(_))
+            | handlers::SignatureResult::CreatedAck(Err(_))
+            | handlers::SignatureResult::UpdatedAck(Err(_))
+            | handlers::SignatureResult::DeletedAck(Err(_))
+            | handlers::SignatureResult::ReorderedAck(Err(_)) => {
+                self.settings.signature_page.saving = false;
+                self.settings.signature_page.after_save = None;
+                self.settings.signature_page.notice =
+                    Some(t!("settings.prefs.failed").into_owned());
                 Task::none()
             }
-            handlers::SignatureResult::Loaded(Err(e)) => {
-                log::error!("Failed to load signatures: {e}");
-                Task::none()
-            }
-            handlers::SignatureResult::CreatedAck(_)
-            | handlers::SignatureResult::UpdatedAck(_)
-            | handlers::SignatureResult::DeletedAck(_)
-            | handlers::SignatureResult::ReorderedAck(_) => {
+            ack => {
+                if let handlers::SignatureResult::CreatedAck(Ok(id)) = ack {
+                    self.settings.signature_page.selected = Some(id);
+                }
+                let page = &mut self.settings.signature_page;
+                if page.saving {
+                    page.saving = false;
+                    page.notice = Some(t!("settings.prefs.saved").into_owned());
+                    self.settings.signature_editor = None;
+                    page.source = None;
+                    if let Some(next) = page.after_save.take() {
+                        return handlers::signatures::load_signatures_async(&self.db)
+                            .map(Message::SignatureOp)
+                            .chain(Task::done(Message::Settings(*next)));
+                    }
+                }
                 handlers::signatures::load_signatures_async(&self.db).map(Message::SignatureOp)
             }
         }

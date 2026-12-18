@@ -74,9 +74,7 @@ pub(super) fn composing_tab(state: &Settings) -> Element<'_, SettingsMessage> {
             ),
         ],
     ));
-    col = col.push(proofreading_section(state));
     col = col.push(super::general::sending_section(state));
-    col = col.push(cloud_links_section(state));
     col = col.push(section(
         tr(t!("settings.behavior.recipients")),
         vec![toggle_row(
@@ -101,7 +99,7 @@ pub(super) fn composing_tab(state: &Settings) -> Element<'_, SettingsMessage> {
 
 /// Spelling and grammar: checking while writing, the fixes made as one
 /// types, and the language checked.
-fn proofreading_section(state: &Settings) -> Element<'_, SettingsMessage> {
+pub(super) fn proofreading_section(state: &Settings) -> Element<'_, SettingsMessage> {
     let mut rows = vec![toggle_row(
         tr(t!("settings.behavior.proofread")),
         t!("settings.behavior.proofread_description"),
@@ -142,7 +140,7 @@ fn proofread_language_label(value: &str) -> Option<&'static str> {
     }
 }
 
-fn cloud_links_section(state: &Settings) -> Element<'_, SettingsMessage> {
+pub(super) fn cloud_links_section(state: &Settings) -> Element<'_, SettingsMessage> {
     let mut options: Vec<(service_api::CloudAttachmentHost, String)> = vec![(
         service_api::CloudAttachmentHost::Auto,
         t!("settings.cloud_links.host_auto").into_owned(),

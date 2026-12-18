@@ -27,7 +27,66 @@ impl Component for Settings {
         &mut self,
         message: SettingsMessage,
     ) -> (Task<SettingsMessage>, Option<SettingsEvent>) {
+        use SignatureCommand as Command;
+        if self.active_tab == Tab::Signatures {
+            let leaving = matches!(
+                &message,
+                SettingsMessage::Close
+                    | SettingsMessage::SelectTab(_)
+                    | SettingsMessage::SignatureStudio(_)
+                    | SettingsMessage::SignatureCreate
+                    | SettingsMessage::SignatureEditorImportHtml
+                    | SettingsMessage::SignatureEdit(_)
+                    | SettingsMessage::SignaturePage(
+                        Command::Account(_)
+                            | Command::Duplicate
+                            | Command::Import
+                            | Command::Try
+                            | Command::Default { .. }
+                    )
+            );
+            if self.signature_page.saving
+                || self.signature_page.waiting
+                    && !matches!(
+                        &message,
+                        SettingsMessage::SignatureEditorHtmlPasted(_)
+                            | SettingsMessage::SignatureEditorHtmlImported(_)
+                            | SettingsMessage::SignatureEditorImagePicked(_)
+                    )
+            {
+                return (Task::none(), None);
+            }
+            if matches!(&message,SettingsMessage::SignatureEdit(id) if self.signature_page.selected.as_ref()==Some(id))
+            {
+                return (Task::none(), None);
+            }
+            if leaving && self.signature_dirty() {
+                self.signature_page.deferred = Some(Box::new(message));
+                return (Task::none(), None);
+            }
+            if leaving {
+                self.confirm_delete_signature = None;
+                self.signature_page.choosing = false;
+                self.signature_page.more = false;
+                self.signature_page.notice = None;
+                self.open_select = None;
+            }
+        }
         match message {
+            SettingsMessage::SignatureDetails(request, answer) => {
+                if self.signature_page.request == Some(request) {
+                    self.signature_page.request = None;
+                    match answer {
+                        Ok(details) => self.signature_page.details = details,
+                        Err(error) => self.signature_page.notice = Some(error),
+                    }
+                }
+            }
+            SettingsMessage::FilterSettings(query) => self.settings_filter = query,
+            SettingsMessage::SearchIn(_)
+            | SettingsMessage::CalendarShortcut(_)
+            | SettingsMessage::VacationPortal(_) => {}
+            SettingsMessage::SignaturePage(command) => return self.signature_command(command),
             SettingsMessage::Market(_) | SettingsMessage::MarketReady(_) => {}
             SettingsMessage::Extension(change) => self.extensions.apply(change),
             #[cfg(target_os = "macos")]
@@ -172,11 +231,11 @@ impl Component for Settings {
             SettingsMessage::SignatureEditorSave => {
                 return self.handle_signature_save();
             }
-            // A laid out signature is kept as HTML, images included; a few
-            // styled words fall through and paste as their text.
+            // Resolve embedded mailbox images before inserting the formatted fragment.
             SettingsMessage::SignatureEditorPasteHtml(html)
                 if crate::signature_html::is_laid_out(&html) =>
             {
+                self.signature_page.waiting = true;
                 return (
                     Task::none(),
                     Some(SettingsEvent::ImportPastedSignature(html)),
@@ -210,10 +269,18 @@ impl Component for Settings {
                 return (Task::none(), None);
             }
             SettingsMessage::SignatureDeleteConfirmed(id) => {
+                if self.confirm_delete_signature.as_ref() != Some(&id)
+                    || !self.signature_editor.as_ref().is_some_and(|e| {
+                        e.signature_id.as_ref() == Some(&id)
+                            && e.account_id == self.signature_page.account
+                    })
+                {
+                    return (Task::none(), None);
+                }
                 self.confirm_delete_signature = None;
                 self.active_sheet = None;
                 self.sheet_anim.go_mut(false, Instant::now());
-                self.signature_editor = None;
+                self.signature_page.saving = true;
                 return (Task::none(), Some(SettingsEvent::DeleteSignature(id)));
             }
             SettingsMessage::SignatureDeleteCancelled => {
@@ -890,6 +957,10 @@ impl Settings {
                     return;
                 }
                 self.active_tab = tab;
+                self.open_select = None;
+                if tab == Tab::Signatures {
+                    self.refresh_signature_selection();
+                }
                 self.hovered_help = None;
                 self.active_sheet = None;
                 self.sheet_anim.go_mut(false, Instant::now());
@@ -1201,25 +1272,21 @@ impl Settings {
             }
             SettingsMessage::SignatureStudio(_) => {} // Handled by ReadyApp after package verification.
             SettingsMessage::SignatureEdit(sig_id) => {
-                if let Some(sig) = self.signatures.iter().find(|s| s.id == sig_id) {
-                    self.signature_editor = Some(SignatureEditorState::for_signature(sig));
-                    self.active_sheet = Some(SettingsSheetPage::EditSignature {
-                        signature_id: Some(sig.id.clone()),
-                        account_id: Some(sig.account_id.clone()),
-                    });
-                    self.sheet_anim.go_mut(true, Instant::now());
+                if self
+                    .signatures
+                    .iter()
+                    .any(|s| s.id == sig_id && s.account_id == self.signature_page.account)
+                {
+                    self.signature_page.selected = Some(sig_id);
+                    self.refresh_signature_selection();
                 }
             }
             SettingsMessage::SignatureCreate => {
-                self.signature_editor = Some(SignatureEditorState::blank());
-                self.active_sheet = Some(SettingsSheetPage::EditSignature {
-                    signature_id: None,
-                    account_id: None,
-                });
-                self.sheet_anim.go_mut(true, Instant::now());
+                self.new_signature();
             }
             SettingsMessage::SignatureEditorAccountChanged(account_id) => {
                 if let Some(ref mut editor) = self.signature_editor {
+                    self.signature_page.account = account_id.clone();
                     editor.account_id = account_id;
                     editor.save_error = None;
                     editor.dirty = true;
@@ -1241,8 +1308,19 @@ impl Settings {
                     if matches!(action, rte::Action::Edit(_)) {
                         editor.format_bar.close();
                     }
+                    if matches!(
+                        action,
+                        rte::Action::Edit(_)
+                            | rte::Action::Paste(_)
+                            | rte::Action::Undo
+                            | rte::Action::Redo
+                            | rte::Action::Cut
+                    ) {
+                        editor.dirty = true;
+                        editor.body_changed = true;
+                        self.signature_page.notice = None;
+                    }
                     editor.body_editor.perform(action);
-                    editor.dirty = true;
                 }
             }
             SettingsMessage::SignatureEditorFormatQuery(query) => {
@@ -1255,8 +1333,8 @@ impl Settings {
             }
             SettingsMessage::SignatureEditorPasteHtml(html) => {
                 if let Some(ref mut editor) = self.signature_editor {
-                    let text = rte::html_parse::from_html(&html).flattened_text();
-                    editor.body_editor.perform(rte::Action::Paste(text));
+                    editor.body_editor.insert_html(&html);
+                    editor.body_changed = true;
                     editor.dirty = true;
                 }
             }

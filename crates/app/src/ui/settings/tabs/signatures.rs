@@ -10,198 +10,9 @@ use crate::ui::layout::*;
 use crate::ui::settings::row_widgets::*;
 use crate::ui::settings::types::*;
 use crate::ui::theme;
-use crate::ui::theme::RowPosition;
+
 use crate::ui::widgets;
 use crate::ui::widgets::Tool;
-
-pub(super) fn signatures_tab(state: &Settings) -> Element<'_, SettingsMessage> {
-    column![signature_list_section(state)]
-        .width(Length::Fill.max(SETTINGS_CONTENT_MAX_WIDTH))
-        .into()
-}
-
-fn signature_list_section(state: &Settings) -> Element<'_, SettingsMessage> {
-    if state.managed_accounts.is_empty() {
-        return section(
-            tr(t!("settings.signatures.title")),
-            vec![coming_soon_row(tr(t!("settings.signatures.no_accounts")))],
-        );
-    }
-
-    section(
-        tr(t!("settings.signatures.title")),
-        vec![signatures_section_body(state)],
-    )
-}
-
-/// Section body that merges the signature rows and the trailing
-/// "Add Signature" button into a single block with shared corners,
-/// mirroring the Accounts tab's `accounts_section_body`.
-fn signatures_section_body<'a>(state: &'a Settings) -> RowBuilder<'a> {
-    Box::new(move |outer_position| {
-        let studio = state
-            .extensions
-            .shortcut_label(crate::extension_store::SIGNATURES)
-            .is_some();
-        let n_sigs = state.signatures.len();
-        let internal_n = n_sigs + 1;
-
-        let mut col = column![].width(Length::Fill);
-
-        for (i, sig) in state.signatures.iter().enumerate() {
-            if i > 0 {
-                col = col.push(
-                    iced::widget::rule::horizontal(1).style(theme::RuleClass::Subtle.style()),
-                );
-            }
-            let internal_pos = position_for(i, internal_n);
-            let effective = compose_positions(outer_position, internal_pos);
-            let card = signature_card(sig, &state.managed_accounts, effective, studio);
-            if studio {
-                // Keep the original account controls, clipboard import and deletion reachable.
-                col = col.push(
-                    row![
-                        card,
-                        button(icon::ellipsis().size(ICON_MD))
-                            .padding(PAD_ICON_BTN)
-                            .style(theme::ButtonClass::Action.style())
-                            .on_press(SettingsMessage::SignatureEdit(sig.id.clone()))
-                    ]
-                    .align_y(Alignment::Center),
-                );
-            } else {
-                col = col.push(card);
-            }
-        }
-
-        if n_sigs > 0 {
-            col =
-                col.push(iced::widget::rule::horizontal(1).style(theme::RuleClass::Subtle.style()));
-        }
-
-        let add_internal_pos = position_for(internal_n.saturating_sub(1), internal_n);
-        let add_effective = compose_positions(outer_position, add_internal_pos);
-        col = col.push(add_signature_button(add_effective, studio));
-
-        col.into()
-    })
-}
-
-fn add_signature_button<'a>(position: RowPosition, studio: bool) -> Element<'a, SettingsMessage> {
-    button(
-        container(
-            row![
-                icon::plus().size(ICON_MD).style(text::base),
-                text(t!("settings.signatures.add"))
-                    .size(TEXT_LG)
-                    .style(text::base)
-                    .font(iced::Font {
-                        weight: iced::font::Weight::Bold,
-                        ..crate::font::text()
-                    }),
-            ]
-            .spacing(SPACE_XS)
-            .align_y(Alignment::Center),
-        )
-        .center_x(Length::Fill)
-        .align_y(Alignment::Center),
-    )
-    .on_press(if studio {
-        SettingsMessage::SignatureStudio(None)
-    } else {
-        SettingsMessage::SignatureCreate
-    })
-    .padding(PAD_SETTINGS_ROW)
-    .style(settings_row_style(position))
-    .width(Length::Fill)
-    .height(SETTINGS_ROW_HEIGHT)
-    .into()
-}
-
-fn signature_card<'a>(
-    sig: &'a SignatureEntry,
-    accounts: &'a [ManagedAccount],
-    position: RowPosition,
-    studio: bool,
-) -> Element<'a, SettingsMessage> {
-    let mut left = row![].spacing(SPACE_SM).align_y(Alignment::Center);
-
-    let account = accounts.iter().find(|a| a.id == sig.account_id);
-    if let Some(hex) = account.and_then(|a| a.account_color.as_ref()) {
-        let color = crate::ui::theme::hex_to_color(hex);
-        left = left.push(widgets::color_dot::<SettingsMessage>(color));
-    }
-    let mut identity = column![
-        text(&sig.name)
-            .size(TEXT_LG)
-            .style(text::base)
-            .wrapping(text::Wrapping::None)
-            .ellipsis(text::Ellipsis::End)
-    ]
-    .width(Length::Fill);
-    if let Some(account) = account {
-        identity = identity.push(
-            text(&account.email)
-                .size(TEXT_SM)
-                .style(text::secondary)
-                .wrapping(text::Wrapping::None)
-                .ellipsis(text::Ellipsis::End),
-        );
-    }
-    left = left.push(identity);
-
-    let mut content = row![left].spacing(SPACE_SM).align_y(Alignment::Center);
-
-    if sig.is_default {
-        content = content.push(
-            container(
-                text(t!("settings.signatures.badge_new_messages"))
-                    .size(TEXT_XS)
-                    .style(text::secondary),
-            )
-            .padding(PAD_BADGE)
-            .style(theme::ContainerClass::KeyBadge.style()),
-        );
-    }
-    if sig.is_reply_default {
-        content = content.push(
-            container(
-                text(t!("settings.signatures.badge_replies"))
-                    .size(TEXT_XS)
-                    .style(text::secondary),
-            )
-            .padding(PAD_BADGE)
-            .style(theme::ContainerClass::KeyBadge.style()),
-        );
-    }
-
-    content = content.push(
-        container(
-            icon::chevron_right()
-                .size(ICON_SM)
-                .style(theme::TextClass::Tertiary.style()),
-        )
-        .align_y(Alignment::Center),
-    );
-
-    let sig_id = sig.id.clone();
-    button(
-        container(content)
-            .padding(PAD_SETTINGS_ROW)
-            .width(Length::Fill)
-            .height(SETTINGS_TOGGLE_ROW_HEIGHT)
-            .align_y(Alignment::Center),
-    )
-    .on_press(if studio {
-        SettingsMessage::SignatureStudio(Some(sig_id))
-    } else {
-        SettingsMessage::SignatureEdit(sig_id)
-    })
-    .padding(0)
-    .style(settings_row_style(position))
-    .width(Length::Fill)
-    .into()
-}
 
 pub(super) fn signature_editor_sheet(state: &Settings) -> Element<'_, SettingsMessage> {
     let Some(ref editor) = state.signature_editor else {
@@ -348,21 +159,7 @@ pub(super) fn signature_editor_sheet(state: &Settings) -> Element<'_, SettingsMe
 
 /// The rich text editor, or the rendered preview of a signature kept as
 /// HTML, with the import actions under it.
-fn signature_body(editor: &SignatureEditorState) -> Element<'_, SettingsMessage> {
-    let import_label = if editor.raw_html.is_some() {
-        t!("settings.signatures.replace_html")
-    } else {
-        t!("settings.signatures.import_html")
-    };
-    let actions = row![
-        button(text(import_label).size(TEXT_SM))
-            .on_press(SettingsMessage::SignatureEditorImportHtml)
-            .padding(PAD_ICON_BTN)
-            .style(theme::ButtonClass::Secondary.style())
-    ]
-    .spacing(SPACE_XS)
-    .align_y(Alignment::Center);
-
+pub(super) fn signature_body(editor: &SignatureEditorState) -> Element<'_, SettingsMessage> {
     let body: Element<'_, SettingsMessage> = if editor.raw_html.is_some() {
         container(crate::ui::mail_body::view(
             Some(&editor.preview),
@@ -396,7 +193,7 @@ fn signature_body(editor: &SignatureEditorState) -> Element<'_, SettingsMessage>
         .into()
     };
 
-    let mut content = column![body, actions].spacing(SPACE_XS);
+    let mut content = column![body].spacing(SPACE_XS);
     if let Some(error) = editor.import_error.as_deref() {
         content = content.push(text(error).size(TEXT_SM).style(text::danger));
     }
@@ -489,6 +286,16 @@ fn signature_formatting_toolbar<'a>(
     // Same order as the message toolbar: the last ones fold into the "more"
     // panel when the sheet is too narrow, so the bar holds on one line.
     let tools = vec![
+        Tool::icon(
+            icon::undo,
+            t!("settings.prefs.undo"),
+            SettingsMessage::SignatureEditorAction(RteAction::Undo),
+        ),
+        Tool::icon(
+            icon::redo,
+            t!("settings.prefs.redo"),
+            SettingsMessage::SignatureEditorAction(RteAction::Redo),
+        ),
         bar.font,
         bar.size,
         inline_tool(icon::bold, t!("compose.format.bold"), InlineStyle::BOLD),
@@ -507,6 +314,11 @@ fn signature_formatting_toolbar<'a>(
         list_tool(icon::list, t!("compose.format.bulleted_list"), false),
         list_tool(icon::list_ordered, t!("compose.format.numbered_list"), true),
         bar.alignment,
+        Tool::icon(
+            icon::link,
+            t!("compose.insert_link"),
+            SettingsMessage::SignaturePage(SignatureCommand::Link),
+        ),
         Tool::icon(
             icon::image,
             t!("compose.format.image"),

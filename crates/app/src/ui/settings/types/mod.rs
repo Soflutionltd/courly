@@ -38,6 +38,19 @@ pub enum LanguageWork {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
+    Profiles,
+    Vacation,
+    Junk,
+    Calendar,
+    Events,
+    Work,
+    Day,
+    Storage,
+    System,
+    Search,
+    Spelling,
+    Privacy,
+
     Extensions,
     Accounts,
     Appearance,
@@ -62,50 +75,84 @@ impl Tab {
     /// Sidebar sections in display order, each with its header label key.
     pub(super) const GROUPS: &[(&'static str, &'static [Tab])] = &[
         (
-            "settings.tabs.general",
+            "settings.prefs.quick",
             &[
                 Tab::Accounts,
+                Tab::Profiles,
                 Tab::Appearance,
                 Tab::Notifications,
                 Tab::Ai,
-                Tab::Assistants,
-                Tab::Extensions,
-                Tab::Translator,
-                Tab::Shortcuts,
             ],
         ),
         (
             "settings.tabs.mail",
             &[
-                Tab::Layout,
                 Tab::Reading,
+                Tab::Layout,
+                Tab::Vacation,
                 Tab::Composing,
                 Tab::Signatures,
-                Tab::Labels,
+                Tab::Junk,
                 Tab::Rules,
             ],
         ),
         (
-            "settings.tabs.data",
-            &[Tab::Sync, Tab::People, Tab::Migration, Tab::About],
+            "settings.prefs.calendar",
+            &[Tab::Calendar, Tab::Events, Tab::Work, Tab::Day],
+        ),
+        (
+            "settings.prefs.tools",
+            &[
+                Tab::Extensions,
+                Tab::Assistants,
+                Tab::Translator,
+                Tab::People,
+            ],
+        ),
+        (
+            "settings.tabs.general",
+            &[
+                Tab::Labels,
+                Tab::Storage,
+                Tab::System,
+                Tab::Shortcuts,
+                Tab::Search,
+                Tab::Sync,
+                Tab::Spelling,
+                Tab::Migration,
+                Tab::About,
+                Tab::Privacy,
+            ],
         ),
     ];
 
     pub(super) fn label(self) -> &'static str {
         super::row_widgets::tr(match self {
+            Tab::Profiles => t!("settings.prefs.Profiles"),
+            Tab::Vacation => t!("settings.prefs.Vacation"),
+            Tab::Junk => t!("settings.prefs.Junk"),
+            Tab::Calendar => t!("settings.prefs.Calendar"),
+            Tab::Events => t!("settings.prefs.Events"),
+            Tab::Work => t!("settings.prefs.Work"),
+            Tab::Day => t!("settings.prefs.Day"),
+            Tab::Storage => t!("settings.prefs.Storage"),
+            Tab::System => t!("settings.prefs.System"),
+            Tab::Search => t!("settings.prefs.Search"),
+            Tab::Spelling => t!("settings.prefs.Spelling"),
+            Tab::Privacy => t!("settings.prefs.Privacy"),
             Tab::Accounts => t!("settings.tabs.accounts"),
             Tab::Appearance => t!("settings.tabs.appearance"),
-            Tab::Notifications => t!("settings.tabs.notifications"),
+            Tab::Notifications => t!("settings.prefs.sounds"),
             Tab::Ai => t!("settings.tabs.ai"),
             Tab::Extensions => t!("ext.title"),
             Tab::Assistants => t!("settings.tabs.assistants"),
             Tab::Translator => t!("settings.tabs.translator"),
             Tab::Shortcuts => t!("settings.tabs.shortcuts"),
-            Tab::Layout => t!("settings.tabs.layout"),
+            Tab::Layout => t!("settings.prefs.list"),
             Tab::Reading => t!("settings.tabs.reading"),
             Tab::Composing => t!("settings.tabs.composing"),
             Tab::Signatures => t!("settings.tabs.signatures"),
-            Tab::Labels => t!("settings.tabs.labels"),
+            Tab::Labels => t!("settings.prefs.categories"),
             Tab::Rules => t!("settings.tabs.rules"),
             Tab::Sync => t!("settings.tabs.sync"),
             Tab::People => t!("settings.tabs.people"),
@@ -117,6 +164,18 @@ impl Tab {
     pub(super) fn icon(self) -> iced::widget::Text<'static> {
         use crate::icon;
         match self {
+            Tab::Profiles => icon::users(),
+            Tab::Vacation => icon::mail_check(),
+            Tab::Junk => icon::shield(),
+            Tab::Calendar => icon::calendar(),
+            Tab::Events => icon::calendar_plus(),
+            Tab::Work => icon::clock(),
+            Tab::Day => icon::sun(),
+            Tab::Storage => icon::archive(),
+            Tab::System => icon::settings(),
+            Tab::Search => icon::search(),
+            Tab::Spelling => icon::pencil(),
+            Tab::Privacy => icon::shield(),
             Tab::Accounts => icon::users(),
             Tab::Appearance => icon::palette(),
             Tab::Notifications => icon::bell(),
@@ -386,9 +445,12 @@ pub struct Subscription {
 
 pub struct Settings {
     pub extension_save_failed: bool,
-    pub marketplace:crate::extension_store::Market,
+    pub marketplace: crate::extension_store::Market,
     pub extensions: crate::ui::side_panel::extensions::Registry,
     pub active_tab: Tab,
+    pub settings_filter: String,
+    pub preferred_scope: crate::ui::search_scope::SearchScopeChoice,
+    pub signature_page: SignaturePage,
     #[cfg(target_os = "macos")]
     pub(crate) default_mail: crate::default_mail::Status,
     pub open_select: Option<SelectField>,
@@ -927,9 +989,12 @@ impl Default for Settings {
         };
         Self {
             extension_save_failed: false,
-            marketplace:Default::default(),
+            marketplace: Default::default(),
             extensions: Default::default(),
             active_tab: Tab::Accounts,
+            settings_filter: String::new(),
+            preferred_scope: Default::default(),
+            signature_page: Default::default(),
             #[cfg(target_os = "macos")]
             default_mail: crate::default_mail::Status::default(),
             open_select: None,

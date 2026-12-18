@@ -14,25 +14,39 @@ use crate::ui::widgets;
 mod accounts;
 mod ai;
 mod assistants;
+mod backup;
 mod behavior;
 mod contacts;
 mod general;
 mod groups;
 mod import;
 mod labels;
-mod backup;
 mod migration;
 mod people;
+mod preferences;
 mod reference;
 mod rules;
+mod signature_page;
 mod signatures;
 #[path = "theme.rs"]
 mod theme_panel;
 mod translator;
 
 pub(super) fn settings_view(state: &Settings) -> Element<'_, SettingsMessage> {
-    let nav = tab_nav(state.active_tab);
+    let nav = tab_nav(state);
     let content = match state.active_tab {
+        Tab::Profiles
+        | Tab::Vacation
+        | Tab::Calendar
+        | Tab::Events
+        | Tab::Work
+        | Tab::Day
+        | Tab::Storage
+        | Tab::System
+        | Tab::Search
+        | Tab::Spelling => preferences::panel(state),
+        Tab::Privacy => general::privacy_tab(state),
+        Tab::Junk => general::junk_tab(state),
         Tab::Extensions => crate::ui::side_panel::extensions::settings(state),
         Tab::Accounts => accounts::accounts_tab(state),
         Tab::Appearance => theme_panel::theme_tab(state),
@@ -44,7 +58,7 @@ pub(super) fn settings_view(state: &Settings) -> Element<'_, SettingsMessage> {
         Tab::Layout => general::layout_tab(state),
         Tab::Reading => general::reading_tab(state),
         Tab::Composing => behavior::composing_tab(state),
-        Tab::Signatures => signatures::signatures_tab(state),
+        Tab::Signatures => signature_page::signatures_tab(state),
         Tab::Labels => labels::labels_tab(state),
         Tab::Rules => rules::rules_tab(state),
         Tab::Sync => general::sync_tab(state),
@@ -174,6 +188,35 @@ pub(super) fn settings_view(state: &Settings) -> Element<'_, SettingsMessage> {
         content_area.into()
     };
 
+    let main_content = if state.signature_page.deferred.is_some() {
+        use SignatureCommand as Command;
+        crate::ui::modal_overlay::modal_overlay(
+            main_content,
+            alert_dialog(
+                t!("settings.prefs.draft"),
+                t!("settings.prefs.leave"),
+                vec![
+                    DialogAction::suggested(
+                        t!("settings.signatures.save"),
+                        SettingsMessage::SignaturePage(Command::SaveAndContinue),
+                    ),
+                    DialogAction::destructive(
+                        t!("settings.common.discard"),
+                        SettingsMessage::SignaturePage(Command::Discard),
+                    ),
+                    DialogAction::default_action(
+                        t!("settings.common.cancel"),
+                        SettingsMessage::SignaturePage(Command::Cancel),
+                    ),
+                ],
+                None,
+            ),
+            crate::ui::modal_overlay::ModalSurface::Modal,
+            SettingsMessage::Noop,
+        )
+    } else {
+        main_content
+    };
     row![
         nav,
         iced::widget::rule::vertical(1).style(theme::RuleClass::SidebarDivider.style()),
@@ -218,8 +261,11 @@ fn delete_account_dialog(account_id: &str) -> Element<'_, SettingsMessage> {
     )
 }
 
-fn tab_nav(active: Tab) -> Element<'static, SettingsMessage> {
-    let mut col = column![].spacing(SPACE_XXS).width(SETTINGS_NAV_WIDTH);
+fn tab_nav(state: &Settings) -> Element<'_, SettingsMessage> {
+    let active = state.active_tab;
+    let mut col = column![]
+        .spacing(SPACE_XXS)
+        .width(SETTINGS_NAV_WIDTH.max(220.0));
 
     col = col.push(widgets::nav_button(
         Some(icon::arrow_left()),
@@ -231,24 +277,76 @@ fn tab_nav(active: Tab) -> Element<'static, SettingsMessage> {
     ));
     col = col.push(Space::new().height(SPACE_XS));
 
+    col = col.push(
+        iced::widget::text_input(tr(t!("settings.prefs.filter")), &state.settings_filter)
+            .id("settings-filter")
+            .size(TEXT_MD)
+            .padding(8)
+            .on_input(SettingsMessage::FilterSettings),
+    );
+    let query = state.settings_filter.trim().to_lowercase();
+    let mut list = column![].spacing(SPACE_XXS).width(Length::Fill);
+    let mut found = false;
     for (header, tabs) in Tab::GROUPS {
-        col = col.push(widgets::section_header(tr(t!(*header))));
-        for tab in *tabs {
-            col = col.push(widgets::nav_button(
-                Some(tab.icon()),
-                tab.label(),
-                *tab == active,
-                widgets::NavSize::Regular,
-                None,
-                SettingsMessage::SelectTab(*tab),
-            ));
+        let title = tr(t!(*header));
+        let mut group = false;
+        for &tab in *tabs {
+            if !title.to_lowercase().contains(&query)
+                && !tab.label().to_lowercase().contains(&query)
+            {
+                continue;
+            }
+            if !group {
+                list = list.push(widgets::section_header(title));
+                group = true;
+                found = true;
+            }
+            let tint = match tab {
+                Tab::Calendar | Tab::Day | Tab::Events | Tab::Work => iced::color!(0x208363),
+                Tab::Notifications => iced::color!(0xcf5837),
+                Tab::Appearance | Tab::System | Tab::Sync => iced::color!(0x087d98),
+                _ if *header == "settings.tabs.mail" => iced::color!(0x6759c9),
+                _ => iced::color!(0x3575cf),
+            };
+            let glyph = container(tab.icon().size(14).color(iced::Color::WHITE))
+                .center_x(21)
+                .center_y(21)
+                .style(move |_| container::Style {
+                    background: Some(tint.into()),
+                    border: iced::border::rounded(5),
+                    ..Default::default()
+                });
+            list = list.push(
+                button(
+                    row![glyph, text(tab.label()).size(TEXT_MD).width(Length::Fill)]
+                        .spacing(9)
+                        .align_y(Alignment::Center),
+                )
+                .padding([6, 8])
+                .width(Length::Fill)
+                .style(
+                    theme::ButtonClass::Nav {
+                        active: tab == active,
+                    }
+                    .style(),
+                )
+                .on_press(SettingsMessage::SelectTab(tab)),
+            );
         }
     }
-
+    if !found {
+        list = list.push(
+            text(t!("settings.prefs.empty"))
+                .size(TEXT_MD)
+                .style(text::secondary),
+        );
+    }
     container(
-        scrollable(col)
-            .spacing(SCROLLBAR_SPACING)
-            .height(Length::Fill),
+        col.push(
+            scrollable(list)
+                .spacing(SCROLLBAR_SPACING)
+                .height(Length::Fill),
+        ),
     )
     .padding(PAD_SIDEBAR)
     .height(Length::Fill)

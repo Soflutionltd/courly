@@ -575,21 +575,6 @@ fn input_row_inner<'a>(
     })
 }
 
-pub(super) fn coming_soon_row<'a>(feature: &'a str) -> RowBuilder<'a> {
-    Box::new(move |_pos| {
-        container(
-            text(t!("settings.common.coming_soon", feature = feature))
-                .size(TEXT_LG)
-                .style(theme::TextClass::Tertiary.style()),
-        )
-        .padding(PAD_SETTINGS_ROW)
-        .width(Length::Fill)
-        .height(SETTINGS_ROW_HEIGHT)
-        .align_y(Alignment::Center)
-        .into()
-    })
-}
-
 /// A row with a label on the left (50%) and an optional icon + slider on the right (50%).
 /// No hover effect - only direct slider interaction. The slider has a strong snap toward `default`.
 // TODO(refactor): introduce a `SliderRow` builder struct - 9 args.

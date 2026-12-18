@@ -391,6 +391,11 @@ impl Editor {
                 if let Some(account) = self.accounts.iter().find(|a| a.id == self.draft.account) {
                     self.replace(Draft::new(account));
                     self.draft.name = tr("New signature", "Nouvelle signature").to_owned();
+                    if self.from_settings {
+                        self.tab = 3;
+                        self.right = true;
+                        self.compact_left = false;
+                    }
                 }
             }
             Next::Account(id) => {
@@ -431,7 +436,7 @@ impl Editor {
         }
         self.render = surface::generation();
         self.inline_frame = None;
-        self.render_now(self.render)
+        Task::batch([self.render_now(self.render), self.next_preview()])
     }
     fn media_target(&self, key: &'static str) -> files::MediaTarget {
         let (width, zoom) = self.dimensions();
@@ -1372,6 +1377,56 @@ impl ReadyApp {
             move |answer| dispatch(Action::Loaded(session, answer)),
         )
     }
+    pub(crate) fn signature_details(&mut self) -> Task<Message> {
+        use crate::ui::settings::{SettingsMessage, SignatureDetail, Tab};
+        if !self.show_settings
+            || self.settings.active_tab != Tab::Signatures
+            || self
+                .settings
+                .extensions
+                .shortcut_label(SIGNATURES)
+                .is_none()
+        {
+            return Task::none();
+        }
+        let Some(client) = self.service_client.clone() else {
+            return Task::none();
+        };
+        let Some(account) = self.settings.signature_account() else {
+            return Task::none();
+        };
+        let sender = Account {
+            id: account.id.clone(),
+            email: account.email.clone(),
+            name: account.display_name.clone().unwrap_or_default(),
+        };
+        let request = uuid::Uuid::new_v4();
+        self.settings.signature_page.request = Some(request);
+        let db = Arc::clone(&self.db);
+        Task::perform(
+            async move {
+                let entries = load(db, client, vec![sender]).await?;
+                Ok(entries
+                    .into_iter()
+                    .filter_map(|entry| {
+                        let thumbnail = ["photo", "logo", "banner"]
+                            .iter()
+                            .find_map(|field| document::asset_bytes(entry.design.get(field)))
+                            .map(iced::widget::image::Handle::from_bytes);
+                        Some((
+                            entry.id?,
+                            SignatureDetail {
+                                folder: entry.design.get("folder").trim().to_owned(),
+                                thumbnail,
+                            },
+                        ))
+                    })
+                    .collect())
+            },
+            move |answer| Message::Settings(SettingsMessage::SignatureDetails(request, answer)),
+        )
+    }
+
     pub(crate) fn open_settings_signature(&mut self, id: Option<String>) -> Task<Message> {
         let account = if let Some(ref key) = id {
             let Some(sig) = self.settings.signatures.iter().find(|sig| &sig.id == key) else {
@@ -1382,8 +1437,14 @@ impl ReadyApp {
         } else {
             let Some(account) = self
                 .sidebar
-                .selected_account_index()
-                .and_then(|i| self.sidebar.accounts.get(i))
+                .accounts
+                .iter()
+                .find(|a| a.id == self.settings.signature_page.account)
+                .or_else(|| {
+                    self.sidebar
+                        .selected_account_index()
+                        .and_then(|i| self.sidebar.accounts.get(i))
+                })
                 .or_else(|| self.sidebar.accounts.first())
             else {
                 return Task::none();
@@ -1560,6 +1621,13 @@ impl ReadyApp {
             && matches!(action, Action::Discard)
             && (editor.pending.is_none() || matches!(editor.pending, Some(Next::Close)))
         {
+            if editor.from_settings {
+                self.settings.signature_page.account = editor.draft.account.clone();
+                self.settings.signature_page.selected = editor.draft.id.clone();
+                self.settings.signature_page.choosing = false;
+                self.settings.signature_page.more = false;
+                self.show_settings = true;
+            }
             self.side_panel.studio = Studio::default();
             self.side_panel.library_open = false;
             return crate::handlers::signatures::load_signatures_async(&self.db)

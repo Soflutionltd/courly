@@ -252,6 +252,11 @@ pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> 
                 health: Default::default(),
             })
             .collect();
+        settings.signatures[0].is_default = true;
+        settings.signatures[0].is_reply_default = true;
+        settings.signatures[0].body_html =
+            "<p>Bien cordialement,</p><p><strong>Clara Marin</strong><br>Architecte</p>".into();
+        settings.refresh_signature_selection();
         settings.extensions.templates = crate::ui::side_panel::extensions::Status::Enabled;
         for raw in [
             include_str!("../../../../extensions/templates/manifest.json"),

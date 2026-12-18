@@ -15,6 +15,18 @@ pub struct SignatureEntry {
     pub is_reply_default: bool,
 }
 
+impl SignatureEntry {
+    pub fn revision(&self) -> ([u8; 32], String, bool, bool) {
+        use sha2::Digest;
+        (
+            sha2::Sha256::digest(self.body_html.as_bytes()).into(),
+            self.name.clone(),
+            self.is_default,
+            self.is_reply_default,
+        )
+    }
+}
+
 /// Request to save a signature, emitted upward to the App for DB persistence.
 #[derive(Debug, Clone)]
 pub struct SignatureSaveRequest {
@@ -49,6 +61,8 @@ pub struct SignatureEditorState {
     pub is_reply_default: bool,
     /// Whether fields have been modified since opening the editor.
     pub dirty: bool,
+    pub body_changed: bool,
+    pub original: Option<([u8; 32], String, bool, bool)>,
 }
 
 impl SignatureEditorState {
@@ -66,19 +80,22 @@ impl SignatureEditorState {
             is_default: false,
             is_reply_default: false,
             dirty: false,
+            body_changed: false,
+            original: None,
         }
     }
 
     pub fn for_signature(sig: &SignatureEntry) -> Self {
         let mut editor = Self {
             signature_id: Some(sig.id.clone()),
+            original: Some(sig.revision()),
             account_id: sig.account_id.clone(),
             name: UndoableText::with_initial(&sig.name),
             is_default: sig.is_default,
             is_reply_default: sig.is_reply_default,
             ..Self::blank()
         };
-        editor.set_body(sig.body_html.clone());
+        editor.set_body(rte::mail_html::strip_route(&sig.body_html).to_owned());
         editor
     }
 
@@ -170,5 +187,113 @@ mod tests {
         let editor = editor_for(body_html);
         assert_eq!(editor.raw_html.as_deref(), Some(body_html));
         assert_eq!(editor.body_html(), body_html);
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum SignatureCommand {
+    Link,
+    LinkText(String),
+    LinkUrl(String),
+    InsertLink,
+    Choose,
+    Account(String),
+    Default {
+        account: String,
+        reply: bool,
+        id: String,
+    },
+    Duplicate,
+    Import,
+    Source,
+    SourceEdit(iced::widget::text_editor::Action),
+    Mobile(bool),
+    Copy,
+    Try,
+    More,
+    Cancel,
+    Discard,
+    SaveAndContinue,
+}
+
+#[derive(Debug, Clone)]
+pub struct SignatureDetail {
+    pub folder: String,
+    pub thumbnail: Option<iced::widget::image::Handle>,
+}
+
+#[derive(Default, Debug)]
+pub struct SignaturePage {
+    pub account: String,
+    pub selected: Option<String>,
+    pub details: std::collections::BTreeMap<String, SignatureDetail>,
+    pub request: Option<uuid::Uuid>,
+    pub choosing: bool,
+    pub mobile: bool,
+    pub more: bool,
+    pub link: Option<(String, String)>,
+    pub saving: bool,
+    pub waiting: bool,
+    pub notice: Option<String>,
+    pub source: Option<iced::widget::text_editor::Content>,
+    pub deferred: Option<Box<super::SettingsMessage>>,
+    pub after_save: Option<Box<super::SettingsMessage>>,
+}
+
+impl super::Settings {
+    pub fn signature_account(&self) -> Option<&super::ManagedAccount> {
+        self.managed_accounts
+            .iter()
+            .find(|a| a.id == self.signature_page.account)
+            .or_else(|| self.managed_accounts.first())
+    }
+    pub fn signature_dirty(&self) -> bool {
+        self.signature_editor.as_ref().is_some_and(|e| e.dirty)
+    }
+    pub fn refresh_signature_selection(&mut self) {
+        if self.active_tab != super::Tab::Signatures
+            || self.signature_dirty()
+            || self.signature_page.saving
+            || self.signature_page.waiting
+        {
+            return;
+        }
+        let Some(account) = self.signature_account().map(|a| a.id.clone()) else {
+            self.signature_editor = None;
+            return;
+        };
+        let selected = self
+            .signatures
+            .iter()
+            .filter(|s| s.account_id == account)
+            .max_by_key(|s| {
+                (
+                    Some(&s.id) == self.signature_page.selected.as_ref(),
+                    s.is_default,
+                    s.is_reply_default,
+                )
+            });
+        self.signature_page.account = account;
+        self.signature_page.selected = selected.map(|s| s.id.clone());
+        self.signature_editor = selected.map(SignatureEditorState::for_signature);
+        self.signature_page.source = None;
+        self.signature_page.more = false;
+        self.signature_page.link = None;
+        self.confirm_delete_signature = None;
+        self.open_select = None;
+    }
+    pub fn signature_output(&self) -> Option<String> {
+        let editor = self.signature_editor.as_ref()?;
+        if let Some(code) = &self.signature_page.source {
+            return Some(code.text());
+        }
+        if !editor.body_changed
+            && let Some(original) = self.signatures.iter().find(|s| {
+                Some(&s.id) == editor.signature_id.as_ref() && s.account_id == editor.account_id
+            })
+        {
+            return Some(rte::mail_html::strip_route(&original.body_html).to_owned());
+        }
+        Some(editor.body_html())
     }
 }
