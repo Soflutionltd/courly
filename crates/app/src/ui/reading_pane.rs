@@ -2444,6 +2444,9 @@ fn held_send_view(held: &HeldSendPreview) -> Element<'_, ReadingPaneMessage> {
             .padding(PAD_BODY)
             .width(Length::Fill),
     )
+    .direction(iced::widget::scrollable::Direction::Vertical(
+        iced::widget::scrollable::Scrollbar::hidden(),
+    ))
     .height(Length::Fill);
     container(column![header, body].spacing(SPACE_MD))
         .padding(PAD_CONTENT)

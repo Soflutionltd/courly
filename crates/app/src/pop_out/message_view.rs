@@ -763,6 +763,9 @@ fn message_view_body<'a>(
     // Inner scrollable wraps just the text so the body card itself can fill
     // the leftover window height while overflowing text scrolls in place.
     let scrollable_text = scrollable(body_content)
+        .direction(iced::widget::scrollable::Direction::Vertical(
+            iced::widget::scrollable::Scrollbar::hidden(),
+        ))
         .spacing(SCROLLBAR_SPACING)
         .width(Length::Fill)
         .height(Length::Fill);

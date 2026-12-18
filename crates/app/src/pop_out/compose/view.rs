@@ -888,6 +888,9 @@ fn compose_body<'a>(
         bottom: SPACE_XS,
         left: SPACE_SM,
     }))
+    .direction(iced::widget::scrollable::Direction::Vertical(
+        iced::widget::scrollable::Scrollbar::hidden(),
+    ))
     .width(Length::Fill)
     .height(Length::Fill)
     .into()
