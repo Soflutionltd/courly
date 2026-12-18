@@ -766,7 +766,10 @@ fn content<'a>(
                 );
         }
         body = body.push(title.spacing(SPACE_XS));
-        if let Some(note) = &market_state.note {
+        // The title already reports a successful catalog check.
+        if let Some(note) = &market_state.note
+            && (market_state.catalog.is_none() || note != t!("ext.checked").as_ref())
+        {
             body = body.push(text(note).size(TEXT_MD));
         }
         if settings.extension_save_failed {
