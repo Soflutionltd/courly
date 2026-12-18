@@ -187,7 +187,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         ComposeMessage::BccTokenInput(inner) => {
             handle_recipient_token_input(state, RecipientField::Bcc, inner);
         }
-        ComposeMessage::Send => {
+        ComposeMessage::Send | ComposeMessage::SendAndArchive => {
             let has_recipients = !state.to.tokens.is_empty()
                 || !state.cc.tokens.is_empty()
                 || !state.bcc.tokens.is_empty();
@@ -199,6 +199,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             state.status = Some(t!("compose.send_not_wired").into_owned());
         }
         ComposeMessage::DismissSendCheck => {
+            state.archive_after_send = None;
             state.scheduling = None;
             state.send_check_warnings.clear();
         }

@@ -364,6 +364,9 @@ pub use types::SendIntent;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SendWireMessage {
+    /// Local follow-up, never sent as part of the email.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_after_send: Option<ArchiveAfterSend>,
     pub draft_id: String,
     pub from: String,
     pub to: Vec<String>,
@@ -384,6 +387,14 @@ pub struct SendWireMessage {
     /// Ask the recipients for a read receipt. Absent means no.
     #[serde(default)]
     pub request_read_receipt: bool,
+}
+
+/// The original conversation can belong to a different account than the sender.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchiveAfterSend {
+    pub plan_id: PlanId,
+    pub account_id: String,
+    pub thread_id: String,
 }
 
 /// Per-attachment metadata carried over the wire. The bytes themselves
@@ -757,6 +768,7 @@ mod tests {
             send_id: PlanId::new_v7(),
             from_account_id: "acc-1".into(),
             message: SendWireMessage {
+                archive_after_send: None,
                 draft_id: "draft-9".into(),
                 from: "Alice <alice@example.com>".into(),
                 to: vec!["bob@example.com".into()],
@@ -790,6 +802,19 @@ mod tests {
         let json = serde_json::to_value(&req).expect("serialize");
         let recovered: SendWireRequest = serde_json::from_value(json).expect("deserialize");
         assert_eq!(req, recovered);
+        let mut reply = req;
+        reply.message.intent = SendIntent::Reply;
+        reply.message.thread_id = Some("thread".into());
+        reply.message.archive_after_send = Some(ArchiveAfterSend {
+            plan_id: PlanId::new_v7(),
+            account_id: "source".into(),
+            thread_id: "thread".into(),
+        });
+        let serialized = serde_json::to_value(&reply).expect("reply");
+        assert_eq!(
+            reply,
+            serde_json::from_value(serialized).expect("restore reply")
+        );
     }
 
     /// A request written before delivery existed attaches every file.

@@ -4057,6 +4057,7 @@ mod tests {
             send_id: PlanId::new_v7(),
             from_account_id: "acc-1".into(),
             message: crate::action::SendWireMessage {
+                archive_after_send: None,
                 draft_id: "d".into(),
                 from: "a@b".into(),
                 to: vec!["c@d".into()],
@@ -4091,6 +4092,7 @@ mod tests {
             send_id: PlanId::new_v7(),
             from_account_id: "acc-1".into(),
             message: crate::action::SendWireMessage {
+                archive_after_send: None,
                 draft_id: "d".into(),
                 from: "a@b".into(),
                 to: vec!["c@d".into()],
@@ -4127,6 +4129,7 @@ mod tests {
             send_id: PlanId::new_v7(),
             from_account_id: "acc-1".into(),
             message: SendWireMessage {
+                archive_after_send: None,
                 draft_id: "draft-9".into(),
                 from: "Alice <alice@example.com>".into(),
                 to: vec!["bob@example.com".into()],

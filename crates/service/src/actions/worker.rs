@@ -333,7 +333,7 @@ async fn drain_send_jobs(
                 return;
             }
         };
-        if let Err(error) = run_send(ctx, sync_runtime, out_tx, &job, app_data_dir).await {
+        if let Err(error) = run_send(ctx, sync_runtime, out_tx, &job, app_data_dir, owner).await {
             log::warn!(
                 "action worker: send job {:?} failed at worker layer: {error}",
                 job.job_id,
@@ -390,12 +390,14 @@ async fn run_send(
     out_tx: &mpsc::Sender<Vec<u8>>,
     job: &LeasedQuietJob,
     app_data_dir: &std::path::Path,
+    owner: &[u8; 16],
 ) -> Result<(), String> {
     use crate::handlers::JournaledSend;
 
     let payload: JournaledSend = serde_json::from_slice(&job.payload)
         .map_err(|e| format!("deserialize JournaledSend: {e}"))?;
     let send_id = payload.send_id;
+    let archive = payload.message.archive_after_send.clone();
     let scheduled_at = payload.message.scheduled_at.or(payload.scheduled_at);
 
     // Read each vault file's bytes synchronously inside spawn_blocking
@@ -444,14 +446,37 @@ async fn run_send(
     let summary_blob =
         serde_json::to_vec(&summary).map_err(|e| format!("serialize PlanSummary: {e}"))?;
     let job_id_bytes = job.job_id;
-    if let Err(error) = ctx
+    let archive = archive.filter(|_| should_archive(&outcome, scheduled_at.is_some()));
+    let archive_id = archive.as_ref().map(|target| target.plan_id);
+    // Finish the send before attempting the follow-up. A failed archive
+    // must never turn a delivered message into a retryable send. Use one
+    // blocking write so closing the window cannot cancel between the two.
+    let recorded = ctx
         .write_db
-        .with_write(move |conn| finalize_job(conn, &job_id_bytes, status, &summary_blob))
-        .await
-    {
-        // The provider outcome is already known. Do not turn a journal
-        // write failure into a delivery failure or re-submit the message.
-        log::error!("Failed to record send outcome: {error}");
+        .with_write(move |conn| {
+            finalize_job(conn, &job_id_bytes, status, &summary_blob)?;
+            if let Some(target) = archive {
+                let operation = db::db::action_journal::PlanOpInsert {
+                    operation_id: 0,
+                    ordinal: 0,
+                    thread_id: target.thread_id,
+                    message_ids: None,
+                    operation_blob: serde_json::to_vec(&WireMailOperation::Archive)
+                        .map_err(|error| error.to_string())?,
+                };
+                db::db::action_journal::insert_mail_plan(
+                    conn,
+                    target.plan_id.0.as_bytes(),
+                    &target.account_id,
+                    false,
+                    &[operation],
+                )?;
+            }
+            Ok(())
+        })
+        .await;
+    if let Err(error) = &recorded {
+        log::error!("Could not record send outcome or follow-up: {error}");
     }
 
     crate::send_vault::cleanup_vault_dir(app_data_dir, &send_id);
@@ -462,7 +487,60 @@ async fn run_send(
         service_generation: 0,
     };
     send_must_deliver_notification(out_tx, &Notification::ActionCompleted(completion)).await;
+    if let Some(plan_id) = archive_id {
+        if recorded.is_ok() {
+            drain_one_pass(ctx, sync_runtime, out_tx, owner).await;
+        } else {
+            let (_, result) = action_outcome_to_wire(ActionOutcome::Failed {
+                error: ActionError::db("Could not queue archive".to_owned()),
+            });
+            send_must_deliver_notification(
+                out_tx,
+                &Notification::OperationOutcome(OperationOutcome {
+                    plan_id,
+                    operation_id: OperationId(0),
+                    result,
+                    service_generation: 0,
+                }),
+            )
+            .await;
+            let summary = PlanSummary {
+                total: 1,
+                local_only: 0,
+                remote_succeeded: 0,
+                remote_failed: 1,
+                conflicts: 0,
+                send_uncertain: false,
+            };
+            send_must_deliver_notification(
+                out_tx,
+                &Notification::ActionCompleted(ActionCompleted {
+                    plan_id,
+                    summary,
+                    service_generation: 0,
+                }),
+            )
+            .await;
+        }
+    }
     Ok(())
+}
+
+fn should_archive(outcome: &ActionOutcome, scheduled: bool) -> bool {
+    !scheduled && matches!(outcome, ActionOutcome::Success)
+}
+
+#[test]
+fn archive_requires_a_confirmed_unscheduled_delivery() {
+    assert!(should_archive(&ActionOutcome::Success, false));
+    assert!(!should_archive(&ActionOutcome::Success, true));
+    assert!(!should_archive(&ActionOutcome::NoOp, false));
+    assert!(!should_archive(
+        &ActionOutcome::Failed {
+            error: ActionError::db("send failed".to_owned())
+        },
+        false
+    ));
 }
 
 /// Read attachment bytes from the vault and assemble a `SendRequest`

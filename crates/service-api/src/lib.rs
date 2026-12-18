@@ -46,11 +46,11 @@ pub use account::{
     VerifyAccountAck, VerifyAccountParams, VerifyFailureReason,
 };
 pub use action::{
-    ActionCompleted, ActionPlanAck, ActionWireOperation, ActionWirePlan, AttachmentDelivery,
-    CloudAttachmentHost, JobStatusResponse, MarkChatReadAck, OperationId, OperationOutcome,
-    OperationResult, PlanId, PlanSummary, RemoteFailure, SendAck, SendAttachmentSource, SendIntent,
-    SendWireAttachment, SendWireMessage, SendWireRequest, SyncProgress, WireFolderId,
-    WireJobStatus, WireLabelGroupId, WireLabelId, WireMailOperation,
+    ActionCompleted, ActionPlanAck, ActionWireOperation, ActionWirePlan, ArchiveAfterSend,
+    AttachmentDelivery, CloudAttachmentHost, JobStatusResponse, MarkChatReadAck, OperationId,
+    OperationOutcome, OperationResult, PlanId, PlanSummary, RemoteFailure, SendAck,
+    SendAttachmentSource, SendIntent, SendWireAttachment, SendWireMessage, SendWireRequest,
+    SyncProgress, WireFolderId, WireJobStatus, WireLabelGroupId, WireLabelId, WireMailOperation,
 };
 pub use agent::{
     AgentAck, AgentApprovalPending, AgentApprovalRow, AgentCapability, AgentGrant, AgentLevel,

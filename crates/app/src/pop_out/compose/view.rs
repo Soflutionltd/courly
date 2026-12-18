@@ -1112,6 +1112,15 @@ fn action_row<'a>(
             tooltip::Position::Bottom
         ),
         schedule,
+        (state.archive_target().is_some() && !state.sending && state.attachments_ready()).then(
+            || tool(
+                icon::archive(),
+                t!("compose.send_archive"),
+                full && width >= COMPOSE_FOOTER_ALL_LABELS + 2.0 * SPACE_XXXL,
+                false,
+                ComposeMessage::SendAndArchive
+            )
+        ),
         Space::new().width(SPACE_XS),
         tool(
             icon::paperclip(),

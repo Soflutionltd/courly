@@ -93,6 +93,8 @@ pub struct ComposeState {
 
     // Reply context
     pub reply_thread_id: Option<String>,
+    pub reply_account_id: Option<String>,
+    pub archive_after_send: Option<service_api::ArchiveAfterSend>,
     pub reply_message_id: Option<String>,
     pub reply_source_message_id: Option<String>,
 
@@ -227,6 +229,19 @@ pub struct ComposeState {
 }
 
 impl ComposeState {
+    pub fn archive_target(&self) -> Option<(String, String)> {
+        if !matches!(
+            self.mode,
+            ComposeMode::Reply { .. } | ComposeMode::ReplyAll { .. }
+        ) {
+            return None;
+        }
+        Some((
+            self.reply_account_id.clone()?,
+            self.reply_thread_id.clone()?,
+        ))
+    }
+
     pub(crate) fn begin_drop(&mut self) {
         self.file_hover = None;
         self.pending_drops += 1;
@@ -274,6 +289,8 @@ impl ComposeState {
             mode: ComposeMode::New,
             inline: false,
             reply_thread_id: None,
+            reply_account_id: None,
+            archive_after_send: None,
             reply_message_id: None,
             reply_source_message_id: None,
             status: None,
@@ -453,6 +470,8 @@ impl ComposeState {
             mode: ComposeMode::New,
             inline: false,
             reply_thread_id: draft.thread_id.clone(),
+            reply_account_id: None,
+            archive_after_send: None,
             reply_message_id: draft.reply_to_message_id.clone(),
             reply_source_message_id: None,
             status: send_uncertain.then(|| t!("compose.uncertain").into_owned()),
@@ -591,6 +610,7 @@ impl ComposeState {
         }
 
         state.reply_thread_id = source.thread_id.map(String::from);
+        state.reply_account_id = source.account_id.map(String::from);
         state.reply_source_message_id = source.message_id.map(String::from);
         state.reply_message_id = source
             .message_id_header
@@ -910,10 +930,20 @@ mod tests {
         let source = ReplySource {
             from_address: Some("ann@example.com"),
             account_id: Some("work@example.com"),
+            thread_id: Some("mail"),
             ..Default::default()
         };
-        let state = ComposeState::new_reply(&accounts, &reply(), &source);
+        let mut state = ComposeState::new_reply(&accounts, &reply(), &source);
         assert_eq!(sender(&state), Some("work@example.com"));
+        state.from_account = state.from_accounts.first().cloned();
+        assert_eq!(
+            state.archive_target(),
+            Some(("work@example.com".into(), "mail".into()))
+        );
+        state.mode = ComposeMode::Forward {
+            original_subject: String::new(),
+        };
+        assert!(state.archive_target().is_none());
     }
 
     #[test]

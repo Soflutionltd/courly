@@ -3581,6 +3581,7 @@ fn parse_send_message(state: &mut State, request_idx: isize) -> dellingr::Result
     }
     let message_idx = state.get_top() as isize;
     let message = SendWireMessage {
+        archive_after_send: None,
         draft_id: get_string_field(state, message_idx, "draft_id")?
             .ok_or_else(|| lua_error_message("ActionSend message requires draft_id"))?,
         from: get_string_field(state, message_idx, "from")?

@@ -222,3 +222,5 @@ compose.schedule.invalid_format: "Expected format: YYYY-MM-DD HH:MM"
 compose.schedule.must_be_future: "Choose a time in the future."
 compose.schedule.scheduled_toast: "Scheduled to send at %{time}"
 compose.uncertain: "Delivery unconfirmed. This message may already have been sent. Check Sent and Outbox before sending again."
+
+compose.send_archive: "Send and archive"

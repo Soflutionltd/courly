@@ -92,6 +92,7 @@ async fn send_mail(
         send_id: PlanId::new_v7(),
         from_account_id: account_id.to_string(),
         message: SendWireMessage {
+            archive_after_send: None,
             draft_id: uuid::Uuid::new_v4().to_string(),
             from: from_header(boot_state, account_id).await?,
             to: vec![to],

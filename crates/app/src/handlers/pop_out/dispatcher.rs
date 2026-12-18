@@ -364,6 +364,23 @@ impl ReadyApp {
             (PopOutWindow::Compose(_), PopOutMessage::Compose(ComposeMessage::PopOut)) => {
                 self.pop_out_inline_compose(window_id)
             }
+            (
+                PopOutWindow::Compose(state),
+                PopOutMessage::Compose(ComposeMessage::SendAndArchive),
+            ) => {
+                if state.sending {
+                    return Task::none();
+                }
+                let Some((account_id, thread_id)) = state.archive_target() else {
+                    return Task::none();
+                };
+                state.archive_after_send = Some(service_api::ArchiveAfterSend {
+                    plan_id: service_api::PlanId::new_v7(),
+                    account_id,
+                    thread_id,
+                });
+                self.handle_compose_send_inner(window_id, false)
+            }
             // Compose send - build MIME, queue for outbox, close window
             (PopOutWindow::Compose(_), PopOutMessage::Compose(ComposeMessage::Send)) => {
                 self.handle_compose_send(window_id)

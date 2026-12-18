@@ -53,6 +53,8 @@ pub(crate) struct JournaledSend {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct JournaledMessage {
+    #[serde(default)]
+    pub archive_after_send: Option<service_api::ArchiveAfterSend>,
     pub draft_id: String,
     pub from: String,
     pub to: Vec<String>,
@@ -157,6 +159,20 @@ pub(crate) fn transfer_attachments(
     request: SendWireRequest,
 ) -> Result<JournaledSend, ServiceError> {
     let send_id = request.send_id;
+    if let Some(target) = &request.message.archive_after_send
+        && (target.plan_id == send_id
+            || target.account_id.is_empty()
+            || target.thread_id.is_empty()
+            || request.message.intent != service_api::SendIntent::Reply
+            || request.message.thread_id.as_ref() != Some(&target.thread_id)
+            || request.scheduled_at.is_some()
+            || request.message.scheduled_at.is_some())
+    {
+        return Err(ServiceError::InvalidParams {
+            method: "action.send".into(),
+            message: "archive requires an immediate reply to the matching conversation".into(),
+        });
+    }
     let vault_dir = send_vault::vault_dir(app_data_dir, &send_id);
 
     if let Err(error) = std::fs::create_dir_all(&vault_dir) {
@@ -203,6 +219,7 @@ pub(crate) fn transfer_attachments(
         send_id,
         account_id: request.from_account_id,
         message: JournaledMessage {
+            archive_after_send: request.message.archive_after_send,
             draft_id: request.message.draft_id,
             from: request.message.from,
             to: request.message.to,

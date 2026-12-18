@@ -252,6 +252,11 @@ impl ReadyApp {
     /// Validate compose state, run pre-send checks, build a SendRequest, and
     /// dispatch to the action service.
     pub(crate) fn handle_compose_send(&mut self, window_id: iced::window::Id) -> Task<Message> {
+        if let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id)
+            && !state.sending
+        {
+            state.archive_after_send = None;
+        }
         self.handle_compose_send_inner(window_id, false)
     }
 
@@ -295,6 +300,9 @@ impl ReadyApp {
             return Task::none();
         };
 
+        if !state.sending {
+            state.archive_after_send = None;
+        }
         let send_req =
             match prepare_compose_send(state, self.settings.compose_send_check, confirmed) {
                 Ok(request) => request,
@@ -330,7 +338,7 @@ impl ReadyApp {
         )
     }
 
-    fn handle_compose_send_inner(
+    pub(super) fn handle_compose_send_inner(
         &mut self,
         window_id: iced::window::Id,
         confirmed: bool,
@@ -442,6 +450,10 @@ impl ReadyApp {
             .into_iter()
             .filter_map(|delayed| {
                 stage_and_build_wire(app_data_dir, delayed.send_id, delayed.request)
+                    .map(|mut wire| {
+                        wire.message.archive_after_send = delayed.compose.archive_after_send;
+                        wire
+                    })
                     .inspect_err(|error| log::error!("held send could not be staged: {error}"))
                     .ok()
             })
@@ -595,7 +607,13 @@ impl ReadyApp {
         ) {
             self.clear_rejected_submission(&origin);
         }
-        match origin {
+        // Use the source account and conversation captured at reply time.
+        // Selection and the sending identity can both change during the undo delay.
+        let archive = self
+            .dispatch_draft(&origin)
+            .filter(|_| matches!(outcome, service_api::actions::ActionOutcome::Success))
+            .and_then(|draft| draft.archive_after_send.clone());
+        let settled = match origin {
             SendOrigin::Window(window_id) => self.handle_send_completed(window_id, outcome),
             SendOrigin::Detached(compose) => {
                 let settled = match outcome {
@@ -629,6 +647,59 @@ impl ReadyApp {
                 self.finish_unsubscribe(&account_id, &message_id, status);
                 Task::none()
             }
+        };
+        let settled = if matches!(outcome, service_api::actions::ActionOutcome::Success) {
+            Task::batch([settled, self.reload_daily_items()])
+        } else {
+            settled
+        };
+        if let Some(target) = archive {
+            Task::batch([settled, self.track_queued_archive(target)])
+        } else {
+            settled
+        }
+    }
+
+    /// The local worker has already queued this action. Register its result
+    /// with the normal undo/error handling without submitting a second copy.
+    fn track_queued_archive(&mut self, archive: service_api::ArchiveAfterSend) -> Task<Message> {
+        use crate::action_resolve as ar;
+        let intent = ar::MailActionIntent::Archive;
+        let threads = vec![(archive.account_id, archive.thread_id)];
+        let messages = ar::MessageTargets::new();
+        let resolved = ar::resolve_intent(
+            intent.clone(),
+            &ar::UiContext {
+                selection: self.sidebar.selection.clone(),
+            },
+        );
+        let Some(mut plan) =
+            ar::build_execution_plan(resolved, &threads, &messages, &mut self.thread_list)
+        else {
+            return Task::none();
+        };
+        plan.replay = ar::Replay::Fresh(ar::RedoAction {
+            intent,
+            threads,
+            messages,
+        });
+        let advance = plan.hidden.held_selection;
+        let _ = self.nav_generation.next();
+        let _ = self.thread_generation.next();
+        self.pending_action_plans.insert(
+            archive.plan_id,
+            crate::app::PendingActionPlan {
+                plan,
+                outcomes: Vec::new(),
+                state: crate::app::PlanState::Acked,
+                applied_outcomes: Default::default(),
+                undo_description: None,
+            },
+        );
+        if advance {
+            self.handle_thread_list(crate::ui::thread_list::ThreadListMessage::AutoAdvance)
+        } else {
+            Task::none()
         }
     }
 
@@ -670,6 +741,9 @@ impl ReadyApp {
 
         // Track the in-flight send so the ActionCompleted notification
         // reaches where it came from.
+        let archive = self
+            .dispatch_draft(&origin)
+            .and_then(|draft| draft.archive_after_send.clone());
         self.in_flight_sends.insert(send_id, origin);
 
         let staging_dir = app_data_dir.join("staging").join(send_id.to_string());
@@ -685,6 +759,7 @@ impl ReadyApp {
                 .and_then(|res| res);
                 let result = match staged {
                     Ok(mut wire) => {
+                        wire.message.archive_after_send = archive;
                         if let Some((at, delegated)) = schedule {
                             wire.scheduled_at = Some(at);
                             wire.message.scheduled_at = Some(at);
@@ -921,6 +996,7 @@ fn stage_and_build_wire(
         send_id,
         from_account_id: request.account_id,
         message: service_api::SendWireMessage {
+            archive_after_send: None,
             draft_id: request.draft_id,
             from: request.from,
             to: request.to,

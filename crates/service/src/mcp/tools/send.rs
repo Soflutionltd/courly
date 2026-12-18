@@ -225,6 +225,7 @@ async fn send_saved_draft(
         send_id,
         from_account_id: account_id.clone(),
         message: SendWireMessage {
+            archive_after_send: None,
             draft_id: draft.id.clone(),
             from,
             to: to.clone(),

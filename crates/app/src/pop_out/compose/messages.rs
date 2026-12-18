@@ -51,6 +51,7 @@ pub enum ComposeMessage {
     CcTokenInput(TokenInputMessage),
     BccTokenInput(TokenInputMessage),
     Send,
+    SendAndArchive,
     /// Dismiss the pre-send confirmation dialog and return to editing.
     DismissSendCheck,
     /// Proceed with sending after the pre-send confirmation dialog.

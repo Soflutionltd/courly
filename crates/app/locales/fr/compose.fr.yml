@@ -222,3 +222,5 @@ compose.schedule.invalid_format: "Format attendu\u00A0: AAAA-MM-JJ HH:MM"
 compose.schedule.must_be_future: "Choisissez une date future."
 compose.schedule.scheduled_toast: "Envoi programmé pour %{time}"
 compose.uncertain: "Envoi à vérifier. Ce message est peut-être déjà parti. Vérifiez les éléments envoyés et la boîte d’envoi avant de renvoyer."
+
+compose.send_archive: "Envoyer et archiver"
