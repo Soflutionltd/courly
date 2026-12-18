@@ -401,6 +401,10 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 "motion-open",
                 "motion-closing",
                 "motion-closed",
+                "today",
+                "notes",
+                "newsletters",
+                "reply-archive",
             ];
             assert!(
                 frame
@@ -585,6 +589,63 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                         crate::ui::reading_pane::ReadingPaneMessage::ToggleMessage("m2".into()),
                     );
                 }
+                25 => {
+                    state.panel.set_open(true);
+                    state.settings.extensions.calendar = true;
+                    state.sidebar.focus_open = true;
+                    state
+                        .sidebar
+                        .focus
+                        .apply(crate::ui::sidebar::focus::Change::Select(Some(
+                            crate::ui::sidebar::focus::Profile::Work,
+                        )));
+                    state.panel.my_day.daily.commitments = Some(Ok(Default::default()));
+                    let row = &mut state.mail.0.threads[2];
+                    row.subject = Some("Your verification code".into());
+                    row.snippet = Some("Your verification code is 123456".into());
+                    row.last_message_at = Some(jiff::Timestamp::now().as_millisecond());
+                }
+                26 => {
+                    use crate::ui::side_panel::daily::{Note, Page, Status};
+                    let daily = &mut state.panel.my_day.daily;
+                    daily.page = Some(Page::Note);
+                    daily.selected = Some("example".into());
+                    daily.notes.insert(
+                        "example".into(),
+                        Note {
+                            subject: "Collection".into(),
+                            body: service_api::RedactedString::new("Follow up on Monday"),
+                            status: Status::Saved,
+                        },
+                    );
+                }
+                27 => {
+                    state.panel.my_day.daily.page = Some(crate::ui::side_panel::daily::Page::News);
+                    state
+                        .settings
+                        .subscriptions
+                        .push(crate::ui::settings::Subscription {
+                            account_id: "demo".into(),
+                            account_email: "demo@example.com".into(),
+                            address: "letter@example.org".into(),
+                            name: None,
+                            count: 21,
+                            read_count: 1,
+                            message_id: "example".into(),
+                            method: crate::unsubscribe::UnsubscribeMethod::Page {
+                                url: "https://example.org".into(),
+                            },
+                            status: crate::unsubscribe::UnsubscribeStatus::Ready,
+                        });
+                }
+                28 => {
+                    state.composer.from_dropdown_open = false;
+                    state.composer.mode = crate::pop_out::compose::ComposeMode::Reply {
+                        original_subject: "Collection".into(),
+                    };
+                    state.composer.reply_account_id = Some("demo".into());
+                    state.composer.reply_thread_id = Some("example".into());
+                }
                 18 => {
                     state
                         .toolbar
@@ -671,7 +732,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         ]
         .into();
     }
-    if (14..=17).contains(&state.step) {
+    if (14..=17).contains(&state.step) || state.step == 29 {
         let rail = chrome::rail(crate::app::AppMode::Mail, false, false, extensions, true);
         let body = if state.step == 17 {
             crate::pop_out::message_view::view_message_window(
@@ -704,10 +765,18 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         )
         .map(|_| Tick::Ready);
         let list = state.mail.0.view().map(|_| Tick::Ready);
+        let registry = cmdk::CommandRegistry::new();
+        let bindings = cmdk::BindingTable::new(&registry, cmdk::current_platform());
         let reader = state
             .mail
             .1
-            .view_for_accounts(&state.sidebar.accounts)
+            .view_with_commands(
+                &state.sidebar.accounts,
+                &registry,
+                &bindings,
+                &cmdk::CommandContext::default(),
+                true,
+            )
             .map(|_| Tick::Ready);
         let slide = state.panel.slide.current().map(|(_, slide)| slide);
         let mut panes = iced::widget::row![
@@ -730,7 +799,11 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
                 false,
                 None,
                 jiff::civil::Weekday::Monday,
-                Vec::new(),
+                crate::ui::side_panel::Sources {
+                    calendars: Vec::new(),
+                    subscriptions: &state.settings.subscriptions,
+                    focus: &state.sidebar.focus,
+                },
                 &[],
             )
             .map(|_| Tick::Ready);
