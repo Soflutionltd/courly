@@ -11,6 +11,7 @@ use conduit_types::{
     ObjectType, PauseReason, PushSource, WatchEvent,
 };
 use db::db::ReadDbState;
+use futures::StreamExt;
 use service_api::{
     AccountPausedNotification, MailboxChanged, Notification, OperationResult, PushEvent,
     SyncPauseReason,
@@ -531,16 +532,28 @@ impl ResidentEngine {
         };
         let mut fetched = 0;
         let mut errors = Vec::new();
-        for (id, slot) in &slots {
-            match super::server_search::fetch_graph_participant_mail(
-                &self.inner.engine.engine(),
-                &self.inner.stores,
-                id,
-                slot.containers.folder_map(),
-                address,
-            )
-            .await
-            {
+        // A slow mailbox should not delay starting the next one. Bound
+        // concurrency because each lookup may also download older mail.
+        let account_count = slots.len();
+        let engine = self.inner.engine.engine();
+        let mut lookups = futures::stream::iter(slots)
+            .map(|(id, slot)| {
+                let engine = Arc::clone(&engine);
+                async move {
+                    let lookup = super::server_search::fetch_graph_participant_mail(
+                        &engine,
+                        &self.inner.stores,
+                        &id,
+                        slot.containers.folder_map(),
+                        address,
+                    )
+                    .await;
+                    (id, slot, lookup)
+                }
+            })
+            .buffer_unordered(3);
+        while let Some((id, slot, lookup)) = lookups.next().await {
+            match lookup {
                 Ok(count) => {
                     log::info!("server search on {id}: {count} older message(s) fetched");
                     if count > 0 {
@@ -554,7 +567,7 @@ impl ResidentEngine {
                 }
             }
         }
-        if !slots.is_empty() && errors.len() == slots.len() {
+        if account_count > 0 && errors.len() == account_count {
             return Err(errors.join("; "));
         }
         Ok(fetched)

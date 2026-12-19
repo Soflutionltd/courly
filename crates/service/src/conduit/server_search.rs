@@ -77,7 +77,7 @@ impl SearchServer for GraphSearch<'_> {
             .engine
             .search_messages(&self.account, request)
             .await
-            .map_err(|error| format!("search {address}: {error}"))?;
+            .map_err(|error| format!("search provider: {error}"))?;
         Ok((
             page.items.into_iter().map(|id| id.0).collect(),
             page.next_cursor,
@@ -114,26 +114,30 @@ async fn fetch_participant_mail(
     account_id: &str,
     address: &str,
 ) -> Result<usize, String> {
-    let mut hits = Vec::new();
+    let mut missing = Vec::new();
+    let mut seen = HashSet::new();
     let mut cursor = None;
     for _ in 0..MAX_PAGES {
         let (ids, next) = server.search_page(address, cursor).await?;
-        hits.extend(
-            ids.into_iter()
-                .filter(|id| !id.contains(SHARED_MAILBOX_ID_SEPARATOR)),
-        );
-        match next {
-            Some(next) => cursor = Some(next),
-            None => break,
+        let candidates: Vec<_> = ids
+            .into_iter()
+            .filter(|id| !id.contains(SHARED_MAILBOX_ID_SEPARATOR) && seen.insert(id.clone()))
+            .collect();
+        if !candidates.is_empty() {
+            let held = held_message_ids(stores, account_id, candidates.clone()).await?;
+            missing.extend(
+                candidates
+                    .into_iter()
+                    .filter(|id| !held.contains(id))
+                    .take(MAX_FETCHES_PER_SEARCH - missing.len()),
+            );
         }
+        // Later pages cannot affect this batch once the fetch budget is full.
+        if missing.len() == MAX_FETCHES_PER_SEARCH || next.is_none() {
+            break;
+        }
+        cursor = next;
     }
-    let held = held_message_ids(stores, account_id, hits.clone()).await?;
-    let mut seen = HashSet::new();
-    let missing: Vec<String> = hits
-        .into_iter()
-        .filter(|id| !held.contains(id) && seen.insert(id.clone()))
-        .take(MAX_FETCHES_PER_SEARCH)
-        .collect();
     if missing.is_empty() {
         return Ok(0);
     }
@@ -280,6 +284,25 @@ mod tests {
 
         assert_eq!(fetched, 1);
         assert_eq!(server.fetched(), ["mine"]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stops_paging_when_the_fetch_budget_is_full() -> Result<(), String> {
+        let (db_state, tmp) = state();
+        let stores = stores(db_state, &tmp);
+        let server = FakeServer {
+            pages: vec![
+                (0..250).map(|id| format!("hit-{id}")).collect(),
+                (200..350).map(|id| format!("hit-{id}")).collect(),
+                vec!["unused".into()],
+            ],
+            ..FakeServer::default()
+        };
+        let count = fetch_participant_mail(&server, &stores, "acc", "sender@example.org").await?;
+        assert_eq!(count, MAX_FETCHES_PER_SEARCH);
+        assert_eq!(server.searches.load(Ordering::SeqCst), 2);
+        assert_eq!(server.fetched().last().map(String::as_str), Some("hit-299"));
         Ok(())
     }
 
