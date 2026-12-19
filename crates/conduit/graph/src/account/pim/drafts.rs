@@ -330,3 +330,23 @@ pub(super) async fn send_draft_message(
         .await
         .map_err(|e| into_account_error(e, GraphErrorContext::graph(AccountOperation::Send)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outgoing_importance_is_native_on_the_graph_message() {
+        use conduit_types::Importance;
+        for (level, expected) in [
+            (None, None),
+            (Some(Importance::High), Some("high")),
+            (Some(Importance::Low), Some("low")),
+        ] {
+            let mut request = conduit_types::SendRequest::default();
+            request.importance = level;
+            let message = message_from_send_request(&request).expect("draft");
+            assert_eq!(message.get("importance").and_then(Value::as_str), expected);
+        }
+    }
+}

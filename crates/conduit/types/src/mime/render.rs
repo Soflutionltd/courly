@@ -211,7 +211,9 @@ pub fn render_rfc5322(msg: &ComposedMessage<'_>) -> Vec<u8> {
     }
     push_address_header(&mut headers, "Reply-To", msg.reply_to);
     if let Some(level) = msg.importance {
-        push_header(&mut headers, "Importance", level.header_value());
+        for (name, value) in level.mail_headers() {
+            push_header(&mut headers, name, value);
+        }
     }
     if let Some(notify) = msg.disposition_notification_to {
         // RFC 8098 read-receipt request. The target is an address, so it
@@ -920,6 +922,7 @@ mod tests {
             (None, None),
             (Some(crate::Importance::High), Some("high")),
             (Some(crate::Importance::Low), Some("low")),
+            (Some(crate::Importance::Normal), Some("normal")),
         ] {
             let request = SendRequest {
                 to: vec![addr(None, "recipient@example.org")],
@@ -935,6 +938,34 @@ mod tests {
                     .find_map(|line| line.strip_prefix("Importance: ")),
                 expected
             );
+            let headers = raw.split_once("\r\n\r\n").expect("header block").0;
+            let priority: Vec<_> = headers
+                .lines()
+                .filter(|line| {
+                    line.starts_with("Priority:")
+                        || line.starts_with("X-Priority:")
+                        || line.starts_with("X-MSMail-Priority:")
+                })
+                .collect();
+            let legacy: &[&str] = match importance {
+                Some(crate::Importance::High) => &[
+                    "Priority: Urgent",
+                    "X-Priority: 1",
+                    "X-MSMail-Priority: High",
+                ],
+                Some(crate::Importance::Low) => &[
+                    "Priority: Non-Urgent",
+                    "X-Priority: 5",
+                    "X-MSMail-Priority: Low",
+                ],
+                Some(crate::Importance::Normal) => &[
+                    "Priority: Normal",
+                    "X-Priority: 3",
+                    "X-MSMail-Priority: Normal",
+                ],
+                None => &[],
+            };
+            assert_eq!(priority, legacy);
             assert!(!raw.contains("Disposition-Notification-To:"));
         }
     }

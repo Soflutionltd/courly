@@ -1495,6 +1495,28 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn outgoing_importance_survives_gmail_encoding() {
+        let sender = "sender@example.org";
+        for (level, expected) in [
+            (None, None),
+            (Some(conduit_types::Importance::High), Some(("high", "1"))),
+            (Some(conduit_types::Importance::Low), Some(("low", "5"))),
+        ] {
+            let mut request = SendRequest::default();
+            request.to.push(Address::bare("recipient@example.org"));
+            request.importance = level;
+            let doc = MailDocument::from_send(request, sender);
+            let encoded = render_message(&doc, sender, true).expect("message");
+            let raw =
+                String::from_utf8(URL_SAFE_NO_PAD.decode(encoded).expect("base64")).expect("text");
+            let headers = raw.split_once("\r\n\r\n").expect("header block").0;
+            let header = |prefix: &str| headers.lines().find_map(|line| line.strip_prefix(prefix));
+            assert_eq!(header("Importance: "), expected.map(|pair| pair.0));
+            assert_eq!(header("X-Priority: "), expected.map(|pair| pair.1));
+        }
+    }
+
     fn gmail_message(value: serde_json::Value) -> GmailMessage {
         serde_json::from_value(value).expect("message fixture deserializes")
     }

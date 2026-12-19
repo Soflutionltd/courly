@@ -2834,14 +2834,16 @@ async fn build_email_create_from_send<T: HttpTransport>(
     let mut create =
         build_email_create_from_draft(mail, patch, mailbox, AccountOperation::Send).await?;
     if let Some(level) = request.importance {
-        create.header(
-            crate::email::Header {
-                name: "Importance".to_string(),
-                form: crate::email::HeaderForm::Text,
-                all: false,
-            },
-            crate::email::HeaderValue::AsText(level.header_value().to_owned()),
-        );
+        for (name, value) in level.mail_headers() {
+            create.header(
+                crate::email::Header {
+                    name: name.to_owned(),
+                    form: crate::email::HeaderForm::Text,
+                    all: false,
+                },
+                crate::email::HeaderValue::AsText(value.to_owned()),
+            );
+        }
     }
     if let Some(addr) = read_receipt_to {
         create.header(
@@ -3553,6 +3555,32 @@ fn unix_to_system_time(timestamp: i64) -> Option<SystemTime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn outgoing_importance_is_serialized_on_email_create() {
+        let client = crate::client::Client::with_transport(
+            RightsTransport,
+            search_session(),
+            "https://example.test/.well-known/jmap",
+        )
+        .expect("client");
+        let account = MailAccount::new(client, "shared");
+        for (level, expected, rank) in [
+            (None, None, None),
+            (Some(Importance::High), Some("high"), Some("1")),
+            (Some(Importance::Low), Some("low"), Some("5")),
+        ] {
+            let mut request = conduit_types::SendRequest::default();
+            request.importance = level;
+            request.body_text = Some("Hello".into());
+            let create = build_email_create_from_send(&account, request, MailboxId::from("drafts"))
+                .await
+                .expect("create");
+            let wire = serde_json::to_value(create).expect("email JSON");
+            assert_eq!(wire["header:Importance:asText"].as_str(), expected);
+            assert_eq!(wire["header:X-Priority:asText"].as_str(), rank);
+        }
+    }
 
     fn mailbox_json(id: &str, parent: Option<&str>, rights: serde_json::Value) -> Mailbox {
         let mut value = serde_json::json!({

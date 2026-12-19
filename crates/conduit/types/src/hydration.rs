@@ -32,6 +32,21 @@ pub enum Importance {
 }
 
 impl Importance {
+    /// Equivalent values for readers using different subsets of MS-OXCMAIL 2.2.3.2.5.
+    pub fn mail_headers(self) -> [(&'static str, &'static str); 4] {
+        let (priority, rank, microsoft) = match self {
+            Self::Low => ("Non-Urgent", "5", "Low"),
+            Self::Normal => ("Normal", "3", "Normal"),
+            Self::High => ("Urgent", "1", "High"),
+        };
+        [
+            ("Importance", self.header_value()),
+            ("Priority", priority),
+            ("X-Priority", rank),
+            ("X-MSMail-Priority", microsoft),
+        ]
+    }
+
     pub fn header_value(self) -> &'static str {
         match self {
             Self::Low => "low",
