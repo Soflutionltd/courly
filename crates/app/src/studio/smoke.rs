@@ -430,6 +430,9 @@ const SCREENS: &[&str] = &[
     "outgoing-reply",
     "assistant-history",
     "thunderbird-settings",
+    "preview-on",
+    "preview-off",
+    "preview-settings",
 ];
 
 fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
@@ -1029,6 +1032,15 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 }
                 58 => {}
                 59 => {
+                    state.mail = mail_sample();
+                    state.panel.set_open(false);
+                }
+                60 => {
+                    state.settings.toggle_message_preview();
+                    state.mail.0.show_message_preview = state.settings.show_message_preview;
+                }
+                61 => state.settings.active_tab = crate::ui::settings::Tab::Layout,
+                62 => {
                     return window::close(id).chain(iced::exit());
                 }
                 18 => {
@@ -1110,7 +1122,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         .center(iced::Length::Fill)
         .into();
     }
-    if matches!(state.step, 20 | 58) {
+    if matches!(state.step, 20 | 58 | 62) {
         return state.settings.view().map(|_| Tick::Ready);
     }
     if matches!(state.step, 18 | 19) {

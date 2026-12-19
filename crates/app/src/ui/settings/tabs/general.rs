@@ -132,6 +132,12 @@ pub(super) fn layout_tab(state: &Settings) -> iced::Element<'_, SettingsMessage>
                 SettingsMessage::ToggleSelect(SelectField::DateDisplay),
             ),
             toggle_row(
+                tr(t!("main.menu_bar.show_message_preview")),
+                t!("settings.general.message_preview_description"),
+                state.show_message_preview,
+                SettingsMessage::ToggleMessagePreview,
+            ),
+            toggle_row(
                 tr(t!("settings.general.group_by_date")),
                 t!("settings.general.group_by_date_description"),
                 state.thread_date_groups,

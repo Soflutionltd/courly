@@ -77,6 +77,7 @@ settings.general.email_zoom_description: "Taille du contenu des e-mails dans le 
 settings.general.scale: "Échelle"
 settings.general.message_dates: "Dates des messages"
 settings.general.message_dates_description: "Relative affiche « il y a 2 h » ; Absolue affiche la date du calendrier."
+settings.general.message_preview_description: "Afficher la première ligne du message sous son objet dans la liste des messages."
 settings.general.group_by_date: "Regrouper les messages par date"
 settings.general.group_by_date_description: "Afficher les en-têtes Aujourd'hui, Hier, Cette semaine et plus anciens dans la liste des messages."
 settings.general.show_conversations: "Afficher sous forme de conversations"

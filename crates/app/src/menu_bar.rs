@@ -50,6 +50,7 @@ pub(crate) enum MenuAction {
     /// Group the messages of every folder into conversations, or list one
     /// message per row, as Outlook's View > Show as Conversations.
     ShowConversations,
+    ShowMessagePreview,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -489,6 +490,11 @@ fn build(profiles: &[ProfileRow]) -> (Menu, Vec<Entry>) {
         &view,
         A::ShowConversations,
         &tr("main.sidebar.show_conversations"),
+    );
+    b.check(
+        &view,
+        A::ShowMessagePreview,
+        &tr("main.menu_bar.show_message_preview"),
     );
     separator(&view);
     let theme = submenu(&view, &tr("main.menu_bar.theme"));
@@ -1032,6 +1038,7 @@ impl ReadyApp {
                     self.sidebar.selected_scope == ViewScope::Account(account.id.clone())
                 });
             }
+            MenuAction::ShowMessagePreview => state.checked = self.settings.show_message_preview,
             MenuAction::ShowConversations => {
                 state.checked = self.settings.message_grouping.conversations_everywhere();
             }
@@ -1136,6 +1143,10 @@ impl ReadyApp {
             }
             MenuAction::Account(index) => {
                 self.update(Message::Sidebar(SidebarMessage::SelectAccount(index)))
+            }
+            MenuAction::ShowMessagePreview => {
+                self.settings.toggle_message_preview();
+                Task::none()
             }
             MenuAction::ShowConversations => {
                 // The same choice as Settings > General: every folder at once.

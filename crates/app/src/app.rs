@@ -1221,6 +1221,7 @@ impl App {
                 let task = ready.update(message);
                 ready.resume_waiting_compose();
                 ready.thread_list.date_groups = ready.settings.thread_date_groups;
+                ready.thread_list.show_message_preview = ready.settings.show_message_preview;
                 ready.thread_list.oldest_first = ready.settings.list_oldest_first;
                 ready.sidebar.text_size =
                     crate::ui::sidebar::SidebarTextSize::from_setting(&ready.settings.font_size);

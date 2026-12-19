@@ -65,6 +65,7 @@ pub enum SettingValue {
     EmailZoom(String),
     /// Group the thread list under Today / Yesterday / ... headers.
     ThreadDateGroups(bool),
+    ShowMessagePreview(bool),
     /// Open every compose with the Cc field shown.
     ComposeAlwaysShowCc(bool),
     /// Ask for a read receipt on every message, unless one opts out.
@@ -172,6 +173,7 @@ impl SettingValue {
             Self::OpenedFilesCleanupDays(_) => "opened_files_cleanup_days",
             Self::EmailZoom(_) => "email_zoom",
             Self::ThreadDateGroups(_) => "thread_date_groups",
+            Self::ShowMessagePreview(_) => "show_message_preview",
             Self::ComposeAlwaysShowCc(_) => "compose_always_show_cc",
             Self::ComposeRequestReadReceipt(_) => "compose_request_read_receipt",
             Self::ComposeSendCheck(_) => "compose_send_check",
@@ -223,6 +225,7 @@ impl SettingValue {
             | Self::CompressAttachments(v)
             | Self::AllowLossyCompression(v)
             | Self::ThreadDateGroups(v)
+            | Self::ShowMessagePreview(v)
             | Self::ComposeAlwaysShowCc(v)
             | Self::ComposeRequestReadReceipt(v)
             | Self::ComposeSendCheck(v)
@@ -341,6 +344,7 @@ mod tests {
             SettingValue::SyncVaultAccountId(String::new()),
             SettingValue::EmailBodyBackground("Auto".to_string()),
             SettingValue::ThreadDateGroups(true),
+            SettingValue::ShowMessagePreview(true),
             SettingValue::ComposeAlwaysShowCc(true),
             SettingValue::ComposeRequestReadReceipt(true),
             SettingValue::ComposeSendCheck(true),

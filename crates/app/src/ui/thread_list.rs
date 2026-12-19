@@ -311,6 +311,7 @@ pub struct ThreadList {
     pub typeahead: TypeaheadState,
     /// Show Today / Yesterday / ... headers. Mirrors the user preference.
     pub date_groups: bool,
+    pub show_message_preview: bool,
     /// The oldest mail is listed first. Mirrors the user preference.
     pub oldest_first: bool,
     /// Row density. Mirrors the user preference.
@@ -373,6 +374,7 @@ impl ThreadList {
             auto_advance_direction: AutoAdvanceDirection::Next,
             typeahead: TypeaheadState::default(),
             date_groups: true,
+            show_message_preview: true,
             oldest_first: false,
             density: Density::default(),
             collapsed_groups: HashSet::new(),
@@ -1466,6 +1468,7 @@ fn thread_list_body(state: &ThreadList) -> Element<'_, ThreadListMessage> {
                 shows_recipients: state.shows_recipients,
                 in_drafts: state.in_drafts,
                 density: state.density,
+                show_message_preview: state.show_message_preview,
             },
             (
                 ThreadListMessage::RowPress,
@@ -1496,6 +1499,7 @@ fn thread_list_body(state: &ThreadList) -> Element<'_, ThreadListMessage> {
                 message,
                 selected,
                 state.density,
+                state.show_message_preview,
                 ThreadListMessage::OpenConversationMessage {
                     index: i,
                     message_id,

@@ -901,6 +901,7 @@ impl ReadyApp {
             SettingValue::ReadingPanePosition(prefs.reading_pane_position.clone()),
             SettingValue::EmailZoom(prefs.email_zoom.clone()),
             SettingValue::ThreadDateGroups(prefs.thread_date_groups),
+            SettingValue::ShowMessagePreview(prefs.show_message_preview),
             SettingValue::SenderLogos(prefs.sender_logos),
             SettingValue::DomainExpiryAlerts(prefs.domain_expiry_alerts),
             SettingValue::AutoTranslate(prefs.auto_translate),

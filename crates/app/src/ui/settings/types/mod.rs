@@ -533,6 +533,7 @@ pub struct Settings {
     pub email_body_background: EmailBodyBackground,
     pub email_zoom: String,
     pub thread_date_groups: bool,
+    pub show_message_preview: bool,
     /// Show the brand logo of known senders.
     pub sender_logos: bool,
     /// Warn when the domain name of an account is about to expire.
@@ -719,6 +720,7 @@ impl Settings {
             self.email_zoom = zoom.into();
         }
         self.thread_date_groups = ui.thread_date_groups;
+        self.show_message_preview = ui.show_message_preview;
         self.sender_logos = ui.sender_logos;
         crate::sender_logos::set_enabled(self.sender_logos);
         self.domain_expiry_alerts = ui.domain_expiry_alerts;
@@ -846,6 +848,14 @@ impl Settings {
         value.clone_into(&mut self.density);
     }
 
+    pub fn toggle_message_preview(&mut self) {
+        self.show_message_preview = !self.show_message_preview;
+        self.committed_preferences.show_message_preview = self.show_message_preview;
+        if let Some(prefs) = self.editing_preferences.as_mut() {
+            prefs.show_message_preview = self.show_message_preview;
+        }
+    }
+
     /// Whether the editing shadow differs from committed state.
     /// Returns `false` if no editing session is active.
     #[allow(dead_code)] // not yet consumed by close-without-save confirmation flow
@@ -875,6 +885,7 @@ impl Settings {
             email_body_background: self.email_body_background,
             email_zoom: self.email_zoom.clone(),
             thread_date_groups: self.thread_date_groups,
+            show_message_preview: self.show_message_preview,
             sender_logos: self.sender_logos,
             domain_expiry_alerts: self.domain_expiry_alerts,
             auto_translate: self.auto_translate,
@@ -919,6 +930,7 @@ impl Settings {
         crate::ui::theme::set_email_body_background(prefs.email_body_background);
         self.email_zoom = prefs.email_zoom.clone();
         self.thread_date_groups = prefs.thread_date_groups;
+        self.show_message_preview = prefs.show_message_preview;
         self.sender_logos = prefs.sender_logos;
         crate::sender_logos::set_enabled(prefs.sender_logos);
         self.domain_expiry_alerts = prefs.domain_expiry_alerts;
@@ -967,6 +979,7 @@ impl Default for Settings {
             email_body_background: EmailBodyBackground::default(),
             email_zoom: DEFAULT_EMAIL_ZOOM.into(),
             thread_date_groups: true,
+            show_message_preview: true,
             sender_logos: true,
             domain_expiry_alerts: true,
             auto_translate: false,
@@ -1047,6 +1060,7 @@ impl Default for Settings {
             email_body_background: EmailBodyBackground::default(),
             email_zoom: DEFAULT_EMAIL_ZOOM.into(),
             thread_date_groups: true,
+            show_message_preview: true,
             sender_logos: true,
             domain_expiry_alerts: true,
             auto_translate: false,
@@ -1230,6 +1244,7 @@ mod tests {
             sidebar_nav_config: None,
             email_zoom: None,
             thread_date_groups: true,
+            show_message_preview: true,
             sender_logos: true,
             domain_expiry_alerts: true,
             auto_translate: false,
@@ -1498,6 +1513,43 @@ mod tests {
             assert_eq!(settings.density, expected, "stored {stored}");
             assert_eq!(settings.committed_preferences.density, expected);
         }
+    }
+
+    #[test]
+    fn older_snapshots_keep_the_preview_visible() {
+        let mut saved = serde_json::to_value(empty_ui_snapshot()).expect("serialize UI settings");
+        assert!(
+            saved
+                .as_object_mut()
+                .expect("UI settings object")
+                .remove("showMessagePreview")
+                .is_some()
+        );
+        let ui: UiBootstrapSnapshot =
+            serde_json::from_value(saved).expect("read legacy UI settings");
+        assert!(ui.show_message_preview);
+    }
+
+    #[test]
+    fn message_preview_defaults_on_and_respects_both_controls() {
+        let mut settings = Settings::default();
+        assert!(settings.show_message_preview);
+        let mut ui = empty_ui_snapshot();
+        ui.show_message_preview = false;
+        settings.apply_bootstrap(&ui, &default_settings_snapshot());
+        assert!(!settings.show_message_preview);
+        settings.begin_editing();
+        settings.toggle_message_preview();
+        settings.discard_preferences();
+        assert!(settings.show_message_preview);
+        assert!(settings.committed_preferences.show_message_preview);
+        settings.begin_editing();
+        let _ = crate::component::Component::update(
+            &mut settings,
+            SettingsMessage::ToggleMessagePreview(false),
+        );
+        settings.commit_preferences();
+        assert!(!settings.committed_preferences.show_message_preview);
     }
 
     #[test]

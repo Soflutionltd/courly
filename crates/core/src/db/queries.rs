@@ -118,6 +118,10 @@ pub struct SettingsSecretsSnapshot {
     pub copilot_api_key: Option<String>,
 }
 
+fn preview_visible_by_default() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiBootstrapSnapshot {
@@ -145,6 +149,8 @@ pub struct UiBootstrapSnapshot {
     pub sidebar_nav_config: Option<String>,
     pub email_zoom: Option<String>,
     pub thread_date_groups: bool,
+    #[serde(default = "preview_visible_by_default")]
+    pub show_message_preview: bool,
     /// Show the brand logo of known senders.
     pub sender_logos: bool,
     /// Warn when the domain name of an account is about to expire.
@@ -391,6 +397,7 @@ pub fn get_ui_bootstrap_snapshot(
         sidebar_nav_config: get("sidebar_nav_config"),
         email_zoom: get("email_zoom"),
         thread_date_groups: get_bool("thread_date_groups", true),
+        show_message_preview: get_bool("show_message_preview", true),
         sender_logos: get_bool("sender_logos", true),
         domain_expiry_alerts: get_bool("domain_expiry_alerts", true),
         auto_translate: get_bool("auto_translate", false),

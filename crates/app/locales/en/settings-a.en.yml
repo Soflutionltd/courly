@@ -77,6 +77,7 @@ settings.general.email_zoom_description: "Size of email content in the reading p
 settings.general.scale: "Scale"
 settings.general.message_dates: "Message Dates"
 settings.general.message_dates_description: "Relative offset shows \"2h ago\"; Absolute shows the calendar date."
+settings.general.message_preview_description: "Show the first line of each message below its subject in the message list."
 settings.general.group_by_date: "Group messages by date"
 settings.general.group_by_date_description: "Show Today, Yesterday, This Week and older headers in the message list."
 settings.general.show_conversations: "Show as conversations"

@@ -169,6 +169,7 @@ pub struct PreferencesState {
     pub email_body_background: EmailBodyBackground,
     pub email_zoom: String,
     pub thread_date_groups: bool,
+    pub show_message_preview: bool,
     pub sender_logos: bool,
     pub domain_expiry_alerts: bool,
     pub auto_translate: bool,

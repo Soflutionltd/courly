@@ -122,6 +122,7 @@ pub struct ThreadCardMarks<'b> {
     /// whether or not it has reached the server yet.
     pub in_drafts: bool,
     pub density: Density,
+    pub show_message_preview: bool,
 }
 
 /// The arrow at the left of a row of a list showing conversations, as in
@@ -155,6 +156,7 @@ pub fn thread_card<'a, M: Clone + 'a>(
         shows_recipients,
         in_drafts,
         density,
+        show_message_preview,
     } = marks;
     let recipients = if shows_recipients {
         crate::ui::invite_card::display_names(thread.to_addresses.as_deref()).join(", ")
@@ -237,7 +239,7 @@ pub fn thread_card<'a, M: Clone + 'a>(
             .style(theme::ContainerClass::KeyBadge.style()),
         );
     }
-    let named = if snippet.is_empty() && attachment_match.is_none() {
+    let named = if show_message_preview && snippet.is_empty() && attachment_match.is_none() {
         label_paints.len().min(2)
     } else {
         0
@@ -287,6 +289,12 @@ pub fn thread_card<'a, M: Clone + 'a>(
         );
     }
 
+    // Keep status marks visible when the third line is hidden.
+    let (header_marks, preview_marks) = if show_message_preview {
+        (None, Some(indicators))
+    } else {
+        (Some(indicators), None)
+    };
     let top_row = row![
         container(highlighted_line(
             sender.clone(),
@@ -301,6 +309,7 @@ pub fn thread_card<'a, M: Clone + 'a>(
         ))
         .width(Length::Fill)
         .clip(true),
+        header_marks,
         container(
             text(date_str)
                 .wrapping(text::Wrapping::None)
@@ -368,7 +377,9 @@ pub fn thread_card<'a, M: Clone + 'a>(
     // "in {filename}: {fragment}" (filename italicised, fragment plain)
     // so the user can connect the search hit to the matching file.
     // Other matches show the message snippet as before.
-    let snippet_slot: Element<'_, _> = if named > 0 {
+    let snippet_slot: Element<'_, _> = if !show_message_preview {
+        Space::new().into()
+    } else if named > 0 {
         let mut pills = row![].spacing(SPACE_XXS);
         for (name, paint) in &label_paints[..named] {
             let paint = *paint;
@@ -430,7 +441,8 @@ pub fn thread_card<'a, M: Clone + 'a>(
         .into()
     };
 
-    let snippet_slot = if !in_drafts
+    let snippet_slot = if show_message_preview
+        && !in_drafts
         && !shows_recipients
         && let Some(code) = list_code(thread)
     {
@@ -469,9 +481,11 @@ pub fn thread_card<'a, M: Clone + 'a>(
     } else {
         snippet_slot
     };
-    let snippet_row = row![snippet_slot, indicators]
-        .spacing(SPACE_XS)
-        .align_y(Alignment::Center);
+    let snippet_row = preview_marks.map(|marks| {
+        row![snippet_slot, marks]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center)
+    });
 
     let text_content = column![top_row, subject_row, snippet_row]
         .spacing(density.thread_card_line_gap())
@@ -538,6 +552,11 @@ pub fn thread_card<'a, M: Clone + 'a>(
                 left: UNREAD_DOT_GAP,
                 ..card_padding
             })
+            .align_y(if show_message_preview {
+                Alignment::Start
+            } else {
+                Alignment::Center
+            })
             .height(density.thread_card_height())
             .width(Length::Fill),
     )
@@ -585,6 +604,7 @@ pub fn conversation_message_row<'a, M: Clone + 'a>(
     message: &'a Thread,
     selected: bool,
     density: Density,
+    show_message_preview: bool,
     on_press: M,
 ) -> Element<'a, M> {
     let sender = sender_or_unknown(
@@ -626,10 +646,18 @@ pub fn conversation_message_row<'a, M: Clone + 'a>(
     .align_y(Alignment::Center);
     let snippet_row = row![
         container(
-            text(message.snippet.clone().unwrap_or_default())
-                .size(TEXT_SM)
-                .style(text::secondary)
-                .wrapping(text::Wrapping::None),
+            text(if show_message_preview {
+                Cow::Borrowed(message.snippet.as_deref().unwrap_or_default())
+            } else {
+                message
+                    .subject
+                    .as_deref()
+                    .filter(|subject| !subject.is_empty())
+                    .map_or_else(|| t!("main.no_subject"), Cow::Borrowed)
+            })
+            .size(TEXT_SM)
+            .style(text::secondary)
+            .wrapping(text::Wrapping::None),
         )
         .width(Length::Fill)
         .clip(true),

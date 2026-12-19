@@ -1044,6 +1044,12 @@ impl Settings {
                     prefs.thread_date_groups = v;
                 }
             }
+            SettingsMessage::ToggleMessagePreview(v) => {
+                self.show_message_preview = v;
+                if let Some(ref mut prefs) = self.editing_preferences {
+                    prefs.show_message_preview = v;
+                }
+            }
             SettingsMessage::ToggleSenderLogos(v) => {
                 self.sender_logos = v;
                 crate::sender_logos::set_enabled(v);

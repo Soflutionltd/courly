@@ -49,6 +49,7 @@ pub enum SettingsMessage {
     EmailBodyBgChanged(String),
     EmailZoomChanged(String),
     ToggleThreadDateGroups(bool),
+    ToggleMessagePreview(bool),
     ToggleSenderLogos(bool),
     ToggleDomainExpiryAlerts(bool),
     ToggleAutoTranslate(bool),
