@@ -906,7 +906,14 @@ impl ReadyApp {
         let Some(bar) = &self.menu_bar else {
             return;
         };
-        if let (Some(status), Some(nav)) = (&bar.status, &self.sidebar.nav_state) {
+        if let (Some(status), Some(nav)) = (
+            &bar.status,
+            self.sidebar
+                .tree
+                .as_ref()
+                .map(|tree| &tree.all)
+                .or(self.sidebar.nav_state.as_ref()),
+        ) {
             let count = nav
                 .folders
                 .iter()
