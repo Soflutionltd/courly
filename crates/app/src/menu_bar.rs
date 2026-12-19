@@ -10,7 +10,10 @@ use cmdk::{CommandContext, CommandId};
 use iced::Task;
 use iced::futures::SinkExt;
 use muda::accelerator::KeyAccelerator;
-use muda::{AboutMetadata, CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use muda::{
+    AboutMetadata, CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuItem, PredefinedMenuItem,
+    Submenu,
+};
 use rust_i18n::t;
 
 use crate::app::ReadyApp;
@@ -101,7 +104,86 @@ struct Entry {
 /// One account row of the Profiles menu: index in the sidebar and label.
 type ProfileRow = (usize, String);
 
+const REOPEN: &str = "courly-status-reopen";
+const WRITE: &str = "courly-status-compose";
+
+struct MailStatus {
+    item: objc2::rc::Retained<objc2_app_kit::NSStatusItem>,
+    _menu: Menu,
+    summary: MenuItem,
+    count: std::cell::Cell<Option<i64>>,
+}
+
+impl MailStatus {
+    fn new() -> Option<Self> {
+        use objc2_app_kit::{
+            NSCellImagePosition, NSImage, NSMenu, NSStatusBar, NSVariableStatusItemLength,
+        };
+        use objc2_foundation::NSString;
+        let mtm = objc2::MainThreadMarker::new()?;
+        let menu = Menu::new();
+        let summary = MenuItem::new("Courly", false, None);
+        let open = MenuItem::with_id(REOPEN, t!("main.status_menu.open"), true, None);
+        let write = MenuItem::with_id(WRITE, t!("main.link_menu.new_message"), true, None);
+        let quit = PredefinedMenuItem::quit(Some(&t!("main.menu_bar.quit")));
+        log_failure(menu.append_items(&[
+            &summary,
+            &PredefinedMenuItem::separator(),
+            &open,
+            &write,
+            &PredefinedMenuItem::separator(),
+            &quit,
+        ]));
+        let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
+        // ContextMenu::ns_menu borrows the NSMenu owned by muda. Keep the menu
+        // alive until the status item has been removed on the main thread.
+        let native = unsafe { menu.ns_menu().cast::<NSMenu>().as_ref() };
+        item.setMenu(native);
+        if let Some(button) = item.button(mtm) {
+            let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                &NSString::from_str("envelope"),
+                Some(&NSString::from_str("Courly")),
+            );
+            button.setImage(image.as_deref());
+            button.setImagePosition(NSCellImagePosition::ImageLeft);
+        }
+        Some(Self {
+            item,
+            _menu: menu,
+            summary,
+            count: std::cell::Cell::new(None),
+        })
+    }
+
+    fn refresh(&self, count: i64) {
+        use objc2_foundation::NSString;
+        if self.count.replace(Some(count)) == Some(count) {
+            return;
+        }
+        let label = t!("main.status_menu.unread", count = count);
+        self.summary.set_text(&label);
+        if let Some(mtm) = objc2::MainThreadMarker::new()
+            && let Some(button) = self.item.button(mtm)
+        {
+            let title = match count {
+                0 => String::new(),
+                1..=999 => format!(" {count}"),
+                _ => " 999+".to_owned(),
+            };
+            button.setTitle(&NSString::from_str(&title));
+            button.setToolTip(Some(&NSString::from_str(&format!("Courly · {label}"))));
+        }
+    }
+}
+
+impl Drop for MailStatus {
+    fn drop(&mut self) {
+        objc2_app_kit::NSStatusBar::systemStatusBar().removeStatusItem(&self.item);
+    }
+}
+
 pub(crate) struct MenuBar {
+    status: Option<MailStatus>,
     /// Owns the native menu, which lives as long as this value.
     _menu: Menu,
     entries: Vec<Entry>,
@@ -794,6 +876,7 @@ impl ReadyApp {
         let (menu, entries) = build(&profiles);
         menu.init_for_nsapp();
         self.menu_bar = Some(MenuBar {
+            status: MailStatus::new(),
             _menu: menu,
             entries,
             profiles,
@@ -823,6 +906,14 @@ impl ReadyApp {
         let Some(bar) = &self.menu_bar else {
             return;
         };
+        if let (Some(status), Some(nav)) = (&bar.status, &self.sidebar.nav_state) {
+            let count = nav
+                .folders
+                .iter()
+                .find(|f| f.id == "INBOX" && f.universal_unread_count().is_some())
+                .map_or(0, |f| f.unread_count());
+            status.refresh(count.max(0));
+        }
         if bar.profiles != self.menu_profiles() {
             self.install_menu_bar();
             return;
@@ -946,6 +1037,19 @@ impl ReadyApp {
     }
 
     pub(crate) fn handle_menu_bar(&mut self, id: &str) -> Task<Message> {
+        if matches!(id, REOPEN | WRITE) {
+            if let Some(mtm) = objc2::MainThreadMarker::new() {
+                let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+                app.unhide(None);
+                app.activate();
+            }
+            let show = iced::window::minimize(self.main_window_id, false)
+                .chain(iced::window::gain_focus(self.main_window_id));
+            if id == WRITE && self.folder_dialog.is_none() && !self.sidebar.accounts.is_empty() {
+                return Task::batch([show, self.open_new_message()]);
+            }
+            return show;
+        }
         if self.side_panel.library_open && self.focused_window == self.main_window_id {
             return Task::none();
         }
