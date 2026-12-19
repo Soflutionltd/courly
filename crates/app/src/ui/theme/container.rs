@@ -392,6 +392,8 @@ fn style_message_card_container(theme: &Theme) -> container::Style {
     };
     container::Style {
         background: Some(background.into()),
+        // Folded messages and quotes sit in transparent buttons whose default text is black.
+        text_color: Some(p.background.weaker.text),
         border: iced::Border {
             // A share of the text colour, so the line is a real mid grey on
             // a light theme and a dark one: a pale tint of the background
