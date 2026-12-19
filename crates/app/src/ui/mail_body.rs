@@ -18,6 +18,7 @@ use crate::icon;
 use crate::ui::anchored_overlay::anchored_overlay;
 use crate::ui::layout::*;
 use crate::ui::mail_selection::{SelectAction, Selection, text_selector};
+use crate::ui::settings::types::{DEFAULT_EMAIL_ZOOM, email_zoom_factor};
 use crate::ui::theme;
 use crate::ui::widgets;
 
@@ -269,7 +270,9 @@ pub struct HtmlBodyState {
 }
 
 thread_local! {
-    static READING_ZOOM: Cell<f32> = const { Cell::new(1.0) };
+    static READING_ZOOM: Cell<f32> = Cell::new(
+        email_zoom_factor(DEFAULT_EMAIL_ZOOM).expect("valid default reading zoom"),
+    );
     static READING_APPEARANCE: Cell<Appearance> = Cell::new(Appearance::default());
     static REMOTE_CONTENT_ALLOWED: Cell<bool> = const { Cell::new(false) };
 }
@@ -1547,6 +1550,30 @@ mod tests {
         );
         assert!(is_web_link("https://example.com/a"));
         assert!(!is_web_link("tel:+33123456789"));
+    }
+
+    #[tokio::test]
+    async fn default_zoom_scales_fixed_content_without_shrinking_the_pane() {
+        let html = r#"<body style="margin:0"><div style="width:600px;height:100px;background:blue"></div></body>"#;
+        let mut state = HtmlBodyState::default();
+        assert!(state.set_width(915.0));
+        for (override_zoom, expected_height) in [(None, 80.0), (Some(1.0), 100.0)] {
+            if let Some(zoom) = override_zoom {
+                assert!(state.set_zoom(zoom));
+            }
+            let inputs = state.start().expect("started");
+            assert_eq!(inputs.width, 915.0);
+            let rendered = render(html.to_owned(), inputs, HashMap::new())
+                .await
+                .expect("HTML");
+            let card = rendered.cards.first().expect("message card");
+            assert!(
+                (card.height - expected_height).abs() < 1.0,
+                "height {}",
+                card.height
+            );
+            assert!(!state.finish(inputs, Some(rendered)));
+        }
     }
 
     #[test]

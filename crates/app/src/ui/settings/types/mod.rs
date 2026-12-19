@@ -1294,6 +1294,27 @@ mod tests {
     }
 
     #[test]
+    fn reading_zoom_uses_the_default_only_without_a_valid_preference() {
+        for (saved, expected) in [
+            (None, "80%"),
+            (Some("invalid"), "80%"),
+            (Some("100%"), "100%"),
+            (Some("125%"), "125%"),
+        ] {
+            let mut ui = empty_ui_snapshot();
+            ui.email_zoom = saved.map(str::to_owned);
+            let mut settings = Settings::default();
+            settings.apply_bootstrap(&ui, &default_settings_snapshot());
+            assert_eq!(settings.email_zoom, expected);
+            assert_eq!(settings.committed_preferences.email_zoom, expected);
+            assert_eq!(
+                Some(crate::ui::mail_body::reading_zoom()),
+                email_zoom_factor(expected)
+            );
+        }
+    }
+
+    #[test]
     fn named_palette_survives_reload_and_cancel() {
         use crate::component::Component;
         use crate::ui::theme::THEMES;
