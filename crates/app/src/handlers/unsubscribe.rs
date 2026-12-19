@@ -67,8 +67,7 @@ impl ReadyApp {
                 UnsubscribeStatus::Failed(error)
             }
         };
-        self.finish_unsubscribe(account_id, message_id, status);
-        Task::none()
+        self.finish_unsubscribe(account_id, message_id, status)
     }
 
     /// Settle leaving a list in the pane and the status bar.
@@ -77,7 +76,7 @@ impl ReadyApp {
         account_id: &str,
         message_id: &str,
         status: UnsubscribeStatus,
-    ) {
+    ) -> Task<Message> {
         let toast = match &status {
             UnsubscribeStatus::Done => Some(t!("main.action.unsubscribed")),
             UnsubscribeStatus::Requested => Some(t!("main.reading_pane.unsubscribe_requested")),
@@ -95,7 +94,8 @@ impl ReadyApp {
             subscription.status = status.clone();
         }
         self.reading_pane
-            .finish_unsubscribe(account_id, message_id, status);
+            .finish_unsubscribe(account_id, message_id, status)
+            .map(Message::ReadingPane)
     }
 
     /// Read the mailing lists of the last months for the Settings list:
@@ -189,14 +189,13 @@ impl ReadyApp {
             .iter()
             .find(|account| account.id == account_id)
         else {
-            self.finish_unsubscribe(
+            return self.finish_unsubscribe(
                 account_id,
                 &message_id,
                 UnsubscribeStatus::Failed(
                     t!("main.reading_pane.unsubscribe_no_account").into_owned(),
                 ),
             );
-            return Task::none();
         };
         let from = match account.display_name.as_deref() {
             Some(name) => format!("{name} <{}>", account.email),

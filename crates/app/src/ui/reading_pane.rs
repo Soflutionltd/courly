@@ -91,6 +91,8 @@ pub enum ReadingPaneMessage {
     BodyLink(usize, super::mail_body::LinkAction),
     /// Copy the one-time code of the message with this id.
     CopyCode(String),
+    CopyFeedback(crate::ui::widgets::FeedbackChange),
+    UnsubscribeFeedback(crate::ui::widgets::FeedbackChange),
     /// The text selection in the HTML body of the message at this index.
     BodySelect(usize, super::mail_selection::SelectAction),
     /// The HTML body of the message at this index was laid out at a new width.
@@ -422,7 +424,8 @@ pub struct ReadingPane {
     /// The one-time code of each recent verification email, by message id.
     verification_codes: HashMap<String, String>,
     /// The message whose code was just copied, for the button's feedback.
-    copied_code: Option<String>,
+    copied_code: widgets::ButtonFeedback<String>,
+    just_unsubscribed: widgets::ButtonFeedback<(String, String)>,
     /// Whether suspect senders are reported (the setting).
     pub phishing_detection: bool,
     /// The domains of the reader's own addresses, for the lookalike check.
@@ -1043,7 +1046,8 @@ impl ReadingPane {
             unsubscribe_methods: HashMap::new(),
             unsubscribe_status: HashMap::new(),
             verification_codes: HashMap::new(),
-            copied_code: None,
+            copied_code: Default::default(),
+            just_unsubscribed: Default::default(),
             phishing_detection: true,
             own_domains: Vec::new(),
             sender_warnings: HashMap::new(),
@@ -1095,7 +1099,7 @@ impl ReadingPane {
         self.invites.clear();
         self.unsubscribe_methods.clear();
         self.verification_codes.clear();
-        self.copied_code = None;
+        self.copied_code = Default::default();
         self.sender_warnings.clear();
         self.translations.clear();
         self.translation_tasks.clear();
@@ -1266,7 +1270,7 @@ impl ReadingPane {
                     .map(|code| (msg.id.clone(), code))
             })
             .collect();
-        self.copied_code = None;
+        self.copied_code = Default::default();
         self.sender_warnings = detail
             .messages
             .iter()
@@ -1485,7 +1489,7 @@ impl ReadingPane {
         ) {
             return None;
         }
-        self.finish_unsubscribe(&account_id, message_id, UnsubscribeStatus::Working);
+        self.store_unsubscribe(&account_id, message_id, UnsubscribeStatus::Working);
         Some(ReadingPaneEvent::Unsubscribe {
             message_id: message_id.to_string(),
             account_id,
@@ -1519,6 +1523,23 @@ impl ReadingPane {
 
     /// Settle leaving the list of the message with this id.
     pub fn finish_unsubscribe(
+        &mut self,
+        account_id: &str,
+        message_id: &str,
+        status: crate::unsubscribe::UnsubscribeStatus,
+    ) -> Task<ReadingPaneMessage> {
+        let done = status == crate::unsubscribe::UnsubscribeStatus::Done;
+        self.store_unsubscribe(account_id, message_id, status);
+        if done {
+            self.just_unsubscribed
+                .confirm((account_id.to_owned(), message_id.to_owned()))
+                .map(ReadingPaneMessage::UnsubscribeFeedback)
+        } else {
+            Task::none()
+        }
+    }
+
+    fn store_unsubscribe(
         &mut self,
         account_id: &str,
         message_id: &str,
@@ -1828,14 +1849,19 @@ impl Component for ReadingPane {
             }
             ReadingPaneMessage::BodyLink(index, action) => self.handle_body_link(index, action),
             ReadingPaneMessage::CopyCode(message_id) => {
-                let task = self
-                    .verification_codes
-                    .get(&message_id)
-                    .map_or_else(Task::none, |code| {
-                        iced::clipboard::write(code.clone()).discard()
-                    });
-                self.copied_code = Some(message_id);
-                (task, None)
+                let Some(code) = self.verification_codes.get(&message_id) else {
+                    return (Task::none(), None);
+                };
+                let task = self.copied_code.copy_code(message_id, code.clone());
+                (task.map(ReadingPaneMessage::CopyFeedback), None)
+            }
+            ReadingPaneMessage::CopyFeedback(change) => {
+                self.copied_code.update(change);
+                (Task::none(), None)
+            }
+            ReadingPaneMessage::UnsubscribeFeedback(change) => {
+                self.just_unsubscribed.update(change);
+                (Task::none(), None)
             }
             ReadingPaneMessage::BodySelect(index, action) => {
                 use super::commitment_dialog::Direction;
@@ -2660,25 +2686,27 @@ fn message_list<'a>(
             ReadingPaneMessage::Invite(message_id.clone(), m)
         });
         let unsubscribe = pane.unsubscribe_methods.get(&msg.id).map(|method| {
+            let key = (msg.account_id.clone(), msg.id.clone());
             let status = pane
                 .unsubscribe_status
-                .get(&(msg.account_id.clone(), msg.id.clone()))
+                .get(&key)
                 .cloned()
                 .unwrap_or(crate::unsubscribe::UnsubscribeStatus::Ready);
             let mail_to = match method {
                 crate::unsubscribe::UnsubscribeMethod::Mail { to, .. } => Some(to.clone()),
                 _ => None,
             };
-            (
+            widgets::UnsubscribeButton {
                 status,
                 mail_to,
-                ReadingPaneMessage::Unsubscribe(msg.id.clone()),
-            )
+                highlighted: pane.just_unsubscribed.state(&key) == widgets::ActionState::Confirmed,
+                on_press: ReadingPaneMessage::Unsubscribe(msg.id.clone()),
+            }
         });
         let verification_code = pane.verification_codes.get(&msg.id).map(|code| {
-            widgets::verification_code_banner(
+            widgets::verification_code_button(
                 code,
-                pane.copied_code.as_deref() == Some(msg.id.as_str()),
+                pane.copied_code.state(&msg.id),
                 ReadingPaneMessage::CopyCode(msg.id.clone()),
             )
         });
@@ -2945,6 +2973,29 @@ pub(crate) fn open_url_in_browser(url: &str) {
 mod tests {
     use super::*;
     use crate::translate::{Detection, Language};
+
+    #[test]
+    fn only_a_confirmed_unsubscribe_highlights_the_message_button() {
+        use crate::unsubscribe::UnsubscribeStatus;
+        use widgets::ActionState;
+        let mut pane = pane_with_one_message();
+        let key = ("account".to_owned(), "m1".to_owned());
+        for status in [
+            UnsubscribeStatus::Working,
+            UnsubscribeStatus::Requested,
+            UnsubscribeStatus::Failed("offline".into()),
+        ] {
+            let _task = pane.finish_unsubscribe(&key.0, &key.1, status);
+            assert_eq!(pane.just_unsubscribed.state(&key), ActionState::Idle);
+        }
+        let _task = pane.finish_unsubscribe(&key.0, &key.1, UnsubscribeStatus::Done);
+        assert_eq!(pane.just_unsubscribed.state(&key), ActionState::Confirmed);
+        assert_eq!(
+            pane.just_unsubscribed
+                .state(&("other".into(), key.1.clone())),
+            ActionState::Idle
+        );
+    }
 
     fn english() -> Language {
         Language {

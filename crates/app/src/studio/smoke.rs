@@ -310,6 +310,8 @@ pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> 
             None,
         );
         reader.subject = Some("Project update".into());
+        reader.verification_code = Some("482913".into());
+        let _timer = reader.code_copied.confirm(());
         reader
             .body_text
             .clone_from(&mail.1.thread_messages[0].body_text);
@@ -403,6 +405,9 @@ const SCREENS: &[&str] = &[
     "html-before",
     "html-open",
     "html-closed",
+    "message-actions",
+    "message-confirmed",
+    "message-settled",
 ];
 
 fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
@@ -505,6 +510,18 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     assert_ne!(adjacent, surface);
                     assert_ne!(adjacent, edge);
                 }
+            }
+            if (43..=45).contains(&state.step) {
+                // In the message action area, only the confirmed frame is green.
+                let scale = frame.size.width / 1500;
+                let highlight = pixels.enumerate_pixels().any(|(column, line, pixel)| {
+                    column > 1200 * scale
+                        && line > 210 * scale
+                        && line < 320 * scale
+                        && pixel[1].saturating_sub(pixel[0]) > 45
+                        && pixel[1].saturating_sub(pixel[2]) > 45
+                });
+                assert_eq!(highlight, state.step == 44);
             }
             if state.step == 39 {
                 // In the 1450-point workspace the panel starts with its resize handle.
@@ -817,6 +834,43 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     assert_eq!(state.html_widths.len(), 3);
                     assert!(state.html_widths[1] < state.html_widths[0]);
                     assert_eq!(state.html_widths[2], state.html_widths[0]);
+                    state.mail = mail_sample();
+                    let mut sample = state.mail.1.thread_messages[0].clone();
+                    sample.date = Some(jiff::Timestamp::now().as_millisecond());
+                    sample.body_text = Some("Your verification code is 482913.".into());
+                    sample.list_unsubscribe = Some("<https://example.org/leave>".into());
+                    state.mail.1.load_thread_detail(crate::db::AppThreadDetail {
+                        thread_id: sample.thread_id.clone(),
+                        account_id: sample.account_id.clone(),
+                        subject: Some("Message actions".into()),
+                        is_starred: false,
+                        messages: vec![sample],
+                        labels: vec![],
+                        attachments: vec![],
+                        inline_images: Default::default(),
+                    });
+                    assert!(state.mail.1.offers_unsubscribe());
+                }
+                43 => {
+                    let pane = &mut state.mail.1;
+                    let message = pane.thread_messages[0].clone();
+                    let timer = pane.finish_unsubscribe(
+                        &message.account_id,
+                        &message.id,
+                        crate::unsubscribe::UnsubscribeStatus::Done,
+                    );
+                    state.step += 1;
+                    return Task::batch([Task::done(Tick::Ready), timer.map(Tick::Reader)]);
+                }
+                44 => {
+                    state.step += 1;
+                    return Task::perform(
+                        async { tokio::time::sleep(std::time::Duration::from_secs(2)).await },
+                        |()| Tick::Ready,
+                    );
+                }
+                45 => {
+                    assert!(state.mail.1.unsubscribe_from_open_thread().is_none());
                     return window::close(id).chain(iced::exit());
                 }
                 18 => {

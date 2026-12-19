@@ -73,6 +73,7 @@ pub enum MessageViewMessage {
     BodyLink(crate::ui::mail_body::LinkAction),
     /// Copy the one-time code of the message.
     CopyCode,
+    CopyFeedback(crate::ui::widgets::FeedbackChange),
     /// The text selection in the HTML body.
     BodySelect(crate::ui::mail_selection::SelectAction),
     /// User clicked Open on an attachment card. The string is the
@@ -122,7 +123,7 @@ pub struct MessageViewState {
     /// loaded.
     pub verification_code: Option<String>,
     /// The code was just copied, for the button's feedback.
-    pub code_copied: bool,
+    pub(crate) code_copied: crate::ui::widgets::ButtonFeedback<()>,
     /// Why not to take the sender at its word, when something says so.
     pub sender_warning: Option<rtsk::phishing::SenderWarning>,
     /// Snippet fallback used before async body load completes.
@@ -190,7 +191,7 @@ impl MessageViewState {
             date: msg.date,
             body_text: None,
             verification_code: None,
-            code_copied: false,
+            code_copied: Default::default(),
             body_html: None,
             snippet: msg.snippet.clone(),
             raw_source: None,
@@ -240,7 +241,7 @@ impl MessageViewState {
             date: Some(msg.date),
             body_text: None,
             verification_code: None,
-            code_copied: false,
+            code_copied: Default::default(),
             body_html: None,
             snippet: None,
             raw_source: None,
@@ -285,7 +286,7 @@ impl MessageViewState {
             date: None,
             body_text: None,
             verification_code: None,
-            code_copied: false,
+            code_copied: Default::default(),
             body_html: None,
             snippet: None,
             raw_source: None,
@@ -348,14 +349,20 @@ pub fn view_message_window<'a>(
     }
 
     if let Some(code) = state.verification_code.as_deref() {
-        content = content.push(crate::ui::widgets::verification_code_banner(
+        let action = widgets::verification_code_button(
             code,
-            state.code_copied,
+            state.code_copied.state(&()),
             Message::PopOut(
                 window_id,
                 PopOutMessage::MessageView(MessageViewMessage::CopyCode),
             ),
-        ));
+        );
+        content = content.push(container(action).padding(Padding {
+            left: SPACE_SM,
+            right: SPACE_SM,
+            bottom: SPACE_XS,
+            ..Padding::ZERO
+        }));
     }
 
     content = content.push(body);

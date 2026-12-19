@@ -11,13 +11,14 @@ use crate::font;
 use crate::icon;
 use crate::ui::label_paint::LabelPaint;
 use crate::ui::layout::{
-    AVATAR_MESSAGE_CARD, CONVERSATION_GAP, Density, ICON_SM, ICON_XS, PAD_BADGE, PAD_BODY,
-    PAD_CONVERSATION, PAD_HTML_BODY, PAD_ICON_BTN, PAD_REMOTE_BANNER, SPACE_SM, SPACE_XS,
-    SPACE_XXS, SPACE_XXXS, TEXT_LG, TEXT_MD, TEXT_SM, TEXT_XS, THREAD_GROUP_CHEVRON_SLOT,
-    UNREAD_DOT_GAP, UNREAD_DOT_SIZE,
+    AVATAR_MESSAGE_CARD, CONVERSATION_GAP, Density, ICON_SM, ICON_XS, MESSAGE_ACTION_LABEL_WIDTH,
+    PAD_BADGE, PAD_BODY, PAD_CONVERSATION, PAD_HTML_BODY, PAD_ICON_BTN, PAD_REMOTE_BANNER,
+    SPACE_SM, SPACE_XS, SPACE_XXS, SPACE_XXXS, TEXT_LG, TEXT_MD, TEXT_SM, TEXT_XS,
+    THREAD_GROUP_CHEVRON_SLOT, UNREAD_DOT_GAP, UNREAD_DOT_SIZE,
 };
 use crate::ui::theme::{self, RowActionTone};
 
+use super::ActionState;
 use super::avatars::{label_dot, sender_avatar};
 
 /// The host-zone wall clock for a stored message timestamp, which is Unix
@@ -111,6 +112,7 @@ pub(crate) fn list_code(thread: &Thread) -> Option<String> {
 /// What a thread row shows beyond the thread itself.
 #[derive(Clone, Copy)]
 pub struct ThreadCardMarks<'b> {
+    pub code_copied: ActionState,
     pub label_paints: &'b [(String, LabelPaint)],
     /// Query words to highlight; empty outside search results.
     pub highlight_terms: &'b [String],
@@ -147,6 +149,7 @@ pub fn thread_card<'a, M: Clone + 'a>(
     on_action: impl Fn(usize, ThreadRowAction) -> M,
 ) -> Element<'a, M> {
     let ThreadCardMarks {
+        code_copied,
         label_paints,
         highlight_terms,
         shows_recipients,
@@ -433,11 +436,31 @@ pub fn thread_card<'a, M: Clone + 'a>(
     {
         container(
             button(
-                row![icon::copy().size(ICON_SM), text(code).size(TEXT_MD)]
-                    .spacing(SPACE_XXS)
-                    .align_y(Alignment::Center),
+                row![
+                    if code_copied == ActionState::Confirmed {
+                        icon::check()
+                    } else {
+                        icon::copy()
+                    }
+                    .size(ICON_SM),
+                    text(match code_copied {
+                        ActionState::Confirmed => t!("main.reading_pane.code_copied"),
+                        ActionState::Failed => t!("main.reading_pane.copy_failed"),
+                        ActionState::Idle => Cow::Owned(code),
+                    })
+                    .size(TEXT_MD)
+                ]
+                .spacing(SPACE_XXS)
+                .align_y(Alignment::Center),
             )
-            .style(theme::ButtonClass::Chip { active: true }.style())
+            .style(
+                if code_copied == ActionState::Confirmed {
+                    theme::ButtonClass::Confirmed
+                } else {
+                    theme::ButtonClass::Chip { active: true }
+                }
+                .style(),
+            )
             .padding(PAD_BADGE)
             .on_press(on_action(index, ThreadRowAction::CopyCode)),
         )
@@ -763,7 +786,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     search_highlight_terms: &'a [String],
     // The state of leaving the list, the address a mail goes to when the
     // list is left by mail, and the message that leaves it.
-    unsubscribe: Option<(crate::unsubscribe::UnsubscribeStatus, Option<String>, M)>,
+    unsubscribe: Option<UnsubscribeButton<M>>,
     verification_code: Option<Element<'a, M>>,
     // What says the sender or a clicked link is not what it seems.
     security: Vec<Element<'a, M>>,
@@ -977,8 +1000,8 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     for banner in security {
         card_content = card_content.push(banner);
     }
-    if let Some((status, mail_to, on_unsubscribe)) = unsubscribe {
-        card_content = card_content.push(unsubscribe_banner(status, mail_to, on_unsubscribe));
+    if let Some(action) = unsubscribe {
+        card_content = card_content.push(unsubscribe_button(action));
     }
     if let Some(verification_code) = verification_code {
         card_content = card_content.push(verification_code);
@@ -1474,123 +1497,93 @@ fn quoted_header<'a, M: Clone + 'a>(
     column![identity, recipients].spacing(SPACE_XXS).into()
 }
 
-/// The bar above a mailing-list message: one button leaves the list, then
-/// the bar says how that went.
-fn unsubscribe_banner<'a, M: Clone + 'a>(
-    status: crate::unsubscribe::UnsubscribeStatus,
-    mail_to: Option<String>,
-    on_unsubscribe: M,
-) -> Element<'a, M> {
-    use crate::unsubscribe::UnsubscribeStatus;
+pub struct UnsubscribeButton<M> {
+    pub status: crate::unsubscribe::UnsubscribeStatus,
+    pub mail_to: Option<String>,
+    pub highlighted: bool,
+    pub on_press: M,
+}
 
-    if matches!(status, UnsubscribeStatus::Ready) && mail_to.is_none() {
-        return container(
-            button(text(t!("main.reading_pane.unsubscribe")).size(TEXT_MD))
-                .on_press(on_unsubscribe)
-                .padding(PAD_ICON_BTN)
-                .style(theme::ButtonClass::Secondary.style()),
-        )
-        .align_right(Length::Fill)
-        .into();
-    }
-    let (message, action) = match status {
-        // Leaving by mail sends a message under the user's name: the bar
-        // says to whom before the button is pressed.
+fn message_action<'a, M: Clone + 'a>(
+    label: Cow<'static, str>,
+    on_press: Option<M>,
+    confirmed: bool,
+    notice: Option<String>,
+) -> Element<'a, M> {
+    let settled = on_press.is_none();
+    let action = button(
+        text(label)
+            .size(TEXT_MD)
+            .width(Length::Shrink.min(MESSAGE_ACTION_LABEL_WIDTH))
+            .center(),
+    )
+    .on_press_maybe(on_press)
+    .padding(PAD_ICON_BTN)
+    .style(
+        if confirmed {
+            theme::ButtonClass::Confirmed
+        } else if settled {
+            theme::ButtonClass::Settled
+        } else {
+            theme::ButtonClass::Secondary
+        }
+        .style(),
+    );
+    let Some(notice) = notice else {
+        return container(action).align_right(Length::Fill).into();
+    };
+    let details = text(notice)
+        .size(TEXT_SM)
+        .style(theme::TextClass::Muted.style());
+    row![container(details).width(Length::Fill), action]
+        .spacing(SPACE_XS)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+fn unsubscribe_button<'a, M: Clone + 'a>(action: UnsubscribeButton<M>) -> Element<'a, M> {
+    use crate::unsubscribe::UnsubscribeStatus;
+    let confirmed = action.highlighted && action.status == UnsubscribeStatus::Done;
+    let (label, press, notice) = match action.status {
+        // A mail request goes out under the user's name. Keep its recipient visible.
         UnsubscribeStatus::Ready => (
-            match mail_to {
-                Some(address) => t!(
+            t!("main.reading_pane.unsubscribe"),
+            Some(action.on_press),
+            action.mail_to.map(|address| {
+                t!(
                     "main.reading_pane.unsubscribe_offer_mail",
                     address = address
                 )
-                .into_owned(),
-                None => t!("main.reading_pane.unsubscribe_offer").into_owned(),
-            },
-            Some(t!("main.reading_pane.unsubscribe")),
+                .into_owned()
+            }),
         ),
-        UnsubscribeStatus::Working => (t!("main.reading_pane.unsubscribing").into_owned(), None),
-        UnsubscribeStatus::Done => (t!("main.reading_pane.unsubscribed").into_owned(), None),
+        UnsubscribeStatus::Working => (t!("main.reading_pane.unsubscribing"), None, None),
+        UnsubscribeStatus::Done => (t!("main.action.unsubscribed"), None, None),
         UnsubscribeStatus::Requested => (
-            t!("main.reading_pane.unsubscribe_requested").into_owned(),
+            t!("settings.general.subscription_requested"),
             None,
+            Some(t!("main.reading_pane.unsubscribe_requested").into_owned()),
         ),
         UnsubscribeStatus::Failed(error) => (
-            t!("main.reading_pane.unsubscribe_failed", error = error).into_owned(),
-            Some(t!("main.reading_pane.unsubscribe_retry")),
+            t!("main.reading_pane.unsubscribe_retry"),
+            Some(action.on_press),
+            Some(t!("main.reading_pane.unsubscribe_failed", error = error).into_owned()),
         ),
     };
-    let button_slot = action.map(|label| {
-        button(text(label).size(TEXT_SM))
-            .on_press(on_unsubscribe)
-            .padding(PAD_ICON_BTN)
-            .style(theme::ButtonClass::Secondary.style())
-    });
-    container(
-        row![
-            container(
-                icon::mail()
-                    .size(ICON_SM)
-                    .style(theme::TextClass::Muted.style()),
-            )
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center),
-            container(
-                text(message)
-                    .size(TEXT_SM)
-                    .style(theme::TextClass::Muted.style()),
-            )
-            .width(Length::Fill)
-            .align_y(Alignment::Center),
-            button_slot,
-        ]
-        .spacing(SPACE_XS)
-        .align_y(Alignment::Center),
-    )
-    .padding(PAD_REMOTE_BANNER)
-    .width(Length::Fill)
-    .style(theme::ContainerClass::Badge.style())
-    .into()
+    message_action(label, press, confirmed, notice)
 }
 
-/// The bar above a verification email: the one-time code it carries and a
-/// button that copies it. `copied` swaps the button for a confirmation.
-pub fn verification_code_banner<'a, M: Clone + 'a>(
+pub fn verification_code_button<'a, M: Clone + 'a>(
     code: &str,
-    copied: bool,
+    state: ActionState,
     on_copy: M,
 ) -> Element<'a, M> {
-    let label = if copied {
-        t!("main.reading_pane.code_copied")
-    } else {
-        t!("main.reading_pane.code_copy")
+    let label = match state {
+        ActionState::Confirmed => t!("main.reading_pane.code_copied"),
+        ActionState::Failed => t!("main.reading_pane.copy_failed"),
+        ActionState::Idle => t!("main.reading_pane.copy_value", code = code),
     };
-    container(
-        row![
-            container(
-                icon::copy()
-                    .size(ICON_SM)
-                    .style(theme::TextClass::Muted.style()),
-            )
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center),
-            container(
-                text(t!("main.reading_pane.code_found", code = code).into_owned())
-                    .size(TEXT_SM)
-                    .style(theme::TextClass::Muted.style()),
-            )
-            .width(Length::Fill)
-            .align_y(Alignment::Center),
-            button(text(label).size(TEXT_SM))
-                .on_press(on_copy)
-                .padding(PAD_ICON_BTN)
-                .style(theme::ButtonClass::Secondary.style()),
-        ]
-        .spacing(SPACE_XS)
-        .align_y(Alignment::Center),
-    )
-    .padding(PAD_REMOTE_BANNER)
-    .width(Length::Fill)
-    .style(theme::ContainerClass::Badge.style())
-    .into()
+    message_action(label, Some(on_copy), state == ActionState::Confirmed, None)
 }
 
 /// The translate button in the header of a received message. It sits with

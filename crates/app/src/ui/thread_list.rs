@@ -93,6 +93,7 @@ impl Default for TypeaheadState {
 
 #[derive(Debug, Clone)]
 pub enum ThreadListMessage {
+    CopyFeedback(crate::ui::widgets::FeedbackChange),
     SelectThread(usize),
     /// Left press on a row: a click, or the start of a drag.
     RowPress(usize),
@@ -269,6 +270,7 @@ pub enum ServerSearchStatus {
 // ── State ──────────────────────────────────────────────
 
 pub struct ThreadList {
+    copied_code: widgets::ButtonFeedback<(String, String)>,
     pub threads: Vec<Thread>,
     pub selected_thread: Option<usize>,
     /// Multi-selection set (indices into `threads`). Empty when single-select.
@@ -352,6 +354,7 @@ impl ThreadList {
     pub fn new() -> Self {
         Self {
             threads: Vec::new(),
+            copied_code: Default::default(),
             selected_thread: None,
             selected_threads: HashSet::new(),
             last_selected_anchor: None,
@@ -1041,12 +1044,19 @@ impl Component for ThreadList {
                 index,
                 action: widgets::ThreadRowAction::CopyCode,
             } => {
-                let task = self
-                    .threads
-                    .get(index)
-                    .and_then(crate::ui::widgets::list_code)
-                    .map_or_else(Task::none, |code| iced::clipboard::write(code).discard());
-                (task, None)
+                let Some(thread) = self.threads.get(index) else {
+                    return (Task::none(), None);
+                };
+                let Some(code) = widgets::list_code(thread) else {
+                    return (Task::none(), None);
+                };
+                let key = (thread.account_id.clone(), thread.id.clone());
+                let task = self.copied_code.copy_code(key, code);
+                (task.map(ThreadListMessage::CopyFeedback), None)
+            }
+            ThreadListMessage::CopyFeedback(change) => {
+                self.copied_code.update(change);
+                (Task::none(), None)
             }
             ThreadListMessage::RowAction { index, action } => {
                 if self.threads.get(index).is_none() {
@@ -1463,6 +1473,7 @@ fn thread_list_body(state: &ThreadList) -> Element<'_, ThreadListMessage> {
             row_selected,
             fold,
             widgets::ThreadCardMarks {
+                code_copied: state.copied_code.state(&key),
                 label_paints: &thread.label_paints,
                 highlight_terms: &highlight_terms,
                 shows_recipients: state.shows_recipients,

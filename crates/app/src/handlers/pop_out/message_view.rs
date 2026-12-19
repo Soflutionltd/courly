@@ -26,7 +26,7 @@ pub(super) fn handle_message_view_update(
                     body,
                 )
             });
-            state.code_copied = false;
+            state.code_copied = Default::default();
             state.body_text = body_text;
             state.body_html = body_html;
             state.html_body = crate::ui::mail_body::HtmlBodyState::with_original(
@@ -120,11 +120,19 @@ pub(super) fn handle_message_view_update(
             }
         }
         MessageViewMessage::CopyCode => {
-            state.code_copied = true;
-            state
-                .verification_code
-                .clone()
-                .map_or_else(Task::none, |code| iced::clipboard::write(code).discard())
+            let Some(code) = state.verification_code.clone() else {
+                return Task::none();
+            };
+            state.code_copied.copy_code((), code).map(move |change| {
+                Message::PopOut(
+                    window_id,
+                    PopOutMessage::MessageView(MessageViewMessage::CopyFeedback(change)),
+                )
+            })
+        }
+        MessageViewMessage::CopyFeedback(change) => {
+            state.code_copied.update(change);
+            Task::none()
         }
         MessageViewMessage::BodySelect(action) => state
             .html_body

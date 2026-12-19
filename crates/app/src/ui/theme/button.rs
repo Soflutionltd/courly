@@ -12,6 +12,10 @@ pub enum ButtonClass {
     Primary,
     /// Rounded secondary button (settings).
     Secondary,
+    /// An inactive message action keeps the outline after confirmation.
+    Settled,
+    /// Temporary success state for a compact message action.
+    Confirmed,
     /// Sidebar / settings nav item with active highlight.
     Nav { active: bool },
     /// Dropdown menu item, optionally selected.
@@ -80,6 +84,33 @@ impl ButtonClass {
         match self {
             Self::Primary => style_primary_button(theme, status),
             Self::Secondary => style_secondary_button(theme, status),
+            Self::Settled => {
+                let mut style = style_secondary_button(theme, button::Status::Active);
+                style.text_color = if azur::active(theme) {
+                    azur::SUBTLE
+                } else {
+                    theme.palette().background.strong.text
+                };
+                style
+            }
+            Self::Confirmed => {
+                let palette = theme.palette();
+                let base = palette.background.base;
+                let green = palette.success.base.color;
+                let tint = if status == button::Status::Hovered {
+                    0.15
+                } else {
+                    0.09
+                };
+                button::Style {
+                    background: Some(mix(base.color, green, tint).into()),
+                    text_color: mix(green, base.text, 0.28),
+                    border: border::rounded(RADIUS_LG)
+                        .color(mix(base.color, green, 0.24))
+                        .width(1),
+                    ..Default::default()
+                }
+            }
             Self::Nav { active } => style_nav_button(theme, status, active),
             Self::Dropdown { selected } => style_dropdown_button(theme, status, selected),
             Self::ThreadCard { selected, starred } => {

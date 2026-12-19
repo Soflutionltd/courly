@@ -14,6 +14,71 @@ use crate::ui::layout::{
 };
 use crate::ui::theme;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ActionState {
+    #[default]
+    Idle,
+    Confirmed,
+    Failed,
+}
+
+pub type FeedbackChange = (std::time::Instant, ActionState);
+
+/// An old clipboard response or timer must never change a newer button.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ButtonFeedback<Key>(Option<(Key, FeedbackChange)>);
+
+impl<Key: PartialEq> ButtonFeedback<Key> {
+    pub fn state(&self, key: &Key) -> ActionState {
+        self.0
+            .as_ref()
+            .filter(|(current, _)| current == key)
+            .map_or(ActionState::Idle, |(_, (_, state))| *state)
+    }
+
+    fn timeout(started: std::time::Instant) -> iced::Task<FeedbackChange> {
+        iced::Task::perform(
+            async { tokio::time::sleep(std::time::Duration::from_secs(2)).await },
+            move |()| (started, ActionState::Idle),
+        )
+    }
+
+    pub fn confirm(&mut self, key: Key) -> iced::Task<FeedbackChange> {
+        let started = std::time::Instant::now();
+        self.0 = Some((key, (started, ActionState::Confirmed)));
+        Self::timeout(started)
+    }
+
+    pub fn update(&mut self, (started, state): FeedbackChange) {
+        if let Some((_, (stamp, current))) = &mut self.0
+            && *stamp == started
+        {
+            if state == ActionState::Idle {
+                self.0 = None;
+            } else {
+                *current = state;
+            }
+        }
+    }
+
+    pub fn copy_code(&mut self, key: Key, code: String) -> iced::Task<FeedbackChange> {
+        let started = std::time::Instant::now();
+        self.0 = Some((key, (started, ActionState::Idle)));
+        iced::clipboard::write(code)
+            .map(move |outcome| {
+                (
+                    started,
+                    if outcome.is_ok() {
+                        ActionState::Confirmed
+                    } else {
+                        ActionState::Failed
+                    },
+                )
+            })
+            .chain(Self::timeout(started))
+    }
+}
+
 /// Build a toolbar button for a registered command.
 ///
 /// Pulls label (including toggle resolution like Star/Unstar),
@@ -273,4 +338,21 @@ pub fn settings_button<'a, M: Clone + 'a>(on_press: M) -> Element<'a, M> {
     .padding(PAD_BUTTON)
     .width(Length::Fill)
     .into()
+}
+
+#[test]
+fn feedback_follows_the_clicked_item_and_expires_only_for_the_latest_action() {
+    let mut feedback = ButtonFeedback::default();
+    let _copy = feedback.copy_code("first", "123456".to_owned());
+    let (_, (first, _)) = feedback.0.expect("pending copy");
+    assert_eq!(feedback.state(&"first"), ActionState::Idle);
+    feedback.update((first, ActionState::Failed));
+    assert_eq!(feedback.state(&"first"), ActionState::Failed);
+    let _timer = feedback.confirm("second");
+    let (_, (second, _)) = feedback.0.expect("new confirmation");
+    feedback.update((first, ActionState::Idle));
+    assert_eq!(feedback.state(&"first"), ActionState::Idle);
+    assert_eq!(feedback.state(&"second"), ActionState::Confirmed);
+    feedback.update((second, ActionState::Idle));
+    assert_eq!(feedback.state(&"second"), ActionState::Idle);
 }

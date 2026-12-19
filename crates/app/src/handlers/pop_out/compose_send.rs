@@ -549,14 +549,11 @@ impl ReadyApp {
                 Task::none()
             }
             SendOrigin::Detached(compose) => self.restore_compose(compose, Some(status)),
-            SendOrigin::Unsubscribe((account_id, message_id)) => {
-                self.finish_unsubscribe(
-                    &account_id,
-                    &message_id,
-                    crate::unsubscribe::UnsubscribeStatus::Failed(status),
-                );
-                Task::none()
-            }
+            SendOrigin::Unsubscribe((account_id, message_id)) => self.finish_unsubscribe(
+                &account_id,
+                &message_id,
+                crate::unsubscribe::UnsubscribeStatus::Failed(status),
+            ),
         }
     }
 
@@ -644,8 +641,7 @@ impl ReadyApp {
                         crate::unsubscribe::UnsubscribeStatus::Failed(error.user_message())
                     }
                 };
-                self.finish_unsubscribe(&account_id, &message_id, status);
-                Task::none()
+                self.finish_unsubscribe(&account_id, &message_id, status)
             }
         };
         let settled = if matches!(outcome, service_api::actions::ActionOutcome::Success) {

@@ -332,6 +332,9 @@ pub const PAD_ICON_BTN: Padding = Padding {
     left: 8.0,
 };
 
+/// Reserve the same space for the code and its short confirmation.
+pub const MESSAGE_ACTION_LABEL_WIDTH: f32 = 88.0;
+
 /// Mailbox geometry at the default text size, in logical points.
 pub const MAILBOX_ROW: f32 = 36.;
 pub const MAILBOX_ICON: f32 = 16.;
