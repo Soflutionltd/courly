@@ -460,6 +460,7 @@ pub struct ReadingPane {
     /// A sent message the app still holds, shown instead of a conversation
     /// when its outbox row is opened.
     pub held_send: Option<HeldSendPreview>,
+    outgoing: Vec<OutgoingReply>,
 }
 
 /// A sent message that has not left yet, as the reading pane shows it:
@@ -494,6 +495,61 @@ pub(crate) fn fresh_verification_code(
 }
 
 /// Minimal reference to the currently selected thread for display purposes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReplyStage {
+    Waiting,
+    Sending,
+    Sent(std::time::Instant),
+}
+
+#[derive(Debug, Clone)]
+struct OutgoingReply {
+    draft: String,
+    send_id: String,
+    account: String,
+    thread: String,
+    sender: String,
+    body: String,
+    created: i64,
+    stage: ReplyStage,
+    existing: Vec<String>,
+}
+
+impl OutgoingReply {
+    fn matches(&self, message: &ThreadMessage) -> bool {
+        if self.stage == ReplyStage::Waiting
+            || self.account != message.account_id
+            || self.thread != message.thread_id
+            || !message.is_own_message
+            || self.existing.contains(&message.id)
+            || !message
+                .from_address
+                .as_deref()
+                .is_some_and(|from| from.eq_ignore_ascii_case(&self.sender))
+            || !message
+                .date
+                .is_some_and(|date| date >= self.created - 60_000)
+        {
+            return false;
+        }
+        let mut words = self.body.split_whitespace().take(12).peekable();
+        if words.peek().is_none() {
+            return true;
+        }
+        [message.body_text.as_deref(), message.snippet.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|body| {
+                let mut actual = body.split_whitespace();
+                words.clone().all(|word| actual.next() == Some(word))
+            })
+    }
+
+    fn visible(&self) -> bool {
+        !matches!(self.stage, ReplyStage::Sent(at) if at.elapsed().as_secs() >= 120)
+    }
+}
+
 #[derive(Debug, Clone)]
 struct ThreadRef {
     account_id: String,
@@ -1065,10 +1121,89 @@ impl ReadingPane {
             translation_tasks: HashMap::new(),
             translate_menu: None,
             held_send: None,
+            outgoing: Vec::new(),
         }
     }
 
-    /// Set the currently viewed thread. Called by App on thread selection.
+    pub(crate) fn preview_reply(
+        &mut self,
+        draft: String,
+        send_id: String,
+        account: String,
+        thread: String,
+        sender: String,
+        body: String,
+    ) {
+        self.outgoing
+            .retain(|reply| reply.visible() && reply.draft != draft);
+        if self.outgoing.len() >= 32 {
+            self.outgoing.remove(0);
+        }
+        let existing = self
+            .thread_messages
+            .iter()
+            .filter(|message| {
+                message.account_id == account
+                    && message.thread_id == thread
+                    && message.is_own_message
+            })
+            .map(|message| message.id.clone())
+            .collect();
+        self.outgoing.push(OutgoingReply {
+            draft,
+            send_id,
+            account,
+            thread,
+            sender,
+            existing,
+            body: body.chars().take(4096).collect(),
+            created: jiff::Timestamp::now().as_millisecond(),
+            stage: ReplyStage::Waiting,
+        });
+    }
+
+    pub(crate) fn sending_reply(&mut self, draft: &str) {
+        if let Some(reply) = self.outgoing.iter_mut().find(|reply| reply.draft == draft) {
+            reply.stage = ReplyStage::Sending;
+            reply.created = jiff::Timestamp::now().as_millisecond();
+        }
+    }
+
+    pub(crate) fn settle_reply(&mut self, draft: &str, sent: bool) {
+        if let Some(index) = self.outgoing.iter().position(|reply| reply.draft == draft) {
+            if sent {
+                self.outgoing[index].stage = ReplyStage::Sent(std::time::Instant::now());
+            } else {
+                self.outgoing.remove(index);
+            }
+        }
+    }
+
+    fn reconcile_replies(&mut self, messages: &[ThreadMessage]) {
+        self.outgoing.retain(OutgoingReply::visible);
+        if self.outgoing.is_empty() {
+            return;
+        }
+        // A synchronized copy replaces at most one preview, even across repeated refreshes.
+        for message in messages.iter().filter(|message| message.is_own_message) {
+            if let Some(index) = self
+                .outgoing
+                .iter()
+                .position(|reply| reply.matches(message))
+            {
+                self.outgoing.remove(index);
+                for reply in &mut self.outgoing {
+                    if reply.account == message.account_id
+                        && reply.thread == message.thread_id
+                        && !reply.existing.contains(&message.id)
+                    {
+                        reply.existing.push(message.id.clone());
+                    }
+                }
+            }
+        }
+    }
+
     /// Whether the messages of this thread are loaded and on display.
     pub fn has_loaded_thread(&self, account_id: &str, thread_id: &str) -> bool {
         self.current_thread
@@ -1289,6 +1424,7 @@ impl ReadingPane {
                 .map(|warning| (msg.id.clone(), warning))
             })
             .collect();
+        self.reconcile_replies(&detail.messages);
         self.sync_folds(&detail.messages);
         self.thread_messages = detail.messages;
         self.thread_attachments = detail.attachments;
@@ -2646,6 +2782,36 @@ fn message_list<'a>(
     let first_message_date = pane.thread_messages.last().and_then(|m| m.date);
     let mut msg_col = column![].spacing(CONVERSATION_GAP).padding(messages_pad);
 
+    for reply in
+        pane.outgoing.iter().rev().filter(|reply| {
+            reply.visible() && pane.has_loaded_thread(&reply.account, &reply.thread)
+        })
+    {
+        let status = match reply.stage {
+            ReplyStage::Waiting => t!("compose.waiting_to_send"),
+            ReplyStage::Sending => t!("compose.sending"),
+            ReplyStage::Sent(_) => t!("compose.message_sent"),
+        };
+        let mut header = row![
+            text(reply.sender.as_str())
+                .font(crate::font::text_semibold())
+                .width(Length::Fill),
+            text(status)
+                .size(TEXT_MD)
+                .style(theme::TextClass::Muted.style()),
+        ]
+        .align_y(Alignment::Center)
+        .spacing(SPACE_SM);
+        if reply.stage == ReplyStage::Waiting {
+            header = header.push(cancel_send_button(&reply.send_id));
+        }
+        msg_col = msg_col.push(
+            container(column![header, text(reply.body.as_str()).size(TEXT_LG)].spacing(SPACE_SM))
+                .padding(PAD_BODY)
+                .width(Length::Fill)
+                .style(theme::ContainerClass::MessageCard.style()),
+        );
+    }
     let motion = pane.fold_motion.current();
     for (i, msg) in pane.thread_messages.iter().enumerate() {
         let toggle = ReadingPaneMessage::ToggleMessage(msg.id.clone());
@@ -3121,6 +3287,41 @@ mod tests {
         ));
         pane.thread_messages[0].account_id = "other".into();
         assert!(pane.update(click).1.is_none());
+    }
+
+    #[test]
+    fn previews_follow_send_and_only_reconcile_once_per_own_copy() {
+        let mut pane = pane_with_one_message();
+        let mut incoming = pane.thread_messages[0].clone();
+        incoming.id = "new".into();
+        incoming.is_own_message = true;
+        incoming.date = Some(jiff::Timestamp::now().as_millisecond());
+        incoming.body_text = Some("Hi   there!".into());
+        for id in ["one", "two"] {
+            pane.preview_reply(
+                id.into(),
+                id.into(),
+                "account".into(),
+                "thread".into(),
+                "ann@example.com".into(),
+                "Hi there!".into(),
+            );
+        }
+        pane.reconcile_replies(std::slice::from_ref(&incoming));
+        assert_eq!(pane.outgoing.len(), 2);
+        pane.sending_reply("one");
+        pane.settle_reply("one", true);
+        pane.sending_reply("two");
+        incoming.account_id = "other".into();
+        pane.reconcile_replies(std::slice::from_ref(&incoming));
+        assert_eq!(pane.outgoing.len(), 2);
+        incoming.account_id = "account".into();
+        for _ in 0..2 {
+            pane.reconcile_replies(std::slice::from_ref(&incoming));
+        }
+        assert_eq!(pane.outgoing.len(), 1);
+        pane.settle_reply("two", false);
+        assert!(pane.outgoing.is_empty());
     }
 
     fn pane_with_one_message() -> ReadingPane {

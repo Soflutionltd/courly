@@ -2251,6 +2251,11 @@ impl ReadyApp {
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub(crate) fn handle_select_thread(&mut self, idx: usize) -> Task<Message> {
         self.pending_row_action = None;
+        let resume = self.resume_send_clocks();
+        Task::batch([resume, self.open_selected_thread(idx)])
+    }
+
+    fn open_selected_thread(&mut self, idx: usize) -> Task<Message> {
         // Another conversation starts at its top.
         self.view_offsets.1 = 0.0;
         self.reading_anchor = None;

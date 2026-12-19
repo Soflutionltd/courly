@@ -401,7 +401,10 @@ impl ReadyApp {
 
         let delay = crate::ui::settings::types::undo_send_delay(&self.settings.undo_delay);
         let send_id = service_api::PlanId::new_v7();
-        if delay.is_zero() {
+        let preview = state
+            .archive_target()
+            .filter(|(account, _)| account == &account_id);
+        if delay.is_zero() && preview.is_none() {
             // The compose stays open until the Service answers; its saved
             // copy leaves Drafts with it, in `handle_send_completed`.
             state.sending = true;
@@ -424,6 +427,25 @@ impl ReadyApp {
         // that while the compose was still open closed it as a draft and the
         // send found nothing to send.
         let saved_draft = (account_id, compose.draft_id.clone());
+        if let Some((account, thread)) = preview
+            && let Some(sender) = &compose.from_account
+        {
+            self.reading_pane.preview_reply(
+                compose.draft_id.clone(),
+                send_id.to_string(),
+                account,
+                thread,
+                sender.email.clone(),
+                compose.body.document.flattened_text(),
+            );
+        }
+        let resumed = self.resume_send_clocks();
+        if delay.is_zero() {
+            let hide = self.hide_local_draft(saved_draft.0, saved_draft.1);
+            let dispatch =
+                self.dispatch_send(SendOrigin::Detached(compose), send_id, send_req, None);
+            return Task::batch([resumed, close, hide, dispatch, self.refresh_outbox()]);
+        }
         self.delayed_sends.push(DelayedSend {
             clock: UndoClock::Running(Instant::now() + delay),
             send_id,
@@ -437,6 +459,7 @@ impl ReadyApp {
             close,
             hide,
             self.refresh_outbox(),
+            resumed,
             wake_send(send_id, delay),
         ])
     }
@@ -537,6 +560,7 @@ impl ReadyApp {
         mut compose: Box<ComposeState>,
         status: Option<String>,
     ) -> Task<Message> {
+        self.reading_pane.settle_reply(&compose.draft_id, false);
         compose.sending = false;
         compose.status = status;
         compose.draft_dirty = true;
@@ -679,6 +703,14 @@ impl ReadyApp {
         let settled = match origin {
             SendOrigin::Window(window_id) => self.handle_send_completed(window_id, outcome),
             SendOrigin::Detached(compose) => {
+                self.reading_pane.settle_reply(
+                    &compose.draft_id,
+                    matches!(
+                        outcome,
+                        service_api::actions::ActionOutcome::Success
+                            | service_api::actions::ActionOutcome::NoOp
+                    ),
+                );
                 let settled = match outcome {
                     service_api::actions::ActionOutcome::Success
                     | service_api::actions::ActionOutcome::NoOp => {
@@ -806,6 +838,9 @@ impl ReadyApp {
         let archive = self
             .dispatch_draft(&origin)
             .and_then(|draft| draft.archive_after_send.clone());
+        if let SendOrigin::Detached(compose) = &origin {
+            self.reading_pane.sending_reply(&compose.draft_id);
+        }
         self.in_flight_sends.insert(send_id, origin);
 
         let staging_dir = app_data_dir.join("staging").join(send_id.to_string());
