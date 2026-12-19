@@ -56,7 +56,12 @@ pub fn view_compose_window<'a>(
             Message::SidePanel(crate::ui::side_panel::SidePanelMessage::CloseEditor),
         ));
         content = content
-            .push(container(heading).padding(PAD_PANEL_HEADER))
+            .push(
+                container(heading)
+                    .padding([0., SPACE_SM])
+                    .height(Length::Shrink.min(COMPOSE_ROW_HEIGHT))
+                    .align_y(Alignment::Center),
+            )
             .push(widgets::divider());
     }
     content = content.push(header);
@@ -210,7 +215,12 @@ fn compose_header<'a>(
 ) -> Element<'a, Message> {
     // No boxes: each field sits on the header itself and a hairline closes
     // its row, as in Apple Mail and Outlook.
-    let field_row = |row: Element<'a, Message>| container(row).padding(PAD_COMPOSE_FIELD_ROW);
+    let field_row = |row: Element<'a, Message>| {
+        container(row)
+            .padding(PAD_COMPOSE_FIELD_ROW)
+            .height(Length::Shrink.min(COMPOSE_ROW_HEIGHT))
+            .align_y(Alignment::Center)
+    };
     // A recipient row reports the pointer entering and leaving it, so a
     // dragged bubble knows where it lands, and lights up as the landing row.
     let dragged_from = state.drag.as_ref().map(|drag| drag.source_field);
@@ -218,9 +228,7 @@ fn compose_header<'a>(
         let compose = move |message| Message::PopOut(window_id, PopOutMessage::Compose(message));
         let lands_here =
             dragged_from.is_some_and(|from| from != field) && state.drop_target == Some(field);
-        let mut slot = container(row)
-            .padding(PAD_COMPOSE_FIELD_ROW)
-            .width(Length::Fill);
+        let mut slot = field_row(row).width(Length::Fill);
         if lands_here {
             slot = slot.style(theme::ContainerClass::DropTarget.style());
         }
@@ -296,7 +304,11 @@ fn compose_header<'a>(
     .spacing(SPACE_XS)
     .align_y(Alignment::Center);
     // The rule under the header closes the subject row.
-    fields = fields.push(container(subject_row).padding([SPACE_SM, 0.]));
+    fields = fields.push(
+        container(subject_row)
+            .height(Length::Shrink.min(COMPOSE_ROW_HEIGHT))
+            .align_y(Alignment::Center),
+    );
 
     if state.missing_draft_files {
         let acknowledge = Message::PopOut(

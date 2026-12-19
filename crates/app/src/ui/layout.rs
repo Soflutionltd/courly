@@ -829,10 +829,11 @@ pub const COMPOSE_MIN_WIDTH: f32 = 480.0;
 pub const COMPOSE_MIN_HEIGHT: f32 = 360.0;
 /// Width of the label column (From, To, Cc, Bcc, Subject) in compose.
 pub const COMPOSE_LABEL_WIDTH: f32 = 52.0;
-/// Around the compose fields. No bottom padding: the rule under the header
-/// closes the last row.
+/// Single-line compose rows, excluding the one-point separator.
+pub const COMPOSE_ROW_HEIGHT: f32 = 41.0;
+/// The field rows supply their own vertical padding.
 pub const PAD_COMPOSE_HEADER: Padding = Padding {
-    top: SPACE_XS,
+    top: 0.0,
     right: SPACE_LG,
     bottom: 0.0,
     left: SPACE_LG,
