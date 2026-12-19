@@ -117,7 +117,10 @@ table[align=center] { margin-left: auto; margin-right: auto; }
    the separators of Outlook signatures and every bordered table they write
    (`border-collapse: collapse` inline). The separate model with no spacing
    draws the same lines; two touching bordered cells show both borders. */
-table[style*="collapse" i] { border-collapse: separate !important; border-spacing: 0 !important; }
+table[style*="border-collapse" i]:not([style*="separate" i]) {
+    border-collapse: separate !important;
+    border-spacing: 0 !important;
+}
 /* A picture declared wider than the page (a screenshot pasted into Outlook)
    is scaled down to the page like other mail clients do, instead of widening
    the whole message. `fit_wide_images` marks them and gives them their
@@ -1022,6 +1025,19 @@ mod tests {
         assert_eq!(pixel(&mail, 9, 9), [153, 0, 0]);
         assert_eq!(pixel(&mail, 2, 40), [0; 3]);
         assert_eq!(pixel(&mail, 6, 44), [0, 153, 0]);
+    }
+
+    #[test]
+    fn separate_table_borders_keep_their_explicit_spacing() {
+        let mail = render_html(
+            r#"<body style="margin:0"><table cellpadding="0" cellspacing="0"
+                style="border-collapse: separate; border-spacing: 7px 4px"><tr>
+                <td><div style="width:40px;height:20px;background:black"></div></td>
+                </tr></table></body>"#,
+        );
+        assert_eq!(pixel(&mail, 6, 4), [255; 3]);
+        assert_eq!(pixel(&mail, 7, 3), [255; 3]);
+        assert_eq!(pixel(&mail, 7, 4), [0; 3]);
     }
 
     #[test]
