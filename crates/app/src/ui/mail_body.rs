@@ -229,6 +229,51 @@ fn packed_tile(tile: &mail_html::Tile) -> image::Handle {
     }
 }
 
+/// Keep the uploads alive until the UI takes delivery. The regular image
+/// cache owns them once the new page is laid out.
+#[derive(Debug, Clone)]
+pub struct PreparedBody {
+    pub(super) body: Arc<RenderedBody>,
+    _uploads: Vec<image::Allocation>,
+}
+
+/// Compressed image handles decode asynchronously. Publishing a resized
+/// body before its tiles are drawable would paint an empty page for a frame.
+pub(super) fn prepare_body(
+    body: Option<Arc<RenderedBody>>,
+    replacement: Option<&HashSet<usize>>,
+) -> iced::Task<Option<PreparedBody>> {
+    let Some(body) = body else {
+        return iced::Task::done(None);
+    };
+    // First paint has no previous page to preserve. Keep it progressive.
+    let Some(open_quotes) = replacement else {
+        return iced::Task::done(Some(PreparedBody {
+            body,
+            _uploads: Vec::new(),
+        }));
+    };
+    let uploads = body
+        .cards
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index == 0 || open_quotes.contains(&(index - 1)))
+        .flat_map(|(_, card)| card.tiles.iter())
+        .map(|(handle, _)| image::allocate(handle.clone()));
+    iced::Task::batch(uploads).collect().map(move |tiles| {
+        match tiles.into_iter().collect::<Result<Vec<_>, _>>() {
+            Ok(uploads) => Some(PreparedBody {
+                body: Arc::clone(&body),
+                _uploads: uploads,
+            }),
+            Err(error) => {
+                log::error!("Could not upload HTML message tiles: {error}");
+                None
+            }
+        }
+    })
+}
+
 /// Inputs of one render pass.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RenderInputs {
@@ -1442,6 +1487,23 @@ mod tests {
         let restored = state.start().expect("restarted");
         assert_eq!(restored.width, 600.);
         assert!(!state.finish(restored, body(600.)));
+    }
+
+    #[test]
+    fn a_failed_upload_does_not_clear_the_visible_page() {
+        let mut state = HtmlBodyState::default();
+        state.set_width(634.);
+        let first = state.start().expect("started");
+        let page = body(first.width).expect("initial page");
+        assert!(!state.finish(first, Some(Arc::clone(&page))));
+        assert!(state.set_width(448.));
+        let resized = state.start().expect("resizing");
+        assert!(!state.finish(resized, None));
+        assert!(Arc::ptr_eq(
+            state.rendered.as_ref().expect("still visible"),
+            &page
+        ));
+        assert!(state.set_width(634.));
     }
 
     #[test]

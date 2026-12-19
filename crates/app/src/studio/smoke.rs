@@ -1,5 +1,6 @@
 //! Offline integration check. No real mail, storage, network, or foreground window.
 use super::{surface::*, *};
+use crate::ui::reading_pane::ReadingPaneMessage;
 use crate::{
     component::Component,
     ui::sidebar::{FolderZone, Sidebar, SidebarMessage, order::SidebarEntry},
@@ -86,7 +87,7 @@ fn mail_sample() -> (
     crate::ui::reading_pane::ReadingPane,
 ) {
     use crate::db::{Thread, ThreadAttachment, ThreadMessage};
-    use crate::ui::reading_pane::{ReadingPane, ReadingPaneMessage};
+    use crate::ui::reading_pane::ReadingPane;
     let mut list = crate::ui::thread_list::ThreadList::new();
     let mut pane = ReadingPane::new();
     let account_id = "team";
@@ -212,6 +213,8 @@ struct Preview {
     editor: Workspace,
     sidebar: Sidebar,
     panel: crate::ui::side_panel::SidePanel,
+    html_widths: Vec<f32>,
+    settled_frames: u8,
     step: usize,
     folder: std::path::PathBuf,
 }
@@ -220,6 +223,8 @@ enum Tick {
     Ready,
     Settled,
     Frame(window::Screenshot),
+    Reader(ReadingPaneMessage),
+    Probe(window::Screenshot),
     Timeout,
 }
 pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> iced::Result {
@@ -328,6 +333,8 @@ pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> 
                 panel: crate::ui::side_panel::SidePanel::new(false, Default::default()),
                 mail,
                 reader,
+                html_widths: Vec::new(),
+                settled_frames: 0,
                 step: 0,
                 folder: folder.clone(),
             },
@@ -393,11 +400,56 @@ const SCREENS: &[&str] = &[
     "search-provider",
     "search-empty",
     "draft-columns",
+    "html-before",
+    "html-open",
+    "html-closed",
 ];
 
 fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
     let id = state.id;
     match event {
+        Tick::Reader(message) => {
+            if let ReadingPaneMessage::HtmlBodyRendered { inputs, body, .. } = &message {
+                assert!(body.is_some());
+                state.html_widths.push(inputs.width);
+            }
+            state.mail.1.update(message).0.map(Tick::Reader)
+        }
+        Tick::Ready if matches!(state.step, 40..=42) => Task::perform(
+            async { tokio::time::sleep(std::time::Duration::from_millis(12)).await },
+            std::convert::identity,
+        )
+        .then(move |()| window::screenshot(id))
+        .map(Tick::Probe),
+        Tick::Probe(frame) => {
+            assert!(
+                state.html_widths.len() <= state.step - 39,
+                "Extra HTML render: {:?}",
+                state.html_widths
+            );
+            // The green block spans the shared viewport before and after reflow.
+            let scale = frame.size.width / 1500;
+            let marker = ((350 * scale * frame.size.width + 900 * scale) * 4) as usize;
+            let color = &frame.rgba[marker..marker + 3];
+            let visible = color[1] > 100 && color[0] < 60 && color[2] < 125;
+            // Do not start the panel test until the initial, progressive
+            // paint has appeared. Thereafter every sample must contain it.
+            if state.step == 40 && state.settled_frames == 0 && !visible {
+                return Task::done(Tick::Ready);
+            }
+            assert!(
+                visible,
+                "HTML disappeared during step {} at widths {:?}: {color:?}",
+                state.step, state.html_widths
+            );
+            if state.html_widths.len() == state.step - 39 {
+                state.settled_frames += 1;
+            }
+            if state.settled_frames < 4 {
+                return Task::done(Tick::Ready);
+            }
+            Task::done(Tick::Frame(frame))
+        }
         // An invisible window needs one frame for uploads, then a fresh layout.
         Tick::Ready if matches!(state.step, 22 | 24) => Task::perform(
             async { tokio::time::sleep(std::time::Duration::from_millis(32)).await },
@@ -734,6 +786,39 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     state.composer.show_cc = true;
                     state.composer.subject = "Summer schedule".into();
                 }
+                39 => {
+                    state.panel = crate::ui::side_panel::SidePanel::new(false, Default::default());
+                    let mut sample = state.mail.1.thread_messages[0].clone();
+                    sample.body_html = Some(
+                        r#"<div style="background:#168555;height:850px">Resize check</div>"#.into(),
+                    );
+                    state.mail.1.load_thread_detail(crate::db::AppThreadDetail {
+                        thread_id: sample.thread_id.clone(),
+                        account_id: sample.account_id.clone(),
+                        subject: Some("Resize check".into()),
+                        is_starred: false,
+                        messages: vec![sample],
+                        labels: vec![],
+                        attachments: vec![],
+                        inline_images: Default::default(),
+                    });
+                }
+                40 | 41 => {
+                    assert_eq!(
+                        state.html_widths.len(),
+                        state.step - 39,
+                        "{:?}",
+                        state.html_widths
+                    );
+                    state.settled_frames = 0;
+                    state.panel.set_open(state.step == 40);
+                }
+                42 => {
+                    assert_eq!(state.html_widths.len(), 3);
+                    assert!(state.html_widths[1] < state.html_widths[0]);
+                    assert_eq!(state.html_widths[2], state.html_widths[0]);
+                    return window::close(id).chain(iced::exit());
+                }
                 18 => {
                     state
                         .toolbar
@@ -904,7 +989,10 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
                 plan.reader(slide.is_none()),
             )
         }
-        .map(|_| Tick::Ready);
+        .map(|message| match message {
+            Message::ReadingPane(message) => Tick::Reader(message),
+            _ => Tick::Ready,
+        });
         let mut panes = iced::widget::row![
             crate::ui::motion::resize(
                 sidebar,

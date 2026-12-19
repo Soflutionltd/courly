@@ -99,7 +99,7 @@ pub enum ReadingPaneMessage {
     HtmlBodyRendered {
         index: usize,
         inputs: super::mail_body::RenderInputs,
-        body: Option<std::sync::Arc<super::mail_body::RenderedBody>>,
+        body: Option<super::mail_body::PreparedBody>,
     },
     /// The same render without its remote content finished: what a mail
     /// shows while its images are still on their way.
@@ -749,14 +749,23 @@ impl ReadingPane {
         } else {
             Task::none()
         };
+        // A remote render can also replace a fast local preview.
+        let replacement = (!nothing_shown || inputs.allow_remote).then(|| {
+            self.open_quotes
+                .get(&self.thread_messages[index].id)
+                .cloned()
+                .unwrap_or_default()
+        });
         let full = Task::perform(
             super::mail_body::render(html, inputs, inline_images),
-            move |body| ReadingPaneMessage::HtmlBodyRendered {
-                index,
-                inputs,
-                body,
-            },
-        );
+            std::convert::identity,
+        )
+        .then(move |body| super::mail_body::prepare_body(body, replacement.as_ref()))
+        .map(move |body| ReadingPaneMessage::HtmlBodyRendered {
+            index,
+            inputs,
+            body,
+        });
         Task::batch([preview, full])
     }
 
@@ -1873,7 +1882,7 @@ impl Component for ReadingPane {
                 let again = self
                     .html_bodies
                     .get_mut(index)
-                    .is_some_and(|state| state.finish(inputs, body));
+                    .is_some_and(|state| state.finish(inputs, body.map(|prepared| prepared.body)));
                 self.find_code_in_rendered_text(index);
                 let render = Task::batch([
                     self.start_html_render(index, again),
