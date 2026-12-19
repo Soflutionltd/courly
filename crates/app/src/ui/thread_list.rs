@@ -853,20 +853,7 @@ impl Component for ThreadList {
                     return (Task::none(), None);
                 }
 
-                let had_multi_select = !self.selected_threads.is_empty();
-                // Plain click: clear multi-select, select single.
-                self.clear_multi_select();
-                self.open_message = None;
-                self.selected_thread = Some(idx);
-                self.last_selected_anchor = Some(idx);
-                if had_multi_select {
-                    (
-                        Task::none(),
-                        Some(ThreadListEvent::MultiSelectionChanged(0)),
-                    )
-                } else {
-                    (Task::none(), Some(ThreadListEvent::ThreadSelected(idx)))
-                }
+                (Task::none(), self.select_only(idx))
             }
             ThreadListMessage::ToggleThread(idx) => {
                 // Ctrl+click: toggle individual thread in/out.
@@ -1709,6 +1696,24 @@ mod tests {
             messages: Vec::new(),
         });
         assert!(threads.unfolded_conversations().is_empty());
+    }
+
+    #[test]
+    fn clicking_mail_opens_the_row_even_after_a_multi_selection_or_a_repeat_click() {
+        let mut threads = ThreadList::new();
+        threads.set_threads(list(&["a", "b"]));
+        let _ = threads.update(ThreadListMessage::SelectAll);
+        assert_eq!(threads.selected_threads.len(), 2);
+        for expected in [
+            ThreadListEvent::ThreadSelected(1),
+            ThreadListEvent::SelectedRowClicked(1),
+        ] {
+            let _ = threads.update(ThreadListMessage::RowPress(1));
+            let (_, event) = threads.update(ThreadListMessage::RowRelease(1));
+            assert_eq!(event, Some(expected));
+            assert_eq!(threads.selected_thread, Some(1));
+            assert!(threads.selected_threads.is_empty());
+        }
     }
 
     #[test]
