@@ -769,6 +769,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             state.link_url.clear();
             state.link_text.clear();
         }
+        ComposeMessage::Extras(event) => super::extras::update(state, event),
         ComposeMessage::Noop => {}
         ComposeMessage::InsertImage => {
             // Handled by the pop-out handler (async file picker)

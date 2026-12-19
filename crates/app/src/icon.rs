@@ -291,6 +291,21 @@ pub fn grip_vertical<'a>() -> Text<'a> {
 }
 
 // ── Actions ──────────────────────────────────────────────
+pub fn book_user<'a>() -> Text<'a> {
+    to_text('\u{e54d}')
+}
+pub fn clipboard<'a>() -> Text<'a> {
+    to_text('\u{e085}')
+}
+pub fn paint_roller<'a>() -> Text<'a> {
+    to_text('\u{e59e}')
+}
+pub fn superscript<'a>() -> Text<'a> {
+    to_text('\u{e25e}')
+}
+pub fn subscript<'a>() -> Text<'a> {
+    to_text('\u{e25c}')
+}
 pub fn undo<'a>() -> Text<'a> {
     to_text('\u{e19b}')
 }

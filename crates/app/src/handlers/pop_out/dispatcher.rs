@@ -27,6 +27,66 @@ impl ReadyApp {
         if let PopOutMessage::Compose(event) = &pop_out_msg
             && let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id)
         {
+            use crate::pop_out::compose::extras::{self, Event};
+            if state.extras.dialog_open()
+                && matches!(
+                    event,
+                    ComposeMessage::Send
+                        | ComposeMessage::SendAndArchive
+                        | ComposeMessage::ConfirmSendAnyway
+                        | ComposeMessage::ScheduleCustomSubmit
+                        | ComposeMessage::SchedulePresetSelected(_)
+                        | ComposeMessage::ToTokenInput(_)
+                        | ComposeMessage::CcTokenInput(_)
+                        | ComposeMessage::BccTokenInput(_)
+                        | ComposeMessage::BodyChanged(_)
+                        | ComposeMessage::SubjectChanged(_)
+                )
+            {
+                return Task::none();
+            }
+            if matches!(
+                event,
+                ComposeMessage::FormatBold
+                    | ComposeMessage::FormatItalic
+                    | ComposeMessage::FormatUnderline
+                    | ComposeMessage::FormatStrikethrough
+                    | ComposeMessage::FormatList
+                    | ComposeMessage::FormatOrderedList
+                    | ComposeMessage::FormatLink
+                    | ComposeMessage::BodyPaste
+                    | ComposeMessage::InsertImage
+                    | ComposeMessage::ToggleEmojiPicker
+                    | ComposeMessage::Translate
+                    | ComposeMessage::ToggleTranslateMenu
+                    | ComposeMessage::BodyChanged(rte::Action::Undo | rte::Action::Redo)
+            ) {
+                state.format_bar.close();
+            }
+            if let ComposeMessage::Extras(Event::OpenBook(field)) = event {
+                let request = extras::open_book(state, *field);
+                let db = Arc::clone(&self.db);
+                let load = Task::perform(
+                    extras::load_contacts(
+                        db,
+                        self.hidden_addresses.clone(),
+                        state
+                            .from_accounts
+                            .iter()
+                            .map(|account| account.id.clone())
+                            .collect(),
+                    ),
+                    move |entries| {
+                        Message::PopOut(
+                            window_id,
+                            PopOutMessage::Compose(ComposeMessage::Extras(Event::Loaded(
+                                request, entries,
+                            ))),
+                        )
+                    },
+                );
+                return Task::batch([iced::widget::operation::focus(request.to_string()), load]);
+            }
             match event {
                 ComposeMessage::ToggleFromDropdown => {
                     state.from_dropdown_open = !state.from_dropdown_open;

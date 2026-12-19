@@ -225,7 +225,18 @@ pub fn toolbar<'a, M: Clone + 'a>(
     state: &FormatBarState,
     on_toggle: impl Fn(FormatMenu) -> M,
 ) -> Element<'a, M> {
-    let shown = state.shown.load(Ordering::Relaxed);
+    configurable_toolbar(tools, state, on_toggle, usize::MAX, None)
+}
+
+pub fn configurable_toolbar<'a, M: Clone + 'a>(
+    tools: Vec<Tool<'a, M>>,
+    state: &FormatBarState,
+    on_toggle: impl Fn(FormatMenu) -> M,
+    pinned: usize,
+    customize: Option<Element<'a, M>>,
+) -> Element<'a, M> {
+    let always_more = customize.is_some();
+    let shown = state.shown.load(Ordering::Relaxed).min(pinned);
     let mut bars = Vec::with_capacity(tools.len());
     let mut panel = Vec::new();
     let mut folded_menu = None;
@@ -236,7 +247,9 @@ pub fn toolbar<'a, M: Clone + 'a>(
                 None => tool.bar,
             });
         } else {
-            bars.push(tool.bar);
+            if index < pinned {
+                bars.push(tool.bar);
+            }
             panel.push(tool.panel);
             if tool.menu.is_some() {
                 folded_menu = tool.menu;
@@ -256,19 +269,27 @@ pub fn toolbar<'a, M: Clone + 'a>(
         None if state.open == Some(FormatMenu::More) => anchored(
             more_button,
             Some(
-                container(Row::with_children(panel).spacing(SPACE_XXS).wrap())
-                    .padding(PAD_DROPDOWN)
-                    .style(theme::ContainerClass::SelectMenu.style())
-                    .width(Length::Fill)
-                    .into(),
+                container(
+                    column![Row::with_children(panel).spacing(SPACE_XXS).wrap()]
+                        .extend(customize)
+                        .spacing(SPACE_XS),
+                )
+                .padding(PAD_DROPDOWN)
+                .style(theme::ContainerClass::SelectMenu.style())
+                .width(Length::Fill)
+                .into(),
             ),
-            Some(FORMAT_OVERFLOW_PANEL_WIDTH),
+            Some(if always_more {
+                crate::ui::layout::TOOLBAR_MENU_WIDTH
+            } else {
+                FORMAT_OVERFLOW_PANEL_WIDTH
+            }),
             on_toggle(FormatMenu::More),
         ),
         None => more_button,
     };
 
-    overflow_row(bars, more, SPACE_XXS, Arc::clone(&state.shown)).into()
+    overflow_row(bars, more, always_more, SPACE_XXS, Arc::clone(&state.shown)).into()
 }
 
 /// Largest image file taken into a message or a signature (bytes): the

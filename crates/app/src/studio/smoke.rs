@@ -411,6 +411,11 @@ const SCREENS: &[&str] = &[
     "compose-file",
     "compose-empty",
     "compose-recovery",
+    "compose-more",
+    "compose-custom",
+    "compose-book",
+    "compose-priority",
+    "compose-emoji",
 ];
 
 fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
@@ -906,6 +911,57 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 46 => state.composer.attachments.clear(),
                 47 => state.composer.missing_files_dialog_open = true,
                 48 => {
+                    state.composer.missing_files_dialog_open = false;
+                    state.composer.missing_draft_files = false;
+                    state
+                        .composer
+                        .format_bar
+                        .toggle(crate::ui::widgets::FormatMenu::More);
+                }
+                49 => {
+                    use crate::pop_out::compose::extras::{self, Event, tools::Change};
+                    extras::update(&mut state.composer, Event::Tools(Change::Open));
+                }
+                50 => {
+                    use crate::pop_out::compose::{
+                        RecipientField,
+                        extras::{self, Contact, Event},
+                    };
+                    let composer = &mut state.composer;
+                    composer.extras.cancel();
+                    let request = extras::open_book(composer, RecipientField::Cc);
+                    let contacts = ["Alex Morgan", "Sam Miller", "Jamie Ellis", "Charlie Parker"]
+                        .iter()
+                        .enumerate()
+                        .map(|(index, name)| Contact {
+                            name: name.to_string(),
+                            email: format!("contact{index}@example.org"),
+                            account: None,
+                            company: "Example".into(),
+                            phone: String::new(),
+                            search: name.to_lowercase(),
+                        })
+                        .collect();
+                    extras::update(
+                        composer,
+                        Event::Loaded(request, Ok(std::sync::Arc::new(contacts))),
+                    );
+                    extras::update(composer, Event::View(1));
+                    extras::update(composer, Event::Add(1));
+                }
+                51 => {
+                    use crate::pop_out::compose::extras::{self, Event};
+                    extras::update(&mut state.composer, Event::Done);
+                    state.composer.importance = Some(types::ImportanceLevel::High);
+                    state.composer.body =
+                        rte::EditorState::from_html("<p>H<sub>2</sub>O &amp; m<sup>2</sup></p>");
+                    state
+                        .composer
+                        .body
+                        .perform(rte::Action::Edit(rte::EditAction::ToggleQuote));
+                }
+                52 => state.composer.emoji_picker_open = true,
+                53 => {
                     return window::close(id).chain(iced::exit());
                 }
                 18 => {
@@ -1011,7 +1067,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         )
         .map(|_| Tick::Ready)
     };
-    if matches!(state.step, 14..=17 | 29 | 46..=48) {
+    if matches!(state.step, 14..=17 | 29 | 46..=53) {
         let rail = chrome::rail(
             &state.sidebar,
             crate::app::AppMode::Mail,

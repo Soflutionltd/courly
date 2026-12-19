@@ -38,6 +38,7 @@ pub enum ComposeMessage {
     /// Event sink used by the modal backdrop to block background clicks
     /// without dismissing the active modal.
     Noop,
+    Extras(super::extras::Event),
     SubjectChanged(String),
     BodyChanged(RteAction),
     FromAccountChanged(AccountInfo),

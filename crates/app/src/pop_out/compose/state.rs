@@ -79,6 +79,7 @@ pub struct ComposeState {
 
     // Body (rich text editor)
     pub body: EditorState,
+    pub(crate) extras: super::extras::Extras,
 
     /// Signature and original message of a reply or forward, kept outside
     /// the editor so their HTML reaches the recipient untouched.
@@ -267,11 +268,15 @@ impl ComposeState {
 
     // A request may open the recovery dialog. Sending still requires attachments_ready.
     pub(crate) fn can_request_send(&self) -> bool {
-        !self.sending && self.pending_drops == 0 && !self.missing_files_dialog_open
+        !self.sending
+            && self.pending_drops == 0
+            && !self.missing_files_dialog_open
+            && !self.extras.dialog_open()
     }
 
     pub(crate) fn has_open_dialog(&self) -> bool {
-        self.missing_files_dialog_open
+        self.extras.dialog_open()
+            || self.missing_files_dialog_open
             || self.rejected_file.is_some()
             || !self.send_check_warnings.is_empty()
             || self.discard_confirm_open
@@ -361,6 +366,7 @@ impl ComposeState {
             translated: None,
             proofread: super::proofread::ProofreadState::default(),
             emoji_picker_open: false,
+            extras: Default::default(),
             format_bar: crate::ui::widgets::FormatBarState::default(),
             emoji_picker_query: String::new(),
             emoji_picker_category: EmojiCategory::Smileys,
@@ -541,6 +547,7 @@ impl ComposeState {
             translated: None,
             proofread: super::proofread::ProofreadState::default(),
             emoji_picker_open: false,
+            extras: Default::default(),
             format_bar: crate::ui::widgets::FormatBarState::default(),
             emoji_picker_query: String::new(),
             emoji_picker_category: EmojiCategory::Smileys,
@@ -583,12 +590,10 @@ impl ComposeState {
             .any(|token| {
                 token.is_group
                     && (token.addresses().is_empty()
-                        || token.addresses().iter().any(|email| {
-                            email.split_once('@').is_none_or(|(user, domain)| {
-                                user.is_empty() || domain.is_empty() || domain.contains('@')
-                            }) || email.contains([',', ';', '<', '>', '"'])
-                                || email.chars().any(|c| c.is_control() || c.is_whitespace())
-                        }))
+                        || token
+                            .addresses()
+                            .iter()
+                            .any(|email| invalid_recipient(email)))
             })
     }
 
@@ -883,6 +888,14 @@ fn reply_recipients(
         return (sender, Vec::new());
     }
     (to, cc)
+}
+
+pub(super) fn invalid_recipient(email: &str) -> bool {
+    email
+        .split_once('@')
+        .is_none_or(|(user, domain)| user.is_empty() || domain.is_empty() || domain.contains('@'))
+        || email.contains([',', ';', '<', '>', '"'])
+        || email.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
 pub(crate) fn push_recipient(input: &mut TokenInputValue, name: Option<String>, email: String) {

@@ -18,6 +18,10 @@ pub(crate) fn tools_that_fit(widths: &[f32], more: f32, spacing: f32, room: f32)
     if all <= room {
         return widths.len();
     }
+    tools_before_more(widths, more, spacing, room)
+}
+
+fn tools_before_more(widths: &[f32], more: f32, spacing: f32, room: f32) -> usize {
     let mut used = more;
     for (index, width) in widths.iter().enumerate() {
         let next = used + width + spacing;
@@ -35,6 +39,7 @@ pub(crate) fn tools_that_fit(widths: &[f32], more: f32, spacing: f32, room: f32)
 pub struct OverflowRow<'a, M> {
     /// The tools, then the "more" button.
     children: Vec<Element<'a, M>>,
+    always_more: bool,
     spacing: f32,
     shown: Arc<AtomicUsize>,
 }
@@ -50,6 +55,7 @@ struct State {
 pub fn overflow_row<'a, M>(
     tools: Vec<Element<'a, M>>,
     more: Element<'a, M>,
+    always_more: bool,
     spacing: f32,
     shown: Arc<AtomicUsize>,
 ) -> OverflowRow<'a, M> {
@@ -57,6 +63,7 @@ pub fn overflow_row<'a, M>(
     children.push(more);
     OverflowRow {
         children,
+        always_more,
         spacing,
         shown,
     }
@@ -106,10 +113,15 @@ impl<M> Widget<M, Theme, Renderer> for OverflowRow<'_, M> {
         }
         let tool_count = self.tool_count();
         let more_width = widths[tool_count];
-        let shown = tools_that_fit(&widths[..tool_count], more_width, self.spacing, room);
+        let shown = if self.always_more {
+            // Reserve the ellipsis even when all pinned tools fit.
+            tools_before_more(&widths[..tool_count], more_width, self.spacing, room)
+        } else {
+            tools_that_fit(&widths[..tool_count], more_width, self.spacing, room)
+        };
         let state = State {
             shown,
-            more: shown < tool_count,
+            more: self.always_more || shown < tool_count,
         };
 
         let height = tree
@@ -298,7 +310,14 @@ impl<'a, M: 'a> From<OverflowRow<'a, M>> for Element<'a, M> {
 
 #[cfg(test)]
 mod tests {
-    use super::tools_that_fit;
+    use super::{tools_before_more, tools_that_fit};
+
+    #[test]
+    fn customization_keeps_the_ellipsis_at_the_exact_fit_boundary() {
+        assert_eq!(tools_before_more(&[30., 30.], 30., 4., 98.), 2);
+        assert_eq!(tools_before_more(&[30., 30.], 30., 4., 97.), 1);
+        assert_eq!(tools_before_more(&[], 30., 4., 30.), 0);
+    }
 
     #[test]
     fn every_tool_stays_when_they_all_fit_without_the_more_button() {

@@ -158,6 +158,13 @@ pub fn view_compose_window<'a>(
             crate::ui::modal_overlay::ModalSurface::Modal,
             noop,
         )
+    } else if let Some(dialog) = super::extras::dialog(window_id, state) {
+        crate::ui::modal_overlay::modal_overlay(
+            with_context_menu,
+            dialog,
+            crate::ui::modal_overlay::ModalSurface::Modal,
+            Message::PopOut(window_id, PopOutMessage::Compose(ComposeMessage::Noop)),
+        )
     } else if state.missing_files_dialog_open {
         use crate::ui::dialog::{DialogAction, alert_dialog};
         let message = |action| Message::PopOut(window_id, PopOutMessage::Compose(action));
@@ -257,9 +264,24 @@ fn compose_header<'a>(
         let compose = move |message| Message::PopOut(window_id, PopOutMessage::Compose(message));
         let lands_here =
             dragged_from.is_some_and(|from| from != field) && state.drop_target == Some(field);
-        let mut slot = field_row(row)
-            .padding(PAD_COMPOSE_FIELD_ROW)
-            .width(Length::Fill);
+        let book = iced::widget::tooltip(
+            widgets::nav_icon_button(
+                icon::book_user(),
+                false,
+                compose(ComposeMessage::Extras(super::extras::Event::OpenBook(
+                    field,
+                ))),
+            ),
+            text(t!("compose.book.title")).size(TEXT_SM),
+            iced::widget::tooltip::Position::Left,
+        );
+        let mut slot = field_row(
+            row![container(row).width(Length::Fill), book]
+                .align_y(Alignment::Center)
+                .into(),
+        )
+        .padding(PAD_COMPOSE_FIELD_ROW)
+        .width(Length::Fill);
         if lands_here {
             slot = slot.style(theme::ContainerClass::DropTarget.style());
         }
@@ -331,6 +353,7 @@ fn compose_header<'a>(
         // but not shown.
         widgets::subject_mark(state.subject_kind, ICON_SM),
         subject_input,
+        super::extras::importance(window_id, state),
     ]
     .spacing(SPACE_XS)
     .align_y(Alignment::Center);
@@ -663,78 +686,157 @@ fn formatting_toolbar<'a>(
         Tool::toggle(glyph, label, compose(message), caret.style.contains(style))
     };
 
-    // Most used first: the bar folds the last ones into its "more" panel
-    // when the window is too narrow, so it always holds on one line.
-    let mut tools = vec![
-        style_tool(
-            icon::bold,
-            t!("compose.format.bold"),
-            ComposeMessage::FormatBold,
-            InlineStyle::BOLD,
+    use super::extras::{Event, Item};
+    use rte::{Action, EditAction};
+    let tools = vec![
+        (
+            Item::Undo,
+            tool(
+                icon::undo,
+                t!("compose.format.undo"),
+                ComposeMessage::BodyChanged(Action::Undo),
+            ),
         ),
-        style_tool(
-            icon::italic,
-            t!("compose.format.italic"),
-            ComposeMessage::FormatItalic,
-            InlineStyle::ITALIC,
+        (
+            Item::Redo,
+            tool(
+                icon::redo,
+                t!("compose.format.redo"),
+                ComposeMessage::BodyChanged(Action::Redo),
+            ),
         ),
-        style_tool(
-            icon::underline,
-            t!("compose.format.underline"),
-            ComposeMessage::FormatUnderline,
-            InlineStyle::UNDERLINE,
+        (
+            Item::Paste,
+            tool(
+                icon::clipboard,
+                t!("compose.paste"),
+                ComposeMessage::BodyPaste,
+            ),
         ),
-        tool(
-            icon::list,
-            t!("compose.format.bulleted_list"),
-            ComposeMessage::FormatList,
+        (Item::Font, bar.font),
+        (Item::Size, bar.size),
+        (
+            Item::Bold,
+            style_tool(
+                icon::bold,
+                t!("compose.format.bold"),
+                ComposeMessage::FormatBold,
+                InlineStyle::BOLD,
+            ),
         ),
-        tool(
-            icon::list_ordered,
-            t!("compose.format.numbered_list"),
-            ComposeMessage::FormatOrderedList,
+        (
+            Item::Italic,
+            style_tool(
+                icon::italic,
+                t!("compose.format.italic"),
+                ComposeMessage::FormatItalic,
+                InlineStyle::ITALIC,
+            ),
         ),
-        tool(
-            icon::link,
-            t!("compose.format.link"),
-            ComposeMessage::FormatLink,
+        (
+            Item::Underline,
+            style_tool(
+                icon::underline,
+                t!("compose.format.underline"),
+                ComposeMessage::FormatUnderline,
+                InlineStyle::UNDERLINE,
+            ),
         ),
-        tool(
-            icon::image,
-            t!("compose.format.image"),
-            ComposeMessage::InsertImage,
+        (Item::Color, bar.color),
+        (Item::Highlight, bar.highlight),
+        (
+            Item::List,
+            tool(
+                icon::list,
+                t!("compose.format.bulleted_list"),
+                ComposeMessage::FormatList,
+            ),
         ),
-        emoji_tool(window_id, state),
-        bar.font,
-        bar.size,
-        bar.color,
-        bar.highlight,
-        bar.alignment,
-        bar.block,
-        style_tool(
-            icon::strikethrough,
-            t!("compose.format.strikethrough"),
-            ComposeMessage::FormatStrikethrough,
-            InlineStyle::STRIKETHROUGH,
+        (
+            Item::Ordered,
+            tool(
+                icon::list_ordered,
+                t!("compose.format.numbered_list"),
+                ComposeMessage::FormatOrderedList,
+            ),
         ),
-        bar.line_height,
-        bar.outdent,
-        bar.indent,
-        bar.smaller,
-        bar.larger,
-        bar.table,
-        bar.clear,
+        (Item::Alignment, bar.alignment),
+        (
+            Item::Link,
+            tool(
+                icon::link,
+                t!("compose.format.link"),
+                ComposeMessage::FormatLink,
+            ),
+        ),
+        (
+            Item::Image,
+            tool(
+                icon::image,
+                t!("compose.format.image"),
+                ComposeMessage::InsertImage,
+            ),
+        ),
+        (Item::Emoji, emoji_tool(window_id, state)),
+        (
+            Item::Painter,
+            Tool::toggle(
+                icon::paint_roller,
+                t!("compose.format.paint"),
+                compose(ComposeMessage::Extras(Event::Painter)),
+                state.extras.painter.is_some(),
+            ),
+        ),
+        (
+            Item::Sup,
+            style_tool(
+                icon::superscript,
+                t!("compose.format.superscript"),
+                ComposeMessage::FormatEdit(EditAction::ToggleInlineStyle(InlineStyle::SUPERSCRIPT)),
+                InlineStyle::SUPERSCRIPT,
+            ),
+        ),
+        (
+            Item::Sub,
+            style_tool(
+                icon::subscript,
+                t!("compose.format.subscript"),
+                ComposeMessage::FormatEdit(EditAction::ToggleInlineStyle(InlineStyle::SUBSCRIPT)),
+                InlineStyle::SUBSCRIPT,
+            ),
+        ),
+        (
+            Item::Quote,
+            Tool::toggle(
+                icon::text_quote,
+                t!("compose.format.quote"),
+                compose(ComposeMessage::FormatEdit(EditAction::ToggleQuote)),
+                state.body.current_block_attrs().quoted,
+            ),
+        ),
+        (Item::Block, bar.block),
+        (
+            Item::Strike,
+            style_tool(
+                icon::strikethrough,
+                t!("compose.format.strikethrough"),
+                ComposeMessage::FormatStrikethrough,
+                InlineStyle::STRIKETHROUGH,
+            ),
+        ),
+        (Item::Line, bar.line_height),
+        (Item::Outdent, bar.outdent),
+        (Item::Indent, bar.indent),
+        (Item::Smaller, bar.smaller),
+        (Item::Larger, bar.larger),
+        (Item::Table, bar.table),
+        (Item::Clear, bar.clear),
+        (Item::Translate, translate_tool(window_id, state)),
     ];
-    tools.push(translate_tool(window_id, state));
-
-    container(crate::ui::widgets::toolbar(
-        tools,
-        &state.format_bar,
-        |menu| compose(ComposeMessage::ToggleFormatMenu(menu)),
-    ))
-    .padding(PAD_TOOLBAR)
-    .width(Length::Fill)
-    .into()
+    container(super::extras::toolbar(window_id, state, tools))
+        .padding(PAD_TOOLBAR)
+        .width(Length::Fill)
+        .into()
 }
 
 /// The translate tool: what was written, or the selection, translated on
@@ -825,6 +927,9 @@ fn compose_body<'a>(
         .height(editor_height)
         // Drawn in the font the mail is sent in.
         .font(crate::ui::widgets::mail_font());
+    let editor = mouse_area(editor).on_release(compose(ComposeMessage::Extras(
+        super::extras::Event::ApplyPaint,
+    )));
     // A right click puts the caret under the pointer, then opens the menu
     // of the text there: the fixes of a marked word, cut, copy and paste.
     // Measured from the editor, it follows the text when the page scrolls.

@@ -107,9 +107,10 @@ impl ReadyApp {
                 };
                 if let Some(id) = active_compose_id
                     && let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&id)
-                    && state.missing_files_dialog_open
+                    && (state.extras.dialog_open() || state.missing_files_dialog_open)
                 {
                     if key == iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape) {
+                        state.extras.cancel();
                         state.missing_files_dialog_open = false;
                     }
                     return Task::none();
