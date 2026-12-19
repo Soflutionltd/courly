@@ -46,6 +46,7 @@ pub enum ComposeMessage {
     /// Ask, or stop asking, for a read receipt on this message.
     ToggleReadReceipt,
     AcceptMissingDraftFiles,
+    DismissMissingDraftFiles,
     ShowBcc,
     ToTokenInput(TokenInputMessage),
     CcTokenInput(TokenInputMessage),

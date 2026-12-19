@@ -408,6 +408,9 @@ const SCREENS: &[&str] = &[
     "message-actions",
     "message-confirmed",
     "message-settled",
+    "compose-file",
+    "compose-empty",
+    "compose-recovery",
 ];
 
 fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
@@ -896,6 +899,13 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 }
                 45 => {
                     assert!(state.mail.1.unsubscribe_from_open_thread().is_none());
+                    state.composer.ai_enabled = true;
+                    state.composer.attachments.truncate(1);
+                    state.composer.missing_draft_files = true;
+                }
+                46 => state.composer.attachments.clear(),
+                47 => state.composer.missing_files_dialog_open = true,
+                48 => {
                     return window::close(id).chain(iced::exit());
                 }
                 18 => {
@@ -991,7 +1001,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         ]
         .into();
     }
-    if (14..=17).contains(&state.step) || state.step == 29 {
+    if matches!(state.step, 14..=17 | 29 | 46..=48) {
         let rail = chrome::rail(
             &state.sidebar,
             crate::app::AppMode::Mail,

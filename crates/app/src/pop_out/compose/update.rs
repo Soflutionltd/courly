@@ -167,7 +167,9 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             state.from_dropdown_open = !state.from_dropdown_open;
         }
         ComposeMessage::ShowCc => state.show_cc = true,
+        ComposeMessage::DismissMissingDraftFiles => state.missing_files_dialog_open = false,
         ComposeMessage::AcceptMissingDraftFiles => {
+            state.missing_files_dialog_open = false;
             if state.missing_draft_files {
                 state.missing_draft_files = false;
                 state.status = None;

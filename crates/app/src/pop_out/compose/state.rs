@@ -208,6 +208,7 @@ pub struct ComposeState {
     pub draft_id: String,
     /// Never replace an incomplete manifest without an explicit decision.
     pub(crate) missing_draft_files: bool,
+    pub(crate) missing_files_dialog_open: bool,
     /// The account and row from which this synchronized draft was opened.
     pub(crate) source_draft_thread: Option<(String, String)>,
     /// The editor was opened from an existing draft or has saved one.
@@ -251,9 +252,13 @@ impl ComposeState {
         !self.missing_draft_files && self.pending_drops == 0
     }
 
+    // A request may open the recovery dialog. Sending still requires attachments_ready.
+    pub(crate) fn can_request_send(&self) -> bool {
+        !self.sending && self.pending_drops == 0 && !self.missing_files_dialog_open
+    }
+
     pub(crate) fn can_send_from_keyboard(&self) -> bool {
-        !self.sending
-            && self.attachments_ready()
+        self.can_request_send()
             && self.rejected_file.is_none()
             && !self.discard_confirm_open
             && !self.link_dialog_open
@@ -352,6 +357,7 @@ impl ComposeState {
             scheduling: None,
             send_check_warnings: Vec::new(),
             missing_draft_files: false,
+            missing_files_dialog_open: false,
             source_draft_thread: None,
             send_draft_id: None,
         }
@@ -533,6 +539,7 @@ impl ComposeState {
             scheduling: None,
             send_check_warnings: Vec::new(),
             missing_draft_files: false,
+            missing_files_dialog_open: false,
             source_draft_thread: None,
             send_draft_id: None,
         }

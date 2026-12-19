@@ -1089,6 +1089,7 @@ fn prepare_compose_send(
         return Err(ComposeSendBlock::ValidationFailed);
     }
     if !state.attachments_ready() {
+        state.missing_files_dialog_open = state.missing_draft_files && state.pending_drops == 0;
         return Err(ComposeSendBlock::ValidationFailed);
     }
     if state.has_unresolved_group() {
@@ -1307,7 +1308,19 @@ mod tests {
             prepare_compose_send(&mut state, false, true).err(),
             Some(ComposeSendBlock::ValidationFailed)
         );
+        assert!(state.missing_files_dialog_open);
+        assert!(!state.can_send_from_keyboard());
+        update_compose(&mut state, ComposeMessage::DismissMissingDraftFiles);
+        assert!(!state.missing_files_dialog_open);
+        assert!(!state.attachments_ready());
+        assert!(state.can_send_from_keyboard());
+        assert_eq!(
+            prepare_compose_send(&mut state, false, false).err(),
+            Some(ComposeSendBlock::ValidationFailed)
+        );
+        assert!(state.missing_files_dialog_open);
         update_compose(&mut state, ComposeMessage::AcceptMissingDraftFiles);
+        assert!(!state.missing_files_dialog_open);
         assert!(prepare_compose_send(&mut state, false, true).is_ok());
     }
 

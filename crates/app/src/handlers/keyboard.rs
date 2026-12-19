@@ -105,6 +105,15 @@ impl ReadyApp {
                 } else {
                     None
                 };
+                if let Some(id) = active_compose_id
+                    && let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&id)
+                    && state.missing_files_dialog_open
+                {
+                    if key == iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape) {
+                        state.missing_files_dialog_open = false;
+                    }
+                    return Task::none();
+                }
                 let send_key = key == iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter)
                     && modifiers == iced::keyboard::Modifiers::COMMAND;
                 if send_key

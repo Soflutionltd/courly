@@ -180,8 +180,11 @@ impl ReadyApp {
                     (files, missing_files) = crate::draft_files::restore(base, &draft.id, data);
                 } else if let Some(entry) = legacy.iter().find(|entry| entry.draft_id == draft.id) {
                     let base = crate::APP_DATA_DIR.get().ok_or("missing data dir")?;
-                    files =
-                        crate::draft_files::resume_files(base, &draft.id, &entry.detail.attachments);
+                    files = crate::draft_files::resume_files(
+                        base,
+                        &draft.id,
+                        &entry.detail.attachments,
+                    );
                     missing_files = entry.detail.missing_draft_files
                         || files.len() != entry.detail.attachments.len();
                 }

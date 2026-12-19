@@ -67,8 +67,8 @@ fn persist(
 }
 
 fn report_save_error(state: &mut crate::pop_out::compose::ComposeState, error: &str) {
-    // The inline missing-files warning has its own confirmation button.
     if state.missing_draft_files {
+        state.missing_files_dialog_open = true;
         return;
     }
     state.status = Some(if state.has_unresolved_group() {
@@ -291,7 +291,8 @@ impl ReadyApp {
                 // A message being sent is no draft any more: saving it would
                 // bring its copy back into Drafts.
                 if let PopOutWindow::Compose(s) = w {
-                    if s.draft_dirty && !s.sending {
+                    // Only an explicit save, close or send may interrupt editing.
+                    if s.draft_dirty && !s.sending && !s.missing_draft_files {
                         Some(id)
                     } else {
                         None
@@ -312,6 +313,23 @@ impl ReadyApp {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn incomplete_draft_needs_a_decision_before_replacing_saved_files() {
+        use crate::pop_out::compose::{ComposeMessage, ComposeState, update_compose};
+
+        let profile = tempfile::tempdir().expect("profile");
+        let mut state = ComposeState::new(&[]);
+        state.missing_draft_files = true;
+        assert!(!state.missing_files_dialog_open);
+        let failure = super::persist(&state, profile.path()).expect_err("incomplete draft");
+        super::report_save_error(&mut state, &failure);
+        assert!(state.missing_files_dialog_open);
+        assert!(state.status.is_none());
+        update_compose(&mut state, ComposeMessage::DismissMissingDraftFiles);
+        assert!(!state.missing_files_dialog_open);
+        assert!(super::persist(&state, profile.path()).is_err());
+    }
+
     #[tokio::test]
     async fn draft_delete_waits_for_dispatched_saves_even_if_polled_first() {
         let (done, pending) = tokio::sync::watch::channel(());

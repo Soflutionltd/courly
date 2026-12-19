@@ -154,6 +154,29 @@ pub fn view_compose_window<'a>(
             crate::ui::modal_overlay::ModalSurface::Modal,
             noop,
         )
+    } else if state.missing_files_dialog_open {
+        use crate::ui::dialog::{DialogAction, alert_dialog};
+        let message = |action| Message::PopOut(window_id, PopOutMessage::Compose(action));
+        crate::ui::modal_overlay::modal_overlay(
+            with_context_menu,
+            alert_dialog(
+                t!("azur.draft"),
+                t!("compose.draft_files_missing"),
+                vec![
+                    DialogAction::default_action(
+                        t!("compose.cancel"),
+                        message(ComposeMessage::DismissMissingDraftFiles),
+                    ),
+                    DialogAction::default_action(
+                        t!("compose.continue_without_files"),
+                        message(ComposeMessage::AcceptMissingDraftFiles),
+                    ),
+                ],
+                Some(DIALOG_FORM_WIDTH),
+            ),
+            crate::ui::modal_overlay::ModalSurface::Modal,
+            message(ComposeMessage::Noop),
+        )
     } else if !state.send_check_warnings.is_empty() {
         let noop = Message::PopOut(window_id, PopOutMessage::Compose(ComposeMessage::Noop));
         crate::ui::modal_overlay::modal_overlay(
@@ -310,25 +333,6 @@ fn compose_header<'a>(
     // The rule under the header closes the subject row.
     fields = fields.push(field_row(subject_row.into()));
 
-    if state.missing_draft_files {
-        let acknowledge = Message::PopOut(
-            window_id,
-            PopOutMessage::Compose(ComposeMessage::AcceptMissingDraftFiles),
-        );
-        fields = fields.push(widgets::divider()).push(
-            column![
-                text(t!("compose.draft_files_missing"))
-                    .size(TEXT_LG)
-                    .style(text::danger),
-                button(text(t!("compose.continue_without_files")).size(TEXT_LG))
-                    .style(theme::ButtonClass::Action.style())
-                    .padding(PAD_ICON_BTN)
-                    .on_press(acknowledge),
-            ]
-            .padding(PAD_INPUT)
-            .spacing(SPACE_XXS),
-        );
-    }
     if let Some(ref status) = state.status {
         fields = fields.push(widgets::divider()).push(
             container(
@@ -1109,7 +1113,9 @@ fn action_row<'a>(
     )
     .style(theme::ButtonClass::Primary.style())
     .on_press_maybe(
-        (!state.sending && state.attachments_ready()).then(|| message(ComposeMessage::Send)),
+        state
+            .can_request_send()
+            .then(|| message(ComposeMessage::Send)),
     )
     .padding(if narrow { PAD_ICON_BTN } else { PAD_BUTTON });
     let shortcut = if cfg!(target_os = "macos") {
@@ -1119,15 +1125,13 @@ fn action_row<'a>(
     };
     let mut actions = row![
         schedule,
-        (state.archive_target().is_some() && !state.sending && state.attachments_ready()).then(
-            || tool(
-                icon::archive(),
-                t!("compose.send_archive"),
-                full && width >= COMPOSE_FOOTER_ALL_LABELS + 2.0 * SPACE_XXXL,
-                false,
-                ComposeMessage::SendAndArchive
-            )
-        ),
+        (state.archive_target().is_some() && state.can_request_send()).then(|| tool(
+            icon::archive(),
+            t!("compose.send_archive"),
+            full && width >= COMPOSE_FOOTER_ALL_LABELS + 2.0 * SPACE_XXXL,
+            false,
+            ComposeMessage::SendAndArchive
+        )),
         Space::new().width(SPACE_XS),
         tool(
             icon::paperclip(),
