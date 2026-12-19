@@ -34,6 +34,7 @@ pub(crate) enum SendOrigin {
 /// A sent message held back for the undo delay.
 pub(crate) struct DelayedSend {
     clock: UndoClock,
+    paused_in_reader: bool,
     send_id: service_api::PlanId,
     request: service_api::actions::SendRequest,
     compose: Box<ComposeState>,
@@ -436,7 +437,7 @@ impl ReadyApp {
                 account,
                 thread,
                 sender.email.clone(),
-                compose.body.document.flattened_text(),
+                &compose.body.document.flattened_text(),
             );
         }
         let resumed = self.resume_send_clocks();
@@ -448,6 +449,7 @@ impl ReadyApp {
         }
         self.delayed_sends.push(DelayedSend {
             clock: UndoClock::Running(Instant::now() + delay),
+            paused_in_reader: false,
             send_id,
             request: send_req,
             compose,
@@ -476,10 +478,57 @@ impl ReadyApp {
         let Some(pending) = pending else {
             return Task::none();
         };
+        pending.paused_in_reader = over && id.is_some();
         match pending.clock.hover(over, now) {
             Some(left) => wake_send(pending.send_id, left),
             None => Task::none(),
         }
+    }
+
+    // A keyboard shortcut can remove a hovered button without a pointer exit.
+    pub(crate) fn resume_hidden_send_buttons(&mut self) -> Task<Message> {
+        if !self
+            .delayed_sends
+            .iter()
+            .any(|item| matches!(item.clock, UndoClock::Paused(_)))
+        {
+            return Task::none();
+        }
+        let reader = !self.show_settings
+            && self.app_mode == crate::app::AppMode::Mail
+            && !self.side_panel.studio.open
+            && !self.side_panel.library_open
+            && self.visible_reader().is_none()
+            && self.active_chat.is_none()
+            && self.inline_compose_for_selected_thread().is_none();
+        let status = self.status_bar.has_pending_send()
+            && matches!(
+                self.service_health,
+                crate::service_client::ServiceHealth::Healthy
+            )
+            && (!self.side_panel.library_open || crate::ui::theme::azur::active(&self.theme()));
+        let now = Instant::now();
+        Task::batch(self.delayed_sends.iter_mut().filter_map(|pending| {
+            if !matches!(pending.clock, UndoClock::Paused(_)) {
+                return None;
+            }
+            let visible = if pending.paused_in_reader {
+                reader
+                    && self
+                        .reading_pane
+                        .has_cancel_button(&pending.send_id.to_string())
+            } else {
+                status
+            };
+            if visible {
+                return None;
+            }
+            pending.paused_in_reader = false;
+            pending
+                .clock
+                .hover(false, now)
+                .map(|left| wake_send(pending.send_id, left))
+        }))
     }
 
     pub(crate) fn resume_send_clocks(&mut self) -> Task<Message> {

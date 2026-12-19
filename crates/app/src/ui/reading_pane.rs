@@ -1132,7 +1132,7 @@ impl ReadingPane {
         account: String,
         thread: String,
         sender: String,
-        body: String,
+        body: &str,
     ) {
         self.outgoing
             .retain(|reply| reply.visible() && reply.draft != draft);
@@ -1160,6 +1160,17 @@ impl ReadingPane {
             created: jiff::Timestamp::now().as_millisecond(),
             stage: ReplyStage::Waiting,
         });
+    }
+
+    pub(crate) fn has_cancel_button(&self, id: &str) -> bool {
+        if let Some(held) = &self.held_send {
+            return held.cancellable && held.send_id == id;
+        }
+        self.outgoing.iter().any(|reply| {
+            reply.stage == ReplyStage::Waiting
+                && reply.send_id == id
+                && self.has_loaded_thread(&reply.account, &reply.thread)
+        })
     }
 
     pub(crate) fn sending_reply(&mut self, draft: &str) {
@@ -3304,7 +3315,7 @@ mod tests {
                 "account".into(),
                 "thread".into(),
                 "ann@example.com".into(),
-                "Hi there!".into(),
+                "Hi there!",
             );
         }
         pane.reconcile_replies(std::slice::from_ref(&incoming));

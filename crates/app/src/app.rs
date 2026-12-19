@@ -1240,6 +1240,7 @@ impl App {
                 };
                 Task::batch([
                     task,
+                    ready.resume_hidden_send_buttons(),
                     ready.sync_email_appearance(),
                     ready.persist_preferences_if_changed(),
                     logos,
