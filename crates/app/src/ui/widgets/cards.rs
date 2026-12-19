@@ -289,7 +289,11 @@ pub fn thread_card<'a, M: Clone + 'a>(
             sender.clone(),
             highlight_terms,
             crate::ui::layout::TEXT_XL,
-            font::text_semibold(),
+            if thread.is_read {
+                font::text()
+            } else {
+                font::text_bold()
+            },
             text::base,
         ))
         .width(Length::Fill)
