@@ -2762,8 +2762,9 @@ fn message_list<'a>(
         .direction(iced::widget::scrollable::Direction::Vertical(
             iced::widget::scrollable::Scrollbar::hidden(),
         ))
+        // A hidden scrollbar must not narrow the page when the first render
+        // replaces its placeholder or when a panel makes the message taller.
         .id(MESSAGE_LIST_ID)
-        .spacing(SCROLLBAR_SPACING)
         .height(Length::Fill)
         .into()
 }
