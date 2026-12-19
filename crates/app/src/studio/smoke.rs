@@ -228,6 +228,14 @@ enum Tick {
     Timeout,
 }
 pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> iced::Result {
+    // The test window is invisible. Keep App Nap from delaying the frame
+    // probes while preserving the existing deadline and system sleep.
+    #[cfg(target_os = "macos")]
+    let _capture_activity = objc2_foundation::NSProcessInfo::processInfo()
+        .beginActivityWithOptions_reason(
+            objc2_foundation::NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+            &objc2_foundation::NSString::from_str("Checking offline mail layouts"),
+        );
     rust_i18n::set_locale("fr");
     let boot = move || {
         let ui: Value = serde_json::from_str(&description).expect("native package");
@@ -419,6 +427,9 @@ const SCREENS: &[&str] = &[
     "compose-priority-menu",
     "compose-priority-low",
     "compose-priority-normal",
+    "outgoing-reply",
+    "assistant-history",
+    "thunderbird-settings",
 ];
 
 fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
@@ -984,6 +995,40 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     extras::update(&mut state.composer, Event::PriorityMenu(true));
                 }
                 56 => {
+                    state.mail = mail_sample();
+                    state.mail.1.preview_reply(
+                        "sample".into(),
+                        "demo".into(),
+                        "team".into(),
+                        "thread-0".into(),
+                        "alex@example.com".into(),
+                        "Merci, je vous confirme le rendez-vous de jeudi.",
+                    );
+                }
+                57 => {
+                    state.settings.active_tab = crate::ui::settings::Tab::Assistants;
+                    state.settings.agents.loaded = true;
+                    state
+                        .settings
+                        .agents
+                        .ack
+                        .log
+                        .push(service_api::AgentLogRow {
+                            id: 1,
+                            created_at: jiff::Timestamp::now().as_millisecond(),
+                            client: "Assistant".into(),
+                            tool: "move_messages".into(),
+                            account_id: Some("team".into()),
+                            summary: "action=archive".into(),
+                            outcome: "ok".into(),
+                            error: None,
+                            duration_ms: 1,
+                            can_undo: true,
+                            undo_draft_id: None,
+                        });
+                }
+                58 => {}
+                59 => {
                     return window::close(id).chain(iced::exit());
                 }
                 18 => {
@@ -1055,7 +1100,17 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         None,
     )
     .map(|_| Tick::Ready);
-    if state.step == 20 {
+    if state.step == 59 {
+        let profiles = crate::ui::add_account::profile_list(
+            ["alex@example.com", "team@example.org"].into_iter(),
+        );
+        return iced::widget::container(
+            iced::widget::container(profiles.map(|_| Tick::Ready)).width(390),
+        )
+        .center(iced::Length::Fill)
+        .into();
+    }
+    if matches!(state.step, 20 | 58) {
         return state.settings.view().map(|_| Tick::Ready);
     }
     if matches!(state.step, 18 | 19) {

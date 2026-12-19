@@ -14,6 +14,7 @@ mod thunderbird;
 mod views;
 mod welcome;
 
+pub(crate) use email_input::profile_list;
 pub(crate) use oauth::{GraphFeature, open_browser_url};
 pub use state::{AddAccountEvent, AddAccountMessage, AddAccountWizard};
 

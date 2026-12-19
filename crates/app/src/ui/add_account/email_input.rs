@@ -148,29 +148,9 @@ impl AddAccountWizard {
             .as_ref()
             .filter(|profiles| !profiles.is_empty())
         {
-            let mut list = column![text("Thunderbird").size(TEXT_MD).style(text::secondary)]
-                .spacing(SPACE_XXS);
-            for (index, profile) in profiles.iter().enumerate() {
-                list = list.push(
-                    iced::widget::row![
-                        text(profile.email.as_str())
-                            .size(TEXT_LG)
-                            .width(Length::Fill)
-                            .wrapping(text::Wrapping::None)
-                            .ellipsis(text::Ellipsis::End),
-                        iced::widget::button(
-                            text(t!("account_setup.configure_profile")).size(TEXT_MD)
-                        )
-                        .on_press(AddAccountMessage::ConfigureProfile(index))
-                        .style(theme::ButtonClass::BareIcon.style())
-                    ]
-                    .align_y(Alignment::Center)
-                    .spacing(SPACE_XS),
-                );
-            }
-            col = col.push(
-                container(iced::widget::scrollable(list)).height(Length::Fit.max(SPACE_XXL * 3.)),
-            );
+            col = col.push(profile_list(
+                profiles.iter().map(|profile| profile.email.as_str()),
+            ));
         }
         if !self.is_first_launch {
             col = col.push(ghost_button(
@@ -188,4 +168,30 @@ impl AddAccountWizard {
             content.into()
         }
     }
+}
+
+pub(crate) fn profile_list<'a>(
+    addresses: impl Iterator<Item = &'a str>,
+) -> Element<'a, AddAccountMessage> {
+    let mut list =
+        column![text("Thunderbird").size(TEXT_MD).style(text::secondary)].spacing(SPACE_XXS);
+    for (index, profile) in addresses.enumerate() {
+        list = list.push(
+            iced::widget::row![
+                text(profile)
+                    .size(TEXT_LG)
+                    .width(Length::Fill)
+                    .wrapping(text::Wrapping::None)
+                    .ellipsis(text::Ellipsis::End),
+                iced::widget::button(text(t!("account_setup.configure_profile")).size(TEXT_MD))
+                    .on_press(AddAccountMessage::ConfigureProfile(index))
+                    .style(theme::ButtonClass::BareIcon.style())
+            ]
+            .align_y(Alignment::Center)
+            .spacing(SPACE_XS),
+        );
+    }
+    container(iced::widget::scrollable(list))
+        .height(Length::Fit.max(SPACE_XXL * 3.))
+        .into()
 }
