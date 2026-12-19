@@ -634,8 +634,9 @@ fn build_recipient_row_inner<'a>(
         move |msg| Message::PopOut(window_id, PopOutMessage::Compose(wrap(msg))),
     );
 
-    let mut overlay =
-        crate::ui::anchored_overlay::anchored_overlay(field).on_dismiss(Message::PopOut(
+    let mut overlay = crate::ui::anchored_overlay::anchored_overlay(field)
+        .outside_clicks_pass()
+        .on_dismiss(Message::PopOut(
             window_id,
             PopOutMessage::Compose(ComposeMessage::AutocompleteDismiss),
         ));
@@ -1432,4 +1433,190 @@ fn schedule_picker_bar<'a>(
         .padding(PAD_CONTENT)
         .width(Length::Fill)
         .into()
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn reply_recipient_editing() {
+    use super::{ComposeMode, ReplySource, update_compose};
+    use iced::advanced::{Layout, clipboard, layout, mouse, renderer, shell, widget};
+    use iced::{Event, Point, Rectangle, Renderer, Size, keyboard};
+
+    let renderer =
+        <Renderer as renderer::Headless>::new(renderer::Settings::default(), Some("wgpu"))
+            .await
+            .expect("headless renderer");
+    let mut reply = ComposeState::new_reply(
+        &[],
+        &ComposeMode::Reply {
+            original_subject: "Meeting".into(),
+        },
+        &ReplySource {
+            from_address: Some("first@example.org"),
+            ..Default::default()
+        },
+    );
+    reply.inline = true;
+    reply.show_cc = true;
+    reply.show_bcc = true;
+    let id = iced::window::Id::unique();
+    let bounds = Rectangle::with_size(Size::new(900., 800.));
+    let mut tree = widget::Tree::empty();
+    let mut dispatch = |reply: &mut ComposeState, events: &[Event], position: Point| {
+        let mut copied = None;
+        let mut copied_token = None;
+        let mut bus = shell::Bus::new();
+        {
+            let mut view = view_compose_window(id, reply, None, &[], false, true);
+            tree.diff(view.as_widget_mut());
+            view.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, bounds.size()),
+            );
+            for event in events {
+                let layout = Layout::new(tree.size);
+                let mut shell =
+                    shell::Shell::new(&iced::window::Headless, shell::Waker::noop(), &mut bus);
+                view.as_widget_mut().update(
+                    &mut tree,
+                    event,
+                    layout,
+                    mouse::Cursor::Available(position),
+                    &renderer,
+                    &mut shell,
+                    &bounds,
+                );
+                if let Some((_, clipboard::Content::Text(text))) =
+                    shell.clipboard_mut().write.take()
+                {
+                    copied = Some(text);
+                }
+            }
+        }
+        for (message, _) in bus.drain() {
+            if let Message::PopOut(_, PopOutMessage::Compose(action)) = message {
+                if let ComposeMessage::ToTokenInput(TokenInputMessage::CopyToken(id)) = &action {
+                    copied_token = Some(*id);
+                }
+                update_compose(reply, action);
+            }
+        }
+        (copied, copied_token)
+    };
+    let click = Event::Mouse(mouse::Event::ButtonPressed {
+        button: mouse::Button::Left,
+        modifiers: Default::default(),
+    });
+    let key = |key: keyboard::Key, modifiers| {
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            modified_key: key.clone(),
+            key,
+            physical_key: keyboard::key::Physical::Code(keyboard::key::Code::KeyA),
+            location: keyboard::Location::Standard,
+            modifiers,
+            text: None,
+            repeat: false,
+        })
+    };
+    let shortcut = |letter: &str| {
+        key(
+            keyboard::Key::Character(letter.into()),
+            keyboard::Modifiers::COMMAND,
+        )
+    };
+    let paste = |text: &str| {
+        Event::Clipboard(clipboard::Event::Read(Ok(clipboard::Content::Text(
+            text.into(),
+        )
+        .into())))
+    };
+    let cc = Point::new(220., 104.);
+    let to = Point::new(115., 62.);
+    let bcc = Point::new(220., 146.);
+    let letter = |text: &str| {
+        key(
+            keyboard::Key::Character(text.into()),
+            keyboard::Modifiers::NONE,
+        )
+    };
+    dispatch(&mut reply, &[click.clone(), letter("a"), letter("b")], cc);
+    let mut input = |reply: &mut ComposeState, event: Event, position: Point| {
+        dispatch(reply, &[event], position)
+    };
+    assert_eq!(reply.cc.text, "ab");
+    assert!(!reply.body.is_focused());
+    input(&mut reply, shortcut("a"), cc);
+    assert_eq!(
+        input(&mut reply, shortcut("c"), cc).0.as_deref(),
+        Some("ab")
+    );
+    input(&mut reply, click.clone(), to);
+    let original = reply.to.tokens[0].id;
+    assert_eq!(reply.selected_to_token, Some(original));
+    assert_eq!(input(&mut reply, shortcut("c"), to).1, Some(original));
+    input(
+        &mut reply,
+        key(
+            keyboard::Key::Named(keyboard::key::Named::Backspace),
+            keyboard::Modifiers::NONE,
+        ),
+        to,
+    );
+    assert!(reply.to.tokens.is_empty());
+    input(&mut reply, shortcut("v"), to);
+    input(&mut reply, paste("next@example.org"), to);
+    assert_eq!(reply.to.tokens[0].email, "next@example.org");
+
+    input(&mut reply, shortcut("a"), to);
+    input(&mut reply, shortcut("v"), to);
+    input(&mut reply, paste("another@example.org"), to);
+    assert_eq!(reply.to.tokens.len(), 2);
+    assert_eq!(reply.to.tokens[0].email, "next@example.org");
+    assert_eq!(reply.to.tokens[1].email, "another@example.org");
+    assert!(reply.selected_to_token.is_none());
+    input(&mut reply, letter("z"), to);
+    assert_eq!(reply.to.tokens.len(), 2);
+    input(&mut reply, shortcut("v"), to);
+    input(&mut reply, paste("@example.org"), to);
+    assert_eq!(reply.to.text, "z@example.org");
+
+    // A clipboard read completing after a change of focus must be ignored.
+    input(&mut reply, shortcut("v"), to);
+    input(&mut reply, click.clone(), bcc);
+    input(&mut reply, paste("late@example.org"), bcc);
+    input(
+        &mut reply,
+        Event::InputMethod(iced::advanced::input_method::Event::Commit("zoé".into())),
+        bcc,
+    );
+    assert_eq!(reply.bcc.text, "zoé");
+    assert!(reply.bcc.tokens.is_empty());
+    assert_eq!(reply.to.tokens.len(), 3);
+    assert_eq!(reply.cc.text, "ab");
+    assert_eq!(reply.to.text, "");
+    assert_eq!(reply.to.tokens[2].email, "z@example.org");
+    input(&mut reply, shortcut("a"), bcc);
+    assert_eq!(
+        input(&mut reply, shortcut("x"), bcc).0.as_deref(),
+        Some("zoé")
+    );
+    assert!(reply.bcc.text.is_empty());
+    let token_id = reply.to.tokens[0].id;
+    reply.selected_to_token = Some(token_id);
+    update_compose(
+        &mut reply,
+        ComposeMessage::ContextMenuCut {
+            field: RecipientField::To,
+            token_id,
+        },
+    );
+    assert!(reply.selected_to_token.is_none());
+    assert_eq!(reply.to.tokens.len(), 2);
+    assert!(!reply.to.tokens.iter().any(|token| token.id == token_id));
+
+    dispatch(&mut reply, &[click, letter("j"), letter("o")], to);
+    assert_eq!(reply.to.tokens.len(), 2);
+    assert_eq!(reply.to.tokens[0].email, "another@example.org");
+    assert_eq!(reply.to.text, "jo");
 }

@@ -145,29 +145,39 @@ pub(super) fn handle_recipient_token_input(
     }
 
     let is_paste = matches!(&inner, TokenInputMessage::Paste(_));
-    let tokens_before = if is_paste {
-        match field {
-            RecipientField::To => state.to.tokens.len(),
-            RecipientField::Cc => state.cc.tokens.len(),
-            RecipientField::Bcc => state.bcc.tokens.len(),
-        }
-    } else {
-        0
-    };
+    let tokens_before = is_paste.then(|| recipients_mut(state, field).tokens.len());
 
-    match field {
-        RecipientField::To => {
-            state.selected_cc_token = None;
-            state.selected_bcc_token = None;
+    // Iced visits To before Cc and Bcc. Their blur can arrive after a
+    // click on To and must never cancel the new selection.
+    if !matches!(inner, TokenInputMessage::Blurred) {
+        match field {
+            RecipientField::To => {
+                state.selected_cc_token = None;
+                state.selected_bcc_token = None;
+            }
+            RecipientField::Cc => {
+                state.selected_to_token = None;
+                state.selected_bcc_token = None;
+            }
+            RecipientField::Bcc => {
+                state.selected_to_token = None;
+                state.selected_cc_token = None;
+            }
         }
-        RecipientField::Cc => {
-            state.selected_to_token = None;
-            state.selected_bcc_token = None;
-        }
-        RecipientField::Bcc => {
-            state.selected_to_token = None;
-            state.selected_cc_token = None;
-        }
+    }
+    if state.autocomplete.active_field == field
+        && (matches!(
+            inner,
+            TokenInputMessage::Blurred
+                | TokenInputMessage::Paste(_)
+                | TokenInputMessage::TokenizeText(_)
+        ) || matches!(&inner, TokenInputMessage::TextChanged(text) if text.is_empty()))
+    {
+        let _invalidated = state.autocomplete.search_generation.next();
+        state.autocomplete.results.clear();
+        state.autocomplete.highlighted = None;
+        state.autocomplete.query.clear();
+        state.autocomplete.forget_offer = None;
     }
     let (value, selected) = match field {
         RecipientField::To => (&mut state.to, &mut state.selected_to_token),
@@ -177,7 +187,7 @@ pub(super) fn handle_recipient_token_input(
     handle_token_input_message(value, inner, selected);
     state.draft_dirty = true;
 
-    if is_paste {
+    if let Some(tokens_before) = tokens_before {
         let field_tokens = match field {
             RecipientField::To => &state.to.tokens,
             RecipientField::Cc => &state.cc.tokens,
@@ -250,15 +260,22 @@ fn handle_token_input_message(
     selected: &mut Option<TokenId>,
 ) {
     match msg {
-        TokenInputMessage::TextChanged(text) => value.text = text,
+        TokenInputMessage::TextChanged(text) => {
+            // Typing and pasting add recipients. Only explicit deletion,
+            // cutting or editing a bubble removes its original address.
+            *selected = None;
+            value.text = text;
+        }
         TokenInputMessage::RemoveToken(id) => {
             value.tokens.retain(|t| t.id != id);
             *selected = None;
         }
         TokenInputMessage::TokenizeText(text) => validate_text(value, text),
-        TokenInputMessage::SelectToken(id) => *selected = Some(id),
+        TokenInputMessage::SelectToken(id) | TokenInputMessage::ArrowSelectToken(id) => {
+            *selected = Some(id);
+        }
         TokenInputMessage::EditToken(id) => edit_token(value, id, selected),
-        TokenInputMessage::DeselectTokens => *selected = None,
+        TokenInputMessage::DeselectTokens | TokenInputMessage::ArrowToText => *selected = None,
         TokenInputMessage::BackspaceAtStart => {
             if let Some(last) = value.tokens.last() {
                 *selected = Some(last.id);
@@ -269,6 +286,7 @@ fn handle_token_input_message(
         // address being corrected goes back to a bubble. Text that is not
         // an address stays as typed.
         TokenInputMessage::Blurred => {
+            *selected = None;
             let typed = value.text.clone();
             validate_text(value, typed);
         }
@@ -281,8 +299,6 @@ fn handle_token_input_message(
             // clipboard-write logic runs whether the trigger is a key chord
             // or the right-click menu.
         }
-        TokenInputMessage::ArrowSelectToken(_) => {}
-        TokenInputMessage::ArrowToText => {}
         TokenInputMessage::AutocompleteDown
         | TokenInputMessage::AutocompleteUp
         | TokenInputMessage::AutocompleteAccept
@@ -294,6 +310,7 @@ fn handle_token_input_message(
                 &import::RecipientPastePayload::from_plain_text(content),
             );
             let mut recipients = parsed.recipients;
+            *selected = None;
             let existing: std::collections::HashSet<String> = value
                 .tokens
                 .iter()

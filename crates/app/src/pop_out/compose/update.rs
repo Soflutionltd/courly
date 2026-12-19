@@ -343,15 +343,14 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         ComposeMessage::DismissContextMenu => {
             state.context_menu = None;
         }
-        ComposeMessage::ContextMenuDelete { field, token_id } => {
-            let tokens = match field {
-                RecipientField::To => &mut state.to.tokens,
-                RecipientField::Cc => &mut state.cc.tokens,
-                RecipientField::Bcc => &mut state.bcc.tokens,
-            };
-            tokens.retain(|t| t.id != token_id);
+        ComposeMessage::ContextMenuDelete { field, token_id }
+        | ComposeMessage::ContextMenuCut { field, token_id } => {
+            handle_recipient_token_input(
+                state,
+                field,
+                token_input::TokenInputMessage::RemoveToken(token_id),
+            );
             state.context_menu = None;
-            state.draft_dirty = true;
         }
         ComposeMessage::ContextMenuMoveTo {
             token_id,
@@ -386,16 +385,6 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         }
         ComposeMessage::ContextMenuCopy { .. } => {
             state.context_menu = None;
-        }
-        ComposeMessage::ContextMenuCut { field, token_id } => {
-            let tokens = match field {
-                RecipientField::To => &mut state.to.tokens,
-                RecipientField::Cc => &mut state.cc.tokens,
-                RecipientField::Bcc => &mut state.bcc.tokens,
-            };
-            tokens.retain(|t| t.id != token_id);
-            state.context_menu = None;
-            state.draft_dirty = true;
         }
         ComposeMessage::ContextMenuPaste { .. } => {
             state.context_menu = None;

@@ -1,4 +1,7 @@
+use std::borrow::Cow;
+
 use iced::advanced::clipboard;
+use iced::advanced::input_method::{self, InputMethod};
 use iced::advanced::layout;
 use iced::advanced::renderer::{self, Renderer as _};
 use iced::advanced::text::Renderer as _;
@@ -6,12 +9,13 @@ use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::{Layout, Shell, Widget};
 use iced::keyboard;
 use iced::mouse;
+use iced::time::{Duration, Instant};
 use iced::{Element, Event, Length, Point, Rectangle, Size, Theme, border};
 
 use crate::font;
 use crate::ui::layout::*;
 
-use super::handlers::{handle_key_press, handle_left_click};
+use super::handlers::{handle_key_press, handle_left_click, insert_text};
 use super::layout::{chip_display_label, estimate_token_width};
 use super::render::{draw_group_icon, draw_text_area};
 use super::types::{Token, TokenId, TokenInputMessage};
@@ -24,6 +28,10 @@ pub(super) struct TokenInputState {
     pub(super) token_bounds: Vec<Rectangle>,
     /// Whether the widget is focused.
     pub(super) is_focused: bool,
+    pub(super) all_text_selected: bool,
+    pub(super) caret_hidden: bool,
+    pub(super) next_blink: Option<Instant>,
+    pub(super) preedit: Option<input_method::Preedit>,
     /// Where the caret sits in the text being typed, as `(byte offset,
     /// length of the text it was set for)`. `None` is the end of the text.
     /// See `handlers::caret_offset`.
@@ -46,9 +54,28 @@ pub(super) struct TokenInputState {
     pub(super) last_click: Option<iced::advanced::mouse::Click>,
 }
 
+impl TokenInputState {
+    const BLINK: Duration = Duration::from_millis(500);
+
+    pub(super) fn reset_blink(&mut self) {
+        self.caret_hidden = false;
+        self.next_blink = Some(Instant::now() + Self::BLINK);
+    }
+
+    pub(super) fn blur(&mut self) {
+        self.is_focused = false;
+        self.all_text_selected = false;
+        self.pending_paste = false;
+        self.preedit = None;
+        self.next_blink = None;
+        self.last_click = None;
+    }
+}
+
 pub(super) struct TokenInputWidget<'a, M> {
     pub(super) tokens: &'a [Token],
-    pub(super) text: &'a str,
+    // Keep edits within an event batch until the next view is built.
+    pub(super) text: Cow<'a, str>,
     pub(super) placeholder: String,
     pub(super) on_message: Box<dyn Fn(TokenInputMessage) -> M + 'a>,
     /// Which token the parent considers selected (for backspace flow).
@@ -81,7 +108,7 @@ pub fn token_input_field<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     TokenInputWidget {
         tokens,
-        text,
+        text: Cow::Borrowed(text),
         placeholder,
         on_message: Box::new(on_message),
         selected_token,
@@ -105,6 +132,9 @@ impl<M: Clone> Widget<M, Theme, iced::Renderer> for TokenInputWidget<'_, M> {
 
     fn layout(&mut self, tree: &mut Tree, _renderer: &iced::Renderer, limits: &layout::Limits) {
         let state = tree.state.downcast_mut::<TokenInputState>();
+        if self.text.is_empty() {
+            state.all_text_selected = false;
+        }
         let max_width = limits.bounds().width;
         let inner_width = max_width - PAD_TOKEN_INPUT.left - PAD_TOKEN_INPUT.right;
 
@@ -259,9 +289,9 @@ impl<M: Clone> Widget<M, Theme, iced::Renderer> for TokenInputWidget<'_, M> {
                 button: mouse::Button::Right,
                 ..
             }) => {
-                if let Some(pos) = cursor.position()
-                    && bounds.contains(pos)
-                {
+                if let Some(pos) = cursor.position_over(bounds) {
+                    state.reset_blink();
+                    state.all_text_selected = false;
                     for (i, token) in self.tokens.iter().enumerate() {
                         if let Some(chip) = state.token_bounds.get(i) {
                             let abs = Rectangle {
@@ -373,15 +403,69 @@ impl<M: Clone> Widget<M, Theme, iced::Renderer> for TokenInputWidget<'_, M> {
                 text,
                 ..
             }) if state.is_focused => {
+                state.reset_blink();
+                shell.request_redraw();
                 handle_key_press(self, state, key, modifiers, text.as_deref(), shell);
             }
 
             // ── Async clipboard read completing (paste) ─────
-            Event::Clipboard(clipboard::Event::Read(Ok(content))) if state.pending_paste => {
+            Event::Clipboard(clipboard::Event::Read(content)) if state.pending_paste => {
                 state.pending_paste = false;
-                if let clipboard::Content::Text(text) = content.as_ref() {
-                    shell.publish((self.on_message)(TokenInputMessage::Paste(text.clone())));
-                    shell.capture_event();
+                if state.is_focused
+                    && let Ok(content) = content
+                    && let clipboard::Content::Text(text) = content.as_ref()
+                {
+                    state.reset_blink();
+                    if !text.contains([';', ',', '\n', '\r'])
+                        && import::parse_recipient_list(text).is_empty()
+                    {
+                        insert_text(self, state, text, shell);
+                    } else {
+                        state.all_text_selected = false;
+                        shell.publish((self.on_message)(TokenInputMessage::Paste(text.clone())));
+                        shell.capture_event();
+                    }
+                }
+            }
+            Event::InputMethod(input_method::Event::Commit(text)) if state.is_focused => {
+                state.preedit = None;
+                state.reset_blink();
+                insert_text(self, state, text, shell);
+            }
+            Event::InputMethod(input_method::Event::Preedit(text, selection))
+                if state.is_focused =>
+            {
+                state.preedit = (!text.is_empty()).then(|| input_method::Preedit {
+                    content: text.clone(),
+                    selection: selection.clone(),
+                    text_size: Some(iced::Pixels(TEXT_LG)),
+                });
+                shell.request_redraw();
+            }
+            Event::Window(iced::window::Event::Unfocused) => {
+                state.next_blink = None;
+                state.caret_hidden = true;
+                state.pending_paste = false;
+                state.preedit = None;
+            }
+            Event::Window(iced::window::Event::Focused) if state.is_focused => {
+                state.reset_blink();
+                shell.request_redraw();
+            }
+            Event::Window(iced::window::Event::RedrawRequested(now)) if state.is_focused => {
+                if let Some(next) = &mut state.next_blink {
+                    if *now >= *next {
+                        state.caret_hidden = !state.caret_hidden;
+                        *next = *now + TokenInputState::BLINK;
+                    }
+                    if self.selected_token.is_none() && !state.all_text_selected {
+                        shell.request_redraw_at(*next);
+                    }
+                    shell.request_input_method(&InputMethod::Enabled {
+                        cursor: super::render::caret_bounds(self, state, bounds),
+                        purpose: input_method::Purpose::Normal,
+                        preedit: state.preedit.as_ref().map(input_method::Preedit::as_ref),
+                    });
                 }
             }
 

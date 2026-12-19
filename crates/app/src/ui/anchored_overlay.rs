@@ -12,6 +12,7 @@ pub struct AnchoredOverlay<'a, Message> {
     popup: Option<iced::Element<'a, Message>>,
     on_dismiss: Option<Message>,
     base_clicks_pass: bool,
+    outside_clicks_pass: bool,
     popup_width: Option<f32>,
     position: AnchorPosition,
     anchor_point: Option<Point>,
@@ -38,6 +39,7 @@ pub fn anchored_overlay<'a, Message: 'a>(
         popup: None,
         on_dismiss: None,
         base_clicks_pass: false,
+        outside_clicks_pass: false,
         popup_width: None,
         position: AnchorPosition::default(),
         anchor_point: None,
@@ -63,6 +65,12 @@ impl<'a, Message: Clone + 'a> AnchoredOverlay<'a, Message> {
     /// base toggles the popup, or that click would reopen it.
     pub fn base_clicks_pass(mut self) -> Self {
         self.base_clicks_pass = true;
+        self
+    }
+
+    /// Non-modal suggestions should not eat the click that changes fields.
+    pub fn outside_clicks_pass(mut self) -> Self {
+        self.outside_clicks_pass = true;
         self
     }
 
@@ -290,6 +298,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for AnchoredOverlay<'_, Me
             viewport: *viewport,
             window,
             on_dismiss: self.on_dismiss.clone(),
+            outside_clicks_pass: self.outside_clicks_pass,
             passing_base: self
                 .base_clicks_pass
                 .then(|| Rectangle::new(base_position, layout.bounds().size())),
@@ -382,6 +391,7 @@ struct AnchoredOverlayLayer<'a, 'b, Message> {
     viewport: Rectangle,
     window: Size,
     on_dismiss: Option<Message>,
+    outside_clicks_pass: bool,
     passing_base: Option<Rectangle>,
 }
 
@@ -453,7 +463,7 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, Renderer>
                     shell.publish(on_dismiss.clone());
                 }
                 let over_passing_base = self.passing_base.is_some_and(|base| cursor.is_over(base));
-                if self.on_dismiss.is_some() && !over_passing_base {
+                if self.on_dismiss.is_some() && !self.outside_clicks_pass && !over_passing_base {
                     shell.capture_event();
                 }
             }

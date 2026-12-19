@@ -80,7 +80,7 @@ pub(super) fn draw_text_area(
     let display_text = if widget.text.is_empty() && widget.tokens.is_empty() {
         widget.placeholder.as_str()
     } else {
-        widget.text
+        &widget.text
     };
 
     // Match iced's default text_input: placeholder uses
@@ -93,6 +93,20 @@ pub(super) fn draw_text_area(
 
     if !display_text.is_empty() {
         let text_area_width = bounds.width - text_x - PAD_TOKEN_INPUT.right;
+        if state.is_focused && state.all_text_selected && !widget.text.is_empty() {
+            renderer.fill_quad(
+                iced::advanced::renderer::Quad {
+                    bounds: Rectangle {
+                        x: bounds.x + text_x,
+                        y: bounds.y + text_y,
+                        width: measure_text_width(&widget.text).min(text_area_width),
+                        height: TOKEN_HEIGHT,
+                    },
+                    ..Default::default()
+                },
+                palette.primary.weak.color,
+            );
+        }
         // With align_y::Center the renderer treats `position.y` as the
         // vertical center of the text. Anchor to the slot's vertical
         // midpoint so the text actually sits in the middle of the row.
@@ -121,31 +135,38 @@ pub(super) fn draw_text_area(
         );
     }
 
-    // Text cursor when focused and no token selected. The x-position is
-    // measured from iced's actual text shaping (matches what the renderer
-    // draws above) rather than a per-char-width heuristic, so the caret
-    // tracks variable-width Inter glyphs precisely.
-    if state.is_focused && widget.selected_token.is_none() {
-        let before_caret = &widget.text[..caret_offset(state, widget.text)];
-        let cursor_x = if before_caret.is_empty() {
-            bounds.x + text_x
-        } else {
-            bounds.x + text_x + measure_text_width(before_caret)
-        };
-        let cursor_y = bounds.y + text_y + SPACE_XXXS;
-        let cursor_height = TOKEN_HEIGHT - SPACE_XXS;
-
+    if state.is_focused
+        && !state.caret_hidden
+        && !state.all_text_selected
+        && widget.selected_token.is_none()
+    {
         renderer.fill_quad(
             iced::advanced::renderer::Quad {
-                bounds: Rectangle {
-                    x: cursor_x,
-                    y: cursor_y,
-                    width: 1.0,
-                    height: cursor_height,
-                },
-                ..iced::advanced::renderer::Quad::default()
+                bounds: caret_bounds(widget, state, bounds),
+                ..Default::default()
             },
             palette.background.base.text,
         );
+    }
+}
+
+/// Keep the system input method and the painted caret at the same position.
+pub(super) fn caret_bounds<M>(
+    widget: &TokenInputWidget<'_, M>,
+    state: &TokenInputState,
+    bounds: Rectangle,
+) -> Rectangle {
+    let (text_x, text_y) = text_area_origin(&state.token_bounds, bounds.width, state.chip_v_offset);
+    let before = &widget.text[..caret_offset(state, &widget.text)];
+    let offset = if before.is_empty() {
+        0.
+    } else {
+        measure_text_width(before)
+    };
+    Rectangle {
+        x: bounds.x + text_x + offset,
+        y: bounds.y + text_y + SPACE_XXXS,
+        width: 1.0,
+        height: TOKEN_HEIGHT - SPACE_XXS,
     }
 }

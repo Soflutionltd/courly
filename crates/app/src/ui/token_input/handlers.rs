@@ -53,31 +53,38 @@ fn caret_at(text: &str, x: f32) -> usize {
 /// Publish the text with `replacement` in place of `range`, and leave the
 /// caret after it.
 fn replace_text<M: Clone>(
-    widget: &TokenInputWidget<'_, M>,
+    widget: &mut TokenInputWidget<'_, M>,
     state: &mut TokenInputState,
     range: std::ops::Range<usize>,
     replacement: &str,
     shell: &mut Shell<'_, M>,
 ) {
-    let mut text = widget.text.to_string();
+    let range = if state.all_text_selected {
+        0..widget.text.len()
+    } else {
+        range
+    };
+    state.all_text_selected = false;
+    let text = widget.text.to_mut();
     let caret = range.start + replacement.len();
     text.replace_range(range, replacement);
     state.caret = Some((caret, text.len()));
-    shell.publish((widget.on_message)(TokenInputMessage::TextChanged(text)));
+    shell.publish((widget.on_message)(TokenInputMessage::TextChanged(
+        text.clone(),
+    )));
 }
 
 pub(super) fn handle_left_click<M: Clone>(
-    widget: &TokenInputWidget<'_, M>,
+    widget: &mut TokenInputWidget<'_, M>,
     state: &mut TokenInputState,
     cursor: mouse::Cursor,
     bounds: Rectangle,
     shell: &mut Shell<'_, M>,
 ) {
-    let Some(pos) = cursor.position() else {
-        return;
-    };
-
-    if bounds.contains(pos) {
+    if let Some(pos) = cursor.position_over(bounds) {
+        state.all_text_selected = false;
+        state.reset_blink();
+        shell.request_redraw();
         // Hit-test tokens
         for (i, token) in widget.tokens.iter().enumerate() {
             if let Some(chip) = state.token_bounds.get(i) {
@@ -102,8 +109,10 @@ pub(super) fn handle_left_click<M: Clone>(
                     // it back into text to edit.
                     let message = if click.kind() == iced::advanced::mouse::click::Kind::Double {
                         state.drag_tracking = None;
+                        widget.selected_token = None;
                         TokenInputMessage::EditToken(token.id)
                     } else {
+                        widget.selected_token = Some(token.id);
                         TokenInputMessage::SelectToken(token.id)
                     };
                     shell.publish((widget.on_message)(message));
@@ -119,8 +128,10 @@ pub(super) fn handle_left_click<M: Clone>(
             state.is_focused = true;
             shell.publish((widget.on_message)(TokenInputMessage::Focused));
         }
+        widget.selected_token = None;
+        state.last_click = None;
         let (text_x, _) = text_area_origin(&state.token_bounds, bounds.width, state.chip_v_offset);
-        let caret = caret_at(widget.text, pos.x - bounds.x - text_x);
+        let caret = caret_at(&widget.text, pos.x - bounds.x - text_x);
         state.caret = Some((caret, widget.text.len()));
         shell.publish((widget.on_message)(TokenInputMessage::DeselectTokens));
         shell.capture_event();
@@ -129,13 +140,13 @@ pub(super) fn handle_left_click<M: Clone>(
 
     // Clicked outside - blur
     if state.is_focused {
-        state.is_focused = false;
+        state.blur();
         shell.publish((widget.on_message)(TokenInputMessage::Blurred));
     }
 }
 
 pub(super) fn handle_key_press<M: Clone>(
-    widget: &TokenInputWidget<'_, M>,
+    widget: &mut TokenInputWidget<'_, M>,
     state: &mut TokenInputState,
     key: &keyboard::Key,
     modifiers: &keyboard::Modifiers,
@@ -154,40 +165,58 @@ pub(super) fn handle_key_press<M: Clone>(
             shell.capture_event();
         }
 
-        // Copy: Ctrl+C / Cmd+C - only when a token is selected (text-input
-        // copy is handled by the inner text_input). The actual clipboard
-        // write happens at the compose layer so group tokens can be
-        // expanded asynchronously.
-        keyboard::Key::Character(c)
-            if (c.as_str() == "c" || c.as_str() == "C") && modifiers.command() =>
-        {
-            if let Some(selected) = widget.selected_token {
-                shell.publish((widget.on_message)(TokenInputMessage::CopyToken(selected)));
-                shell.capture_event();
+        keyboard::Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("a") => {
+            if !widget.text.is_empty() {
+                state.all_text_selected = true;
+                widget.selected_token = None;
+                shell.publish((widget.on_message)(TokenInputMessage::DeselectTokens));
+            } else if let [only] = widget.tokens {
+                widget.selected_token = Some(only.id);
+                shell.publish((widget.on_message)(TokenInputMessage::SelectToken(only.id)));
             }
+            shell.capture_event();
         }
 
-        // Cut: Ctrl+X / Cmd+X - same path as Copy, plus token deletion.
+        // A group needs expansion by the compose layer. Editable text is
+        // owned by this widget and has no inner text input to copy it.
         keyboard::Key::Character(c)
-            if (c.as_str() == "x" || c.as_str() == "X") && modifiers.command() =>
+            if modifiers.command()
+                && (c.eq_ignore_ascii_case("c") || c.eq_ignore_ascii_case("x")) =>
         {
+            let cut = c.eq_ignore_ascii_case("x");
             if let Some(selected) = widget.selected_token {
-                shell.publish((widget.on_message)(TokenInputMessage::CutToken(selected)));
-                shell.capture_event();
+                shell.publish((widget.on_message)(if cut {
+                    TokenInputMessage::CutToken(selected)
+                } else {
+                    TokenInputMessage::CopyToken(selected)
+                }));
+            } else if state.all_text_selected && !widget.text.is_empty() {
+                shell.write_clipboard(widget.text.to_string());
+                if cut {
+                    replace_text(widget, state, 0..widget.text.len(), "", shell);
+                }
             }
+            shell.capture_event();
+        }
+
+        keyboard::Key::Named(keyboard::key::Named::Delete | keyboard::key::Named::Backspace)
+            if state.all_text_selected =>
+        {
+            replace_text(widget, state, 0..widget.text.len(), "", shell);
+            shell.capture_event();
         }
 
         // Delete key: remove selected token. A focused field keeps the key
         // even with nothing to remove, so it never reaches the window-level
         // shortcut that deletes the conversation.
         keyboard::Key::Named(keyboard::key::Named::Delete) => {
-            let caret = caret_offset(state, widget.text);
+            let caret = caret_offset(state, &widget.text);
             if let Some(selected) = widget.selected_token {
                 shell.publish((widget.on_message)(TokenInputMessage::RemoveToken(
                     selected,
                 )));
             } else if caret < widget.text.len() {
-                let end = next_boundary(widget.text, caret);
+                let end = next_boundary(&widget.text, caret);
                 replace_text(widget, state, caret..end, "", shell);
             }
             shell.capture_event();
@@ -200,11 +229,13 @@ pub(super) fn handle_key_press<M: Clone>(
 
         // Home / End: caret to the ends of the text being typed
         keyboard::Key::Named(keyboard::key::Named::Home) if !widget.text.is_empty() => {
+            state.all_text_selected = false;
             state.caret = Some((0, widget.text.len()));
             shell.request_redraw();
             shell.capture_event();
         }
         keyboard::Key::Named(keyboard::key::Named::End) if !widget.text.is_empty() => {
+            state.all_text_selected = false;
             state.caret = None;
             shell.request_redraw();
             shell.capture_event();
@@ -237,6 +268,7 @@ pub(super) fn handle_key_press<M: Clone>(
                     TokenInputMessage::AutocompleteDismissKey,
                 ));
             } else {
+                state.blur();
                 shell.publish((widget.on_message)(TokenInputMessage::Blurred));
             }
             shell.capture_event();
@@ -276,18 +308,33 @@ pub(super) fn handle_key_press<M: Clone>(
         // KeyPressed event (post-modifier, post-IME) over `Key::Character`,
         // which only carries the unmodified logical key. Otherwise typing
         // e.g. Shift+2 on a non-US layout inserts "2" instead of "@".
-        keyboard::Key::Character(c) if !modifiers.command() => {
-            if widget.selected_token.is_some() {
-                shell.publish((widget.on_message)(TokenInputMessage::DeselectTokens));
+        _ if !modifiers.command() => {
+            let typed = text.or_else(|| match key {
+                keyboard::Key::Character(c) => Some(c.as_str()),
+                _ => None,
+            });
+            if let Some(typed) = typed {
+                insert_text(widget, state, typed, shell);
             }
-            let typed = text.unwrap_or(c.as_str());
-            let caret = caret_offset(state, widget.text);
-            replace_text(widget, state, caret..caret, typed, shell);
-            shell.capture_event();
         }
 
         _ => {}
     }
+}
+
+pub(super) fn insert_text<M: Clone>(
+    widget: &mut TokenInputWidget<'_, M>,
+    state: &mut TokenInputState,
+    typed: &str,
+    shell: &mut Shell<'_, M>,
+) {
+    if typed.is_empty() || typed.chars().any(char::is_control) {
+        return;
+    }
+    widget.selected_token = None;
+    let caret = caret_offset(state, &widget.text);
+    replace_text(widget, state, caret..caret, typed, shell);
+    shell.capture_event();
 }
 
 /// Whether the character typed ends an address.
@@ -296,26 +343,26 @@ fn is_separator(typed: &str) -> bool {
 }
 
 fn handle_backspace<M: Clone>(
-    widget: &TokenInputWidget<'_, M>,
+    widget: &mut TokenInputWidget<'_, M>,
     state: &mut TokenInputState,
     shell: &mut Shell<'_, M>,
 ) {
+    if let Some(selected) = widget.selected_token.take() {
+        shell.publish((widget.on_message)(TokenInputMessage::RemoveToken(
+            selected,
+        )));
+        shell.capture_event();
+        return;
+    }
     if widget.text.is_empty() {
-        if let Some(selected) = widget.selected_token {
-            shell.publish((widget.on_message)(TokenInputMessage::RemoveToken(
-                selected,
-            )));
-            shell.capture_event();
-            return;
-        }
         if !widget.tokens.is_empty() {
             shell.publish((widget.on_message)(TokenInputMessage::BackspaceAtStart));
         }
         shell.capture_event();
     } else {
-        let caret = caret_offset(state, widget.text);
+        let caret = caret_offset(state, &widget.text);
         if caret > 0 {
-            let start = previous_boundary(widget.text, caret);
+            let start = previous_boundary(&widget.text, caret);
             replace_text(widget, state, start..caret, "", shell);
         }
         shell.capture_event();
@@ -334,11 +381,17 @@ fn move_caret<M: Clone>(
     if widget.text.is_empty() || widget.selected_token.is_some() {
         return false;
     }
-    let caret = caret_offset(state, widget.text);
+    if state.all_text_selected {
+        state.all_text_selected = false;
+        state.caret = (!forward).then_some((0, widget.text.len()));
+        shell.capture_event();
+        return true;
+    }
+    let caret = caret_offset(state, &widget.text);
     let moved = if forward {
-        next_boundary(widget.text, caret)
+        next_boundary(&widget.text, caret)
     } else {
-        previous_boundary(widget.text, caret)
+        previous_boundary(&widget.text, caret)
     };
     if moved == caret {
         return false;
@@ -406,7 +459,7 @@ fn handle_arrow_right<M: Clone>(
 }
 
 fn handle_space<M: Clone>(
-    widget: &TokenInputWidget<'_, M>,
+    widget: &mut TokenInputWidget<'_, M>,
     state: &mut TokenInputState,
     shell: &mut Shell<'_, M>,
 ) {
@@ -414,7 +467,7 @@ fn handle_space<M: Clone>(
         let text = widget.text.to_string();
         shell.publish((widget.on_message)(TokenInputMessage::TokenizeText(text)));
     } else if !widget.text.is_empty() {
-        let caret = caret_offset(state, widget.text);
+        let caret = caret_offset(state, &widget.text);
         replace_text(widget, state, caret..caret, " ", shell);
     }
     shell.capture_event();
