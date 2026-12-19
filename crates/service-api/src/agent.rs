@@ -246,13 +246,19 @@ impl AgentRights {
 pub enum AgentParams {
     /// Policies, approvals and the recent log.
     Overview,
+    Undo {
+        action_id: i64,
+    },
     /// Store an account's grants. The Service derives the level from them.
     SetPolicy {
         account_id: String,
         rights: AgentRights,
     },
     /// Approve (run it now) or refuse a waiting action.
-    Decide { approval_id: i64, approve: bool },
+    Decide {
+        approval_id: i64,
+        approve: bool,
+    },
 }
 
 /// One account's policy.
@@ -318,6 +324,10 @@ pub struct AgentApprovalRow {
 /// mail content.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentLogRow {
+    #[serde(default)]
+    pub can_undo: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_draft_id: Option<String>,
     pub id: i64,
     /// Unix milliseconds.
     pub created_at: i64,

@@ -20,6 +20,14 @@ impl ReadyApp {
     pub(crate) fn agent_call(&mut self, params: AgentParams) -> Task<Message> {
         let op = AgentOp::of(&params);
         let seq = self.settings.agents.next_call();
+        if let AgentParams::Undo {action_id} = &params
+            && let Some(draft) = self.settings.agents.ack.log.iter().find(|entry| entry.id == *action_id).and_then(|entry| entry.undo_draft_id.as_deref())
+            && (self.pop_out_windows.values().any(|window| matches!(window, crate::pop_out::PopOutWindow::Compose(state) if state.draft_id==draft))
+                || self.is_sending_draft(draft))
+        {
+            self.status_bar.show_confirmation(t!("settings.assistants.undo_open").into_owned());
+            return self.load_agents();
+        }
         let Some(client) = self.service_client.clone() else {
             let error = t!("main.side_panel.templates.service_unavailable").into_owned();
             return Task::done(Message::AgentsAnswered(op, seq, Err(error)));

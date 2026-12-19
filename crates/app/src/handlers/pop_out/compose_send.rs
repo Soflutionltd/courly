@@ -177,6 +177,16 @@ impl ReadyApp {
         rows
     }
 
+    pub(crate) fn is_sending_draft(&self, draft: &str) -> bool {
+        self.delayed_sends
+            .iter()
+            .any(|item| item.compose.draft_id == draft)
+            || self.in_flight_sends.values().any(|origin| {
+                self.dispatch_draft(origin)
+                    .is_some_and(|state| state.draft_id == draft)
+            })
+    }
+
     /// Give the sidebar the account of every sent message that has not left
     /// yet, the same ones `held_send_rows` lists, for its outbox count.
     pub(crate) fn sync_held_sends(&mut self) {

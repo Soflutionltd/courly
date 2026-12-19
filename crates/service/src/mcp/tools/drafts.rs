@@ -168,12 +168,18 @@ async fn save(boot_state: &Arc<BootSharedState>, draft: Draft) -> ToolResult {
         attachments: None,
         signature_separator_index: None,
     };
-    boot_state
+    let saved = boot_state
         .write_db_state()
         .map_err(|error| ToolError::failed(error.to_string()))?
-        .with_write(move |conn| crate::draft_wal::persist(conn, &params))
+        .with_write(move |conn| {
+            crate::draft_wal::persist(conn, &params)?;
+            db::db::queries_extra::db_get_local_draft_sync(conn, &params.id)
+        })
         .await
         .map_err(ToolError::failed)?;
+    if let Some(saved) = saved {
+        super::super::undo::created(saved);
+    }
     notify_mailbox_changed(boot_state, &draft.account_id).await;
     Ok(json!({
         "draft_id": draft_id,

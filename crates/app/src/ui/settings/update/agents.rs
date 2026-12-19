@@ -62,6 +62,15 @@ impl Settings {
                     approve,
                 }))
             }
+            AgentsMsg::Undo(action_id) => {
+                let row = agents
+                    .ack
+                    .log
+                    .iter_mut()
+                    .find(|row| row.id == action_id && row.can_undo)?;
+                row.can_undo = false;
+                Some(SettingsEvent::AgentCall(AgentParams::Undo { action_id }))
+            }
             AgentsMsg::Refresh => Some(SettingsEvent::AgentCall(AgentParams::Overview)),
         }
     }
@@ -94,9 +103,13 @@ impl Settings {
                     (AgentOp::Decide { .. }, Some(ApprovalStatus::Expired)) => {
                         Some(t!("settings.assistants.expired_note").into_owned())
                     }
+                    (AgentOp::Undo, _) => Some(t!("settings.assistants.undone").into_owned()),
                     (AgentOp::SetPolicy, _) => Some(t!("settings.assistants.saved").into_owned()),
                     _ => None,
                 }
+            }
+            Err(_) if op == AgentOp::Undo => {
+                Some(t!("settings.assistants.undo_failed").into_owned())
             }
             Err(error) => {
                 self.agents.error = Some(error.clone());

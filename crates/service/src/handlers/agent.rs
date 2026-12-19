@@ -16,6 +16,15 @@ pub(crate) async fn handle_call(
 ) -> Result<Value, ServiceError> {
     let decided = match params {
         AgentParams::Overview => None,
+        AgentParams::Undo { action_id } => {
+            mcp::undo::apply(boot_state, action_id)
+                .await
+                .map_err(|message| ServiceError::InvalidParams {
+                    method: "agent.call".into(),
+                    message,
+                })?;
+            None
+        }
         AgentParams::SetPolicy { account_id, rights } => {
             mcp::set_policy(boot_state, account_id, rights).await?;
             None

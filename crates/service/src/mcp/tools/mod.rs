@@ -10,7 +10,7 @@ mod attachments;
 mod automate;
 mod calendar;
 pub(super) mod drafts;
-mod mail;
+pub(super) mod mail;
 mod outgoing;
 mod read;
 mod send;
@@ -355,18 +355,21 @@ pub(crate) async fn call(
         }
     };
 
-    let result = if held {
-        approvals::hold(boot_state, spec.name, &args, client)
-            .await
-            .map(|mut answer| {
-                if let (Some(reason), Some(object)) = (hold_reason, answer.as_object_mut()) {
-                    object.insert("reason".into(), Value::String(reason));
-                }
-                answer
-            })
-    } else {
-        run(boot_state, spec.name, &args, &access, client).await
-    };
+    let (result, undo) = super::undo::track(async {
+        if held {
+            approvals::hold(boot_state, spec.name, &args, client)
+                .await
+                .map(|mut answer| {
+                    if let (Some(reason), Some(object)) = (hold_reason, answer.as_object_mut()) {
+                        object.insert("reason".into(), Value::String(reason));
+                    }
+                    answer
+                })
+        } else {
+            run(boot_state, spec.name, &args, &access, client).await
+        }
+    })
+    .await;
     let success = if held { Outcome::Pending } else { Outcome::Ok };
     let (response, outcome, error) = match result {
         Ok(value) => match serde_json::to_string(&value) {
@@ -391,7 +394,7 @@ pub(crate) async fn call(
         Err(error) => (failure(&error.message), error.outcome, Some(error.logged())),
     };
 
-    audit::record(
+    audit::record_with_undo(
         boot_state,
         audit::Entry {
             client,
@@ -402,6 +405,7 @@ pub(crate) async fn call(
             error: error.as_deref(),
             duration_ms: elapsed_ms(started),
         },
+        undo,
     )
     .await;
     response

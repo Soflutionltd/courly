@@ -137,7 +137,30 @@ async fn execute(
     thread_ids: &[String],
     operations: &[WireMailOperation],
 ) -> ToolResult {
-    let plan = build_plan(account_id, thread_ids, operations);
+    let mut plan = build_plan(account_id, thread_ids, operations);
+    let before = super::super::undo::snapshot(boot_state, account_id, thread_ids).await;
+    if let Some(rows) = &before
+        && matches!(operations, [WireMailOperation::MoveToFolder { .. }])
+    {
+        for (row, item) in rows.iter().zip(&mut plan.operations) {
+            row.set_source(&mut item.operation);
+        }
+    }
+    let answer = submit(boot_state, account_id, thread_ids.len(), plan).await?;
+    if answer["status"] == "completed"
+        && let Some(before) = before
+    {
+        super::super::undo::filed(boot_state, account_id, thread_ids, operations, before).await;
+    }
+    Ok(answer)
+}
+
+pub(crate) async fn submit(
+    boot_state: &Arc<BootSharedState>,
+    account_id: &str,
+    count: usize,
+    plan: ActionWirePlan,
+) -> ToolResult {
     let operation_count = plan.operations.len();
     let ack: ActionPlanAck =
         service_request(boot_state, RequestParams::ActionExecutePlan { plan }).await?;
@@ -151,7 +174,7 @@ async fn execute(
     notify_mailbox_changed(boot_state, account_id).await;
     Ok(json!({
         "plan_id": ack.plan_id.to_string(),
-        "threads": thread_ids.len(),
+        "threads": count,
         "operations": operation_count,
         "status": status,
         "summary": summary,

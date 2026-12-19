@@ -623,6 +623,12 @@ fn log_row(entry: &AgentLogRow) -> RowBuilder<'_> {
                 text(outcome_label(&entry.outcome))
                     .size(TEXT_SM)
                     .style(outcome_style),
+                entry.can_undo.then(
+                    || button(text(t!("settings.assistants.undo")).size(TEXT_MD))
+                        .on_press(msg(AgentsMsg::Undo(entry.id)))
+                        .padding(PAD_BUTTON)
+                        .style(theme::ButtonClass::Ghost.style())
+                ),
             ]
             .spacing(SPACE_SM)
             .align_y(Alignment::Center),

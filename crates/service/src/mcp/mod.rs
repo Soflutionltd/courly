@@ -36,6 +36,7 @@ mod server;
 mod stdio_bridge;
 mod token;
 mod tools;
+pub(crate) mod undo;
 
 pub(crate) use approvals::{decide, overview, set_policy};
 pub use stdio_bridge::run_stdio_bridge;
@@ -79,6 +80,7 @@ struct Inner {
 pub(crate) struct McpRuntime {
     accesses: Arc<Registry>,
     limiter: RateLimiter,
+    history: Mutex<undo::History>,
     inner: Mutex<Inner>,
     /// Serializes start, stop and access changes, which each span awaits.
     transitions: tokio::sync::Mutex<()>,
@@ -99,6 +101,7 @@ impl McpRuntime {
                 token_in_memory,
             ))),
             limiter: RateLimiter::new(),
+            history: Mutex::default(),
             inner: Mutex::new(Inner {
                 state: McpServerState::Off,
                 port: DEFAULT_PORT,

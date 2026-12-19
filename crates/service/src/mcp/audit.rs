@@ -102,6 +102,14 @@ pub(crate) struct Entry<'a> {
 /// Write the row. A failure is logged and does not fail the call: the agent
 /// already has its answer and the mail change, if any, already happened.
 pub(crate) async fn record(boot_state: &Arc<BootSharedState>, entry: Entry<'_>) {
+    record_with_undo(boot_state, entry, None).await;
+}
+
+pub(super) async fn record_with_undo(
+    boot_state: &Arc<BootSharedState>,
+    entry: Entry<'_>,
+    undo: Option<super::undo::Undo>,
+) {
     let row = AgentActionInsert {
         created_at_ms: jiff::Timestamp::now().as_millisecond(),
         client: clip(entry.client, MAX_ID_CHARS),
@@ -121,11 +129,21 @@ pub(crate) async fn record(boot_state: &Arc<BootSharedState>, entry: Entry<'_>) 
         log::warn!("agent action log: database not ready, call not recorded");
         return;
     };
-    if let Err(error) = write_db
-        .with_write(move |conn| insert_agent_action(conn, &row))
+    match write_db
+        .with_write(move |conn| {
+            insert_agent_action(conn, &row)?;
+            Ok(conn.last_insert_rowid())
+        })
         .await
     {
-        log::warn!("agent action log: {error}");
+        Ok(id) => {
+            if entry.outcome == Outcome::Ok
+                && let Some(receipt) = undo
+            {
+                super::lock(&boot_state.mcp().history).insert(id, receipt);
+            }
+        }
+        Err(error) => log::warn!("agent action log: {error}"),
     }
 }
 

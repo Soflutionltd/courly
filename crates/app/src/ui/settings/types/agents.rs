@@ -100,12 +100,14 @@ pub enum AgentsMsg {
         approval_id: i64,
         approve: bool,
     },
+    Undo(i64),
     Refresh,
 }
 
 /// What an `agent.call` was for, so its answer is reported right.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentOp {
+    Undo,
     Overview,
     SetPolicy,
     Decide { approve: bool },
@@ -114,6 +116,7 @@ pub enum AgentOp {
 impl AgentOp {
     pub fn of(params: &AgentParams) -> Self {
         match params {
+            AgentParams::Undo { .. } => Self::Undo,
             AgentParams::Overview => Self::Overview,
             AgentParams::SetPolicy { .. } => Self::SetPolicy,
             AgentParams::Decide { approve, .. } => Self::Decide { approve: *approve },

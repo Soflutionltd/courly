@@ -675,8 +675,9 @@ fn internal(error: impl std::fmt::Display) -> ServiceError {
 pub(crate) async fn overview(boot_state: &Arc<BootSharedState>) -> Result<AgentAck, ServiceError> {
     expire(boot_state).await;
     let write_db = boot_state.write_db_state()?;
+    let available = super::lock(&boot_state.mcp().history).available();
     write_db
-        .with_read(|conn| {
+        .with_read(move |conn| {
             let stored: std::collections::HashMap<String, AgentRights> = list_agent_policies(conn)?
                 .into_iter()
                 .map(|(account_id, json)| (account_id, parse_rights(&json)))
@@ -700,6 +701,8 @@ pub(crate) async fn overview(boot_state: &Arc<BootSharedState>) -> Result<AgentA
             let log = list_agent_actions(conn, LOG_SHOWN)?
                 .into_iter()
                 .map(|row| AgentLogRow {
+                    can_undo: available.contains_key(&row.id),
+                    undo_draft_id: available.get(&row.id).cloned().flatten(),
                     id: row.id,
                     created_at: row.created_at,
                     client: row.client,
@@ -839,19 +842,21 @@ async fn carry_out(boot_state: &Arc<BootSharedState>, claim: &AgentApprovalClaim
     let account_id = args.get("account_id").and_then(Value::as_str);
     // The user approved this call, which settles `ask`. A refusal set since
     // (the capability now denied, or the account hidden) still wins.
+    let mut undo = None;
     let (outcome, error, result) = match access.gate(spec.capability, account_id) {
         Gate::Forbidden(message) => (Outcome::Forbidden, Some(message), None),
         Gate::Run | Gate::Hold => {
             // Boxed: a write tool goes back through `handlers::dispatch`,
             // which is what called this function.
-            let ran = Box::pin(tools::run(
+            let (ran, receipt) = super::undo::track(Box::pin(tools::run(
                 boot_state,
                 spec.name,
                 &args,
                 &access,
                 &claim.client,
-            ))
+            )))
             .await;
+            undo = receipt;
             match ran {
                 Ok(value) => {
                     let error = match value.get("status").and_then(Value::as_str) {
@@ -877,7 +882,7 @@ async fn carry_out(boot_state: &Arc<BootSharedState>, claim: &AgentApprovalClaim
             }
         }
     };
-    audit::record(
+    audit::record_with_undo(
         boot_state,
         audit::Entry {
             client: &claim.client,
@@ -888,6 +893,7 @@ async fn carry_out(boot_state: &Arc<BootSharedState>, claim: &AgentApprovalClaim
             error: error.as_deref(),
             duration_ms: i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
         },
+        undo,
     )
     .await;
     Carried { error, result }
