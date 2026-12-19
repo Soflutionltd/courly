@@ -158,6 +158,18 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             state.draft_dirty = true;
         }
         ComposeMessage::FromAccountChanged(account) => {
+            // A saved draft and its provider id belong to the original mailbox.
+            // Never update that row with a different account's message.
+            if state.saved_draft
+                && state
+                    .from_account
+                    .as_ref()
+                    .is_none_or(|old| old.id != account.id)
+            {
+                state.draft_id = uuid::Uuid::new_v4().to_string();
+                state.source_draft_thread = None;
+                state.saved_draft = false;
+            }
             state.manual_signature = false;
             state.draft_dirty = true;
             state.from_account = Some(account);

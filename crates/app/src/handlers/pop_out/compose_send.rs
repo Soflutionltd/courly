@@ -1239,6 +1239,30 @@ mod tests {
     }
 
     #[test]
+    fn closing_after_switching_accounts_writes_a_separate_draft_for_the_sender() {
+        let mut state = sample_compose("Test", "<p>Message</p>");
+        state.saved_draft = true;
+        state.source_draft_thread = Some(("acc-1".into(), "original".into()));
+        let original = state.draft_id.clone();
+        let mut sender = state.from_account.clone().expect("sender");
+        update_compose(
+            &mut state,
+            ComposeMessage::FromAccountChanged(sender.clone()),
+        );
+        assert_eq!(state.draft_id, original);
+        sender.id = "acc-2".into();
+        sender.email = "work@example.org".into();
+        update_compose(&mut state, ComposeMessage::FromAccountChanged(sender));
+        state.prepare_tab_close();
+        let saved = super::super::compose_draft::draft_params_from_compose(&state);
+        assert!(state.draft_dirty && !state.saved_draft);
+        assert_ne!(saved.id, original);
+        assert_eq!(saved.account_id, "acc-2");
+        assert_eq!(saved.from_email.as_deref(), Some("work@example.org"));
+        assert!(!state.edits_draft_row("acc-1", "original"));
+    }
+
+    #[test]
     fn a_newly_saved_group_keeps_all_members_in_the_original_field() {
         use crate::pop_out::compose::{BulkPasteBanner, GroupSaveSuccess, RecipientField};
         let mut state = sample_compose("Test", "<p>Message</p>")
