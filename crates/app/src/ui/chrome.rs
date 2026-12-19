@@ -190,6 +190,27 @@ pub struct WorkspaceTabs<'a> {
     pub menu: bool,
 }
 
+fn tab_style(theme: &iced::Theme, active: bool) -> container::Style {
+    let palette = theme.palette();
+    let (selected, label) = match (palette.is_dark, active) {
+        (true, true) => (
+            palette.background.strong.color,
+            palette.background.strong.text,
+        ),
+        (true, false) => (palette.background.base.color, palette.background.base.text),
+        (false, _) if active || theme::azur::active(theme) => {
+            (theme::azur::SELECTED, theme::azur::INK)
+        }
+        _ => (palette.primary.base.color, palette.primary.base.text),
+    };
+    container::Style {
+        background: active.then_some(selected.into()),
+        text_color: Some(label),
+        border: iced::border::rounded(crate::ui::layout::RADIUS_LG),
+        ..Default::default()
+    }
+}
+
 fn tab_capacity(width: f32) -> usize {
     use crate::ui::layout::*;
     (1..=u16::MAX)
@@ -396,6 +417,9 @@ pub fn workspace_bar<'a>(
                     container(
                         text(label)
                             .font(crate::font::text_semibold())
+                            .style(move |theme| text::Style {
+                                color: tab_style(theme, active).text_color,
+                            })
                             .size(TEXT_LG)
                             .wrapping(text::Wrapping::None)
                             .ellipsis(text::Ellipsis::End),
@@ -415,17 +439,12 @@ pub fn workspace_bar<'a>(
             if let Some(close) = close {
                 tab = tab.push(widgets::nav_icon_button(icon::x(), false, close));
             }
-            group = group.push(container(tab).width(slot).clip(true).style(move |_| {
-                if active {
-                    container::Style {
-                        background: Some(theme::azur::SELECTED.into()),
-                        border: iced::border::rounded(RADIUS_LG),
-                        ..Default::default()
-                    }
-                } else {
-                    Default::default()
-                }
-            }));
+            group = group.push(
+                container(tab)
+                    .width(slot)
+                    .clip(true)
+                    .style(move |theme| tab_style(theme, active)),
+            );
         }
         group
             .push(menu)

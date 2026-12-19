@@ -362,7 +362,13 @@ pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> 
         )
     };
     let mut app = iced::daemon(boot, update, view)
-        .theme(|_: &Preview, _| crate::ui::theme::light_theme())
+        .theme(|state: &Preview, _| {
+            if state.step == 63 {
+                crate::ui::theme::dark_theme()
+            } else {
+                crate::ui::theme::light_theme()
+            }
+        })
         .default_font(crate::font::text());
     for font in crate::font::load() {
         app = app.font(font);
@@ -433,6 +439,7 @@ const SCREENS: &[&str] = &[
     "preview-on",
     "preview-off",
     "preview-settings",
+    "dark-tabs",
 ];
 
 fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
@@ -1040,7 +1047,8 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     state.mail.0.show_message_preview = state.settings.show_message_preview;
                 }
                 61 => state.settings.active_tab = crate::ui::settings::Tab::Layout,
-                62 => {
+                62 => {}
+                63 => {
                     return window::close(id).chain(iced::exit());
                 }
                 18 => {
