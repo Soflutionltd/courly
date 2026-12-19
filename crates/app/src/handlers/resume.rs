@@ -278,7 +278,7 @@ pub(crate) fn compose_detail(state: &ComposeState, data_dir: &std::path::Path) -
 pub(crate) fn apply_compose_detail(state: &mut ComposeState, detail: &ComposeDetail) {
     if let Some(data_dir) = crate::APP_DATA_DIR.get() {
         state.attachments =
-            crate::pop_out::session::load_attachments(data_dir, &detail.attachments);
+            crate::draft_files::resume_files(data_dir, &state.draft_id, &detail.attachments);
     }
     state.missing_draft_files |=
         detail.missing_draft_files || state.attachments.len() != detail.attachments.len();

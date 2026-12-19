@@ -55,6 +55,25 @@ pub(crate) fn keep(
         .map_err(|e| e.to_string())
 }
 
+/// A saved draft can outlive the session cache. Reuse only the same
+/// draft's copy with the exact content hash recorded by the session.
+pub(crate) fn resume_files(
+    base: &Path,
+    id: &str,
+    entries: &[session::AttachmentEntry],
+) -> Vec<ComposeAttachment> {
+    let saved = directory(base, id);
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let single = std::slice::from_ref(entry);
+            session::load_attachments(base, single)
+                .pop()
+                .or_else(|| session::load_attachments(&saved, single).pop())
+        })
+        .collect()
+}
+
 pub(crate) fn restore(base: &Path, id: &str, data: &str) -> (Vec<ComposeAttachment>, bool) {
     let Ok(manifest) = serde_json::from_str::<Vec<File>>(data) else {
         // Older failed submissions recorded filenames but not their bytes.
@@ -125,6 +144,24 @@ mod tests {
             delivery: service_api::AttachmentDelivery::Attached,
             cloud_host: service_api::CloudAttachmentHost::Auto,
         }
+    }
+
+    #[test]
+    fn resume_recovers_only_matching_files_from_the_same_draft() {
+        let profile = tempfile::tempdir().expect("profile");
+        let base = profile.path();
+        let entries = session::store_attachments(base, &[invitation()]);
+        assert_eq!(entries.len(), 1);
+        keep(base, "a", &[invitation()]).expect("save draft");
+        session::prune_attachments(base, &std::collections::HashSet::new());
+        assert!(session::load_attachments(base, &entries).is_empty());
+        let files = resume_files(base, "a", &entries);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].data.as_bytes(), Some(b"test".as_slice()));
+        assert!(resume_files(base, "b", &entries).is_empty());
+        let mut other = entries;
+        other[0].file = blake3::hash(b"different").to_hex().to_string();
+        assert!(resume_files(base, "a", &other).is_empty());
     }
 
     #[test]
