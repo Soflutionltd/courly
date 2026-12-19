@@ -1031,6 +1031,7 @@ async fn document_from_message(
         references: references_from_header(header_from(headers, "References").as_deref()),
         thread_id: Some(message.thread_id.clone()),
         request_read_receipt: false,
+        importance: None,
     })
 }
 
@@ -1265,6 +1266,7 @@ struct MailDocument {
     /// RFC 8098 read-receipt request, carried from `SendRequest`. Drafts
     /// hydrated from an existing message default to `false`.
     request_read_receipt: bool,
+    importance: Option<conduit_types::Importance>,
 }
 
 impl MailDocument {
@@ -1285,6 +1287,7 @@ impl MailDocument {
             references: request.references,
             thread_id: None,
             request_read_receipt: request.request_read_receipt,
+            importance: request.importance,
         };
         doc.ensure_from(default_address);
         doc
@@ -1309,6 +1312,7 @@ impl MailDocument {
             // DraftPatch carries no read-receipt request; that field lives
             // on SendRequest only.
             request_read_receipt: false,
+            importance: None,
         };
         doc.ensure_from(default_address);
         doc
@@ -1407,6 +1411,7 @@ fn render_message(
         include_bcc_header: true,
         // RFC 8098 read receipt targets the resolved sender. Gmail honors
         // the header in the sent MIME. `None` when unrequested.
+        importance: doc.importance,
         disposition_notification_to: doc.request_read_receipt.then_some(&from),
     };
     let raw = conduit_types::render_rfc5322(&composed);

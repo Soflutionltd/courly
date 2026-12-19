@@ -387,6 +387,8 @@ pub struct SendWireMessage {
     /// Ask the recipients for a read receipt. Absent means no.
     #[serde(default)]
     pub request_read_receipt: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub importance: Option<types::ImportanceLevel>,
 }
 
 /// The original conversation can belong to a different account than the sender.
@@ -784,6 +786,7 @@ mod tests {
                 intent: SendIntent::New,
                 scheduled_at: None,
                 request_read_receipt: false,
+                importance: None,
             },
             attachments: vec![SendWireAttachment {
                 source: SendAttachmentSource::StagingFile {

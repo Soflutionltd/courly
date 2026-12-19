@@ -56,6 +56,7 @@ pub(super) async fn handle_schedule_local(
         source_message_id: payload.message.source_message_id.clone(),
         intent: payload.message.intent,
         request_read_receipt: payload.message.request_read_receipt,
+        importance: payload.message.importance,
         attachments: payload.attachments,
     };
     let meta_json = serde_json::to_string(&meta)

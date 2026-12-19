@@ -14,8 +14,7 @@ use super::types::{
     ComposeTokenDrag, RecipientField, TokenContextMenuState,
 };
 
-// Only serialized by draft_html. The outgoing body never includes this preference.
-const MANUAL_SIGNATURE: &str = "<!--courly-manual-signature-->";
+use service_api::actions::DraftPreferences;
 
 /// A translation of the text being written, asked for and not yet back.
 pub struct PendingTranslation {
@@ -60,6 +59,7 @@ pub struct ComposeState {
     /// Ask the recipients of this message for a read receipt. Starts from
     /// the general setting, changed per message from the footer.
     pub request_read_receipt: bool,
+    pub importance: Option<types::ImportanceLevel>,
     pub show_bcc: bool,
     pub selected_to_token: Option<TokenId>,
     pub selected_cc_token: Option<TokenId>,
@@ -301,6 +301,7 @@ impl ComposeState {
             bcc: TokenInputValue::new(),
             show_cc: false,
             request_read_receipt: false,
+            importance: None,
             show_bcc: false,
             selected_to_token: None,
             selected_cc_token: None,
@@ -447,14 +448,11 @@ impl ComposeState {
         let show_cc = !cc.tokens.is_empty();
         let show_bcc = !bcc.tokens.is_empty();
 
-        let manual_signature = draft
-            .body_html
-            .as_deref()
-            .is_some_and(|html| html.starts_with(MANUAL_SIGNATURE));
-        let parts = draft
-            .body_html
-            .as_deref()
-            .map(|html| split_draft_html(html.strip_prefix(MANUAL_SIGNATURE).unwrap_or(html)));
+        let (preferences, content) =
+            DraftPreferences::split(draft.body_html.as_deref().unwrap_or_default());
+        let manual_signature = preferences.manual_signature;
+        let importance = preferences.importance;
+        let parts = draft.body_html.as_ref().map(|_| split_draft_html(content));
         let body = parts
             .as_ref()
             .map(|p| p.editor_html)
@@ -483,6 +481,7 @@ impl ComposeState {
             bcc,
             show_cc,
             request_read_receipt: false,
+            importance,
             show_bcc,
             selected_to_token: None,
             selected_cc_token: None,
@@ -749,9 +748,11 @@ impl ComposeState {
             self.signature.as_ref(),
             self.quote.as_ref(),
         );
-        if self.manual_signature {
-            html.insert_str(0, MANUAL_SIGNATURE);
+        DraftPreferences {
+            manual_signature: self.manual_signature,
+            importance: self.importance,
         }
+        .prepend_to(&mut html);
         html
     }
 

@@ -75,6 +75,8 @@ pub(crate) struct JournaledMessage {
     /// A send journaled before this field existed asks for no receipt.
     #[serde(default)]
     pub request_read_receipt: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub importance: Option<types::ImportanceLevel>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -235,6 +237,7 @@ pub(crate) fn transfer_attachments(
             intent: request.message.intent,
             scheduled_at: request.message.scheduled_at.or(request.scheduled_at),
             request_read_receipt: request.message.request_read_receipt,
+            importance: request.message.importance,
         },
         attachments: journaled_attachments,
         scheduled_at: request.scheduled_at,

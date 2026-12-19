@@ -208,12 +208,10 @@ async fn send_saved_draft(
     // Laid out as the Send button lays out a draft: the mail font, the
     // signature apart from the text, its images as inline parts.
     let send_id = PlanId::new_v7();
-    let body = outgoing::outgoing_body(
-        boot_state,
-        &send_id,
+    let (preferences, html) = service_api::actions::DraftPreferences::split(
         draft.body_html.as_deref().unwrap_or_default(),
-    )
-    .await?;
+    );
+    let body = outgoing::outgoing_body(boot_state, &send_id, html).await?;
     let from = match from_header(boot_state, &account_id).await {
         Ok(from) => from,
         Err(error) => {
@@ -245,6 +243,7 @@ async fn send_saved_draft(
             },
             scheduled_at: None,
             request_read_receipt: false,
+            importance: preferences.importance,
         },
         attachments: body.attachments,
         scheduled_at: None,

@@ -2419,6 +2419,7 @@ fn draft_patch_to_rfc5322(patch: &DraftPatch) -> Result<Vec<u8>, AccountError> {
         include_bcc_header: true,
         // The draft path carries no read-receipt request (that field lives
         // on SendRequest, not DraftPatch).
+        importance: None,
         disposition_notification_to: None,
     };
     Ok(conduit_types::render_rfc5322(&composed))

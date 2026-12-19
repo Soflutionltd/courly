@@ -108,6 +108,7 @@ async fn send_mail(
             intent: SendIntent::New,
             scheduled_at: None,
             request_read_receipt: false,
+            importance: None,
         },
         attachments: Vec::new(),
         scheduled_at: None,

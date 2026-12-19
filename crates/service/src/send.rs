@@ -120,6 +120,10 @@ pub fn to_conduit_send_request(
         .unwrap_or_default();
     conduit_request.scheduled = scheduled;
     conduit_request.request_read_receipt = req.request_read_receipt;
+    conduit_request.importance = req.importance.map(|level| match level {
+        types::ImportanceLevel::High => conduit_types::Importance::High,
+        types::ImportanceLevel::Low => conduit_types::Importance::Low,
+    });
     Ok(conduit_request)
 }
 
@@ -196,6 +200,28 @@ mod tests {
             source_message_id: None,
             intent: SendIntent::New,
             request_read_receipt: false,
+            importance: None,
+        }
+    }
+
+    #[test]
+    fn importance_reaches_the_provider_independently_of_read_receipts() {
+        let mut request = minimal_request();
+        for (priority, expected) in [
+            (None, None),
+            (
+                Some(types::ImportanceLevel::High),
+                Some(conduit_types::Importance::High),
+            ),
+            (
+                Some(types::ImportanceLevel::Low),
+                Some(conduit_types::Importance::Low),
+            ),
+        ] {
+            request.importance = priority;
+            let message = to_conduit_send_request(&request, None).expect("mapped");
+            assert_eq!(message.importance, expected);
+            assert!(!message.request_read_receipt);
         }
     }
 

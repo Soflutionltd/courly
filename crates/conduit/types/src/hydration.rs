@@ -31,6 +31,16 @@ pub enum Importance {
     High,
 }
 
+impl Importance {
+    pub fn header_value(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Normal => "normal",
+            Self::High => "high",
+        }
+    }
+}
+
 /// Per-message projection selector for `message_hydrate`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]

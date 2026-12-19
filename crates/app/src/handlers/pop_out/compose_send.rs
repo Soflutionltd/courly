@@ -1008,6 +1008,7 @@ fn stage_and_build_wire(
             intent: wire_send_intent(request.intent),
             scheduled_at: None,
             request_read_receipt: request.request_read_receipt,
+            importance: request.importance,
         },
         attachments: wire_attachments,
         scheduled_at: None,
@@ -1215,6 +1216,7 @@ fn prepare_compose_send(
         source_message_id: state.reply_source_message_id.clone(),
         intent: send_intent_from_mode(&state.mode),
         request_read_receipt: state.request_read_receipt,
+        importance: state.importance,
     })
 }
 
@@ -1322,6 +1324,31 @@ mod tests {
         update_compose(&mut state, failed());
         assert!(state.rejected_file.is_some());
         assert!(state.attachments_ready());
+    }
+
+    #[test]
+    fn importance_survives_local_drafts_without_becoming_part_of_the_message() {
+        for priority in [
+            None,
+            Some(types::ImportanceLevel::High),
+            Some(types::ImportanceLevel::Low),
+        ] {
+            let mut compose = sample_compose("Priority", "<p>Text</p>");
+            compose.importance = priority;
+            compose.manual_signature = true;
+            let draft: rtsk::db::types::DbLocalDraft = serde_json::from_value(serde_json::json!({
+                "id":"draft","account_id":"acc-1","body_html":compose.draft_html(),
+                "created_at":0,"updated_at":0,"sync_status":"local"
+            }))
+            .expect("local draft");
+            let restored = ComposeState::from_local_draft(&[], &[], &draft);
+            assert_eq!(restored.importance, priority);
+            assert!(restored.manual_signature);
+            let (html, _) = restored.outgoing_body();
+            assert!(html.contains("Text") && !html.contains("courly-importance"));
+            let request = prepare_compose_send(&mut compose, false, false).expect("prepared");
+            assert_eq!(request.importance, priority);
+        }
     }
 
     #[test]

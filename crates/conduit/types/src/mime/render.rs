@@ -121,6 +121,7 @@ pub fn send_request_to_rfc5322(
         // Read-receipt request targets the resolved sender (the party who
         // wants the disposition notification). `None` when unset so the
         // header is absent by default.
+        importance: request.importance,
         disposition_notification_to: request.request_read_receipt.then_some(&from),
     };
 
@@ -181,6 +182,7 @@ pub struct ComposedMessage<'a> {
     /// header (the default, and the draft path which carries no
     /// read-receipt request).
     pub disposition_notification_to: Option<&'a Address>,
+    pub importance: Option<crate::Importance>,
 }
 
 /// Render the message headers and MIME body into raw RFC 5322 octets.
@@ -208,6 +210,9 @@ pub fn render_rfc5322(msg: &ComposedMessage<'_>) -> Vec<u8> {
         headers.push("To: undisclosed-recipients:;".to_string());
     }
     push_address_header(&mut headers, "Reply-To", msg.reply_to);
+    if let Some(level) = msg.importance {
+        push_header(&mut headers, "Importance", level.header_value());
+    }
     if let Some(notify) = msg.disposition_notification_to {
         // RFC 8098 read-receipt request. The target is an address, so it
         // goes through the same RFC 2047 / phrase encoding as From/To.
@@ -907,6 +912,31 @@ mod tests {
         let raw = String::from_utf8(rendered.raw).expect("utf8");
         // The receipt target is the resolved From address.
         assert!(raw.contains("Disposition-Notification-To: Me <me@sender.test>"));
+    }
+
+    #[test]
+    fn importance_is_optional_and_independent_of_receipts() {
+        for (importance, expected) in [
+            (None, None),
+            (Some(crate::Importance::High), Some("high")),
+            (Some(crate::Importance::Low), Some("low")),
+        ] {
+            let request = SendRequest {
+                to: vec![addr(None, "recipient@example.org")],
+                body_text: Some("Hello".into()),
+                importance,
+                ..SendRequest::default()
+            };
+            let rendered = send_request_to_rfc5322(&request, &addr(None, "sender@example.org"))
+                .expect("render");
+            let raw = String::from_utf8(rendered.raw).expect("utf8");
+            assert_eq!(
+                raw.lines()
+                    .find_map(|line| line.strip_prefix("Importance: ")),
+                expected
+            );
+            assert!(!raw.contains("Disposition-Notification-To:"));
+        }
     }
 
     #[test]

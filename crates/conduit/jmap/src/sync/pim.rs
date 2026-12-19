@@ -2833,6 +2833,16 @@ async fn build_email_create_from_send<T: HttpTransport>(
     patch.references = Some(request.references);
     let mut create =
         build_email_create_from_draft(mail, patch, mailbox, AccountOperation::Send).await?;
+    if let Some(level) = request.importance {
+        create.header(
+            crate::email::Header {
+                name: "Importance".to_string(),
+                form: crate::email::HeaderForm::Text,
+                all: false,
+            },
+            crate::email::HeaderValue::AsText(level.header_value().to_owned()),
+        );
+    }
     if let Some(addr) = read_receipt_to {
         create.header(
             crate::email::Header {

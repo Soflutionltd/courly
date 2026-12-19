@@ -604,6 +604,7 @@ async fn build_send_request(
             source_message_id: payload.message.source_message_id,
             intent: send_intent_from_wire(payload.message.intent),
             request_read_receipt: payload.message.request_read_receipt,
+            importance: payload.message.importance,
         })
     })
     .await

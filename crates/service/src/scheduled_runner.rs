@@ -36,6 +36,8 @@ pub(crate) struct LocalScheduledMeta {
     pub intent: SendIntent,
     #[serde(default)]
     pub request_read_receipt: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub importance: Option<types::ImportanceLevel>,
     pub attachments: Vec<JournaledAttachment>,
 }
 
@@ -201,6 +203,7 @@ pub(crate) async fn drain_due_scheduled(
             source_message_id: meta.as_ref().and_then(|m| m.source_message_id.clone()),
             intent: meta.as_ref().map_or(SendIntent::New, |m| m.intent),
             request_read_receipt: meta.as_ref().is_some_and(|m| m.request_read_receipt),
+            importance: meta.as_ref().and_then(|m| m.importance),
         };
 
         match send_email(ctx, sync_runtime, request).await {

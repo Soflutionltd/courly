@@ -4073,6 +4073,7 @@ mod tests {
                 intent: crate::action::SendIntent::New,
                 scheduled_at: None,
                 request_read_receipt: false,
+                importance: None,
             },
             attachments: Vec::new(),
             scheduled_at: None,
@@ -4108,6 +4109,7 @@ mod tests {
                 intent: crate::action::SendIntent::New,
                 scheduled_at: None,
                 request_read_receipt: false,
+                importance: None,
             },
             attachments: Vec::new(),
             scheduled_at: None,
@@ -4145,6 +4147,7 @@ mod tests {
                 intent: crate::action::SendIntent::New,
                 scheduled_at: None,
                 request_read_receipt: false,
+                importance: None,
             },
             attachments: vec![SendWireAttachment {
                 source: SendAttachmentSource::StagingFile {

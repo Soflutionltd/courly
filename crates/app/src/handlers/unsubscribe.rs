@@ -218,6 +218,7 @@ impl ReadyApp {
             source_message_id: None,
             intent: service_api::actions::SendIntent::New,
             request_read_receipt: false,
+            importance: None,
         };
         self.dispatch_unsubscribe_send(message_id, request)
     }

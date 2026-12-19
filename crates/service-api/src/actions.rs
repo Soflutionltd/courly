@@ -322,4 +322,48 @@ pub struct SendRequest {
     pub intent: SendIntent,
     /// Ask the recipients for a read receipt.
     pub request_read_receipt: bool,
+    pub importance: Option<types::ImportanceLevel>,
+}
+
+/// Compose-only preferences stored alongside local draft HTML. Every sending
+/// path must take these off before building the outgoing MIME body.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DraftPreferences {
+    pub manual_signature: bool,
+    pub importance: Option<types::ImportanceLevel>,
+}
+
+impl DraftPreferences {
+    const HIGH: &str = "<!--courly-importance-high-->";
+    const LOW: &str = "<!--courly-importance-low-->";
+    const MANUAL: &str = "<!--courly-manual-signature-->";
+
+    pub fn prepend_to(self, html: &mut String) {
+        if self.manual_signature {
+            html.insert_str(0, Self::MANUAL);
+        }
+        match self.importance {
+            Some(types::ImportanceLevel::High) => html.insert_str(0, Self::HIGH),
+            Some(types::ImportanceLevel::Low) => html.insert_str(0, Self::LOW),
+            None => {}
+        }
+    }
+
+    pub fn split(html: &str) -> (Self, &str) {
+        let (importance, body) = if let Some(body) = html.strip_prefix(Self::HIGH) {
+            (Some(types::ImportanceLevel::High), body)
+        } else if let Some(body) = html.strip_prefix(Self::LOW) {
+            (Some(types::ImportanceLevel::Low), body)
+        } else {
+            (None, html)
+        };
+        let content = body.strip_prefix(Self::MANUAL);
+        (
+            Self {
+                importance,
+                manual_signature: content.is_some(),
+            },
+            content.unwrap_or(body),
+        )
+    }
 }

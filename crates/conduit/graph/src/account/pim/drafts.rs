@@ -90,6 +90,9 @@ pub(super) fn message_from_send_request(
     patch.in_reply_to = request.in_reply_to.clone().map(Some);
     patch.references = Some(request.references.clone());
     let mut message = message_from_draft_patch(&patch, true)?;
+    if let Some(level) = request.importance {
+        message["importance"] = Value::String(level.header_value().to_owned());
+    }
     // RFC 8098 read receipt: Graph models this as the message-level
     // `isReadReceiptRequested` bit rather than a MIME header. Set it only
     // when requested so existing sends are unaffected.

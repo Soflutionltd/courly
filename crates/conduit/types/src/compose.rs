@@ -229,6 +229,7 @@ pub struct SendRequest {
     /// recipient honors the request is out of the sender's control on every
     /// provider.
     pub request_read_receipt: bool,
+    pub importance: Option<crate::Importance>,
 }
 
 /// Validate a requested scheduled-send instant at the provider

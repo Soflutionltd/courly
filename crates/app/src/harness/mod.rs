@@ -3600,6 +3600,7 @@ fn parse_send_message(state: &mut State, request_idx: isize) -> dellingr::Result
         source_message_id: get_string_field(state, message_idx, "source_message_id")?,
         intent: parse_send_intent(state, message_idx)?,
         scheduled_at: parse_optional_system_time(state, message_idx, "scheduled_at")?,
+        importance: None,
         request_read_receipt: get_bool_field(state, message_idx, "request_read_receipt")?
             .unwrap_or(false),
     };
