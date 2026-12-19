@@ -280,6 +280,9 @@ impl std::fmt::Debug for OAuthSuccess {
 pub enum AddAccountMessage {
     /// The welcome screen's button: go on to the email address.
     StartSetup,
+    ScanProfiles,
+    ProfilesLoaded(Vec<super::thunderbird::Candidate>),
+    ConfigureProfile(usize),
 
     // Step 1: Email
     EmailChanged(String),
@@ -386,6 +389,7 @@ pub enum AddAccountEvent {
 // Wizard state
 
 pub struct AddAccountWizard {
+    pub(super) profiles: Option<Vec<super::thunderbird::Candidate>>,
     pub step: AddAccountStep,
     pub is_first_launch: bool,
     pub email: String,
@@ -587,6 +591,7 @@ impl AddAccountWizard {
             .unwrap_or(0);
 
         Self {
+            profiles: None,
             step: if is_first_launch {
                 AddAccountStep::Welcome
             } else {
@@ -651,6 +656,72 @@ impl Component for AddAccountWizard {
         message: AddAccountMessage,
     ) -> (Task<AddAccountMessage>, Option<AddAccountEvent>) {
         match message {
+            AddAccountMessage::ScanProfiles
+                if self.profiles.is_none() && self.reauth_account_id.is_none() =>
+            {
+                self.profiles = Some(Vec::new());
+                let db = Arc::clone(&self.db);
+                (
+                    Task::perform(
+                        async move {
+                            let profiles =
+                                tokio::task::spawn_blocking(super::thunderbird::discover)
+                                    .await
+                                    .map_err(|error| error.to_string())?;
+                            db.with_read(move |conn| {
+                                let mut available = Vec::new();
+                                for profile in profiles {
+                                    if !rtsk::db::queries_extra::account_exists_by_email_sync(
+                                        conn,
+                                        &profile.email,
+                                    )? {
+                                        available.push(profile);
+                                    }
+                                }
+                                Ok(available)
+                            })
+                            .await
+                            .map_err(|err| err.to_string())
+                        },
+                        |profiles: Result<Vec<_>, String>| match profiles {
+                            Ok(found) => AddAccountMessage::ProfilesLoaded(found),
+                            Err(err) => {
+                                log::warn!("Thunderbird profile scan: {err}");
+                                AddAccountMessage::ProfilesLoaded(Vec::new())
+                            }
+                        },
+                    ),
+                    None,
+                )
+            }
+            AddAccountMessage::ScanProfiles => (Task::none(), None),
+            AddAccountMessage::ProfilesLoaded(found) => {
+                self.profiles = Some(found);
+                (Task::none(), None)
+            }
+            AddAccountMessage::ConfigureProfile(index) => {
+                if self.step != AddAccountStep::EmailInput || self.reauth_account_id.is_some() {
+                    return (Task::none(), None);
+                }
+                let Some(profile) = self.profiles.as_ref().and_then(|list| list.get(index)) else {
+                    return (Task::none(), None);
+                };
+                self.email = profile.email.clone();
+                self.identity.name = profile.name.clone();
+                self.error = None;
+                self.discovery = None;
+                self.selected_option = None;
+                self.oauth_success = None;
+                self.auth_state = AuthState::default();
+                if profile.oauth {
+                    return self.handle_submit_email();
+                }
+                self.auth_state = profile.auth.clone();
+                self.manual_config.selected_provider = Some(ManualProvider::Imap);
+                self.manual_config.auth_method = ManualAuthMethod::Password;
+                self.step = AddAccountStep::ManualConfiguration;
+                (Task::none(), None)
+            }
             AddAccountMessage::StartSetup => {
                 if self.step == AddAccountStep::Welcome {
                     self.step = AddAccountStep::EmailInput;
@@ -658,6 +729,13 @@ impl Component for AddAccountWizard {
                 (Task::none(), None)
             }
             AddAccountMessage::EmailChanged(email) => {
+                if self.email != email && self.reauth_account_id.is_none() {
+                    self.auth_state = AuthState::default();
+                    self.manual_config = ManualConfig::default();
+                    self.discovery = None;
+                    self.selected_option = None;
+                    self.oauth_success = None;
+                }
                 self.email = email;
                 self.error = None;
                 (Task::none(), None)

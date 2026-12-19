@@ -140,3 +140,4 @@ updater.error.cannot_write: "installation : impossible d'écrire à côté de %
 updater.error.tar: "installation : tar : %{error}"
 updater.error.tar_status: "installation : tar s'est arrêté (%{status})"
 updater.error.archive_missing_bundle: "installation : l'archive ne contient pas %{name}"
+account_setup.configure_profile: "Configurer"

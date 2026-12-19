@@ -10,6 +10,7 @@ mod manual_config;
 mod oauth;
 mod password_auth;
 mod state;
+mod thunderbird;
 mod views;
 mod welcome;
 
