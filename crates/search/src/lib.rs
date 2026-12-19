@@ -759,7 +759,24 @@ impl SearchReadState {
                     free_text.push((Occur::Should, Box::new(BoostQuery::new(name, bonus))));
                 }
             }
-            clauses.push((Occur::Must, Box::new(BooleanQuery::new(free_text))));
+            // The sender address is an untokenized field. A pasted address
+            // can match it even when it appears nowhere in the message text.
+            let mut query: Box<dyn Query> = Box::new(BooleanQuery::new(free_text));
+            if text.len() <= 320
+                && text.contains('@')
+                && !text.contains(char::is_whitespace)
+                && !text.contains(':')
+            {
+                // Older indexes store original casing. Match the entire term,
+                // escaping punctuation such as dots and plus signs literally.
+                let sender = tantivy::query::RegexQuery::from_pattern(
+                    &format!("(?i){}", regex::escape(text)),
+                    self.fields.from_address,
+                )
+                .map_err(|error| format!("match sender address: {error}"))?;
+                query = Box::new(BooleanQuery::union(vec![query, Box::new(sender)]));
+            }
+            clauses.push((Occur::Must, query));
         }
 
         // from → OR across all from values (address term OR name phrase)
@@ -1407,7 +1424,7 @@ mod tests {
                 thread_id: format!("thread-{message_id}"),
                 subject: Some("boundary".into()),
                 from_name: Some("alice".into()),
-                from_address: Some("alice@example.com".into()),
+                from_address: Some("Alice+News@Example.com".into()),
                 to_addresses: None,
                 body_text: Some("boundary marker".into()),
                 snippet: Some("boundary marker".into()),
@@ -1428,6 +1445,21 @@ mod tests {
             .try_into()
             .expect("reader");
         SearchReadState { reader, fields }
+    }
+
+    #[test]
+    fn plain_address_finds_sender_only_hits_and_respects_scope() {
+        let index = build_date_boundary_test_index();
+        let mut params = date_boundary_params(None, None);
+        params.free_text = Some("alice+news@example.COM".into());
+        assert_eq!(index.search_with_filters(&params).expect("search").len(), 3);
+        params.account_ids = Some(vec!["other".into()]);
+        assert!(
+            index
+                .search_with_filters(&params)
+                .expect("scoped")
+                .is_empty()
+        );
     }
 
     fn date_boundary_params(after: Option<DateBound>, before: Option<DateBound>) -> SearchParams {

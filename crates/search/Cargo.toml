@@ -16,6 +16,7 @@ serde.workspace = true
 types = { path = "../types" }
 tantivy = { version = "0.26.1", default-features = false, features = ["mmap", "stemmer", "stopwords", "lz4-compression"] }
 log = "0.4"
+regex = "1"
 hotpath = { workspace = true, optional = true }
 
 [features]

@@ -7963,6 +7963,7 @@ dependencies = [
  "cargo_toml",
  "hotpath 0.27.0",
  "log",
+ "regex",
  "serde",
  "tantivy",
  "tempfile",
