@@ -248,6 +248,19 @@ impl ComposeState {
         self.pending_drops += 1;
     }
 
+    /// A prefilled reply can be closed before its first keystroke. Avoid
+    /// creating empty drafts for untouched new messages and automatic signatures.
+    pub(crate) fn prepare_tab_close(&mut self) {
+        if !self.saved_draft {
+            self.draft_dirty |= !self.subject.trim().is_empty()
+                || !self.to.tokens.is_empty()
+                || !self.cc.tokens.is_empty()
+                || !self.bcc.tokens.is_empty()
+                || !self.attachments.is_empty()
+                || !self.authored_plain_text().trim().is_empty();
+        }
+    }
+
     pub(crate) fn attachments_ready(&self) -> bool {
         !self.missing_draft_files && self.pending_drops == 0
     }
@@ -255,6 +268,15 @@ impl ComposeState {
     // A request may open the recovery dialog. Sending still requires attachments_ready.
     pub(crate) fn can_request_send(&self) -> bool {
         !self.sending && self.pending_drops == 0 && !self.missing_files_dialog_open
+    }
+
+    pub(crate) fn has_open_dialog(&self) -> bool {
+        self.missing_files_dialog_open
+            || self.rejected_file.is_some()
+            || !self.send_check_warnings.is_empty()
+            || self.discard_confirm_open
+            || self.link_dialog_open
+            || self.save_group_dialog_open
     }
 
     pub(crate) fn can_send_from_keyboard(&self) -> bool {
@@ -1089,6 +1111,48 @@ mod tests {
 #[cfg(test)]
 mod send_shortcut_tests {
     use super::ComposeState;
+
+    #[test]
+    fn closing_a_tab_keeps_prefilled_content_without_creating_blank_drafts() {
+        let mut blank = ComposeState::new(&[]);
+        blank.prepare_tab_close();
+        assert!(!blank.draft_dirty);
+        let mut addressed = blank.with_recipient("recipient@example.org".into());
+        addressed.prepare_tab_close();
+        assert!(addressed.draft_dirty);
+        addressed.saved_draft = true;
+        addressed.draft_dirty = false;
+        addressed.prepare_tab_close();
+        assert!(!addressed.draft_dirty);
+        addressed.draft_dirty = true;
+        addressed.prepare_tab_close();
+        assert!(addressed.draft_dirty);
+    }
+
+    #[test]
+    fn the_draft_ribbon_is_blocked_by_every_editor_dialog() {
+        let mut draft = ComposeState::new(&[]);
+        assert!(!draft.has_open_dialog());
+        draft.discard_confirm_open = true;
+        assert!(draft.has_open_dialog());
+        draft.discard_confirm_open = false;
+        draft.link_dialog_open = true;
+        assert!(draft.has_open_dialog());
+        draft.link_dialog_open = false;
+        draft.save_group_dialog_open = true;
+        assert!(draft.has_open_dialog());
+        draft.save_group_dialog_open = false;
+        draft.missing_files_dialog_open = true;
+        assert!(draft.has_open_dialog());
+        draft.missing_files_dialog_open = false;
+        draft.rejected_file = Some("unreadable".into());
+        assert!(draft.has_open_dialog());
+        draft.rejected_file = None;
+        draft
+            .send_check_warnings
+            .push(crate::send_check::SendWarning::MissingAttachment);
+        assert!(draft.has_open_dialog());
+    }
 
     #[test]
     fn shortcut_waits_for_files_and_never_sends_through_dialogs() {

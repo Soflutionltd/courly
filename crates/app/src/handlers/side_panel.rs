@@ -47,15 +47,9 @@ impl ReadyApp {
                 self.side_panel.catalog_view.update(event);
                 Task::none()
             }
-            SidePanelMessage::Inbox => {
-                if !self.release_inline_compose() {
-                    return Task::none();
-                }
-                let show = self.update(Message::SetAppMode(crate::app::AppMode::Mail));
-                let inbox = self.update(Message::Sidebar(
-                    crate::ui::sidebar::SidebarMessage::Select(types::SidebarSelection::Inbox),
-                ));
-                Task::batch([show, inbox])
+            SidePanelMessage::Mailbox => {
+                self.suspend_draft_tab();
+                self.show_mail_view()
             }
             SidePanelMessage::NewMail => {
                 let show = self.update(Message::SetAppMode(crate::app::AppMode::Mail));
@@ -575,7 +569,7 @@ impl ReadyApp {
             return Some(id);
         }
         self.last_compose_window
-            .filter(|id| matches!(self.pop_out_windows.get(id), Some(PopOutWindow::Compose(_))))
+            .filter(|id| matches!(self.pop_out_windows.get(id), Some(PopOutWindow::Compose(state)) if !state.inline))
     }
 }
 

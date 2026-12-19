@@ -37,6 +37,7 @@ impl ReadyApp {
                         .extensions
                         .shortcut_label(crate::extension_store::SIGNATURES)
                         .is_some(),
+                    false,
                 ),
                 PopOutWindow::Calendar(_) => ui::calendar::calendar_layout(&self.calendar)
                     .map(|m| Message::Calendar(Box::new(m))),
@@ -460,15 +461,29 @@ impl ReadyApp {
     fn view_mail_body(&self) -> Element<'_, Message> {
         let ctx = command_dispatch::build_context(self);
         let azur = ui::theme::azur::active(&self.theme());
-        let ribbon = ui::toolbar::toolbar(
-            &self.toolbar,
-            &self.registry,
-            &ctx,
-            (self.side_panel.open, &self.window.extensions, azur),
-            &self.sidebar.selection,
-            self.move_menu.as_ref(),
-            self.category_menu.as_ref(),
-        );
+        let composing = self.inline_compose_for_selected_thread();
+        let ribbon = if azur
+            && self.active_chat.is_none()
+            && let Some((id, state)) = composing
+        {
+            ui::toolbar::compose_toolbar(
+                &self.toolbar,
+                &self.window.extensions,
+                self.side_panel.open,
+                id,
+                state,
+            )
+        } else {
+            ui::toolbar::toolbar(
+                &self.toolbar,
+                &self.registry,
+                &ctx,
+                (self.side_panel.open, &self.window.extensions, azur),
+                &self.sidebar.selection,
+                self.move_menu.as_ref(),
+                self.category_menu.as_ref(),
+            )
+        };
         let folders = self.sidebar.folder_content(azur).map(Message::Sidebar);
         let slide = self.side_panel.slide.current().map(|(_, slide)| slide);
         let plan = self.mail_layout(azur);
@@ -519,7 +534,7 @@ impl ReadyApp {
                 Divider::ThreadList,
             );
             let divider_thread = self.build_divider(Divider::ThreadList);
-            let reading_pane = match self.inline_compose_for_selected_thread() {
+            let reading_pane = match composing {
                 Some((id, state)) => {
                     // The files of the message answered, from the
                     // conversation open behind the reply.
@@ -541,6 +556,7 @@ impl ReadyApp {
                                         .extensions
                                         .shortcut_label(crate::extension_store::SIGNATURES)
                                         .is_some(),
+                                    azur,
                                 ),
                             )
                             .into(),

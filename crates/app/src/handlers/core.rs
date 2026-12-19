@@ -258,6 +258,12 @@ impl ReadyApp {
             ThreadListEvent::SelectedRowClicked(idx) if self.is_draft_row(idx) => {
                 self.edit_draft_row(idx)
             }
+            ThreadListEvent::SelectedRowClicked(_)
+                if crate::ui::theme::azur::active(&self.theme()) =>
+            {
+                self.suspend_draft_tab();
+                Task::none()
+            }
             ThreadListEvent::SelectedRowClicked(idx) => {
                 // Clicking the conversation being answered goes back to
                 // reading it; the reply waits in Drafts.
@@ -2195,15 +2201,14 @@ impl ReadyApp {
         let id = self.main_window_id;
         {
             log::info!("Main window closing, saving state");
-            // A new reply needs a draft for session restore even without
-            // edits. Do not rewrite an untouched synchronized draft or an
-            // incomplete manifest just because the user is quitting.
+            // Include suspended, prefilled tabs even when no keystroke marked them dirty.
             for window in self.pop_out_windows.values_mut() {
                 if let PopOutWindow::Compose(compose) = window
                     && !compose.saved_draft
-                    && (compose.has_user_content() || compose.reply_thread_id.is_some())
                 {
-                    compose.draft_dirty = true;
+                    compose.prepare_tab_close();
+                    compose.draft_dirty |=
+                        compose.has_user_content() || compose.reply_thread_id.is_some();
                 }
             }
             if !self.save_changed_composes() {

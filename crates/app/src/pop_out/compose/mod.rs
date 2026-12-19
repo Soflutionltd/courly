@@ -28,4 +28,5 @@ pub use types::{
 #[cfg(test)]
 pub use types::{AccountInfo, BulkPasteBanner};
 pub use update::{click_on_translated_text, update_compose};
+pub(crate) use view::compose_actions;
 pub use view::view_compose_window;

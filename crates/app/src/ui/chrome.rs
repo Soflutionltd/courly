@@ -227,23 +227,19 @@ pub fn workspace_bar<'a>(
         let mail_visible = !editing && !library && mode == AppMode::Mail;
         let mail = mail_visible && workspace.reader.is_none();
         let inbox = t!("main.folder.inbox");
-        let other_folder = !folder.is_empty() && folder != inbox.as_ref() && !composing;
+        // The fixed tab owns the current folder and its selected message.
+        let current_folder = if folder.is_empty() || folder == inbox.as_ref() {
+            inbox
+        } else {
+            std::borrow::Cow::Borrowed(folder)
+        };
         tabs.push((
             icon::inbox(),
-            inbox,
-            mail && !composing && !other_folder,
-            Message::SidePanel(Panel::Inbox),
+            current_folder,
+            mail && !composing,
+            Message::SidePanel(Panel::Mailbox),
             None,
         ));
-        if other_folder {
-            tabs.push((
-                icon::mail(),
-                std::borrow::Cow::Borrowed(folder),
-                mail,
-                Message::SetAppMode(AppMode::Mail),
-                Some(Message::SidePanel(Panel::Inbox)),
-            ));
-        }
         for (index, &(id, subject)) in workspace.drafts.iter().enumerate() {
             let name = if subject.trim().is_empty() {
                 std::borrow::Cow::Owned(format!("{} {}", t!("azur.draft"), index + 1))

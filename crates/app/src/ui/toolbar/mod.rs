@@ -4,7 +4,7 @@
 
 mod view;
 
-pub use view::toolbar;
+pub use view::{compose_toolbar, toolbar};
 
 use cmdk::CommandId;
 use iced::{Point, Vector};

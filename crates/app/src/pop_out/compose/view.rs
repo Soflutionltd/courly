@@ -32,13 +32,13 @@ pub fn view_compose_window<'a>(
     answered_attachments: Option<Element<'a, Message>>,
     signatures: &'a [crate::ui::settings::SignatureEntry],
     can_edit_signature: bool,
+    tabbed: bool,
 ) -> Element<'a, Message> {
     let header = compose_header(window_id, state, signatures, can_edit_signature);
     let toolbar = formatting_toolbar(window_id, state);
     let body = compose_body(window_id, state, answered_attachments);
-    let actions = compose_actions(window_id, state);
     let mut content = column![].spacing(SPACE_0);
-    if state.inline {
+    if state.inline && !tabbed {
         let mut heading = row![
             text(t!("azur.draft"))
                 .size(TEXT_TITLE)
@@ -82,7 +82,11 @@ pub fn view_compose_window<'a>(
         content = content.push(bulk_paste_banner_view(window_id, banner));
     }
 
-    content = content.push(crate::ui::widgets::divider()).push(actions);
+    if !tabbed {
+        content = content
+            .push(widgets::divider())
+            .push(compose_actions(window_id, state, false));
+    }
     if state.ai_enabled && state.ai_menu_open {
         content = content.push(crate::ui::widgets::divider());
         content = content.push(ai_rewrite_bar(window_id, state));
@@ -963,11 +967,12 @@ fn quote_cards<'a>(
     cards
 }
 
-fn compose_actions<'a>(
+pub(crate) fn compose_actions<'a>(
     window_id: iced::window::Id,
     state: &'a ComposeState,
+    centered: bool,
 ) -> Element<'a, Message> {
-    iced::widget::responsive(move |size| action_row(window_id, state, size.width))
+    iced::widget::responsive(move |size| action_row(window_id, state, size.width, centered))
         .height(Length::Shrink)
         .into()
 }
@@ -1033,6 +1038,7 @@ fn action_row<'a>(
     window_id: iced::window::Id,
     state: &'a ComposeState,
     width: f32,
+    centered: bool,
 ) -> Element<'a, Message> {
     use iced::widget::tooltip;
     let full = width >= COMPOSE_FOOTER_ALL_LABELS;
@@ -1181,19 +1187,24 @@ fn action_row<'a>(
             ComposeMessage::PopOut,
         ));
     }
-    container(actions.push(tooltip(
+    let group = container(actions.push(tooltip(
         send,
         text(shortcut).size(TEXT_SM),
         tooltip::Position::Bottom,
     )))
-    .padding(iced::Padding {
-        top: PAD_CONTENT.top,
-        right: if narrow { SPACE_XS } else { PAD_CONTENT.right },
-        bottom: PAD_CONTENT.bottom,
-        left: PAD_CONTENT.left - PAD_BUTTON.left,
-    })
-    .width(Length::Fill)
-    .into()
+    .width(Length::Fill);
+    if centered {
+        group.align_x(Alignment::Center).into()
+    } else {
+        group
+            .padding(iced::Padding {
+                top: PAD_CONTENT.top,
+                right: if narrow { SPACE_XS } else { PAD_CONTENT.right },
+                bottom: PAD_CONTENT.bottom,
+                left: PAD_CONTENT.left - PAD_BUTTON.left,
+            })
+            .into()
+    }
 }
 
 fn ai_rewrite_bar<'a>(

@@ -534,8 +534,8 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 let white = pixels.get_pixel(start - 1, middle);
                 let edge = pixels.get_pixel(start, middle);
                 assert_ne!(edge, white);
-                // Sample a blank strip through the draft title and the four fields.
-                let separators: Vec<_> = (75 * scale..280 * scale)
+                // Four fields between the ribbon divider and the attachment list.
+                let separators: Vec<_> = (110 * scale..300 * scale)
                     .filter(|&y| {
                         pixels.get_pixel(1050 * scale, y) != white
                             && pixels.get_pixel(1050 * scale, y - 1) == white
@@ -1001,6 +1001,16 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         ]
         .into();
     }
+    let draft_ribbon = || {
+        crate::ui::toolbar::compose_toolbar(
+            &state.toolbar,
+            &state.settings.extensions,
+            state.panel.open,
+            state.draft_ids[0],
+            &state.composer,
+        )
+        .map(|_| Tick::Ready)
+    };
     if matches!(state.step, 14..=17 | 29 | 46..=48) {
         let rail = chrome::rail(
             &state.sidebar,
@@ -1025,13 +1035,21 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
                 None,
                 &state.settings.signatures,
                 true,
+                true,
             )
         };
-        return iced::widget::column![
-            bar,
-            iced::widget::row![rail.map(|_| Tick::Ready), body.map(|_| Tick::Ready)]
-        ]
-        .into();
+        let mut workspace = iced::widget::column![bar];
+        if !matches!(state.step, 16 | 17) {
+            workspace = workspace
+                .push(draft_ribbon())
+                .push(crate::ui::widgets::divider());
+        }
+        return workspace
+            .push(iced::widget::row![
+                rail.map(|_| Tick::Ready),
+                body.map(|_| Tick::Ready)
+            ])
+            .into();
     }
     if state.step >= 11 {
         let sidebar = chrome::folders(
@@ -1075,6 +1093,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
                 None,
                 &state.settings.signatures,
                 true,
+                true,
             )
         } else {
             state.mail.1.view_with_commands(
@@ -1089,15 +1108,16 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
             Message::ReadingPane(message) => Tick::Reader(message),
             _ => Tick::Ready,
         });
+        let folders = crate::ui::motion::resize(
+            sidebar,
+            slide,
+            state.panel.open,
+            plan,
+            crate::app::Divider::Sidebar,
+        );
+        let divider =
+            crate::ui::widgets::pane_separator(crate::app::Divider::Sidebar, state.step == 12);
         let mut panes = iced::widget::row![
-            crate::ui::motion::resize(
-                sidebar,
-                slide,
-                state.panel.open,
-                plan,
-                crate::app::Divider::Sidebar
-            ),
-            crate::ui::widgets::pane_separator(crate::app::Divider::Sidebar, state.step == 12),
             crate::ui::motion::resize(
                 list,
                 slide,
@@ -1132,7 +1152,20 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
             .into();
             panes = panes.push(crate::ui::motion::panel(panel, slide));
         }
-        let panes = crate::ui::motion::workspace(panes.into(), slide, state.panel.open, plan);
+        let workspace = if state.step == 39 {
+            iced::widget::column![draft_ribbon(), crate::ui::widgets::divider(), panes]
+                .width(iced::Length::Fill)
+                .height(iced::Length::Fill)
+                .into()
+        } else {
+            iced::Element::from(panes)
+        };
+        let panes = crate::ui::motion::workspace(
+            iced::widget::row![folders, divider, workspace].into(),
+            slide,
+            state.panel.open,
+            plan,
+        );
         let panes = if state.step >= 30 {
             iced::widget::container(panes)
                 .width(plan.available + 2. * crate::app::DIVIDER_WIDTH)

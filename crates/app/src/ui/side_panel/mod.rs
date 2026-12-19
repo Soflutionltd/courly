@@ -123,7 +123,7 @@ pub enum SidePanelMessage {
     CloseLibrary,
     CloseEditor,
     NewMail,
-    Inbox,
+    Mailbox,
     BackToMail,
     Drag(Option<Module>),
     Move(Module),

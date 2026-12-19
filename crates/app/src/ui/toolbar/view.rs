@@ -101,7 +101,7 @@ pub fn toolbar<'a>(
         .map(HangingMenu::Move)
         .or(category_menu.map(HangingMenu::Categorize));
     let buttons = resolve(state, registry, ctx, extensions);
-    let shortcuts = extension_shortcuts(state, extensions);
+    let shortcuts = extension_shortcuts(state, extensions, false);
     let labels = if state.layout.labels == LabelMode::Adaptive {
         LabelMode::Always
     } else {
@@ -212,6 +212,80 @@ pub fn toolbar<'a>(
     }
 }
 
+/// Keep the action group centered in the ribbon while the add-ins fit.
+/// On smaller windows, reclaim the left inset before dropping labels.
+pub fn compose_toolbar<'a>(
+    toolbar: &'a Toolbar,
+    extensions: &Registry,
+    panel_open: bool,
+    id: iced::window::Id,
+    draft: &'a crate::pop_out::compose::ComposeState,
+) -> Element<'a, Message> {
+    let shortcuts = extension_shortcuts(toolbar, extensions, true);
+    let expanded = shortcuts
+        .iter()
+        .map(|(_, label)| button_width(label, LabelMode::Always) + SPACE_XXS)
+        .sum::<f32>();
+    let controls = responsive(move |size| -> Element<'_, Message> {
+        let compact = expanded + COMPOSE_FOOTER_ALL_LABELS + AZUR_BAR_BUTTON > size.width;
+        let mut right = row![].align_y(Alignment::Center).spacing(SPACE_XXS);
+        if compact && !shortcuts.is_empty() {
+            right = right.push(extension_menu(toolbar, &shortcuts));
+        } else {
+            for (item, label) in &shortcuts {
+                right = right.push(
+                    button(button_face(item.icon(), label, LabelMode::Always, true))
+                        .padding(PAD_ICON_BTN)
+                        .style(theme::ButtonClass::Action.style())
+                        .on_press_maybe(activate(item, false)),
+                );
+            }
+        }
+        let side = AZUR_BAR_BUTTON
+            + if compact {
+                if shortcuts.is_empty() {
+                    SPACE_0
+                } else {
+                    more_button_width() + ICON_SM + SPACE_XS
+                }
+            } else {
+                expanded
+            };
+        let left = (size.width - side - COMPOSE_FOOTER_ALL_LABELS).clamp(SPACE_0, side);
+        row![
+            Space::new().width(left),
+            crate::pop_out::compose::compose_actions(id, draft, true),
+            container(right.push(side_panel_toggle(panel_open)))
+                .width(side)
+                .align_x(Alignment::End)
+        ]
+        .align_y(Alignment::Center)
+        .into()
+    })
+    .height(Length::Shrink);
+    let ribbon: Element<'_, Message> = container(controls)
+        .padding([SPACE_XXS, SPACE_XS])
+        .width(Length::Fill)
+        .height(AZUR_HEADER)
+        .align_y(Alignment::Center)
+        .style(theme::ContainerClass::Base.style())
+        .into();
+    // The editor's modal covers the pane, but the ribbon now lives outside it.
+    if draft.has_open_dialog() {
+        let blocker = crate::ui::modal_overlay::blocking_mouse_area(
+            container(Space::new())
+                .width(Length::Fill)
+                .height(AZUR_HEADER)
+                .style(theme::ContainerClass::ModalBackdrop.style())
+                .into(),
+            Message::Noop,
+        );
+        iced::widget::stack![ribbon.map(|_| Message::Noop), blocker].into()
+    } else {
+        ribbon
+    }
+}
+
 /// The button that sends the selected mail back to the Inbox, shown ahead
 /// of the user's own buttons while the Junk folder is open, as Outlook
 /// does. It is not part of the saved layout, so it cannot be moved away.
@@ -275,7 +349,11 @@ impl<'a> HangingMenu<'a> {
 }
 
 // Manually placed shortcuts keep their saved positions. The signature editor lives in Settings.
-fn extension_shortcuts(state: &Toolbar, extensions: &Registry) -> Vec<(ToolbarItem, String)> {
+fn extension_shortcuts(
+    state: &Toolbar,
+    extensions: &Registry,
+    composing: bool,
+) -> Vec<(ToolbarItem, String)> {
     use crate::extension_store::{SIGNATURES, TEMPLATES};
     let mut shortcuts = extensions
         .packages
@@ -283,7 +361,7 @@ fn extension_shortcuts(state: &Toolbar, extensions: &Registry) -> Vec<(ToolbarIt
         .filter_map(|id| {
             let item = ToolbarItem::Extension(id.clone());
             if id == SIGNATURES
-                || state.layout.items.contains(&item)
+                || (!composing && state.layout.items.contains(&item))
                 || (id == TEMPLATES && !extensions.compose)
             {
                 return None;

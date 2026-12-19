@@ -344,10 +344,18 @@ impl ReadyApp {
         true
     }
 
-    pub(crate) fn select_draft_tab(&mut self, id: iced::window::Id) -> Task<Message> {
-        if !matches!(self.pop_out_windows.get(&id), Some(PopOutWindow::Compose(s)) if s.inline)
-            || (self.inline_compose != Some(id) && !self.release_inline_compose())
+    /// The tab keeps its editor, undo history, pending drops and autosave.
+    /// Leaving it to read mail never waits for a disk write.
+    pub(crate) fn suspend_draft_tab(&mut self) {
+        if let Some(id) = self.inline_compose.take()
+            && self.last_compose_window == Some(id)
         {
+            self.last_compose_window = None;
+        }
+    }
+
+    pub(crate) fn select_draft_tab(&mut self, id: iced::window::Id) -> Task<Message> {
+        if !matches!(self.pop_out_windows.get(&id), Some(PopOutWindow::Compose(s)) if s.inline) {
             return Task::none();
         }
         self.inline_compose = Some(id);
@@ -356,13 +364,18 @@ impl ReadyApp {
     }
 
     pub(crate) fn close_draft_tab(&mut self, id: iced::window::Id) -> Task<Message> {
-        if matches!(self.pop_out_windows.get(&id), Some(PopOutWindow::Compose(s))
-            if s.inline && !s.sending && s.pending_drops == 0)
-            && self.save_compose_draft_sync(id)
-        {
+        let Some(PopOutWindow::Compose(draft)) = self.pop_out_windows.get_mut(&id) else {
+            return Task::none();
+        };
+        if !draft.inline || draft.sending {
+            return Task::none();
+        }
+        draft.prepare_tab_close();
+        if self.save_compose_draft_sync(id) {
             return self.close_compose(id);
         }
-        Task::none()
+        // A failed save or a pending file must stay visible, even for an inactive tab.
+        self.select_draft_tab(id)
     }
 
     /// File the inline compose as a draft and take it off the reading pane,
@@ -393,6 +406,10 @@ impl ReadyApp {
     /// answers. Only opening the draft itself, or clicking the conversation
     /// already on screen, keeps the message being written.
     pub(crate) fn leave_inline_compose(&mut self, selected: Option<&str>) {
+        if crate::ui::theme::azur::active(&self.theme()) {
+            self.suspend_draft_tab();
+            return;
+        }
         let stays = match self
             .inline_compose
             .and_then(|id| self.pop_out_windows.get(&id))

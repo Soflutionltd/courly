@@ -180,8 +180,12 @@ impl ReadyApp {
         if state.pending_drops > 0 {
             return false;
         }
-        if state.sending || !state.draft_dirty || state.from_account.is_none() {
+        if state.sending || !state.draft_dirty {
             return true;
+        }
+        if state.from_account.is_none() {
+            state.status = Some(rust_i18n::t!("compose.no_sending_account").into_owned());
+            return false;
         }
         let data_dir = match crate::APP_DATA_DIR.get() {
             Some(d) => d,

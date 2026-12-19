@@ -93,7 +93,7 @@ pub fn modal_overlay<'a, Message: Clone + 'a>(
 
 /// Wrap a content element in a `mouse_area` configured to absorb every
 /// interactive mouse event so the layer below cannot receive them.
-fn blocking_mouse_area<'a, Message: Clone + 'a>(
+pub(crate) fn blocking_mouse_area<'a, Message: Clone + 'a>(
     content: Element<'a, Message>,
     blocker_msg: Message,
 ) -> Element<'a, Message> {
