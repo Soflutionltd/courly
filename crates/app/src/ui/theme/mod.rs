@@ -30,6 +30,17 @@ pub const ON_AVATAR: Color = Color::WHITE;
 /// Ground behind a brand logo: logos are drawn for a white page.
 pub const LOGO_BACKDROP: Color = Color::WHITE;
 
+/// Priority colors stay recognizable even with a custom accent.
+pub fn importance_color(theme: &iced::Theme, level: types::ImportanceLevel) -> Color {
+    use types::ImportanceLevel::{High, Low};
+    match (level, theme.palette().is_dark) {
+        (High, false) => Color::from_rgb8(196, 43, 28),
+        (High, true) => Color::from_rgb8(255, 131, 124),
+        (Low, false) => Color::from_rgb8(0, 103, 184),
+        (Low, true) => Color::from_rgb8(115, 193, 255),
+    }
+}
+
 pub use avatar::{avatar_color, initials};
 pub use button::{
     ButtonClass, RowActionTone, RowPosition, style_filter_container, style_pill_card_button,

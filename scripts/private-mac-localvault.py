@@ -76,6 +76,7 @@ def build(credentials, folder):
     require(secret.encode() not in raw, "Unexpected credential in compiler output")
     stage = folder / APP.name
     sp.run(["/usr/bin/ditto", APP, stage], check=True)
+    (stage / "Contents/Resources/NOTICE").write_bytes(Path("NOTICE").read_bytes())
     (stage / BINARY).write_bytes(raw.replace(token.encode(), secret.encode()))
     sp.run(["/usr/bin/codesign", "--force", "--options", "runtime", "--timestamp",
             "--entitlements", "assets/macos/Courly.entitlements", "--sign",

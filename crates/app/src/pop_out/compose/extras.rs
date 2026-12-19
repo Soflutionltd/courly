@@ -77,22 +77,10 @@ pub(crate) async fn load_contacts(
     .await
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Priority(Option<types::ImportanceLevel>);
-impl std::fmt::Display for Priority {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use types::ImportanceLevel::*;
-        formatter.write_str(&match self.0 {
-            Some(High) => t!("compose.priority.high"),
-            None => t!("compose.priority.normal"),
-            Some(Low) => t!("compose.priority.low"),
-        })
-    }
-}
-
 #[derive(Debug, Clone)]
 pub enum Event {
-    Priority(Priority),
+    PriorityMenu(bool),
+    Priority(Option<types::ImportanceLevel>),
     OpenBook(RecipientField),
     Loaded(uuid::Uuid, Entries),
     Account(AccountInfo),
@@ -151,6 +139,7 @@ impl Book {
 
 #[derive(Default)]
 pub(crate) struct Extras {
+    pub(crate) priority_open: bool,
     book: Option<Book>,
     editor: Option<tools::Editor>,
     pub(super) painter: Option<(rte::InlineStyle, rte::RunFormat)>,
@@ -160,6 +149,7 @@ impl Extras {
         self.book.is_some() || self.editor.is_some()
     }
     pub(crate) fn cancel(&mut self) {
+        self.priority_open = false;
         self.book = None;
         self.editor = None;
     }
@@ -187,9 +177,19 @@ pub(crate) fn open_book(state: &mut ComposeState, field: RecipientField) -> uuid
 pub(crate) fn update(state: &mut ComposeState, event: Event) {
     match event {
         Event::Cancel => state.extras.cancel(),
+        Event::PriorityMenu(open) => {
+            state.extras.priority_open = open;
+            if open {
+                state.format_bar.close();
+                state.emoji_picker_open = false;
+            }
+        }
         Event::Priority(priority) => {
-            state.importance = priority.0;
-            state.draft_dirty = true;
+            state.extras.priority_open = false;
+            if state.importance != priority {
+                state.importance = priority;
+                state.draft_dirty = true;
+            }
         }
         Event::Painter => {
             state.format_bar.close();
@@ -293,19 +293,12 @@ fn message(id: Id, event: Event) -> Message {
     Message::PopOut(id, PopOutMessage::Compose(ComposeMessage::Extras(event)))
 }
 pub(super) fn importance(id: Id, state: &ComposeState) -> Element<'static, Message> {
-    use types::ImportanceLevel::*;
-    let choices = [Priority(Some(High)), Priority(None), Priority(Some(Low))];
-    pick_list(
-        state.importance.map(|value| Priority(Some(value))),
-        choices,
-        Priority::to_string,
+    widgets::importance_picker(
+        state.importance,
+        state.extras.priority_open,
+        move |open| message(id, Event::PriorityMenu(open)),
+        move |priority| message(id, Event::Priority(priority)),
     )
-    .on_select(move |priority| message(id, Event::Priority(priority)))
-    .style(crate::ui::theme::PickListClass::Ghost.style())
-    .placeholder(t!("compose.priority").to_string())
-    .text_size(TEXT_SM)
-    .padding(SPACE_XS)
-    .into()
 }
 
 fn footer(id: Id, enabled: bool) -> Element<'static, Message> {
@@ -585,5 +578,26 @@ mod tests {
         assert_eq!(state.bcc.tokens.len(), 1);
         assert_eq!(state.bcc.tokens[0].email, "b@example.org");
         assert!(state.show_cc && state.show_bcc && state.draft_dirty && !state.has_open_dialog());
+    }
+
+    #[test]
+    fn priority_menu_applies_only_the_selected_level() {
+        use types::ImportanceLevel::{High, Low};
+        let mut state = ComposeState::new(&[]);
+        for level in [Some(High), Some(Low), None] {
+            state.draft_dirty = false;
+            update(&mut state, Event::PriorityMenu(true));
+            assert!(state.extras.priority_open);
+            update(&mut state, Event::Priority(level));
+            assert_eq!(state.importance, level);
+            assert!(state.draft_dirty);
+            assert!(!state.extras.priority_open);
+
+            state.draft_dirty = false;
+            update(&mut state, Event::PriorityMenu(true));
+            update(&mut state, Event::PriorityMenu(false));
+            assert_eq!(state.importance, level);
+            assert!(!state.draft_dirty);
+        }
     }
 }

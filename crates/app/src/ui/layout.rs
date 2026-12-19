@@ -75,6 +75,8 @@ pub const ICON_MD: f32 = 12.0;
 pub const ICON_LG: f32 = 13.0;
 /// 14px - Dropdown items, reply buttons, leading slot icons
 pub const ICON_XL: f32 = 14.0;
+/// Native size of the Fluent importance marks in the subject row and its menu.
+pub const ICON_IMPORTANCE: f32 = 16.0;
 /// 28px - Mode switcher hero icon
 pub const ICON_HERO: f32 = 28.0;
 /// Height of an attachment chip under a message header in the reading pane.

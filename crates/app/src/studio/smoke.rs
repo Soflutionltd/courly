@@ -416,6 +416,9 @@ const SCREENS: &[&str] = &[
     "compose-book",
     "compose-priority",
     "compose-emoji",
+    "compose-priority-menu",
+    "compose-priority-low",
+    "compose-priority-normal",
 ];
 
 fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
@@ -952,7 +955,10 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 51 => {
                     use crate::pop_out::compose::extras::{self, Event};
                     extras::update(&mut state.composer, Event::Done);
-                    state.composer.importance = Some(types::ImportanceLevel::High);
+                    extras::update(
+                        &mut state.composer,
+                        Event::Priority(Some(types::ImportanceLevel::High)),
+                    );
                     state.composer.body =
                         rte::EditorState::from_html("<p>H<sub>2</sub>O &amp; m<sup>2</sup></p>");
                     state
@@ -962,6 +968,22 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 }
                 52 => state.composer.emoji_picker_open = true,
                 53 => {
+                    use crate::pop_out::compose::extras::{self, Event};
+                    extras::update(&mut state.composer, Event::PriorityMenu(true));
+                }
+                54 => {
+                    use crate::pop_out::compose::extras::{self, Event};
+                    extras::update(
+                        &mut state.composer,
+                        Event::Priority(Some(types::ImportanceLevel::Low)),
+                    );
+                }
+                55 => {
+                    use crate::pop_out::compose::extras::{self, Event};
+                    extras::update(&mut state.composer, Event::Priority(None));
+                    extras::update(&mut state.composer, Event::PriorityMenu(true));
+                }
+                56 => {
                     return window::close(id).chain(iced::exit());
                 }
                 18 => {
@@ -1067,7 +1089,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         )
         .map(|_| Tick::Ready)
     };
-    if matches!(state.step, 14..=17 | 29 | 46..=53) {
+    if matches!(state.step, 14..=17 | 29 | 46..=56) {
         let rail = chrome::rail(
             &state.sidebar,
             crate::app::AppMode::Mail,
