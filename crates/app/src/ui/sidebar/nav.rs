@@ -23,7 +23,7 @@ use super::{
 
 fn universal_folders<'a>(sidebar: &'a Sidebar, scope: &ViewScope) -> Vec<&'a NavigationFolder> {
     let all_accounts = matches!(scope, ViewScope::AllAccounts);
-    sidebar
+    let mut folders: Vec<_> = sidebar
         .section_nav(scope)
         .map(|ns| &ns.folders[..])
         .unwrap_or(&[])
@@ -39,7 +39,30 @@ fn universal_folders<'a>(sidebar: &'a Sidebar, scope: &ViewScope) -> Vec<&'a Nav
                     .hidden_sections
                     .shows(crate::sidebar_sections::SidebarSection::StarredMail)
         })
-        .collect()
+        .collect();
+    if all_accounts {
+        // Keep the same order when filtering by name. Optional views follow
+        // the standard folders and only appear when available.
+        const UNIFIED_ORDER: &[&str] = &[
+            "INBOX",
+            "DRAFT",
+            "OUTBOX",
+            "archive",
+            "SENT",
+            "SNOOZED",
+            "TRASH",
+            "SPAM",
+            "SCHEDULED",
+            "STARRED",
+        ];
+        folders.sort_by_key(|folder| {
+            UNIFIED_ORDER
+                .iter()
+                .position(|id| *id == folder.id)
+                .unwrap_or(UNIFIED_ORDER.len())
+        });
+    }
+    folders
 }
 
 /// The pill of a universal folder row. Sent shows none: what left is not
@@ -67,6 +90,13 @@ fn order_for(
     universal: &[&NavigationFolder],
     forest: &AccountForest<'_>,
 ) -> Vec<SidebarEntry> {
+    // Ignore any legacy unified layout, including its separators.
+    if matches!(scope, ViewScope::AllAccounts) {
+        return universal
+            .iter()
+            .map(|folder| SidebarEntry::Folder(folder.id.clone()))
+            .collect();
+    }
     let universal_ids: Vec<&str> = universal.iter().map(|f| f.id.as_str()).collect();
     let roots: Vec<(&str, &str)> = forest
         .roots
@@ -112,9 +142,7 @@ fn with_drag_preview(
     order
 }
 
-/// System folders and the account's own folders in one reorderable list:
-/// drag a row and the others make way for it, right-click for the folder
-/// operations, separators, search-here and reset.
+/// Only individual mailboxes allow arranging folders and separators.
 pub(super) fn nav_items<'a>(
     sidebar: &'a Sidebar,
     scope: &ViewScope,
@@ -129,7 +157,10 @@ pub(super) fn nav_items<'a>(
                     .section_nav(scope)
                     .into_iter()
                     .flat_map(|nav| &nav.folders)
-                    .filter(|folder| matches!(folder.folder_kind, FolderKind::AccountFolder)),
+                    .filter(|folder| {
+                        !matches!(scope, ViewScope::AllAccounts)
+                            && matches!(folder.folder_kind, FolderKind::AccountFolder)
+                    }),
             )
             .filter(|folder| folder_display_name(folder).to_lowercase().contains(&query))
         {
@@ -177,7 +208,7 @@ pub(super) fn nav_items<'a>(
                 )
                 .padding(PAD_SIDEBAR_SEPARATOR)
                 .width(Length::Fill);
-                col = col.push(reorderable_row(
+                col = col.push(navigation_row(
                     sidebar,
                     (scope, index),
                     entry,
@@ -198,7 +229,7 @@ pub(super) fn nav_items<'a>(
                         sidebar.text_size.nav(sidebar.density),
                         universal_badge(sidebar, scope, folder),
                     );
-                    col = col.push(reorderable_row(
+                    col = col.push(navigation_row(
                         sidebar,
                         (scope, index),
                         entry,
@@ -212,7 +243,7 @@ pub(super) fn nav_items<'a>(
                                 scope,
                             ),
                             root_index: index,
-                            shift: Some(shift(index)),
+                            shift: (!matches!(scope, ViewScope::AllAccounts)).then(|| shift(index)),
                             folder: MenuFolder::System {
                                 account_ids: scope_accounts(sidebar, scope),
                                 folder_id: holds_messages(&folder.id).then(|| folder.id.clone()),
@@ -242,7 +273,7 @@ pub(super) fn nav_items<'a>(
                             sidebar.density,
                         )
                     };
-                    col = col.push(reorderable_row(
+                    col = col.push(navigation_row(
                         sidebar,
                         (scope, index),
                         entry,
@@ -428,10 +459,9 @@ pub(super) fn scope_accounts(sidebar: &Sidebar, scope: &ViewScope) -> Vec<String
     }
 }
 
-/// One draggable row. The inner `mouse_area` takes the press (so a press
-/// can start a drag) and the release (a click selects); the outer button
-/// only supplies the hover and active styling.
-fn reorderable_row<'a>(
+/// A fixed row uses the button's normal click handling. All rows keep
+/// hover events so they can still receive messages from the list.
+fn navigation_row<'a>(
     sidebar: &'a Sidebar,
     (scope, index): (&ViewScope, usize),
     entry: &SidebarEntry,
@@ -441,11 +471,15 @@ fn reorderable_row<'a>(
     menu: RowMenu,
 ) -> Element<'a, SidebarMessage> {
     let hit = mouse_area(content)
-        .on_press(SidebarMessage::RowPress(scope.clone(), entry.clone()))
-        .on_release(SidebarMessage::RowRelease(scope.clone(), entry.clone()))
         .on_enter(SidebarMessage::RowHover(scope.clone(), index))
         .on_exit(SidebarMessage::RowExit(scope.clone(), index))
         .on_right_press(SidebarMessage::OpenRowMenu(scope.clone(), index));
+    let hit = if matches!(scope, ViewScope::AllAccounts) {
+        hit
+    } else {
+        hit.on_press(SidebarMessage::RowPress(scope.clone(), entry.clone()))
+            .on_release(SidebarMessage::RowRelease(scope.clone(), entry.clone()))
+    };
     let mut row_el: Element<'a, SidebarMessage> = button(hit)
         .on_press(on_press)
         .padding(0)
@@ -666,6 +700,9 @@ pub(super) fn folder_menu_items<'a>(
         MenuFolder::System { .. } | MenuFolder::Unmanaged => {}
     }
 
+    if matches!(scope, ViewScope::AllAccounts) {
+        return items;
+    }
     items.push(menu_item(
         icon::minus(),
         t!("main.sidebar.add_separator_below"),
@@ -678,41 +715,47 @@ fn menu_card<'a>(
     scope: &ViewScope,
     items: iced::widget::Column<'a, SidebarMessage>,
 ) -> Element<'a, SidebarMessage> {
-    let items = items.push(widgets::divider()).push(menu_item(
-        icon::undo(),
-        t!("main.sidebar.reset_folder_order"),
-        SidebarMessage::ResetOrder(scope.clone()),
-    ));
+    let items = if matches!(scope, ViewScope::AllAccounts) {
+        items
+    } else {
+        items.push(widgets::divider()).push(menu_item(
+            icon::undo(),
+            t!("main.sidebar.reset_folder_order"),
+            SidebarMessage::ResetOrder(scope.clone()),
+        ))
+    };
     container(items)
         .padding(PAD_DROPDOWN)
         .style(theme::ContainerClass::SelectMenu.style())
         .into()
 }
 
-/// Menu for a right-click outside the folder rows: the separator goes
-/// after the last folder of the selected section, from where it can be
-/// dragged.
+/// Use the section under the pointer, even when a different account
+/// is selected. Blank space in the unified section has no layout menu.
 pub(super) fn background_menu<'a>(
     sidebar: &'a Sidebar,
     clicked_account: Option<&str>,
-) -> Element<'a, SidebarMessage> {
-    let scope = &sidebar.selected_scope;
-    // In the tree, the account whose part was clicked; otherwise the one
-    // account the column shows.
-    let accounts = if sidebar.shows_tree() {
-        clicked_account.map(str::to_owned).into_iter().collect()
+) -> Option<Element<'a, SidebarMessage>> {
+    let scope = if sidebar.show_all_sections() {
+        ViewScope::Account(clicked_account?.to_owned())
     } else {
-        scope_accounts(sidebar, scope)
+        sidebar.selected_scope.clone()
     };
-    let mut items = push_new_folder(column![].spacing(SPACE_XXS), &accounts);
-    if let Some(last) = current_order(sidebar, scope).len().checked_sub(1) {
+    if matches!(scope, ViewScope::AllAccounts) {
+        return None;
+    }
+    let mut items = push_new_folder(
+        column![].spacing(SPACE_XXS),
+        &scope_accounts(sidebar, &scope),
+    );
+    if let Some(last) = current_order(sidebar, &scope).len().checked_sub(1) {
         items = items.push(menu_item(
             icon::minus(),
             t!("main.sidebar.add_separator"),
             SidebarMessage::AddSeparatorBelow(scope.clone(), last),
         ));
     }
-    menu_card(scope, items)
+    Some(menu_card(&scope, items))
 }
 
 /// "New Folder" at the top level of the account, when exactly one account

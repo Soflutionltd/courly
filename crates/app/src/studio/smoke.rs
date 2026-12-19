@@ -49,6 +49,7 @@ fn folder_sample() -> Sidebar {
                 ("INBOX", 14),
                 ("SENT", 0),
                 ("DRAFT", 3),
+                ("OUTBOX", 0),
                 ("TRASH", 12),
                 ("SPAM", 2),
                 ("archive", 0),

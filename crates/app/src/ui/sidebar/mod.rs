@@ -878,6 +878,18 @@ impl Component for Sidebar {
                 self.folder_query.clear();
                 self.select_in(scope, selection)
             }
+            // Reject stale layout commands as well as preventing them in the view.
+            SidebarMessage::RowPress(ViewScope::AllAccounts, _)
+            | SidebarMessage::AddSeparatorBelow(ViewScope::AllAccounts, _)
+            | SidebarMessage::RemoveSeparator(ViewScope::AllAccounts, _)
+            | SidebarMessage::ShiftRow {
+                scope: ViewScope::AllAccounts,
+                ..
+            }
+            | SidebarMessage::ResetOrder(ViewScope::AllAccounts) => {
+                self.row_menu = None;
+                (Task::none(), None)
+            }
             SidebarMessage::RowPress(scope, from) => {
                 self.row_menu = None;
                 let personal = matches!(&from, SidebarEntry::Folder(id)
@@ -1103,7 +1115,7 @@ impl Component for Sidebar {
                 self.drag = None;
                 // Taken now: the pointer moves over other sections on its
                 // way into the menu.
-                let account = if self.shows_tree() {
+                let account = if self.show_all_sections() {
                     self.pointer_section.clone()
                 } else {
                     None
@@ -1391,9 +1403,11 @@ impl Sidebar {
                 .height(Length::Fill),
         )
         .on_right_press(SidebarMessage::OpenBackgroundMenu);
-        if let Some(RowMenuAnchor::Background(point, account)) = &self.row_menu {
+        if let Some(RowMenuAnchor::Background(point, account)) = &self.row_menu
+            && let Some(menu) = nav::background_menu(self, account.as_deref())
+        {
             scroll_area = scroll_area
-                .popup(nav::background_menu(self, account.as_deref()))
+                .popup(menu)
                 .anchor_point(*point)
                 .popup_width(SIDEBAR_MIN_WIDTH)
                 .on_dismiss(SidebarMessage::CloseRowMenu);
@@ -2291,6 +2305,145 @@ mod tests {
     }
 
     #[test]
+    fn unified_order_ignores_saved_layout_and_rejects_rearrangement() {
+        let mut sidebar = tree_sidebar();
+        let all = ViewScope::AllAccounts;
+        let account = ViewScope::Account("camille".into());
+        sidebar.selected_scope = account.clone();
+        sidebar.tree.as_mut().expect("tree").all.folders = [
+            "TRASH",
+            "SNOOZED",
+            "SENT",
+            "OUTBOX",
+            "SPAM",
+            "INBOX",
+            "archive",
+            "DRAFT",
+            "all-mail",
+            "STARRED",
+            "SCHEDULED",
+        ]
+        .into_iter()
+        .map(|id| folder(id, id, "Universal"))
+        .collect();
+        sidebar.layouts.set(
+            order::scope_key(&all),
+            vec![row("SPAM"), SidebarEntry::Separator(1)],
+        );
+        let saved = sidebar.layouts.clone();
+        let expected = [
+            "INBOX",
+            "DRAFT",
+            "OUTBOX",
+            "archive",
+            "SENT",
+            "SNOOZED",
+            "TRASH",
+            "SPAM",
+            "SCHEDULED",
+        ]
+        .map(row);
+        for message in [
+            SidebarMessage::RowPress(all.clone(), row("INBOX")),
+            SidebarMessage::RowHover(all.clone(), 2),
+            SidebarMessage::DragEnd,
+            SidebarMessage::ShiftRow {
+                scope: all.clone(),
+                index: 0,
+                up: false,
+            },
+            SidebarMessage::AddSeparatorBelow(all.clone(), 0),
+            SidebarMessage::RemoveSeparator(all.clone(), 1),
+            SidebarMessage::ResetOrder(all.clone()),
+        ] {
+            assert!(sidebar.update(message).1.is_none());
+            assert!(sidebar.drag.is_none());
+            assert_eq!(nav::displayed_order(&sidebar, &all), expected);
+            assert_eq!(sidebar.layouts, saved);
+        }
+        let _ = sidebar.update(SidebarMessage::RowPress(account.clone(), row("SENT")));
+        let _ = sidebar.update(SidebarMessage::RowHover(account.clone(), 0));
+        assert!(matches!(
+            sidebar.update(SidebarMessage::DragEnd).1,
+            Some(SidebarEvent::LayoutChanged(_))
+        ));
+        assert_eq!(
+            nav::current_order(&sidebar, &account),
+            [row("SENT"), row("INBOX")]
+        );
+        assert_eq!(nav::current_order(&sidebar, &all), expected);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn unified_rows_click_and_receive_messages_without_starting_a_folder_drag() {
+        use iced::advanced::{Layout, layout, mouse, renderer, shell, widget};
+        use iced::{Event, Point, Rectangle, Renderer, Size};
+        let renderer =
+            <Renderer as renderer::Headless>::new(renderer::Settings::default(), Some("wgpu"))
+                .await
+                .expect("headless renderer");
+        let mut sidebar = tree_sidebar();
+        let scope = ViewScope::AllAccounts;
+        let bounds = Rectangle::with_size(Size::new(220., 800.));
+        let mut bus = shell::Bus::new();
+        {
+            let mut view = nav::nav_items(&sidebar, &scope);
+            let mut tree = widget::Tree::empty();
+            tree.diff(view.as_widget_mut());
+            view.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, bounds.size()),
+            );
+            let inbox = Point::new(85., tree.size.height * 0.25);
+            let sent = Point::new(85., tree.size.height * 0.75);
+            let press = mouse::Event::ButtonPressed {
+                button: mouse::Button::Left,
+                modifiers: Default::default(),
+            };
+            let release = mouse::Event::ButtonReleased(mouse::Button::Left);
+            for (event, position) in [
+                (mouse::Event::CursorMoved { position: inbox }, inbox),
+                (press, inbox),
+                (mouse::Event::CursorMoved { position: sent }, sent),
+                (release, sent),
+                (press, sent),
+                (release, sent),
+            ] {
+                let layout = Layout::new(tree.size);
+                view.as_widget_mut().update(
+                    &mut tree,
+                    &Event::Mouse(event),
+                    layout,
+                    mouse::Cursor::Available(position),
+                    &renderer,
+                    &mut shell::Shell::new(&iced::window::Headless, shell::Waker::noop(), &mut bus),
+                    &bounds,
+                );
+            }
+        }
+        sidebar.start_message_drop(vec!["camille".into()]);
+        let mut selections = Vec::new();
+        let mut received_hover = false;
+        for (message, _) in bus.drain() {
+            assert!(!matches!(message, SidebarMessage::RowPress(..)));
+            match sidebar.update(message).1 {
+                Some(SidebarEvent::SelectionChanged(selection)) => selections.push(selection),
+                Some(_) => panic!("unexpected sidebar action"),
+                None => {}
+            }
+            received_hover |= sidebar.is_drop_target(&scope, "INBOX");
+        }
+        assert!(received_hover);
+        assert_eq!(selections, [universal_folder_selection("SENT")]);
+        assert_eq!(
+            nav::current_order(&sidebar, &scope),
+            [row("INBOX"), row("SENT")]
+        );
+    }
+
+    #[test]
     fn clicking_a_folder_of_another_account_switches_to_that_account() {
         let mut sidebar = tree_sidebar();
         assert!(sidebar.shows_tree());
@@ -2340,7 +2493,10 @@ mod tests {
             ))
         );
 
+        assert!(nav::background_menu(&sidebar, Some("atelier")).is_some());
         // The unified section belongs to no account.
+        sidebar.selected_scope = ViewScope::Account("atelier".into());
+        assert!(nav::background_menu(&sidebar, None).is_none());
         let _ = sidebar.update(SidebarMessage::CloseRowMenu);
         let _ = sidebar.update(SidebarMessage::OpenBackgroundMenu(point));
         assert_eq!(
