@@ -918,7 +918,7 @@ impl ReadyApp {
                 .folders
                 .iter()
                 .find(|f| f.id == "INBOX" && f.universal_unread_count().is_some())
-                .map_or(0, |f| f.unread_count());
+                .map_or(0, rtsk::db::queries_extra::NavigationFolder::unread_count);
             status.refresh(count.max(0));
         }
         if bar.profiles != self.menu_profiles() {

@@ -681,7 +681,6 @@ impl Component for AddAccountWizard {
                                 Ok(available)
                             })
                             .await
-                            .map_err(|err| err.to_string())
                         },
                         |profiles: Result<Vec<_>, String>| match profiles {
                             Ok(found) => AddAccountMessage::ProfilesLoaded(found),

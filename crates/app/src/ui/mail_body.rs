@@ -617,7 +617,7 @@ impl HtmlBodyState {
             self.alternate
                 .as_ref()
                 .filter(|(prior, _)| same(*prior))
-                .map(|(_, page)| page.clone())
+                .map(|(_, page)| Arc::clone(page))
         };
         let pictures = self.pictures.clone();
         async move {
@@ -684,7 +684,7 @@ impl HtmlBodyState {
             Some(body) => {
                 self.failed = false;
                 if let Some((previous, page)) = self.displayed.zip(self.rendered.take())
-                    && previous.width != inputs.width
+                    && (previous.width - inputs.width).abs() >= f32::EPSILON
                     && page.byte_size() <= 8 * 1024 * 1024
                 {
                     self.alternate = Some((previous, page));
