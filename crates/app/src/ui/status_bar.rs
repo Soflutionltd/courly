@@ -300,14 +300,18 @@ pub enum StatusBarMessage {
     WarningClicked,
     /// User cancelled the message waiting out its undo delay.
     UndoSendClicked,
+    HoverSend(bool),
 }
 
 #[derive(Debug, Clone)]
 pub enum StatusBarEvent {
     /// User clicked a token expiry warning.
-    RequestReauth { account_id: String },
+    RequestReauth {
+        account_id: String,
+    },
     /// Cancel the message waiting out its undo delay.
     UndoSend,
+    HoverSend(bool),
 }
 
 // ── State ───────────────────────────────────────────────
@@ -785,7 +789,9 @@ impl StatusBar {
                         text(send_text)
                             .size(TEXT_SM)
                             .style(TextClass::Accent.style()),
-                        cancel,
+                        mouse_area(cancel)
+                            .on_enter(StatusBarMessage::HoverSend(true))
+                            .on_exit(StatusBarMessage::HoverSend(false)),
                     ]
                     .spacing(SPACE_SM)
                     .align_y(Alignment::Center),
@@ -846,6 +852,9 @@ impl Component for StatusBar {
                         (iced::Task::none(), None)
                     }
                 }
+            }
+            StatusBarMessage::HoverSend(over) => {
+                (iced::Task::none(), Some(StatusBarEvent::HoverSend(over)))
             }
             StatusBarMessage::UndoSendClicked => {
                 (iced::Task::none(), Some(StatusBarEvent::UndoSend))

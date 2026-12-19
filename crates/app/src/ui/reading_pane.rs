@@ -151,6 +151,7 @@ pub enum ReadingPaneMessage {
     /// Take back the sent message with this send id, still in its undo
     /// delay, into its compose.
     CancelSend(String),
+    HoverSend(String, bool),
     Noop,
 }
 
@@ -323,6 +324,7 @@ pub enum ReadingPaneEvent {
     ReleaseAttachmentDrag,
     /// Take back the sent message with this send id into its compose.
     CancelSend(String),
+    HoverSend(String, bool),
     /// Open the settings where translation languages are downloaded.
     OpenTranslator,
 }
@@ -2230,6 +2232,9 @@ impl Component for ReadingPane {
                 self.translate_menu = None;
                 (Task::none(), Some(ReadingPaneEvent::OpenTranslator))
             }
+            ReadingPaneMessage::HoverSend(id, over) => {
+                (Task::none(), Some(ReadingPaneEvent::HoverSend(id, over)))
+            }
             ReadingPaneMessage::CancelSend(send_id) => {
                 (Task::none(), Some(ReadingPaneEvent::CancelSend(send_id)))
             }
@@ -2457,6 +2462,18 @@ fn ai_summary_card(pane: &ReadingPane) -> Option<Element<'_, ReadingPaneMessage>
 
 /// A sent message that has not left yet: read only, with the one way to
 /// take it back while its undo delay runs.
+fn cancel_send_button(id: &str) -> Element<'static, ReadingPaneMessage> {
+    iced::widget::mouse_area(
+        button(text(t!("main.reading_pane.held_send.cancel")).size(TEXT_MD))
+            .on_press(ReadingPaneMessage::CancelSend(id.to_owned()))
+            .padding(PAD_BUTTON)
+            .style(theme::ButtonClass::Primary.style()),
+    )
+    .on_enter(ReadingPaneMessage::HoverSend(id.to_owned(), true))
+    .on_exit(ReadingPaneMessage::HoverSend(id.to_owned(), false))
+    .into()
+}
+
 fn held_send_view(held: &HeldSendPreview) -> Element<'_, ReadingPaneMessage> {
     let subject = held
         .subject
@@ -2480,12 +2497,7 @@ fn held_send_view(held: &HeldSendPreview) -> Element<'_, ReadingPaneMessage> {
     .spacing(SPACE_SM)
     .align_y(Alignment::Center);
     if held.cancellable {
-        status_row = status_row.push(
-            button(text(t!("main.reading_pane.held_send.cancel")).size(TEXT_MD))
-                .on_press(ReadingPaneMessage::CancelSend(held.send_id.clone()))
-                .padding(PAD_BUTTON)
-                .style(theme::ButtonClass::Primary.style()),
-        );
+        status_row = status_row.push(cancel_send_button(&held.send_id));
     }
     let header = column![
         text(subject)

@@ -1402,7 +1402,9 @@ impl ReadyApp {
                 Task::none()
             }
             Message::AppVisibilityChanged(visibility) => match visibility {
-                crate::memory_trim::AppVisibility::Hidden => self.schedule_background_trim(),
+                crate::memory_trim::AppVisibility::Hidden => {
+                    Task::batch([self.resume_send_clocks(), self.schedule_background_trim()])
+                }
                 crate::memory_trim::AppVisibility::Visible => self.handle_app_foregrounded(),
             },
             Message::BackgroundTrimElapsed => {

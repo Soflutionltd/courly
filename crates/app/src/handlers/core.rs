@@ -431,6 +431,7 @@ impl ReadyApp {
 
     pub(crate) fn handle_reading_pane_event(&mut self, event: ReadingPaneEvent) -> Task<Message> {
         match event {
+            ReadingPaneEvent::HoverSend(id, over) => self.hover_send(Some(&id), over),
             ReadingPaneEvent::CancelSend(send_id) => self.cancel_held_send(&send_id),
             ReadingPaneEvent::OpenTranslator => {
                 self.open_settings(crate::ui::settings::Tab::Translator)
@@ -1301,6 +1302,7 @@ impl ReadyApp {
             StatusBarEvent::RequestReauth { account_id } => {
                 self.handle_open_reauth_wizard(account_id, false)
             }
+            StatusBarEvent::HoverSend(over) => self.hover_send(None, over),
             StatusBarEvent::UndoSend => self.undo_delayed_send(),
         }
     }

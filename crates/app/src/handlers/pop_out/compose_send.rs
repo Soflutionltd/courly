@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use iced::Task;
 use rust_i18n::t;
@@ -32,9 +33,47 @@ pub(crate) enum SendOrigin {
 
 /// A sent message held back for the undo delay.
 pub(crate) struct DelayedSend {
+    clock: UndoClock,
     send_id: service_api::PlanId,
     request: service_api::actions::SendRequest,
     compose: Box<ComposeState>,
+}
+
+#[derive(Debug)]
+enum UndoClock {
+    Running(Instant),
+    Paused(Duration),
+}
+
+impl UndoClock {
+    fn hover(&mut self, over: bool, now: Instant) -> Option<Duration> {
+        match (&*self, over) {
+            (Self::Running(end), true) if *end > now => {
+                *self = Self::Paused(*end - now);
+                None
+            }
+            (Self::Paused(left), false) => {
+                let left = *left;
+                *self = Self::Running(now + left);
+                Some(left)
+            }
+            _ => None,
+        }
+    }
+
+    fn due(&self, now: Instant) -> bool {
+        matches!(self, Self::Running(end) if now >= *end)
+    }
+}
+
+fn wake_send(id: service_api::PlanId, delay: Duration) -> Task<Message> {
+    Task::perform(
+        async move {
+            tokio::time::sleep(delay).await;
+            id
+        },
+        Message::DelayedSendDue,
+    )
 }
 
 /// The outbox row of a sent message the app still holds, when its account
@@ -386,6 +425,7 @@ impl ReadyApp {
         // send found nothing to send.
         let saved_draft = (account_id, compose.draft_id.clone());
         self.delayed_sends.push(DelayedSend {
+            clock: UndoClock::Running(Instant::now() + delay),
             send_id,
             request: send_req,
             compose,
@@ -397,14 +437,36 @@ impl ReadyApp {
             close,
             hide,
             self.refresh_outbox(),
-            Task::perform(
-                async move {
-                    tokio::time::sleep(delay).await;
-                    send_id
-                },
-                Message::DelayedSendDue,
-            ),
+            wake_send(send_id, delay),
         ])
+    }
+
+    pub(crate) fn hover_send(&mut self, id: Option<&str>, over: bool) -> Task<Message> {
+        let now = Instant::now();
+        let pending = match id {
+            Some(id) => self
+                .delayed_sends
+                .iter_mut()
+                .find(|item| item.send_id.to_string() == id),
+            None => self.delayed_sends.last_mut(),
+        };
+        let Some(pending) = pending else {
+            return Task::none();
+        };
+        match pending.clock.hover(over, now) {
+            Some(left) => wake_send(pending.send_id, left),
+            None => Task::none(),
+        }
+    }
+
+    pub(crate) fn resume_send_clocks(&mut self) -> Task<Message> {
+        let now = Instant::now();
+        Task::batch(self.delayed_sends.iter_mut().filter_map(|pending| {
+            pending
+                .clock
+                .hover(false, now)
+                .map(|left| wake_send(pending.send_id, left))
+        }))
     }
 
     /// The undo delay ran out; a cancelled send is no longer queued.
@@ -412,6 +474,10 @@ impl ReadyApp {
         let Some(index) = self.delayed_sends.iter().position(|d| d.send_id == send_id) else {
             return Task::none();
         };
+        // A timer scheduled before a hover can finish after the pointer left.
+        if !self.delayed_sends[index].clock.due(Instant::now()) {
+            return Task::none();
+        }
         let delayed = self.delayed_sends.remove(index);
         if self.delayed_sends.is_empty() {
             self.status_bar.clear_pending_send();
@@ -1223,6 +1289,20 @@ fn prepare_compose_send(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hovering_keeps_only_the_unused_undo_time_and_ignores_stale_timers() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut clock = UndoClock::Running(at(10));
+        assert_eq!(clock.hover(true, at(7)), None);
+        assert!(!clock.due(at(10)));
+        assert_eq!(clock.hover(false, at(20)), Some(Duration::from_secs(3)));
+        assert_eq!(clock.hover(false, at(21)), None);
+        assert!(!clock.due(at(22)));
+        clock.hover(true, at(23));
+        assert!(clock.due(at(23)));
+    }
     use crate::pop_out::compose::{AccountInfo, ComposeMessage, HtmlBlock, update_compose};
     use crate::send_check::SendWarning;
 
