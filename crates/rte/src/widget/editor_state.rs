@@ -758,6 +758,15 @@ impl EditorState {
     /// Apply a high-level edit action through the rules engine, in the
     /// table cell being edited if there is one.
     pub fn apply_action(&mut self, action: EditAction) {
+        if let EditAction::ToggleInlineStyle(style) = &action
+            && self.selection.is_collapsed()
+            && style.intersects(InlineStyle::SUPERSCRIPT | InlineStyle::SUBSCRIPT)
+        {
+            let opposite = (InlineStyle::SUPERSCRIPT | InlineStyle::SUBSCRIPT) - *style;
+            if self.current_style().contains(opposite) {
+                self.pending_style.toggle(opposite);
+            }
+        }
         if self.trailing > 0 {
             match &action {
                 EditAction::DeleteBackward => {
@@ -4155,5 +4164,66 @@ mod tests {
         )]));
         state.perform(Action::DoubleClick(DocPosition::new(0, 3)));
         assert!(state.drag.is_none());
+    }
+}
+
+#[cfg(test)]
+mod compose_format_tests {
+    use super::*;
+    #[test]
+    fn nested_baselines_keep_the_innermost_style() {
+        let mut editor = EditorState::from_html("<p><sup><sub>2</sub></sup></p>");
+        editor.perform(Action::SelectAll);
+        assert_eq!(editor.current_style(), InlineStyle::SUBSCRIPT);
+        assert!(editor.to_html().contains("<sub>2</sub>"));
+    }
+
+    #[test]
+    fn baseline_changes_are_exclusive_and_undoable() {
+        let mut editor = EditorState::from_html("<p>2</p>");
+        editor.perform(Action::SelectAll);
+        for (style, expected) in [
+            (InlineStyle::SUPERSCRIPT, "<sup>2</sup>"),
+            (InlineStyle::SUBSCRIPT, "<sub>2</sub>"),
+        ] {
+            editor.perform(Action::Edit(EditAction::ToggleInlineStyle(style)));
+            let html = editor.to_html();
+            assert!(html.contains(expected), "{html}");
+            let mut loaded = EditorState::from_html(&html);
+            loaded.perform(Action::SelectAll);
+            assert_eq!(loaded.current_style(), style);
+        }
+        editor.perform(Action::Undo);
+        assert!(editor.to_html().contains("<sup>2</sup>"));
+        editor.perform(Action::Redo);
+        assert!(editor.to_html().contains("<sub>2</sub>"));
+    }
+    #[test]
+    fn a_quoted_paragraph_remains_editable_after_reload() {
+        let mut editor = EditorState::from_html("<p>Hello</p>");
+        editor.perform(Action::Edit(EditAction::ToggleQuote));
+        let html = editor.to_html();
+        assert!(html.contains("border-left:"));
+        let mut loaded = EditorState::from_html(&html);
+        assert!(loaded.current_block_attrs().quoted);
+        loaded.perform(Action::Edit(EditAction::InsertText("Hi".into())));
+        loaded.perform(Action::Edit(EditAction::ToggleQuote));
+        let plain = loaded.to_html();
+        assert!(plain.contains("Hi") && !plain.contains("border-left:"));
+        assert_eq!(loaded.current_block_attrs().indent_level, 0);
+    }
+    #[test]
+    fn paint_keeps_destination_links_and_can_be_undone() {
+        let mut editor = EditorState::from_html(r#"<p><a href="https://example.org">Link</a></p>"#);
+        editor.perform(Action::SelectAll);
+        let before = editor.to_html();
+        editor.perform(Action::Edit(EditAction::Paint(
+            InlineStyle::BOLD,
+            Default::default(),
+        )));
+        let html = editor.to_html();
+        assert!(html.contains("https://example.org") && html.contains("<strong>Link</strong>"));
+        editor.perform(Action::Undo);
+        assert_eq!(editor.to_html(), before);
     }
 }

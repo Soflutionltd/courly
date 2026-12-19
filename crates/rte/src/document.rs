@@ -32,6 +32,8 @@ bitflags! {
         const ITALIC        = 0b0000_0010;
         const UNDERLINE     = 0b0000_0100;
         const STRIKETHROUGH = 0b0000_1000;
+        const SUPERSCRIPT   = 0b0001_0000;
+        const SUBSCRIPT     = 0b0010_0000;
     }
 }
 
@@ -606,6 +608,7 @@ pub const LINE_HEIGHT_RANGE: std::ops::RangeInclusive<u16> = 80..=400;
 /// three; a list item stores its indent only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct BlockAttrs {
+    pub quoted: bool,
     /// Text alignment for the block content.
     pub alignment: TextAlignment,
     /// Indent level: nesting depth for a list item, left margin steps for a
@@ -1765,6 +1768,7 @@ mod tests {
     fn with_attrs_on_paragraph_stores_them() {
         let para = Block::paragraph("hello");
         let attrs = BlockAttrs {
+            quoted: false,
             alignment: TextAlignment::Center,
             indent_level: 5,
             line_height: Some(150),
@@ -1778,6 +1782,7 @@ mod tests {
     fn a_list_item_keeps_the_indent_only() {
         let item = Block::list_item("hello", false)
             .with_attrs(BlockAttrs {
+                quoted: false,
                 alignment: TextAlignment::Right,
                 indent_level: 2,
                 line_height: Some(200),

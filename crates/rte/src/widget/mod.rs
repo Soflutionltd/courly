@@ -1364,7 +1364,7 @@ impl<Message> RichTextEditor<'_, Message> {
     fn draw_list_item(
         &self,
         renderer: &mut iced::Renderer,
-        paragraph: &IcedParagraph,
+        entry: &render::CacheEntry<IcedParagraph>,
         item_idx: usize,
         ordered: bool,
         indent_level: u8,
@@ -1388,9 +1388,9 @@ impl<Message> RichTextEditor<'_, Message> {
             self.text_color,
             *text_bounds,
         );
-        render::draw_paragraph(
+        render::draw_runs(
             renderer,
-            paragraph,
+            entry,
             content_origin,
             self.text_color,
             *text_bounds,
@@ -1454,10 +1454,10 @@ impl<Message> RichTextEditor<'_, Message> {
                     indent_level,
                     ..
                 } => {
-                    if let Some(paragraph) = entry.paragraph() {
+                    if entry.paragraph().is_some() {
                         self.draw_list_item(
                             renderer,
-                            paragraph,
+                            entry,
                             list_item_number(blocks, i, *ordered, *indent_level),
                             *ordered,
                             *indent_level,
@@ -1468,10 +1468,20 @@ impl<Message> RichTextEditor<'_, Message> {
                     }
                 }
                 Block::Paragraph { .. } | Block::Heading { .. } => {
-                    if let Some(paragraph) = entry.paragraph() {
-                        render::draw_paragraph(
+                    if entry.paragraph().is_some() {
+                        if block.attrs().quoted {
+                            render::draw_blockquote_border(
+                                renderer,
+                                Rectangle::new(
+                                    block_origin,
+                                    Size::new(text_bounds.width, entry.height()),
+                                ),
+                                self.text_color,
+                            );
+                        }
+                        render::draw_runs(
                             renderer,
-                            paragraph,
+                            entry,
                             Point::new(block_origin.x + entry.x_shift(), block_origin.y),
                             self.text_color,
                             *text_bounds,

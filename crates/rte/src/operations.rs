@@ -2808,6 +2808,7 @@ mod tests {
         let mut doc = Document::from_blocks(vec![Block::paragraph("hello")]);
         let old = BlockAttrs::default();
         let new = BlockAttrs {
+            quoted: false,
             alignment: TextAlignment::Center,
             indent_level: 2,
             line_height: Some(150),

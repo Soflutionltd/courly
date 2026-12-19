@@ -181,7 +181,13 @@ fn run_appearance(
         .font
         .map_or(base_font, |family| Font::new(family.name()));
     let font = font_for_style(family, run.style);
-    let size = run.format.size.map_or(block_font_size, f32::from);
+    let mut size = run.format.size.map_or(block_font_size, f32::from);
+    if run
+        .style
+        .intersects(InlineStyle::SUPERSCRIPT | InlineStyle::SUBSCRIPT)
+    {
+        size *= 0.75;
+    }
     let color = match run.format.color {
         Some(color) => readable_color(color, text_color),
         None if run.link.is_some() => link_color,
@@ -451,6 +457,7 @@ pub struct CacheEntry<P: Paragraph> {
     /// (e.g. `HorizontalRule`) or if it is a container block that uses
     /// `child_paragraphs` instead.
     paragraph: Option<P>,
+    script_layers: Vec<(f32, P)>,
     /// Per-child paragraphs for container blocks (List, BlockQuote).
     /// Empty for non-container blocks.
     child_paragraphs: Vec<ChildParagraph<P>>,
@@ -476,6 +483,7 @@ impl<P: Paragraph> Default for CacheEntry<P> {
     fn default() -> Self {
         Self {
             paragraph: None,
+            script_layers: Vec::new(),
             child_paragraphs: Vec::new(),
             dirty: true,
             y_offset: 0.0,
@@ -1008,6 +1016,7 @@ fn layout_block<P: Paragraph>(
         natural_size,
     } = *style;
     entry.image_size = None;
+    entry.script_layers.clear();
     let previous_table = entry.table.take();
     match block {
         Block::Table(table) => {
@@ -1031,7 +1040,8 @@ fn layout_block<P: Paragraph>(
             } else {
                 let attrs = block.attrs();
                 (
-                    f32::from(attrs.indent_level) * PARAGRAPH_INDENT_PER_LEVEL,
+                    f32::from(attrs.indent_level) * PARAGRAPH_INDENT_PER_LEVEL
+                        + if attrs.quoted { BLOCKQUOTE_INDENT } else { 0.0 },
                     attrs,
                 )
             };
@@ -1039,14 +1049,46 @@ fn layout_block<P: Paragraph>(
             let spans = build_spans_for_block(block, base_font, text_color, link_color);
             let font_size = block_font_size(block);
 
-            let paragraph = build_aligned_paragraph::<P>(
-                &spans,
-                content_width,
-                base_font,
-                font_size,
-                attrs.alignment,
-                attrs.line_height,
-            );
+            let layout = |spans: &[Span<'_, String>]| {
+                build_aligned_paragraph::<P>(
+                    spans,
+                    content_width,
+                    base_font,
+                    font_size,
+                    attrs.alignment,
+                    attrs.line_height,
+                )
+            };
+            // Iced gives all spans one baseline. Shape the exact same text in
+            // each layer so wrapping and hit tests agree even at a line break.
+            // Transparent spans reserve space without clipping adjacent glyphs.
+            let scripts = InlineStyle::SUPERSCRIPT | InlineStyle::SUBSCRIPT;
+            let runs = block.runs().unwrap_or_default();
+            let paragraph = if runs.iter().any(|run| run.style.intersects(scripts)) {
+                let layer = |style: InlineStyle| {
+                    let mut visible = spans.clone();
+                    for (span, run) in visible.iter_mut().zip(runs) {
+                        if run.style.intersection(scripts) != style {
+                            span.color = Some(Color::TRANSPARENT);
+                            span.underline = false;
+                            span.strikethrough = false;
+                            span.highlight = None;
+                        }
+                    }
+                    layout(&visible)
+                };
+                for (style, offset) in [
+                    (InlineStyle::SUPERSCRIPT, -0.30),
+                    (InlineStyle::SUBSCRIPT, 0.18),
+                ] {
+                    if runs.iter().any(|run| run.style.contains(style)) {
+                        entry.script_layers.push((offset * font_size, layer(style)));
+                    }
+                }
+                layer(InlineStyle::empty())
+            } else {
+                layout(&spans)
+            };
 
             // The paragraph comes back as wide as its text, its lines
             // aligned inside that box; where the box goes is ours to say.
@@ -1306,9 +1348,28 @@ pub fn draw_list_marker<R>(
     );
 }
 
-/// Draw a filled paragraph at a given position.
-///
-/// Convenience wrapper around `renderer.fill_paragraph()`.
+pub(super) fn draw_runs<R>(
+    renderer: &mut R,
+    entry: &CacheEntry<R::Paragraph>,
+    position: Point,
+    text_color: Color,
+    clip: Rectangle,
+) where
+    R: iced::advanced::text::Renderer,
+{
+    if let Some(paragraph) = entry.paragraph() {
+        renderer.fill_paragraph(paragraph, position, text_color, clip);
+        for (rise, layer) in &entry.script_layers {
+            renderer.fill_paragraph(
+                layer,
+                Point::new(position.x, position.y + rise),
+                text_color,
+                clip,
+            );
+        }
+    }
+}
+
 pub fn draw_paragraph<R>(
     renderer: &mut R,
     paragraph: &R::Paragraph,

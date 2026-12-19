@@ -314,6 +314,16 @@ fn serialize_run(run: &StyledRun, buf: &mut String) {
         buf.push_str("<s>");
     }
 
+    let script = if run.style.contains(InlineStyle::SUPERSCRIPT) {
+        Some(("<sup>", "</sup>"))
+    } else if run.style.contains(InlineStyle::SUBSCRIPT) {
+        Some(("<sub>", "</sub>"))
+    } else {
+        None
+    };
+    if let Some((open, _)) = script {
+        buf.push_str(open);
+    }
     // Text content (escaped). Newlines in run text come from parsed `<br>`
     // elements (see html_parse); emit them back as `<br>` so soft line
     // breaks survive the round trip instead of collapsing to whitespace.
@@ -326,6 +336,9 @@ fn serialize_run(run: &StyledRun, buf: &mut String) {
         html_escape_into(segment, buf);
     }
 
+    if let Some((_, close)) = script {
+        buf.push_str(close);
+    }
     // Close tags: strikethrough → underline → italic → bold → link
     if has_strikethrough {
         buf.push_str("</s>");
@@ -354,6 +367,10 @@ fn push_block_attrs(attrs: BlockAttrs, tight: bool, buf: &mut String) {
         return;
     }
     let mut declarations: Vec<String> = Vec::new();
+    if attrs.quoted {
+        buf.push_str(" data-courly-quote=\"1\"");
+        declarations.push("border-left:3px solid #adb5c2;padding-left:12px".to_owned());
+    }
     if tight {
         declarations.push("margin:0".to_owned());
     }

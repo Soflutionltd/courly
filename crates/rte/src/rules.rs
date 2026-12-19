@@ -40,6 +40,8 @@ pub enum EditAction {
     /// Strip bold, italic, underline, strikethrough, color, highlight, font
     /// and size from the selection (toolbar action). Links are kept.
     ClearFormatting,
+    Paint(InlineStyle, crate::document::RunFormat),
+    ToggleQuote,
     /// Align every paragraph and heading the selection touches.
     SetAlignment(TextAlignment),
     /// Set the line height, in percent of the font size, of every paragraph
@@ -66,7 +68,10 @@ pub enum EditAction {
     },
     /// Put an empty table of `rows` by `columns` cells after the block
     /// holding the caret.
-    InsertTable { rows: usize, columns: usize },
+    InsertTable {
+        rows: usize,
+        columns: usize,
+    },
     /// Change the rows or columns of the table whose cell holds the caret.
     /// The editor state carries it out, on the blocks around that table.
     Table(TableChange),
@@ -183,6 +188,25 @@ pub fn resolve(
                     format.with(change)
                 })
             }
+        }
+        EditAction::Paint(style, format) => {
+            rewrite_range_ops(doc, selection.start(), selection.end(), |run| {
+                if run.format.image.is_none() {
+                    run.style = style;
+                    run.format = format;
+                    run.format.image = None;
+                }
+            })
+        }
+        EditAction::ToggleQuote => {
+            let quoted = !doc
+                .block(selection.start().block_index)
+                .is_some_and(|block| block.attrs().quoted);
+            block_attrs_ops(doc, selection, |block, attrs| {
+                if !matches!(block, Block::ListItem { .. }) {
+                    attrs.quoted = quoted;
+                }
+            })
         }
         EditAction::ClearFormatting => {
             // An image is content, not formatting: it stays.
@@ -1002,6 +1026,22 @@ fn resolve_toggle_style(
     selection: DocSelection,
     style: InlineStyle,
 ) -> Vec<EditOp> {
+    let scripts = InlineStyle::SUPERSCRIPT | InlineStyle::SUBSCRIPT;
+    if style.intersects(scripts) {
+        let (start, end) = if selection.is_collapsed() {
+            let Some(range) = find_link_boundaries(doc, selection.focus) else {
+                return Vec::new();
+            };
+            range
+        } else {
+            (selection.start(), selection.end())
+        };
+        let enable = !style_at_position(doc, start).contains(style);
+        return rewrite_range_ops(doc, start, end, |run| {
+            run.style.remove(scripts);
+            run.style.set(style, enable);
+        });
+    }
     if selection.is_collapsed() {
         // Rule 2: if cursor is inside a link, format the whole link span.
         if let Some((link_start, link_end)) = find_link_boundaries(doc, selection.focus) {

@@ -55,6 +55,8 @@ fn tag_to_inline_style(tag: &str) -> Option<InlineStyle> {
         "em" | "i" => Some(InlineStyle::ITALIC),
         "u" => Some(InlineStyle::UNDERLINE),
         "s" | "strike" | "del" => Some(InlineStyle::STRIKETHROUGH),
+        "sup" => Some(InlineStyle::SUPERSCRIPT),
+        "sub" => Some(InlineStyle::SUBSCRIPT),
         _ => None,
     }
 }
@@ -95,8 +97,13 @@ impl StyleContext {
     }
 
     fn with_style(&self, extra: InlineStyle) -> Self {
+        let scripts = InlineStyle::SUPERSCRIPT | InlineStyle::SUBSCRIPT;
+        let mut style = self.style;
+        if extra.intersects(scripts) {
+            style.remove(scripts);
+        }
         Self {
-            style: self.style | extra,
+            style: style | extra,
             format: self.format,
             link: self.link.clone(),
         }
@@ -220,7 +227,10 @@ fn node_block_attrs(node: &dom::Node) -> BlockAttrs {
 /// Read a block element's `align` attribute and the `text-align`,
 /// `margin-left` / `padding-left` and `line-height` of its `style`.
 fn element_block_attrs(attrs: &[Attribute]) -> BlockAttrs {
-    let mut block = BlockAttrs::default();
+    let mut block = BlockAttrs {
+        quoted: get_attr(attrs, "data-courly-quote").as_deref() == Some("1"),
+        ..BlockAttrs::default()
+    };
     if let Some(alignment) =
         get_attr(attrs, "align").and_then(|value| TextAlignment::parse_css(&value))
     {
@@ -1608,6 +1618,7 @@ mod tests {
         assert_eq!(
             doc.block(0).map(Block::attrs),
             Some(BlockAttrs {
+                quoted: false,
                 alignment: TextAlignment::Center,
                 indent_level: 2,
                 line_height: Some(150),
@@ -1627,6 +1638,7 @@ mod tests {
         assert_eq!(
             attrs(1),
             Some(BlockAttrs {
+                quoted: false,
                 alignment: TextAlignment::Right,
                 indent_level: 1,
                 line_height: Some(115),
