@@ -801,7 +801,7 @@ fn emoji_tool<'a>(window_id: iced::window::Id, state: &'a ComposeState) -> Tool<
         },
     );
 
-    tool.with_menu(picker, None, toggle)
+    tool.with_menu(picker, Some(EMOJI_PICKER_WIDTH), toggle)
 }
 
 fn compose_body<'a>(
