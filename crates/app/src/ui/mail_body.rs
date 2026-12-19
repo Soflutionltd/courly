@@ -1578,19 +1578,19 @@ mod tests {
     #[tokio::test]
     async fn panel_round_trip_reuses_tiles_until_content_changes() {
         let mut state = HtmlBodyState::default();
-        let original = body(660.).unwrap();
+        let original = body(660.).expect("initial page");
         for width in [660., 420., 660.] {
             assert!(state.set_width(width));
-            let inputs = state.start().unwrap();
-            let page = if width == 420. {
-                body(width).unwrap()
+            let inputs = state.start().expect("new render ticket");
+            let page = if (width - 420.).abs() < f32::EPSILON {
+                body(width).expect("narrow page")
             } else if state.rendered.is_none() {
-                original.clone()
+                Arc::clone(&original)
             } else {
                 let restored = state
                     .render_for_width("hello".into(), inputs, HashMap::new())
                     .await
-                    .unwrap();
+                    .expect("restored page");
                 assert!(Arc::ptr_eq(&original, &restored));
                 restored
             };

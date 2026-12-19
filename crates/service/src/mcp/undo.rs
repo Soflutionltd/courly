@@ -362,25 +362,28 @@ mod tests {
 
     #[tokio::test]
     async fn mailbox_snapshot_detects_later_changes_in_a_migrated_database() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tempfile::tempdir().expect("temporary mailbox directory");
         let db = service_state::WriteDbState::from_pool(
-            db::db::open_writer_pool(directory.path()).unwrap(),
+            db::db::open_writer_pool(directory.path()).expect("open test database"),
         );
         db.with_write_sync(|conn| {
             conn.execute_batch("INSERT INTO accounts (id,email,provider,is_active) VALUES ('a','alex@example.com','imap',1);
                 INSERT INTO threads (account_id,id,last_message_at) VALUES ('a','t',1);
                 INSERT INTO messages (account_id,id,thread_id,date,is_read) VALUES ('a','m','t',1,0);").map_err(|error|error.to_string())
-        }).unwrap();
+        }).expect("insert test messages");
         let read =
             |conn: &db::db::ReadConn<'_>| load(conn, "a", "t").map_err(|error| error.to_string());
-        let initial = db.with_read(read).await.unwrap();
+        let initial = db.with_read(read).await.expect("initial mailbox snapshot");
         assert_eq!(initial.messages.len(), 1);
         db.with_write_sync(|conn| {
             conn.execute_batch("UPDATE messages SET is_read=1")
                 .map_err(|error| error.to_string())
         })
-        .unwrap();
-        assert_ne!(initial, db.with_read(read).await.unwrap());
+        .expect("mark test message read");
+        assert_ne!(
+            initial,
+            db.with_read(read).await.expect("updated mailbox snapshot")
+        );
     }
 
     fn sample(folder: &str) -> State {
@@ -466,18 +469,18 @@ mod tests {
         };
         let ((_, one), (_, two)) = tokio::join!(call("first"), call("second"));
         let mut history = History::default();
-        history.insert(1, one.unwrap());
-        history.insert(2, two.unwrap());
+        history.insert(1, one.expect("first undo receipt"));
+        history.insert(2, two.expect("second undo receipt"));
         assert_eq!(history.available()[&1].as_deref(), Some("first"));
         assert_eq!(history.available()[&2].as_deref(), Some("second"));
-        history.0.get_mut(&1).unwrap().0 -= Duration::from_secs(3601);
+        history.0.get_mut(&1).expect("first history entry").0 -= Duration::from_secs(3601);
         assert!(!history.available().contains_key(&1));
     }
 
     #[test]
     fn draft_guard_compares_contents_even_with_the_same_timestamp() {
-        let mut draft:DbLocalDraft=serde_json::from_value(serde_json::json!({"id":"d","account_id":"a","sync_status":"pending","created_at":1,"updated_at":1})).unwrap();
-        let initial = fingerprint(&draft).unwrap();
+        let mut draft:DbLocalDraft=serde_json::from_value(serde_json::json!({"id":"d","account_id":"a","sync_status":"pending","created_at":1,"updated_at":1})).expect("test draft");
+        let initial = fingerprint(&draft).expect("pending draft fingerprint");
         draft.subject = Some("edited".into());
         assert_ne!(fingerprint(&draft), Some(initial));
         draft.sync_status = "sending".into();
