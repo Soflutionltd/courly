@@ -934,6 +934,96 @@ mod tests {
         })
     }
 
+    // A black page table, a white inner page and individually wrapped
+    // colour bands. Even a single pixel of default spacing shows through.
+    #[test]
+    fn zero_table_gutters_leave_no_frame_or_newsletter_seams() {
+        let html = r##"<body style="margin:0;background:white">
+          <table width="100%" border="0" bgcolor="#000000" cellspacing="0" cellpadding="0"><tr><td>
+          <table width="100%" border="0" bgcolor="#ffffff" cellspacing="0" cellpadding="0"><tr><td>
+          <table width="240" align="center" cellspacing="0" cellpadding="0">
+            <tr><td bgcolor="#000000"><div style="height:32px"></div></td></tr>
+            <tr><td bgcolor="#005599"><div style="height:48px"></div></td></tr>
+          </table>
+          <table width="240" align="center" cellspacing="0" cellpadding="0">
+            <tr><th bgcolor="#000000"><div style="height:24px"></div></th></tr>
+          </table>
+          <table width="240" align="center" cellspacing="0" cellpadding="0">
+            <tr><td bgcolor="#000000"><div style="height:24px"></div></td></tr>
+          </table>
+          </td></tr></table></td></tr></table></body>"##;
+        let mail = render_html(html);
+        for y in 0..128 {
+            let band = if (32..80).contains(&y) {
+                [0, 85, 153]
+            } else {
+                [0; 3]
+            };
+            for x in [0, 1, 179, 180, 300, 419, 420, 599] {
+                let expected = if (180..420).contains(&x) {
+                    band
+                } else {
+                    [255; 3]
+                };
+                assert_eq!(pixel(&mail, x, y), expected, "band at ({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn stacked_email_images_meet_at_reading_zooms() {
+        let html = r#"<body style="margin:0">
+          <table width="100%" cellpadding="0" cellspacing="0"><tr><td>
+            <table width="240" align="center" cellpadding="0" cellspacing="0"><tr><td>
+              <div style="line-height:10px"><img width="240" style="display:block;width:100%;height:auto" src="cid:header"></div>
+            </td></tr></table>
+            <table width="240" align="center" cellpadding="0" cellspacing="0"><tr><td>
+              <div style="line-height:10px"><img width="240" style="display:block;width:100%;height:auto" src="cid:banner"></div>
+            </td></tr></table>
+          </td></tr></table></body>"#;
+        let band = |color: &str| {
+            Bytes::from(format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="80"><rect width="240" height="80" fill="{color}"/></svg>"#
+            ))
+        };
+        for zoom in [0.8, 1., 1.25] {
+            let mail = render(RenderRequest {
+                html: html.to_string(),
+                width: 600.,
+                zoom,
+                inline_images: HashMap::from([
+                    ("header".into(), band("black")),
+                    ("banner".into(), band("blue")),
+                ]),
+                remote: None,
+                appearance: Appearance::default(),
+                quote_only: false,
+            });
+            let seam = device_pixels(80. * zoom).to_usize().expect("seam");
+            assert_eq!(pixel(&mail, 300, seam - 1), [0; 3], "header at {zoom}");
+            assert_eq!(pixel(&mail, 300, seam), [0, 0, 255], "banner at {zoom}");
+        }
+    }
+
+    #[test]
+    fn table_spacing_and_padding_are_local_to_each_table_and_yield_to_css() {
+        let mail = render_html(
+            r##"<body style="margin:0">
+          <table cellspacing="4" cellpadding="5"><tr><td>
+            <table cellspacing="0" cellpadding="0"><tr><th>
+              <div style="width:20px;height:20px;background:#900"></div>
+            </th></tr></table>
+          </td></tr></table>
+          <table cellspacing="12" cellpadding="10" style="border-spacing:2px"><tr>
+            <td style="padding:3px;border:1px solid #000"><div style="width:20px;height:20px;background:#090"></div></td>
+          </tr></table></body>"##,
+        );
+        assert_eq!(pixel(&mail, 8, 9), [255; 3]);
+        assert_eq!(pixel(&mail, 9, 9), [153, 0, 0]);
+        assert_eq!(pixel(&mail, 2, 40), [0; 3]);
+        assert_eq!(pixel(&mail, 6, 44), [0, 153, 0]);
+    }
+
     #[test]
     fn zoom_lays_out_wider_and_paints_smaller() {
         let mail = render(RenderRequest {

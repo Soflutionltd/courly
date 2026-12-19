@@ -977,6 +977,49 @@ impl<'a> TElement for BlitzNode<'a> {
             Some(LengthPercentage::Length(length))
         }
 
+        // HTML table hints belong below author CSS in the cascade. In
+        // particular a zero value cancels the UA's 2px spacing and 1px
+        // cell padding without overriding a sender's own padding or borders.
+        // https://html.spec.whatwg.org/multipage/rendering.html#tables-2
+        fn pixel_length(value: &str) -> Option<f32> {
+            use style::servo::attr::{LengthOrPercentageOrAuto, parse_length};
+            match parse_length(value) {
+                LengthOrPercentageOrAuto::Length(length) => Some(length.to_f32_px()),
+                _ => None,
+            }
+        }
+
+        if *tag == local_name!("table")
+            && let Some(px) = elem.attr(local_name!("cellspacing")).and_then(pixel_length)
+        {
+            use style::values::specified::{BorderSpacing, NonNegativeLength};
+            let gap = NonNegativeLength::from_px(px);
+            push_style(PropertyDeclaration::BorderSpacing(BorderSpacing::new(
+                gap.clone(),
+                gap,
+            )));
+        }
+
+        if *tag == local_name!("td") || *tag == local_name!("th") {
+            // Stop at the first table even if it has no cellpadding. Nested
+            // layout tables must not pick up an outer cell's padding.
+            let table = std::iter::successors(self.parent_node(), |node| node.parent_node())
+                .find(|node| node.data.is_element_with_tag_name(&local_name!("table")));
+            if let Some(px) = table.and_then(|node| {
+                node.data
+                    .attr(local_name!("cellpadding"))
+                    .and_then(pixel_length)
+            }) {
+                use style::values::generics::NonNegative;
+                use style::values::specified::{LengthPercentage, NoCalcLength};
+                let padding = NonNegative(LengthPercentage::Length(NoCalcLength::from_px(px)));
+                push_style(PropertyDeclaration::PaddingTop(padding.clone()));
+                push_style(PropertyDeclaration::PaddingRight(padding.clone()));
+                push_style(PropertyDeclaration::PaddingBottom(padding.clone()));
+                push_style(PropertyDeclaration::PaddingLeft(padding));
+            }
+        }
+
         // `<input type=image>` is the only input type that is replaced
         // content, and it is the only one that takes the embedded-content
         // presentational attributes. The type attribute is matched ASCII
