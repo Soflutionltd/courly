@@ -822,6 +822,8 @@ pub const MESSAGE_VIEW_MIN_WIDTH: f32 = 480.0;
 pub const MESSAGE_VIEW_MIN_HEIGHT: f32 = 320.0;
 
 // ── Compose pop-out window ─────────────────────────────
+/// Scroll long file lists without pushing the editor off screen.
+pub const COMPOSE_ATTACHMENTS_MAX_HEIGHT: f32 = 96.0;
 /// Keep Send labelled down to the minimum reading pane width.
 pub const COMPOSE_FOOTER_COMPACT: f32 = 400.0;
 pub const COMPOSE_FOOTER_MAIN_LABELS: f32 = 600.0;

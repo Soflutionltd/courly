@@ -757,7 +757,20 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                         });
                 }
                 28 => {
+                    state.sidebar.focus_open = false;
                     state.composer.from_dropdown_open = false;
+                    state
+                        .composer
+                        .attachments
+                        .push(crate::pop_out::compose::ComposeAttachment {
+                            name: "Schedule.pdf".into(),
+                            mime_type: "application/pdf".into(),
+                            data: crate::pop_out::compose::AttachmentData::Memory(
+                                std::sync::Arc::new(vec![0; 1024]),
+                            ),
+                            delivery: service_api::AttachmentDelivery::Attached,
+                            cloud_host: service_api::CloudAttachmentHost::Auto,
+                        });
                     state.composer.mode = crate::pop_out::compose::ComposeMode::Reply {
                         original_subject: "Collection".into(),
                     };
@@ -802,6 +815,17 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     state.composer.inline = true;
                     state.composer.show_cc = true;
                     state.composer.subject = "Summer schedule".into();
+                    state.composer.attachments = (1..=6)
+                        .map(|number| crate::pop_out::compose::ComposeAttachment {
+                            name: format!("Document-{number}.pdf"),
+                            mime_type: "application/pdf".into(),
+                            data: crate::pop_out::compose::AttachmentData::Memory(
+                                std::sync::Arc::new(vec![0; 1024]),
+                            ),
+                            delivery: service_api::AttachmentDelivery::Attached,
+                            cloud_host: service_api::CloudAttachmentHost::Auto,
+                        })
+                        .collect();
                 }
                 39 => {
                     state.panel = crate::ui::side_panel::SidePanel::new(false, Default::default());

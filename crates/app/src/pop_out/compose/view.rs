@@ -64,7 +64,15 @@ pub fn view_compose_window<'a>(
             )
             .push(widgets::divider());
     }
-    content = content.push(header);
+    // Keep a stable slot so adding or removing files preserves editor focus.
+    let mut files = column![];
+    if !state.attachments.is_empty() || state.pending_drops > 0 {
+        files = files.push(widgets::divider()).push(
+            iced::widget::scrollable(attachment_list(window_id, state))
+                .height(Length::Shrink.max(COMPOSE_ATTACHMENTS_MAX_HEIGHT)),
+        );
+    }
+    content = content.push(header).push(files);
 
     for nudge in &state.bcc_nudges {
         content = content.push(bcc_nudge_banner(window_id, nudge));
@@ -90,11 +98,6 @@ pub fn view_compose_window<'a>(
         .push(toolbar)
         .push(crate::ui::widgets::divider())
         .push(body);
-
-    if !state.attachments.is_empty() || state.pending_drops > 0 {
-        content = content.push(crate::ui::widgets::divider());
-        content = content.push(attachment_list(window_id, state));
-    }
 
     let base = container(content)
         .width(Length::Fill)
@@ -1115,11 +1118,6 @@ fn action_row<'a>(
         "Ctrl + ↩"
     };
     let mut actions = row![
-        tooltip(
-            send,
-            text(shortcut).size(TEXT_SM),
-            tooltip::Position::Bottom
-        ),
         schedule,
         (state.archive_target().is_some() && !state.sending && state.attachments_ready()).then(
             || tool(
@@ -1154,15 +1152,6 @@ fn action_row<'a>(
         ),
     ]
     .align_y(Alignment::Center);
-    if state.inline {
-        actions = actions.push(tool(
-            icon::external_link(),
-            t!("compose.pop_out"),
-            full,
-            false,
-            ComposeMessage::PopOut,
-        ));
-    }
     actions = actions.push(Space::new().width(Length::Fill));
     if state.ai_enabled {
         actions = actions.push(tool(
@@ -1173,12 +1162,26 @@ fn action_row<'a>(
             ComposeMessage::ToggleAiMenu,
         ));
     }
-    container(actions.push(tool(
+    actions = actions.push(tool(
         icon::trash(),
         t!("compose.discard"),
         regular,
         false,
         discard,
+    ));
+    if state.inline {
+        actions = actions.push(tool(
+            icon::external_link(),
+            t!("compose.pop_out"),
+            full,
+            false,
+            ComposeMessage::PopOut,
+        ));
+    }
+    container(actions.push(tooltip(
+        send,
+        text(shortcut).size(TEXT_SM),
+        tooltip::Position::Bottom,
     )))
     .padding(iced::Padding {
         top: PAD_CONTENT.top,
