@@ -691,7 +691,8 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                         FolderZone::Before,
                     ));
                 }
-                13..=17 | 19 | 22 | 24 => {}
+                13..=15 | 17 | 19 | 22 | 24 => {}
+                16 => state.sidebar.focus_open = true,
                 20 => {
                     let _ = state.sidebar.update(SidebarMessage::DragCancel);
                     let _ = state
@@ -991,7 +992,14 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         .into();
     }
     if (14..=17).contains(&state.step) || state.step == 29 {
-        let rail = chrome::rail(crate::app::AppMode::Mail, false, false, extensions, true);
+        let rail = chrome::rail(
+            &state.sidebar,
+            crate::app::AppMode::Mail,
+            false,
+            false,
+            extensions,
+            true,
+        );
         let body = if state.step == 17 {
             crate::pop_out::message_view::view_message_window(
                 state.draft_ids[2],

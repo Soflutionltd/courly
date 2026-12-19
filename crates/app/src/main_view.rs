@@ -323,21 +323,14 @@ impl ReadyApp {
         } else {
             search.into()
         };
-        let rail = if azur {
-            ui::chrome::rail(
-                self.app_mode,
-                self.show_settings,
-                self.commitment_list.is_some(),
-                library,
-                true,
-            )
-        } else {
-            ui::chrome::app_rail(
-                self.app_mode,
-                self.show_settings,
-                self.commitment_list.is_some(),
-            )
-        };
+        let rail = ui::chrome::rail(
+            &self.sidebar,
+            self.app_mode,
+            self.show_settings,
+            self.commitment_list.is_some(),
+            library,
+            azur,
+        );
         let reader = self.visible_reader();
         let body: Element<'_, Message> = if let Some(editor) = studio.view(self.window.width) {
             editor

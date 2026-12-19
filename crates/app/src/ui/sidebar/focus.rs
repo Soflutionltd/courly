@@ -1,7 +1,7 @@
 use super::{Sidebar, SidebarMessage};
-use crate::ui::{layout::*, theme};
-use iced::widget::{button, checkbox, column, row, scrollable, text};
-use iced::{Alignment, Element, Length};
+use crate::ui::{anchored_overlay::anchored_overlay, layout::*, theme, widgets};
+use iced::widget::{button, checkbox, column, container, scrollable, text, tooltip};
+use iced::{Element, Length, Vector};
 use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -56,69 +56,82 @@ impl Focus {
     }
 }
 
-pub(super) fn control(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
+pub(crate) fn control(sidebar: &Sidebar) -> Element<'_, SidebarMessage> {
     let focus = &sidebar.focus;
-    let label = match focus.active {
-        None => t!("focus.title"),
-        Some(Profile::Work) => t!("focus.work"),
-        Some(Profile::Personal) => t!("focus.personal"),
+    let (glyph, label) = match focus.active {
+        None => (crate::icon::globe(), t!("focus.title")),
+        Some(Profile::Work) => (crate::icon::monitor(), t!("focus.work")),
+        Some(Profile::Personal) => (crate::icon::user(), t!("focus.personal")),
     };
-    let mut content = column![
-        button(
-            row![crate::icon::filter().size(14), text(label).size(13)]
-                .spacing(SPACE_XS)
-                .align_y(Alignment::Center)
+    let trigger = widgets::rail_button(
+        glyph,
+        sidebar.focus_open || focus.active(),
+        SidebarMessage::ToggleFocus,
+    );
+    if !sidebar.focus_open {
+        return tooltip(trigger, text(label).size(TEXT_MD), tooltip::Position::Right)
+            .style(theme::ContainerClass::SelectMenu.style())
+            .into();
+    }
+
+    let mut options = column![
+        container(
+            text(t!("focus.title"))
+                .size(TEXT_LG)
+                .font(crate::font::text_semibold())
         )
-        .width(Length::Fill)
-        .on_press(SidebarMessage::ToggleFocus)
-        .style(
-            theme::ButtonClass::Chip {
-                active: focus.active()
-            }
-            .style()
-        )
+        .padding(PAD_ICON_BTN),
     ]
     .spacing(SPACE_XXS);
-    if sidebar.focus_open {
-        let mut options = column![].spacing(SPACE_XXS);
-        for (profile, caption) in [
-            (None, t!("focus.all")),
-            (Some(Profile::Work), t!("focus.work")),
-            (Some(Profile::Personal), t!("focus.personal")),
-        ] {
-            options = options.push(
-                button(text(caption).size(13))
-                    .width(Length::Fill)
-                    .style(
-                        theme::ButtonClass::Chip {
-                            active: profile == focus.active,
-                        }
-                        .style(),
-                    )
-                    .on_press(SidebarMessage::Focus(Change::Select(profile))),
+    for (profile, caption) in [
+        (None, t!("focus.all")),
+        (Some(Profile::Work), t!("focus.work")),
+        (Some(Profile::Personal), t!("focus.personal")),
+    ] {
+        options = options.push(
+            button(text(caption).size(TEXT_LG))
+                .width(Length::Fill)
+                .padding(PAD_ICON_BTN)
+                .style(
+                    theme::ButtonClass::Nav {
+                        active: profile == focus.active,
+                    }
+                    .style(),
+                )
+                .on_press(SidebarMessage::Focus(Change::Select(profile))),
+        );
+    }
+    if let Some(profile) = focus.active {
+        let mut accounts = column![text(t!("focus.show")).size(TEXT_MD).style(text::secondary)]
+            .spacing(SPACE_XS)
+            .padding(PAD_ICON_BTN);
+        for account in sidebar
+            .accounts
+            .iter()
+            .filter(|account| !account.is_deleting)
+        {
+            accounts = accounts.push(
+                checkbox(focus.allows(&account.id))
+                    .size(ICON_XL)
+                    .text_size(TEXT_MD)
+                    .label(&account.email)
+                    .on_toggle(move |show| {
+                        SidebarMessage::Focus(Change::Show(profile, account.id.clone(), show))
+                    }),
             );
         }
-        if let Some(profile) = focus.active {
-            options = options.push(text(t!("focus.show")).size(12));
-            for account in sidebar
-                .accounts
-                .iter()
-                .filter(|account| !account.is_deleting)
-            {
-                options = options.push(
-                    checkbox(focus.allows(&account.id))
-                        .size(14)
-                        .text_size(12)
-                        .label(&account.email)
-                        .on_toggle(move |show| {
-                            SidebarMessage::Focus(Change::Show(profile, account.id.clone(), show))
-                        }),
-                );
-            }
-        }
-        content = content.push(scrollable(options).height(if focus.active() { 184 } else { 100 }));
+        options = options.push(widgets::divider()).push(accounts);
     }
-    content.into()
+    let menu = container(scrollable(options).height(Length::Shrink.max(AUTOCOMPLETE_MAX_HEIGHT)))
+        .padding(SPACE_XS)
+        .width(Length::Fill)
+        .style(theme::ContainerClass::SelectMenu.style());
+    anchored_overlay(trigger)
+        .popup(menu)
+        .popup_width(TOOLBAR_MENU_WIDTH)
+        .anchor_offset(Vector::new(RAIL_BUTTON_SIZE + SPACE_XS, 0.0))
+        .on_dismiss(SidebarMessage::ToggleFocus)
+        .into()
 }
 
 #[test]

@@ -1313,14 +1313,10 @@ impl Sidebar {
         if !self.shared_mailboxes.is_empty() {
             controls = controls.push(scope::folders_toggle(self.folders_expanded));
         }
-        column![
-            focus::control(self),
-            controls
-                .push(container(scope_dropdown(self)).width(Length::Fill))
-                .push(widgets::add_button(SidebarMessage::AddAccount))
-        ]
-        .spacing(SPACE_XXS)
-        .into()
+        controls
+            .push(container(scope_dropdown(self)).width(Length::Fill))
+            .push(widgets::add_button(SidebarMessage::AddAccount))
+            .into()
     }
     pub(crate) fn folder_content(&self, external_switcher: bool) -> Element<'_, SidebarMessage> {
         let header_row = (!external_switcher).then(|| self.account_switcher());

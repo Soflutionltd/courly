@@ -75,14 +75,8 @@ pub fn title_bar<'a>(
     .into()
 }
 
-pub fn app_rail<'a>(
-    mode: AppMode,
-    settings_open: bool,
-    commitments_open: bool,
-) -> Element<'a, Message> {
-    rail(mode, settings_open, commitments_open, false, false)
-}
 pub fn rail<'a>(
+    sidebar: &'a crate::ui::sidebar::Sidebar,
     mode: AppMode,
     settings_open: bool,
     commitments_open: bool,
@@ -117,6 +111,7 @@ pub fn rail<'a>(
     };
     container(
         column![
+            crate::ui::sidebar::focus::control(sidebar).map(Message::Sidebar),
             envelope,
             widgets::rail_button(
                 icon::calendar(),

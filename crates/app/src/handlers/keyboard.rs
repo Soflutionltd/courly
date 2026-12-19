@@ -238,6 +238,13 @@ impl ReadyApp {
                 crate::handlers::thread_drag::ThreadDragMessage::Cancel,
             ));
         }
+        if self.sidebar.focus_open
+            && window_id == self.main_window_id
+            && *key == Key::Named(Named::Escape)
+        {
+            self.sidebar.focus_open = false;
+            return Task::none();
+        }
         if self.move_menu.is_some() && window_id == self.main_window_id {
             if *key == Key::Named(Named::Escape) {
                 self.move_menu = None;
