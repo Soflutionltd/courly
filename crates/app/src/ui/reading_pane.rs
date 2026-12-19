@@ -760,7 +760,7 @@ impl ReadingPane {
                 .unwrap_or_default()
         });
         let full = Task::perform(
-            super::mail_body::render(html, inputs, inline_images),
+            state.render_for_width(html, inputs, inline_images),
             std::convert::identity,
         )
         .then(move |body| super::mail_body::prepare_body(body, replacement.as_ref()))

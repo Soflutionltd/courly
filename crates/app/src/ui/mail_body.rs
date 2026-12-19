@@ -286,10 +286,35 @@ pub struct RenderInputs {
     pub quote_only: bool,
 }
 
+// Separate budgets for downloaded assets and the last alternate column layout.
+// Neither crosses a message boundary or survives memory trimming.
+#[derive(Clone, Default)]
+struct Pictures(Arc<std::sync::Mutex<HashMap<Url, Bytes>>>);
+
+impl std::fmt::Debug for Pictures {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Pictures")
+    }
+}
+
+impl Pictures {
+    fn remember(&self, url: Url, bytes: Bytes) {
+        if let Ok(mut entries) = self.0.lock()
+            && entries.len() < 128
+            && entries.values().map(Bytes::len).sum::<usize>() + bytes.len() <= 4 * 1024 * 1024
+        {
+            entries.insert(url, bytes);
+        }
+    }
+}
+
 /// Per-message render state in the reading pane.
 #[derive(Debug, Clone)]
 pub struct HtmlBodyState {
     desired_width: Option<f32>,
+    displayed: Option<RenderInputs>,
+    alternate: Option<(RenderInputs, Arc<RenderedBody>)>,
+    pictures: Pictures,
     zoom: f32,
     /// Ticket of the render in flight, if any.
     in_flight: Option<u64>,
@@ -350,6 +375,9 @@ impl Default for HtmlBodyState {
     fn default() -> Self {
         Self {
             desired_width: None,
+            displayed: None,
+            alternate: None,
+            pictures: Pictures::default(),
             zoom: reading_zoom(),
             in_flight: None,
             failed: false,
@@ -552,12 +580,52 @@ impl HtmlBodyState {
     /// user options so returning to the window can re-render immediately.
     /// Returns the approximate heap bytes freed.
     pub fn evict_render(&mut self) -> usize {
+        let saved = self
+            .alternate
+            .take()
+            .map_or(0, |(_, page)| page.byte_size());
+        self.forget_layouts();
         let bytes = self.rendered.take().map_or(0, |body| body.byte_size());
         self.in_flight = None;
         self.stale = false;
         self.link_menu = None;
         self.drop_selection();
-        bytes
+        saved + bytes
+    }
+
+    fn forget_layouts(&mut self) {
+        self.displayed = None;
+        self.alternate = None;
+        self.pictures = Pictures::default();
+    }
+
+    pub(crate) fn render_for_width(
+        &self,
+        html: String,
+        inputs: RenderInputs,
+        images: HashMap<String, Bytes>,
+    ) -> impl Future<Output = Option<Arc<RenderedBody>>> + Send + use<> {
+        let same = |cached: RenderInputs| {
+            RenderInputs {
+                ticket: inputs.ticket,
+                ..cached
+            } == inputs
+        };
+        let cached = if self.displayed.is_some_and(same) {
+            self.rendered.clone()
+        } else {
+            self.alternate
+                .as_ref()
+                .filter(|(prior, _)| same(*prior))
+                .map(|(_, page)| page.clone())
+        };
+        let pictures = self.pictures.clone();
+        async move {
+            if cached.is_some() {
+                return cached;
+            }
+            render_with_pictures(html, inputs, images, pictures).await
+        }
     }
 
     /// Whether the body has a known layout width and no render or in-flight
@@ -570,6 +638,7 @@ impl HtmlBodyState {
     /// the width is known, so a new render can start right away; results
     /// still in flight for the old content are ignored.
     pub fn restart(&mut self) -> bool {
+        self.forget_layouts();
         self.in_flight = None;
         self.failed = false;
         self.rendered = None;
@@ -583,6 +652,7 @@ impl HtmlBodyState {
     /// back): what is on screen stays until the new content is drawn,
     /// instead of the mail going blank in between.
     pub fn swap_content(&mut self) -> bool {
+        self.forget_layouts();
         self.in_flight = None;
         self.failed = false;
         self.stale = self.rendered.is_some();
@@ -613,6 +683,13 @@ impl HtmlBodyState {
         match body {
             Some(body) => {
                 self.failed = false;
+                if let Some((previous, page)) = self.displayed.zip(self.rendered.take())
+                    && previous.width != inputs.width
+                    && page.byte_size() <= 8 * 1024 * 1024
+                {
+                    self.alternate = Some((previous, page));
+                }
+                self.displayed = Some(inputs);
                 self.rendered = Some(body);
                 self.stale = false;
             }
@@ -677,10 +754,20 @@ pub async fn render(
     inputs: RenderInputs,
     inline_images: HashMap<String, Bytes>,
 ) -> Option<Arc<RenderedBody>> {
+    render_with_pictures(html, inputs, inline_images, Pictures::default()).await
+}
+
+async fn render_with_pictures(
+    html: String,
+    inputs: RenderInputs,
+    inline_images: HashMap<String, Bytes>,
+    pictures: Pictures,
+) -> Option<Arc<RenderedBody>> {
     let remote = inputs.allow_remote.then(|| {
         remote_fetcher(
             tokio::runtime::Handle::current(),
             Arc::new(tracking_pixels(&html)),
+            pictures,
         )
     });
     let result = tokio::task::spawn_blocking(move || {
@@ -719,14 +806,27 @@ fn is_tracker(url: &Url, pixels: &HashSet<Url>) -> bool {
 
 /// Fetches the remote content of a message, except what tracks its reader:
 /// allowing images shows the pictures, it does not report the opening.
-fn remote_fetcher(runtime: tokio::runtime::Handle, pixels: Arc<HashSet<Url>>) -> RemoteFetcher {
+fn remote_fetcher(
+    runtime: tokio::runtime::Handle,
+    pixels: Arc<HashSet<Url>>,
+    pictures: Pictures,
+) -> RemoteFetcher {
     Arc::new(move |url: &Url| {
         let client = public_http_client()?;
         let url = url.clone();
         if !is_public_url(&url) || is_tracker(&url, &pixels) {
             return None;
         }
-        runtime.block_on(async move {
+        if let Some(bytes) = pictures
+            .0
+            .lock()
+            .ok()
+            .and_then(|entries| entries.get(&url).cloned())
+        {
+            return Some(bytes);
+        }
+        let key = url.clone();
+        let bytes = runtime.block_on(async move {
             let _permit = Arc::clone(&REMOTE_PERMITS).acquire_owned().await.ok()?;
             let mut response = client.get(url).send().await.ok()?.error_for_status().ok()?;
             if response
@@ -743,7 +843,9 @@ fn remote_fetcher(runtime: tokio::runtime::Handle, pixels: Arc<HashSet<Url>>) ->
                 body.extend_from_slice(&chunk);
             }
             Some(Bytes::from(body))
-        })
+        })?;
+        pictures.remember(key, bytes.clone());
+        Some(bytes)
     })
 }
 
@@ -1471,6 +1573,31 @@ mod tests {
         }
         assert!(heights[1].0 > heights[0].0 && heights[1].1 > heights[0].1);
         assert_eq!(heights[0], heights[2]);
+    }
+
+    #[tokio::test]
+    async fn panel_round_trip_reuses_tiles_until_content_changes() {
+        let mut state = HtmlBodyState::default();
+        let original = body(660.).unwrap();
+        for width in [660., 420., 660.] {
+            assert!(state.set_width(width));
+            let inputs = state.start().unwrap();
+            let page = if width == 420. {
+                body(width).unwrap()
+            } else if state.rendered.is_none() {
+                original.clone()
+            } else {
+                let restored = state
+                    .render_for_width("hello".into(), inputs, HashMap::new())
+                    .await
+                    .unwrap();
+                assert!(Arc::ptr_eq(&original, &restored));
+                restored
+            };
+            assert!(!state.finish(inputs, Some(page)));
+        }
+        state.swap_content();
+        assert!(state.alternate.is_none() && state.displayed.is_none());
     }
 
     #[test]
