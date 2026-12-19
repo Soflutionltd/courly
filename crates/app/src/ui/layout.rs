@@ -838,7 +838,7 @@ pub const PAD_COMPOSE_HEADER: Padding = Padding {
     bottom: 0.0,
     left: SPACE_LG,
 };
-/// Breathing room above and below one compose field, between hairlines.
+/// Breathing room for recipient rows when the tokens wrap.
 pub const PAD_COMPOSE_FIELD_ROW: Padding = Padding {
     top: SPACE_XXS,
     right: 0.0,

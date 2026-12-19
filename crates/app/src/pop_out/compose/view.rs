@@ -217,7 +217,6 @@ fn compose_header<'a>(
     // its row, as in Apple Mail and Outlook.
     let field_row = |row: Element<'a, Message>| {
         container(row)
-            .padding(PAD_COMPOSE_FIELD_ROW)
             .height(Length::Shrink.min(COMPOSE_ROW_HEIGHT))
             .align_y(Alignment::Center)
     };
@@ -228,7 +227,9 @@ fn compose_header<'a>(
         let compose = move |message| Message::PopOut(window_id, PopOutMessage::Compose(message));
         let lands_here =
             dragged_from.is_some_and(|from| from != field) && state.drop_target == Some(field);
-        let mut slot = field_row(row).width(Length::Fill);
+        let mut slot = field_row(row)
+            .padding(PAD_COMPOSE_FIELD_ROW)
+            .width(Length::Fill);
         if lands_here {
             slot = slot.style(theme::ContainerClass::DropTarget.style());
         }
@@ -304,11 +305,7 @@ fn compose_header<'a>(
     .spacing(SPACE_XS)
     .align_y(Alignment::Center);
     // The rule under the header closes the subject row.
-    fields = fields.push(
-        container(subject_row)
-            .height(Length::Shrink.min(COMPOSE_ROW_HEIGHT))
-            .align_y(Alignment::Center),
-    );
+    fields = fields.push(field_row(subject_row.into()));
 
     if state.missing_draft_files {
         let acknowledge = Message::PopOut(

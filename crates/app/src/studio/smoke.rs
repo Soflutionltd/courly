@@ -462,6 +462,17 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 let white = pixels.get_pixel(start - 1, middle);
                 let edge = pixels.get_pixel(start, middle);
                 assert_ne!(edge, white);
+                // Sample a blank strip through the draft title and the four fields.
+                let separators: Vec<_> = (75 * scale..280 * scale)
+                    .filter(|&y| {
+                        pixels.get_pixel(1050 * scale, y) != white
+                            && pixels.get_pixel(1050 * scale, y - 1) == white
+                    })
+                    .collect();
+                assert_eq!(separators.len(), 5);
+                for pair in separators.windows(2) {
+                    assert_eq!(pair[1] - pair[0], 42 * scale, "Uneven draft rows");
+                }
                 for column in start..=start + 6 * scale {
                     assert_eq!(
                         pixels.get_pixel(column, middle),
