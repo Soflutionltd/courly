@@ -1152,7 +1152,6 @@ fn action_row<'a>(
         ),
     ]
     .align_y(Alignment::Center);
-    actions = actions.push(Space::new().width(Length::Fill));
     if state.ai_enabled {
         actions = actions.push(tool(
             icon::sparkles(),
