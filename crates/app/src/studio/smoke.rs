@@ -432,16 +432,26 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
             )
             .expect("pixels");
             if matches!(state.step, 11 | 12) {
-                // In the 1500-point preview the reader handle occupies columns 722..728.
+                // Both six-point drag targets extend the surface to their left.
+                // Check the full width at rest and on hover, including the boundary.
                 let scale = frame.size.width / 1500;
-                let ink = (722 * scale..728 * scale)
-                    .filter(|&column| pixels.get_pixel(column, frame.size.height / 2)[0] < 255)
-                    .count();
-                assert_eq!(
-                    u32::try_from(ink).expect("handle width"),
-                    scale,
-                    "The divider must occupy one point at rest and on hover"
-                );
+                let middle = frame.size.height / 2;
+                for start in [248, 722] {
+                    let end = (start + 6) * scale;
+                    let surface = pixels.get_pixel(start * scale - 1, middle);
+                    for column in start * scale..end {
+                        assert_eq!(
+                            pixels.get_pixel(column, middle),
+                            surface,
+                            "Unexpected mail divider stroke at column {column}"
+                        );
+                    }
+                    assert_ne!(
+                        pixels.get_pixel(end, middle),
+                        surface,
+                        "The adjacent mail pane should start at column {end}"
+                    );
+                }
             }
             let pixels = image::DynamicImage::ImageRgba8(pixels).thumbnail(1500, 960);
             pixels
@@ -853,7 +863,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
                 plan,
                 crate::app::Divider::Sidebar
             ),
-            crate::ui::widgets::pane_separator(crate::app::Divider::Sidebar, false),
+            crate::ui::widgets::pane_separator(crate::app::Divider::Sidebar, state.step == 12),
             crate::ui::motion::resize(
                 list,
                 slide,

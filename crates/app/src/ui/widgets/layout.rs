@@ -41,17 +41,24 @@ pub fn count_badge<'a, M: 'a>(count: i64) -> Element<'a, M> {
     .into()
 }
 
-/// Keep the stroke thin even when the pointer is over the wider drag target.
+/// Mail columns keep the full drag target but meet without a stroke, even on hover.
 pub(crate) fn pane_separator<'a, M: 'a>(
     divider: crate::app::Divider,
     highlighted: bool,
 ) -> Element<'a, M> {
-    let stroke = if highlighted {
-        theme::RuleClass::ResizeHandle
+    let content: Element<'a, M> = if divider == crate::app::Divider::Extensions {
+        let stroke = if highlighted {
+            theme::RuleClass::ResizeHandle
+        } else {
+            theme::RuleClass::Subtle
+        };
+        rule::vertical(crate::ui::layout::SEPARATOR_STROKE)
+            .style(stroke.style())
+            .into()
     } else {
-        theme::RuleClass::Subtle
+        Space::new().into()
     };
-    container(rule::vertical(crate::ui::layout::SEPARATOR_STROKE).style(stroke.style()))
+    container(content)
         // Centering an odd stroke in an even hit area blurs it across two pixels at 1x.
         .padding(iced::Padding {
             left: ((crate::app::DIVIDER_WIDTH - crate::ui::layout::SEPARATOR_STROKE) / 2.0).floor(),
