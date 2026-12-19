@@ -392,6 +392,7 @@ const SCREENS: &[&str] = &[
     "search-local",
     "search-provider",
     "search-empty",
+    "draft-columns",
 ];
 
 fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
@@ -433,24 +434,39 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
             )
             .expect("pixels");
             if matches!(state.step, 11 | 12) {
-                // Both six-point drag targets extend the surface to their left.
-                // Check the full width at rest and on hover, including the boundary.
+                // Each handle ends with exactly one point of ink, including on hover.
                 let scale = frame.size.width / 1500;
                 let middle = frame.size.height / 2;
                 for start in [248, 722] {
                     let end = (start + 6) * scale;
                     let surface = pixels.get_pixel(start * scale - 1, middle);
+                    let edge = pixels.get_pixel(end - 1, middle);
+                    assert_ne!(edge, surface);
                     for column in start * scale..end {
                         assert_eq!(
                             pixels.get_pixel(column, middle),
-                            surface,
-                            "Unexpected mail divider stroke at column {column}"
+                            if column < end - scale { surface } else { edge },
+                            "Misaligned mail divider at column {column}"
                         );
                     }
-                    assert_ne!(
-                        pixels.get_pixel(end, middle),
-                        surface,
-                        "The adjacent mail pane should start at column {end}"
+                    let adjacent = pixels.get_pixel(end, middle);
+                    assert_ne!(adjacent, surface);
+                    assert_ne!(adjacent, edge);
+                }
+            }
+            if state.step == 39 {
+                // In the 1450-point workspace the panel starts with its resize handle.
+                let scale = frame.size.width / 1500;
+                let middle = frame.size.height / 2;
+                let start = (1450 - 252 - 6) * scale;
+                let white = pixels.get_pixel(start - 1, middle);
+                let edge = pixels.get_pixel(start, middle);
+                assert_ne!(edge, white);
+                for column in start..=start + 6 * scale {
+                    assert_eq!(
+                        pixels.get_pixel(column, middle),
+                        if column < start + scale { edge } else { white },
+                        "Unexpected band beside the templates panel at {column}"
                     );
                 }
             }
@@ -692,6 +708,21 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 }
                 36 => state.mail.0.set_threads(Vec::new()),
                 37 => state.mail.0.server_search = crate::ui::thread_list::ServerSearchStatus::Idle,
+                38 => {
+                    use crate::ui::side_panel::{Module, SidePanel};
+                    state.panel = SidePanel::new(true, Module::Templates);
+                    state.settings.extensions.pinned = true;
+                    state.mail = mail_sample();
+                    for thread in &mut state.mail.0.threads[1..=2] {
+                        thread.from_name = None;
+                        thread.from_address = Some("team@example.org".into());
+                    }
+                    state.composer =
+                        crate::pop_out::compose::ComposeState::new(&state.sidebar.accounts);
+                    state.composer.inline = true;
+                    state.composer.show_cc = true;
+                    state.composer.subject = "Summer schedule".into();
+                }
                 18 => {
                     state
                         .toolbar
@@ -721,7 +752,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         None,
         iced::widget::text_input(
             "Rechercher",
-            if state.step >= 36 {
+            if (36..=38).contains(&state.step) {
                 "sender@example.org"
             } else {
                 ""
@@ -845,17 +876,24 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
             },
             crate::ui::layout::SIDE_PANEL_WIDTH,
         );
-        let reader = state
-            .mail
-            .1
-            .view_with_commands(
+        let reader = if state.step == 39 {
+            crate::pop_out::compose::view_compose_window(
+                state.draft_ids[0],
+                &state.composer,
+                None,
+                &state.settings.signatures,
+                true,
+            )
+        } else {
+            state.mail.1.view_with_commands(
                 &state.sidebar.accounts,
                 &registry,
                 &bindings,
                 &cmdk::CommandContext::default(),
                 plan.reader(slide.is_none()),
             )
-            .map(|_| Tick::Ready);
+        }
+        .map(|_| Tick::Ready);
         let mut panes = iced::widget::row![
             crate::ui::motion::resize(
                 sidebar,
@@ -879,7 +917,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
             let panel = crate::ui::side_panel::view(
                 &state.settings.extensions,
                 &state.panel,
-                false,
+                state.step == 39,
                 None,
                 jiff::civil::Weekday::Monday,
                 crate::ui::side_panel::Sources {

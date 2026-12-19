@@ -41,38 +41,31 @@ pub fn count_badge<'a, M: 'a>(count: i64) -> Element<'a, M> {
     .into()
 }
 
-/// Mail columns keep the full drag target but meet without a stroke, even on hover.
+/// The handle extends the pane it belongs to. Draw only the edge facing its neighbour.
 pub(crate) fn pane_separator<'a, M: 'a>(
     divider: crate::app::Divider,
     highlighted: bool,
 ) -> Element<'a, M> {
-    let content: Element<'a, M> = if divider == crate::app::Divider::Extensions {
-        let stroke = if highlighted {
-            theme::RuleClass::ResizeHandle
-        } else {
-            theme::RuleClass::Subtle
-        };
-        rule::vertical(crate::ui::layout::SEPARATOR_STROKE)
-            .style(stroke.style())
-            .into()
+    use crate::app::Divider;
+    let stroke = if highlighted {
+        theme::RuleClass::ResizeHandle
     } else {
-        Space::new().into()
+        theme::RuleClass::Subtle
     };
-    container(content)
-        // Centering an odd stroke in an even hit area blurs it across two pixels at 1x.
-        .padding(iced::Padding {
-            left: ((crate::app::DIVIDER_WIDTH - crate::ui::layout::SEPARATOR_STROKE) / 2.0).floor(),
-            ..Default::default()
-        })
+    container(rule::vertical(crate::ui::layout::SEPARATOR_STROKE).style(stroke.style()))
         .width(crate::app::DIVIDER_WIDTH)
         .height(Length::Fill)
+        .align_x(match divider {
+            Divider::Sidebar | Divider::ThreadList => Alignment::End,
+            Divider::Extensions => Alignment::Start,
+        })
         .style(move |palette| {
             if !theme::azur::active(palette) {
                 theme::ContainerClass::Canvas.style()(palette)
-            } else if divider == crate::app::Divider::ThreadList {
-                theme::azur::reader(palette)
-            } else {
+            } else if divider == Divider::Sidebar {
                 theme::azur::rail(palette)
+            } else {
+                theme::azur::reader(palette)
             }
         })
         .into()
