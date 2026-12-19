@@ -216,10 +216,10 @@ fn sender_match(idx: usize) -> String {
     format!(
         "(m.from_address LIKE '%' || ?{idx} || '%' \
          OR m.from_name LIKE '%' || ?{idx} || '%' \
-         OR EXISTS (\
-           SELECT 1 FROM contacts c \
-           WHERE c.display_name LIKE '%' || ?{idx} || '%' \
-             AND (m.from_address = c.email OR m.from_address = c.email2)))"
+         OR m.from_address IN (\
+           SELECT email FROM contacts WHERE display_name LIKE '%' || ?{idx} || '%' \
+           UNION ALL SELECT email2 FROM contacts WHERE email2 IS NOT NULL \
+             AND display_name LIKE '%' || ?{idx} || '%'))"
     )
 }
 
@@ -257,15 +257,17 @@ fn build_to_clause(ctx: &mut QueryContext, parsed: &ParsedQuery) {
     ctx.msg_clauses.push(format!("({})", parts.join(" OR ")));
 }
 
+// Filter contacts once per term, before comparing their addresses against
+// each message. Recipient fields can contain several addresses, unlike From.
 fn recipient_match(idx: usize) -> String {
     format!(
         "(m.to_addresses LIKE '%' || ?{idx} || '%' \
          OR m.cc_addresses LIKE '%' || ?{idx} || '%' \
          OR m.bcc_addresses LIKE '%' || ?{idx} || '%' \
          OR EXISTS (\
-           SELECT 1 FROM contacts c \
-           WHERE c.display_name LIKE '%' || ?{idx} || '%' \
-             AND (m.to_addresses LIKE '%' || c.email || '%' \
+           WITH matching AS MATERIALIZED (\
+             SELECT email, email2 FROM contacts WHERE display_name LIKE '%' || ?{idx} || '%') \
+           SELECT 1 FROM matching c WHERE (m.to_addresses LIKE '%' || c.email || '%' \
                OR m.cc_addresses LIKE '%' || c.email || '%' \
                OR m.bcc_addresses LIKE '%' || c.email || '%' \
                OR (c.email2 IS NOT NULL AND (\
@@ -933,6 +935,39 @@ mod tests {
             .expect("query");
         assert_eq!(threads.len(), 1);
         assert_eq!(threads[0].account_id, "acc1");
+    }
+
+    #[test]
+    fn address_expansion_keeps_secondary_addresses_and_account_scope() {
+        let conn = setup_test_db();
+        conn.execute_batch(
+            "UPDATE threads SET last_message_at = 1000 WHERE id = 't1';
+             UPDATE threads SET last_message_at = 2000 WHERE id = 't2';
+             INSERT INTO contacts(id, email, email2, display_name) VALUES
+             ('c3','other@example.org','sender@example.com','Team'),
+             ('c4','another@example.org','bob@personal.com','Team');",
+        )
+        .expect("seed alternate addresses");
+        let ids = |query: &str, scope: &AccountScope| {
+            query_threads_read(
+                &ReadConn::from_raw(&conn),
+                &parse_query(query),
+                scope,
+                None,
+                None,
+            )
+            .expect("search")
+            .into_iter()
+            .map(|thread| thread.id)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(ids("from:team", &AccountScope::All), ["t1"]);
+        assert_eq!(ids("to:team", &AccountScope::All), ["t2"]);
+        assert_eq!(ids("with:team", &AccountScope::All), ["t2", "t1"]);
+        assert_eq!(
+            ids("with:team", &AccountScope::Single("acc1".into())),
+            ["t1"]
+        );
     }
 
     // -- with: operator --
