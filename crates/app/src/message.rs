@@ -460,8 +460,11 @@ pub enum Message {
     SearchExecute,
     SearchCompleted(crate::handlers::search::SearchExecutionResult),
     /// The server search for a person ended: how many older messages it
-    /// stored, keyed by the address searched.
-    ServerSearchDone(String, Result<usize, String>),
+    /// stored, keyed by mailbox and address.
+    ServerSearchDone(
+        crate::handlers::search::ServerSearchKey,
+        Result<usize, String>,
+    ),
     SearchClear,
     FocusSearchBar,
     SearchBlur,

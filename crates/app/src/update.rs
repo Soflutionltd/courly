@@ -947,13 +947,11 @@ impl ReadyApp {
             Message::SearchQueryChanged(query) => self.handle_search_query_changed(query),
             Message::SearchExecute => self.handle_search_execute(),
             Message::SearchCompleted(result) => self.handle_search_completed(result),
-            Message::ServerSearchDone(address, result) => {
-                self.handle_server_search_done(&address, result)
-            }
+            Message::ServerSearchDone(key, result) => self.handle_server_search_done(&key, result),
             Message::SearchClear => self.handle_search_clear(),
             Message::FocusSearchBar => self.handle_focus_search_bar(),
             Message::SearchBlur => {
-                self.thread_list.typeahead.visible = false;
+                self.close_search_menus();
                 // Focus a non-existent widget to remove focus from the search bar.
                 // iced ignores focus operations on unknown IDs, but the act of
                 // issuing any focus operation clears the current focus.

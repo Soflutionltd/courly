@@ -21,6 +21,7 @@ pub enum SearchSuggestMessage {
     /// The typing pause: look up people for the query.
     Refresh,
     Loaded {
+        generation: rtsk::generation::GenerationToken<rtsk::generation::Typeahead>,
         query: String,
         contacts: Vec<TypeaheadItem>,
     },

@@ -15,10 +15,7 @@ use rtsk::db::types::AccountScope;
 use rtsk::scope::ViewScope;
 use types::{SidebarSelection, SystemFolder};
 
-/// Pause after which the list and the suggestions refresh when the search
-/// does not run on the key itself: an operator value being typed, undo and
-/// redo. The deadline is polled every 50 ms, so results land 100 to 150 ms
-/// after the last key.
+/// Coalesce rapid keystrokes before starting database and index work.
 const SEARCH_TYPING_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
 
 #[derive(Debug, Clone)]
@@ -138,12 +135,7 @@ pub(crate) enum SearchFreshness {
     Snapshot(rtsk::generation::GenerationToken<rtsk::generation::Nav>),
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct ServerSearch {
-    pub(crate) address: String,
-    pub(crate) account_id: Option<String>,
-    pub(crate) status: ServerSearchStatus,
-}
+pub(crate) type ServerSearchKey = (Option<String>, String);
 
 #[derive(Debug, Clone)]
 pub struct SearchExecutionResult {
@@ -331,6 +323,16 @@ impl ReadyApp {
 
     #[allow(clippy::needless_pass_by_value)]
     pub(crate) fn dispatch_resolved_search(&mut self, resolved: ResolvedSearch) -> Task<Message> {
+        if !matches!(resolved.intent, SearchIntent::AdHoc { .. }) {
+            // A saved search replaces both the typed address and its pending work.
+            self.search_sender = None;
+            self.search_debounce_deadline = None;
+            self.pending_search = None;
+            self.close_search_menus();
+            let _ = self.search_generation.next();
+        }
+        self.thread_list.awaiting_results = self.thread_list.threads.is_empty();
+        self.show_server_search_status();
         // Pre-boot race: SearchReadState::init is still in flight. Stash the
         // resolved intent so SearchStateReady can replay it once init lands,
         // rather than letting the search pipeline fall through to the SQL
@@ -423,7 +425,6 @@ impl ReadyApp {
         self.reset_view_state();
         self.pending_search = None;
         self.close_search_menus();
-        let _ = self.thread_list.typeahead.generation.next();
         self.thread_list.set_threads(Vec::new());
         self.record_search_restore_origin();
         self.thread_list.mode = ThreadListMode::Search;
@@ -451,19 +452,32 @@ impl ReadyApp {
 
     fn update_search_text(&mut self, query: String) -> Task<Message> {
         self.search_scope.touch_activity(iced::time::Instant::now());
+        let pasted = query.chars().count() > self.search_query.text().chars().count() + 1;
         self.search_query.set_text(query);
+        self.search_text_edited(pasted)
+    }
+
+    pub(crate) fn search_text_edited(&mut self, pasted: bool) -> Task<Message> {
+        self.close_search_menus();
+        // Reject older results even during the pause before the next search.
+        let _ = self.search_generation.next();
+        self.pending_search = None;
+        self.thread_list.awaiting_results = false;
         self.thread_list.search_query = self.search_query.text().to_string();
         if self.search_query.text().trim().is_empty() {
             self.search_debounce_deadline = None;
-            self.close_search_menus();
             if self.search_sender.is_some() {
                 return self.handle_search_execute();
             }
             if self.thread_list.mode == ThreadListMode::Search {
                 let _ = self.nav_generation.next();
-                let _ = self.search_generation.next();
-                return self.restore_folder_view();
+                // Editing back to an empty field must preserve undo and redo.
+                let input = std::mem::take(&mut self.search_query);
+                let restore = self.restore_folder_view();
+                self.search_query = input;
+                return restore;
             }
+            return Task::none();
         }
 
         // Trigger typeahead based on cursor context (assume cursor at end)
@@ -482,17 +496,15 @@ impl ReadyApp {
                     Some(iced::time::Instant::now() + SEARCH_TYPING_PAUSE);
                 return self.dispatch_typeahead_query(&operator, &partial_value);
             }
-            _ => {
-                self.thread_list.typeahead.visible = false;
-            }
+            _ => {}
         }
-        if text.trim().is_empty() {
-            return Task::none();
+        if pasted {
+            return self.refresh_search_suggestions();
         }
-        // Plain words search on every key: a search is cheap enough that
-        // waiting for a pause would be most of what the user feels, and a
-        // result that lands after a newer key is dropped by its generation.
-        self.refresh_search_suggestions()
+        self.thread_list.awaiting_results =
+            self.thread_list.mode == ThreadListMode::Search && self.thread_list.threads.is_empty();
+        self.search_debounce_deadline = Some(iced::time::Instant::now() + SEARCH_TYPING_PAUSE);
+        Task::none()
     }
 
     /// The scope the title-bar search covers.
@@ -827,11 +839,24 @@ impl ReadyApp {
 
     pub(crate) fn handle_search_suggest(&mut self, message: SearchSuggestMessage) -> Task<Message> {
         match message {
-            SearchSuggestMessage::Refresh => self.refresh_search_suggestions(),
+            SearchSuggestMessage::Refresh => {
+                if self
+                    .search_debounce_deadline
+                    .is_some_and(|deadline| iced::time::Instant::now() >= deadline)
+                {
+                    self.refresh_search_suggestions()
+                } else {
+                    Task::none()
+                }
+            }
             SearchSuggestMessage::Loaded {
+                generation,
                 query,
                 mut contacts,
             } => {
+                if !self.thread_list.typeahead.generation.is_current(generation) {
+                    return Task::none();
+                }
                 contacts.retain(|contact| !self.hidden_addresses.hides(&contact.insert_value));
                 let current = self.search_query.text().to_string();
                 if !self.thread_list.typeahead.visible {
@@ -1007,9 +1032,9 @@ impl ReadyApp {
         )
     }
 
-    fn close_search_menus(&mut self) {
+    pub(crate) fn close_search_menus(&mut self) {
+        self.thread_list.typeahead.close();
         self.search_suggest.close();
-        self.thread_list.typeahead.visible = false;
     }
 
     /// Runs on each typing pause: the list shows the results at once, and
@@ -1024,17 +1049,22 @@ impl ReadyApp {
         }
         let live = self.run_live_search();
         let db = Arc::clone(&self.db);
+        let generation = self.thread_list.typeahead.generation.next();
         let suggestions = Task::perform(
             async move {
                 let contacts = db.search_contacts_for_typeahead(query.clone()).await;
                 (query, contacts)
             },
-            |(query, contacts)| {
+            move |(query, contacts)| {
                 let contacts = contacts.unwrap_or_else(|e| {
                     log::warn!("search suggestions: people lookup failed: {e}");
                     Vec::new()
                 });
-                Message::SearchSuggest(SearchSuggestMessage::Loaded { query, contacts })
+                Message::SearchSuggest(SearchSuggestMessage::Loaded {
+                    generation,
+                    query,
+                    contacts,
+                })
             },
         );
         Task::batch([live, suggestions])
@@ -1104,7 +1134,6 @@ impl ReadyApp {
         // person's mail: it empties now and fills when their mail is found.
         self.thread_list.set_threads(Vec::new());
         self.thread_list.mode = ThreadListMode::Search;
-        self.thread_list.awaiting_results = true;
         Task::batch([
             self.handle_search_execute(),
             self.handle_focus_search_bar(),
@@ -1201,38 +1230,44 @@ impl ReadyApp {
         )
     }
 
-    /// Ask the Microsoft server for the person's mail older than the local
-    /// window, once per person and scope in a session.
-    fn start_server_search(&mut self, address: String) -> Task<Message> {
-        if !address.contains('@') {
-            return Task::none();
-        }
+    fn server_search_key(&self, address: &str) -> ServerSearchKey {
         let account_id = match self.search_target().0 {
             ViewScope::Account(id) => Some(id),
             _ => None,
         };
+        (account_id, address.to_lowercase())
+    }
+
+    /// Keep in-flight lookups separate when switching people or mailboxes.
+    fn start_server_search(&mut self, address: String) -> Task<Message> {
+        if !address.contains('@') {
+            return Task::none();
+        }
         let Some(client) = self.service_client.as_ref().cloned() else {
             log::warn!("sync.server_search: no ServiceClient yet; searching local mail only");
             return Task::none();
         };
         const MAX_SERVER_SEARCHED: usize = 512;
-        let key = (account_id.clone(), address.to_lowercase());
-        if self.server_searched.contains(&key) {
+        let key = self.server_search_key(&address);
+        if matches!(
+            self.server_searches.get(&key),
+            Some(ServerSearchStatus::Idle | ServerSearchStatus::Running)
+        ) {
             return Task::none();
         }
-        if self.server_searched.len() >= MAX_SERVER_SEARCHED
-            && let Some(evict) = self.server_searched.iter().next().cloned()
+        if self.server_searches.len() >= MAX_SERVER_SEARCHED
+            && let Some(evict) = self
+                .server_searches
+                .iter()
+                .find(|(_, status)| **status != ServerSearchStatus::Running)
+                .map(|(key, _)| key.clone())
         {
-            self.server_searched.remove(&evict);
+            self.server_searches.remove(&evict);
         }
-        self.server_searched.insert(key);
-        self.server_search = Some(ServerSearch {
-            address: address.clone(),
-            account_id: account_id.clone(),
-            status: ServerSearchStatus::Running,
-        });
+        self.server_searches
+            .insert(key.clone(), ServerSearchStatus::Running);
         self.show_server_search_status();
-        let reply_address = address.clone();
+        let account_id = key.0.clone();
         Task::perform(
             async move {
                 client
@@ -1241,53 +1276,47 @@ impl ReadyApp {
                     .map(|ack| ack.fetched)
                     .map_err(|error| error.to_string())
             },
-            move |result| Message::ServerSearchDone(reply_address.clone(), result),
+            move |result| Message::ServerSearchDone(key.clone(), result),
         )
     }
 
     pub(crate) fn handle_server_search_done(
         &mut self,
-        address: &str,
+        key: &ServerSearchKey,
         result: Result<usize, String>,
     ) -> Task<Message> {
-        let Some(search) = self
-            .server_search
-            .as_mut()
-            .filter(|search| search.address == address)
-        else {
+        let Some(status) = self.server_searches.get_mut(key) else {
             return Task::none();
         };
-        let refresh = match result {
-            Ok(fetched) => {
-                self.server_search = None;
-                fetched > 0
-            }
-            Err(error) => {
-                log::warn!("sync.server_search for {address} failed: {error}");
-                search.status = ServerSearchStatus::Failed;
-                let key = (search.account_id.clone(), address.to_lowercase());
-                self.server_searched.remove(&key);
-                false
-            }
+        *status = if result.is_ok() {
+            ServerSearchStatus::Idle
+        } else {
+            log::warn!("sync.server_search failed");
+            ServerSearchStatus::Failed
         };
+        if !self
+            .search_sender
+            .as_deref()
+            .is_some_and(|address| self.server_search_key(address) == *key)
+        {
+            return Task::none();
+        }
         self.show_server_search_status();
-        if refresh
+        if result.is_ok_and(|fetched| fetched > 0)
             && self.thread_list.mode == ThreadListMode::Search
-            && self.search_sender.as_deref() == Some(address)
         {
             return self.search_without_saving(true);
         }
         Task::none()
     }
 
-    /// The server search note under the results, for the person in the pill.
     fn show_server_search_status(&mut self) {
-        self.thread_list.server_search = match &self.server_search {
-            Some(search) if self.search_sender.as_deref() == Some(search.address.as_str()) => {
-                search.status
-            }
-            _ => ServerSearchStatus::Idle,
-        };
+        self.thread_list.server_search = self
+            .search_sender
+            .as_deref()
+            .and_then(|address| self.server_searches.get(&self.server_search_key(address)))
+            .copied()
+            .unwrap_or(ServerSearchStatus::Idle);
     }
 
     fn apply_search_pinned_state(
@@ -1344,24 +1373,7 @@ impl ReadyApp {
         }
     }
 
-    pub(crate) fn apply_search_debounce(&mut self) -> Task<Message> {
-        if self.search_query.text().trim().is_empty() {
-            self.search_debounce_deadline = None;
-        } else {
-            self.search_debounce_deadline = Some(iced::time::Instant::now() + SEARCH_TYPING_PAUSE);
-        }
-        Task::none()
-    }
-
     pub(crate) fn handle_search_clear(&mut self) -> Task<Message> {
-        self.sidebar.active_pinned_search = None;
-        self.editing_pinned_search = None;
-        self.search_sender = None;
-        self.search_query.reset(String::new());
-        self.thread_list.search_query.clear();
-        self.search_debounce_deadline = None;
-        self.close_search_menus();
-        let _ = self.search_generation.next();
         self.restore_folder_view()
     }
 
@@ -1520,13 +1532,8 @@ impl ReadyApp {
                 format!("{} ", item.insert_value)
             };
             let new_query = format!("{}{}{}", &query[..value_start], value, &query[value_end..]);
-            self.search_query.set_text(new_query.clone());
-            self.thread_list.search_query = new_query;
-            self.thread_list.typeahead.visible = false;
-
-            // Trigger search execution with the new query
-            self.search_debounce_deadline =
-                Some(iced::time::Instant::now() + std::time::Duration::from_millis(50));
+            self.search_query.set_text(new_query);
+            return self.search_text_edited(true);
         }
         Task::none()
     }
@@ -1654,12 +1661,16 @@ impl ReadyApp {
 
     /// Clear all search-related state without restoring pre-search threads.
     pub(crate) fn clear_search_state(&mut self) {
+        self.close_search_menus();
         self.search_scope.finish_filter(iced::time::Instant::now());
         self.search_sender = None;
+        self.pending_search = None;
         self.search_query.reset(String::new());
         self.thread_list.search_query.clear();
         self.search_debounce_deadline = None;
         let _ = self.search_generation.next();
+        self.thread_list.awaiting_results = false;
+        self.thread_list.server_search = ServerSearchStatus::Idle;
         self.thread_list.mode = ThreadListMode::Scope;
         self.was_in_scope_view = false;
     }
@@ -1671,16 +1682,11 @@ impl ReadyApp {
     /// This avoids the O(n) clone on every search entry and ensures the
     /// thread list reflects any changes that happened during the search.
     pub(crate) fn restore_folder_view(&mut self) -> Task<Message> {
-        self.search_scope.finish_filter(iced::time::Instant::now());
-        self.pending_search = None;
-        self.thread_list.mode = ThreadListMode::Scope;
-        self.search_sender = None;
-        self.search_query.reset(String::new());
-        self.thread_list.search_query.clear();
+        let reload = self.was_in_scope_view;
+        self.clear_search_state();
         self.clear_pinned_search_context();
         self.clear_thread_selection();
-        if self.was_in_scope_view {
-            self.was_in_scope_view = false;
+        if reload {
             let token = self.nav_generation.next();
             return self.load_threads_for_current_view(token);
         }

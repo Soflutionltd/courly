@@ -69,6 +69,15 @@ pub struct TypeaheadState {
     pub generation: rtsk::generation::GenerationCounter<rtsk::generation::Typeahead>,
 }
 
+impl TypeaheadState {
+    pub(crate) fn close(&mut self) {
+        let _ = self.generation.next();
+        self.visible = false;
+        self.selected = 0;
+        self.items.clear();
+    }
+}
+
 impl Default for TypeaheadState {
     fn default() -> Self {
         Self {
@@ -320,6 +329,26 @@ pub struct ThreadList {
 }
 
 impl ThreadList {
+    /// An empty local page is provisional until the provider and any
+    /// subsequent local refresh finish. Keep local hits visible throughout.
+    fn empty_search_status(&self) -> Option<String> {
+        if !self.threads.is_empty() {
+            return None;
+        }
+        if self.awaiting_results {
+            return Some(t!("main.search.loading").to_string());
+        }
+        match (&self.mode, self.server_search) {
+            (ThreadListMode::Search, ServerSearchStatus::Running) => {
+                Some(t!("main.search.server_running").to_string())
+            }
+            (ThreadListMode::Search, ServerSearchStatus::Failed) => {
+                Some(t!("main.search.server_failed").to_string())
+            }
+            _ => None,
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             threads: Vec::new(),
@@ -1125,9 +1154,11 @@ impl Component for ThreadList {
 
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     fn view(&self) -> Element<'_, ThreadListMessage> {
-        let header = thread_list_header(self);
+        let status = self.empty_search_status();
+        let waiting = status.is_some();
+        let header = thread_list_header(self, status);
 
-        let body: Element<'_, ThreadListMessage> = if self.awaiting_results {
+        let body: Element<'_, ThreadListMessage> = if waiting {
             Space::new().width(Length::Fill).height(Length::Fill).into()
         } else if self.threads.is_empty() {
             let (title, subtitle) = match self.mode {
@@ -1155,7 +1186,10 @@ impl Component for ThreadList {
 
 // ── View helpers ────────────────────────────────────────
 
-fn thread_list_header<'a>(state: &'a ThreadList) -> Element<'a, ThreadListMessage> {
+fn thread_list_header<'a>(
+    state: &'a ThreadList,
+    status: Option<String>,
+) -> Element<'a, ThreadListMessage> {
     let folder_name = state.folder_name.as_str();
     let scope_name = state.scope_name.as_str();
     let mode = &state.mode;
@@ -1248,10 +1282,13 @@ fn thread_list_header<'a>(state: &'a ThreadList) -> Element<'a, ThreadListMessag
             .align_y(iced::Alignment::Center)
             .into(),
             ThreadListMode::Search => {
-                let results_text = text(if thread_count == 1 {
-                    t!("main.search.results_one", count = thread_count)
+                let show_note = status.is_none();
+                let results_text = text(if let Some(status) = status {
+                    status
+                } else if thread_count == 1 {
+                    t!("main.search.results_one", count = thread_count).to_string()
                 } else {
-                    t!("main.search.results_other", count = thread_count)
+                    t!("main.search.results_other", count = thread_count).to_string()
                 })
                 .size(TEXT_SM)
                 .style(theme::TextClass::Tertiary.style());
@@ -1262,9 +1299,9 @@ fn thread_list_header<'a>(state: &'a ThreadList) -> Element<'a, ThreadListMessag
                     ServerSearchStatus::Failed => Some(t!("main.search.server_failed")),
                 };
                 let mut header = row![results_text].spacing(SPACE_XS);
-                if let Some(note) = server_note {
+                if show_note && let Some(note) = server_note {
                     header = header.push(
-                        text(note)
+                        text(format!("· {note}"))
                             .size(TEXT_SM)
                             .style(theme::TextClass::Tertiary.style()),
                     );
@@ -1598,6 +1635,46 @@ mod tests {
         let (_, event) = threads.update(ThreadListMessage::ToggleConversation(1));
         assert_eq!(event, None);
         assert!(threads.unfolded_conversations().is_empty());
+    }
+
+    #[test]
+    fn late_operator_suggestions_cannot_block_a_new_plain_search() {
+        let mut threads = ThreadList::new();
+        let old = threads.typeahead.generation.next();
+        threads.typeahead.close();
+        let suggestion = TypeaheadItem {
+            label: "Previous".into(),
+            detail: None,
+            insert_value: "previous@example.org".into(),
+            origins: Default::default(),
+        };
+        let _ = threads.update(ThreadListMessage::TypeaheadItemsLoaded(
+            old,
+            vec![suggestion],
+        ));
+        assert!(!threads.typeahead.visible);
+        assert!(threads.typeahead.items.is_empty());
+    }
+
+    #[test]
+    fn search_shows_no_results_only_after_both_sources_finish() {
+        let mut threads = ThreadList::new();
+        threads.mode = ThreadListMode::Search;
+        threads.awaiting_results = true;
+        assert!(threads.empty_search_status().is_some());
+        threads.server_search = ServerSearchStatus::Running;
+        threads.set_threads(Vec::new());
+        assert!(threads.empty_search_status().is_some());
+        threads.set_threads(list(&["local"]));
+        assert!(threads.empty_search_status().is_none());
+        threads.set_threads(Vec::new());
+        threads.server_search = ServerSearchStatus::Failed;
+        assert!(threads.empty_search_status().is_some());
+        threads.server_search = ServerSearchStatus::Idle;
+        threads.awaiting_results = true;
+        assert!(threads.empty_search_status().is_some());
+        threads.set_threads(Vec::new());
+        assert!(threads.empty_search_status().is_none());
     }
 
     #[test]

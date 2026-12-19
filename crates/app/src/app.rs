@@ -261,11 +261,11 @@ pub struct ReadyApp {
     pub(crate) expiring_domains: std::collections::BTreeMap<String, i64>,
     /// When the registries were last asked about those domains.
     pub(crate) domains_checked_at: Option<std::time::Instant>,
-    /// People (with the account searched, `None` for all) whose older mail
-    /// was already asked of the server this session.
-    pub(crate) server_searched: std::collections::HashSet<(Option<String>, String)>,
-    /// The server search running or failed for the latest person picked.
-    pub(crate) server_search: Option<crate::handlers::search::ServerSearch>,
+    /// In-flight and completed lookups, keyed by mailbox and address.
+    pub(crate) server_searches: std::collections::HashMap<
+        crate::handlers::search::ServerSearchKey,
+        crate::ui::thread_list::ServerSearchStatus,
+    >,
     pub(crate) search_debounce_deadline: Option<iced::time::Instant>,
     /// Whether the user was in a sidebar-scoped view before entering search.
     /// When search is cleared, threads are reloaded from the current
@@ -644,8 +644,7 @@ impl ReadyApp {
             hidden_addresses: crate::hidden_addresses::HiddenAddresses::default(),
             expiring_domains: std::collections::BTreeMap::new(),
             domains_checked_at: None,
-            server_searched: std::collections::HashSet::new(),
-            server_search: None,
+            server_searches: std::collections::HashMap::new(),
             search_debounce_deadline: None,
             was_in_scope_view: false,
             search_history: Vec::new(),

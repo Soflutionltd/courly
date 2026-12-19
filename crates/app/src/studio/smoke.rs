@@ -388,6 +388,9 @@ const SCREENS: &[&str] = &[
     "panel-small",
     "panel-minimum",
     "panel-wide",
+    "search-local",
+    "search-provider",
+    "search-empty",
 ];
 
 fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
@@ -668,6 +671,16 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                         Some("confirmation.commandes@example.com".into());
                 }
                 30..=34 => {}
+                35 => {
+                    state.panel.set_open(false);
+                    let (list, reader) = &mut state.mail;
+                    list.mode = crate::ui::thread_list::ThreadListMode::Search;
+                    list.search_covers_all = true;
+                    list.server_search = crate::ui::thread_list::ServerSearchStatus::Running;
+                    reader.set_thread(None);
+                }
+                36 => state.mail.0.set_threads(Vec::new()),
+                37 => state.mail.0.server_search = crate::ui::thread_list::ServerSearchStatus::Idle,
                 18 => {
                     state
                         .toolbar
@@ -695,12 +708,19 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
     let search = search_scope::field(
         scope,
         None,
-        iced::widget::text_input("Rechercher", "")
-            .size(crate::ui::layout::TEXT_MD)
-            .padding(crate::ui::layout::PAD_INPUT)
-            .style(crate::ui::theme::TextInputClass::TitleSearch.style())
-            .on_input(|_| Message::SearchClear)
-            .into(),
+        iced::widget::text_input(
+            "Rechercher",
+            if state.step >= 36 {
+                "sender@example.org"
+            } else {
+                ""
+            },
+        )
+        .size(crate::ui::layout::TEXT_MD)
+        .padding(crate::ui::layout::PAD_INPUT)
+        .style(crate::ui::theme::TextInputClass::TitleSearch.style())
+        .on_input(|_| Message::SearchClear)
+        .into(),
         false,
     );
     let extensions = state.step == 16;

@@ -321,18 +321,14 @@ impl ReadyApp {
                 crate::ui::search_suggest::SearchSuggestMessage::FieldPressed,
             )),
             ThreadListEvent::SearchUndo => {
-                if let Some(text) = self.search_query.undo() {
-                    let query = text.to_owned();
-                    self.thread_list.search_query.clone_from(&query);
-                    return self.apply_search_debounce();
+                if self.search_query.undo().is_some() {
+                    return self.search_text_edited(false);
                 }
                 Task::none()
             }
             ThreadListEvent::SearchRedo => {
-                if let Some(text) = self.search_query.redo() {
-                    let query = text.to_owned();
-                    self.thread_list.search_query.clone_from(&query);
-                    return self.apply_search_debounce();
+                if self.search_query.redo().is_some() {
+                    return self.search_text_edited(false);
                 }
                 Task::none()
             }
