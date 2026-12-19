@@ -85,8 +85,6 @@ pub struct ReadyApp {
     pub(crate) mode: appearance::Mode,
     pub(crate) app_mode: AppMode,
     pub(crate) calendar: CalendarState,
-    pub(crate) sidebar_width: f32,
-    pub(crate) thread_list_width: f32,
     pub(crate) dragging: Option<Divider>,
     pub(crate) hovered_divider: Option<Divider>,
     pub(crate) side_panel: crate::ui::side_panel::SidePanel,
@@ -570,8 +568,6 @@ impl ReadyApp {
             mode: appearance::Mode::Dark,
             app_mode: AppMode::Mail,
             calendar: CalendarState::with_default_view(calendar_default_view),
-            sidebar_width: window.sidebar_width,
-            thread_list_width: window.thread_list_width,
             dragging: None,
             hovered_divider: None,
             side_panel: crate::ui::side_panel::SidePanel::new(
@@ -1232,7 +1228,6 @@ impl App {
                 let density = crate::ui::layout::Density::from_setting(&ready.settings.density);
                 ready.sidebar.density = density;
                 ready.thread_list.density = density;
-                ready.sidebar_width = ready.sidebar_width.max(density.sidebar_min_width());
                 #[cfg(target_os = "macos")]
                 ready.refresh_menu_bar();
                 // Whatever loaded the list (a folder, a search), its

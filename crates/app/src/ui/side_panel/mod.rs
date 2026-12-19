@@ -48,7 +48,6 @@ pub struct SidePanel {
     pub catalog_view: library::Browser,
     pub workspace: Option<String>,
     pub studio: crate::studio::Studio,
-    pub(crate) previous_widths: Option<(f32, f32)>,
     pub(crate) slide: crate::ui::motion::Motion<()>,
     pub open: bool,
     pub module: Module,
@@ -69,26 +68,11 @@ impl SidePanel {
             catalog_view: Default::default(),
             workspace: None,
             studio: Default::default(),
-            previous_widths: None,
             slide: Default::default(),
             open,
             module,
             my_day: my_day::MyDay::new(jiff::Zoned::now().date()),
             templates: templates::Templates::default(),
-        }
-    }
-
-    /// Remember the real widths before the clamp. When reversing mid-slide
-    /// the destination is exactly the previous starting point.
-    pub(crate) fn toggle_widths(&mut self, open: bool, current: (f32, f32)) -> (f32, f32) {
-        if open == self.open {
-            return current;
-        }
-        let previous = self.previous_widths.replace(current);
-        if open {
-            current
-        } else {
-            previous.unwrap_or(current)
         }
     }
 
@@ -335,20 +319,6 @@ pub fn view<'a>(
             .height(Length::Fill)
             .style(crate::ui::theme::azur::reader),
     )
-}
-
-#[test]
-fn reversing_a_clamped_panel_restores_the_original_columns() {
-    let mut panel = SidePanel::new(false, Module::MyDay);
-    let initial = (260., 468.);
-    let clamped = (220., 350.);
-    assert_eq!(panel.toggle_widths(true, initial), initial);
-    panel.open = true;
-    assert_eq!(panel.toggle_widths(true, clamped), clamped);
-    assert_eq!(panel.toggle_widths(false, clamped), initial);
-    assert_eq!(panel.previous_widths, Some(clamped));
-    panel.previous_widths = None;
-    assert_eq!(panel.toggle_widths(false, clamped), clamped);
 }
 
 #[test]

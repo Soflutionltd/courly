@@ -16,6 +16,7 @@ pub mod invite_card;
 pub mod label_paint;
 pub mod layout;
 pub mod mail_body;
+pub(crate) mod mail_layout;
 pub mod mail_selection;
 pub mod modal_overlay;
 pub(crate) mod motion;

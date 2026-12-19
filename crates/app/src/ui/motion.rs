@@ -21,6 +21,7 @@ fn reduced() -> bool {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Slide {
     started: Instant,
+    sampled: Instant,
     from: f32,
     open: bool,
     duration: Duration,
@@ -36,6 +37,7 @@ impl Slide {
         let duration = (if open { OPEN } else { CLOSE }).mul_f32(distance);
         (!duration.is_zero()).then_some(Self {
             started: now,
+            sampled: now,
             from,
             open,
             duration,
@@ -93,30 +95,70 @@ impl<K: PartialEq> Motion<K> {
     }
 
     pub(crate) fn current(&self) -> Option<(&K, Slide)> {
-        self.0
-            .as_ref()
-            .and_then(|(key, slide)| slide.running(Instant::now()).then_some((key, *slide)))
+        let now = Instant::now();
+        let (key, slide) = self.0.as_ref()?;
+        slide.running(now).then_some((
+            key,
+            Slide {
+                sampled: now,
+                ..*slide
+            },
+        ))
     }
 }
 
-/// Match Container's tree structure at rest and in flight so focus, scroll
-/// position and button presses survive the last frame.
+/// Maintain the same widget tree through the last animation frame.
 pub(crate) fn resize<'a, M: 'a>(
     content: Element<'a, M>,
     slide: Option<Slide>,
     open: bool,
-    closed_width: f32,
-    open_width: f32,
+    plan: super::mail_layout::MailLayout,
+    divider: crate::app::Divider,
 ) -> Element<'a, M> {
-    if let Some(slide) = slide
-        && (closed_width - open_width).abs() > f32::EPSILON
-    {
-        return Reveal::wrap(content, slide, Axis::Resize(closed_width, open_width));
+    let select = |columns: super::mail_layout::Columns| match divider {
+        crate::app::Divider::Sidebar => columns.sidebar,
+        _ => columns.list,
+    };
+    let animated = slide.filter(|_| select(plan.settled(false)) > select(plan.settled(true)));
+    Element::new(Reveal {
+        content,
+        slide: animated,
+        axis: Axis::Resize(plan, divider, open),
+    })
+}
+
+/// Once the columns reach their minimum widths, keep the reader and
+/// panel in view. Scrolling left still reaches the list and folders.
+pub(crate) fn workspace<'a, M: 'a>(
+    content: Element<'a, M>,
+    slide: Option<Slide>,
+    open: bool,
+    plan: super::mail_layout::MailLayout,
+) -> Element<'a, M> {
+    if !plan.needs_scroll() {
+        return content;
     }
-    iced::widget::container(content)
-        .width(if open { open_width } else { closed_width })
+    let body = Element::new(Reveal {
+        content,
+        slide,
+        axis: Axis::Workspace(plan, open),
+    });
+    iced::widget::scrollable(body)
+        .horizontal()
+        .anchor_right()
+        .width(Length::Fill)
         .height(Length::Fill)
         .into()
+}
+
+/// Keep the rendered tiles, text selection and links in the same coordinate
+/// system until the new HTML layout is ready. Only the viewport changes.
+pub(crate) fn page<'a, M: 'a>(content: Element<'a, M>, width: f32) -> Element<'a, M> {
+    Element::new(Reveal {
+        content,
+        slide: None,
+        axis: Axis::Page(width),
+    })
 }
 
 pub(crate) fn panel<'a, M: 'a>(content: Element<'a, M>, slide: Option<Slide>) -> Element<'a, M> {
@@ -127,7 +169,9 @@ pub(crate) fn panel<'a, M: 'a>(content: Element<'a, M>, slide: Option<Slide>) ->
 }
 
 enum Axis {
-    Resize(f32, f32),
+    Resize(super::mail_layout::MailLayout, crate::app::Divider, bool),
+    Workspace(super::mail_layout::MailLayout, bool),
+    Page(f32),
     Horizontal,
     Vertical(f32),
 }
@@ -135,7 +179,7 @@ enum Axis {
 impl Axis {
     fn visible(&self, mut size: Size, fraction: f32) -> Size {
         match *self {
-            Self::Resize(_, _) => (),
+            Self::Resize(..) | Self::Workspace(..) | Self::Page(_) => (),
             Self::Horizontal => size.width = (size.width * fraction).round(),
             Self::Vertical(minimum) => {
                 let floor = minimum.min(size.height);
@@ -148,18 +192,16 @@ impl Axis {
 
 struct Reveal<'a, M> {
     content: Element<'a, M>,
-    slide: Slide,
+    slide: Option<Slide>,
     axis: Axis,
-    measured: Instant,
 }
 
 impl<'a, M: 'a> Reveal<'a, M> {
     fn wrap(content: Element<'a, M>, slide: Slide, axis: Axis) -> Element<'a, M> {
         Element::new(Self {
             content,
-            slide,
+            slide: Some(slide),
             axis,
-            measured: Instant::now(),
         })
     }
 }
@@ -167,8 +209,10 @@ impl<'a, M: 'a> Reveal<'a, M> {
 impl<M> Widget<M, Theme, Renderer> for Reveal<'_, M> {
     fn size(&self) -> Size<Length> {
         match self.axis {
-            Axis::Horizontal | Axis::Resize(_, _) => Size::new(Length::Shrink, Length::Fill),
-            Axis::Vertical(_) => Size::new(Length::Fill, Length::Shrink),
+            Axis::Horizontal | Axis::Resize(..) | Axis::Workspace(..) => {
+                Size::new(Length::Shrink, Length::Fill)
+            }
+            Axis::Page(_) | Axis::Vertical(_) => Size::new(Length::Fill, Length::Shrink),
         }
     }
 
@@ -185,11 +229,36 @@ impl<M> Widget<M, Theme, Renderer> for Reveal<'_, M> {
     }
 
     fn layout(&mut self, tree: &mut widget::Tree, renderer: &Renderer, limits: &layout::Limits) {
-        self.measured = Instant::now();
-        let fraction = self.slide.fraction(self.measured);
+        // Every column receives the same redraw timestamp. Never read the
+        // clock between laying out the folder tree, list and reader.
+        let fraction = self.slide.map_or(1., |slide| slide.fraction(slide.sampled));
+        let viewport = *limits;
         let limits = match self.axis {
-            Axis::Resize(closed, open) => {
-                limits.width((closed + (open - closed) * fraction).round())
+            Axis::Resize(plan, divider, open) => {
+                let columns = if self.slide.is_some() {
+                    plan.at(fraction)
+                } else {
+                    plan.settled(open)
+                };
+                limits.width(if divider == crate::app::Divider::Sidebar {
+                    columns.sidebar
+                } else {
+                    columns.list
+                })
+            }
+            Axis::Workspace(plan, open) => {
+                let position = if self.slide.is_some() || open {
+                    fraction
+                } else {
+                    0.
+                };
+                let width = plan.workspace_width(position);
+                layout::Limits::new(Size::ZERO, Size::new(width, limits.bounds().height))
+                    .width(width)
+            }
+            Axis::Page(width) => {
+                layout::Limits::new(Size::ZERO, Size::new(width, limits.bounds().height))
+                    .width(width)
             }
             _ => *limits,
         };
@@ -197,6 +266,11 @@ impl<M> Widget<M, Theme, Renderer> for Reveal<'_, M> {
             .as_widget_mut()
             .layout(&mut tree.children[0], renderer, &limits);
         tree.size = self.axis.visible(tree.children[0].size, fraction);
+        if matches!(self.axis, Axis::Page(_)) {
+            tree.size.width = viewport
+                .resolve(Length::Fill, Length::Shrink, tree.size)
+                .width;
+        }
     }
 
     fn update(
@@ -209,14 +283,17 @@ impl<M> Widget<M, Theme, Renderer> for Reveal<'_, M> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
-        if let Event::Window(window::Event::RedrawRequested(now)) = event {
-            let Some(next) = self.slide.next_frame(*now) else {
+        if let Some(slide) = &mut self.slide
+            && let Event::Window(window::Event::RedrawRequested(now)) = event
+        {
+            let Some(next) = slide.next_frame(*now) else {
                 // Drop the wrapper and any folded descendants in one final view.
                 shell.invalidate_widgets();
                 return;
             };
             // Iced can replay the same redraw after layout.
-            if *now > self.measured {
+            if *now > slide.sampled {
+                slide.sampled = *now;
                 shell.invalidate_layout();
             }
             shell.request_redraw_at(next);

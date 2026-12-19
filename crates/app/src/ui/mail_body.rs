@@ -551,6 +551,14 @@ impl HtmlBodyState {
             return false;
         }
         self.in_flight = None;
+        // A resize or reversed panel may already need another width.
+        // Never flash an obsolete render between the two layouts.
+        if self
+            .desired_width
+            .is_some_and(|width| (width - inputs.width).abs() >= 1.)
+        {
+            return true;
+        }
         // The links moved with the new layout, so the menu would point at nothing.
         self.link_menu = None;
         self.drop_selection();
@@ -564,9 +572,6 @@ impl HtmlBodyState {
         }
         (self.zoom - inputs.zoom).abs() >= f32::EPSILON
             || inputs.appearance != self.effective_appearance()
-            || self
-                .desired_width
-                .is_some_and(|w| (w - inputs.width).abs() >= 1.0)
     }
 
     /// Whether nothing of this body's current content is on screen yet:
@@ -921,11 +926,18 @@ fn body_view<'a, M: Clone + 'a>(
     // Once settled, it emits at most one new width instead of a render per frame.
     let sensor = sensor(container(content).width(Length::Fill));
     let message = if let Some(on_width) = on_width {
-        let on_width = Rc::new(on_width);
-        let on_resize = Rc::clone(&on_width);
-        sensor
-            .on_show(move |size| on_width(size.width))
-            .on_resize(move |size| on_resize(size.width))
+        // With on_show, Iced checks visibility by the two opposite
+        // corners. Both can be offscreen in the middle of a long email.
+        // Keep lazy loading for unseen messages only.
+        if state.is_some_and(|body| body.rendered.is_some()) {
+            sensor.on_resize(move |size| on_width(size.width))
+        } else {
+            let on_width = Rc::new(on_width);
+            let on_resize = Rc::clone(&on_width);
+            sensor
+                .on_show(move |size| on_width(size.width))
+                .on_resize(move |size| on_resize(size.width))
+        }
     } else {
         sensor
     }
@@ -1035,7 +1047,7 @@ fn rendered_page<'a, M: Clone + 'a>(
         }
     }
 
-    page.into()
+    crate::ui::motion::page(page.into(), body.width)
 }
 
 /// The right-click menu of a link: its real address first, so a link
@@ -1376,6 +1388,57 @@ mod tests {
         assert!(state.finish(inputs, body(inputs.width)));
         let inputs = state.start().expect("restarted");
         assert!(!state.finish(inputs, body(inputs.width)));
+    }
+
+    #[tokio::test]
+    async fn long_html_reflows_and_restores_its_original_geometry() {
+        let html = format!(
+            "<p>{}</p><p><a href='https://example.com/'>Details</a></p>",
+            "An example paragraph with several words that need to wrap. ".repeat(24)
+        );
+        let mut state = HtmlBodyState::default();
+        let mut heights = Vec::new();
+        for width in [680., 212., 680.] {
+            assert!(state.set_width(width));
+            let inputs = state.start().expect("started");
+            let rendered = render(html.clone(), inputs, HashMap::new())
+                .await
+                .expect("HTML");
+            assert!(rendered.width <= width);
+            let card = rendered.cards.first().expect("message card");
+            assert!(!card.tiles.is_empty());
+            let link = card
+                .links
+                .first()
+                .expect("link at the bottom of the message");
+            assert!(link.x + link.width <= width + 1.);
+            heights.push((card.height, link.y));
+            assert!(!state.finish(inputs, Some(rendered)));
+            assert!(
+                state
+                    .rendered_text()
+                    .expect("selectable text")
+                    .contains("Details")
+            );
+        }
+        assert!(heights[1].0 > heights[0].0 && heights[1].1 > heights[0].1);
+        assert_eq!(heights[0], heights[2]);
+    }
+
+    #[test]
+    fn reversing_resize_does_not_flash_the_intermediate_render() {
+        let mut state = HtmlBodyState::default();
+        state.set_width(600.);
+        let first = state.start().expect("started");
+        assert!(!state.finish(first, body(600.)));
+        assert!(state.set_width(400.));
+        let narrow = state.start().expect("started");
+        assert!(!state.set_width(600.));
+        assert!(state.finish(narrow, body(400.)));
+        assert_eq!(state.rendered.as_ref().map(|page| page.width), Some(600.));
+        let restored = state.start().expect("restarted");
+        assert_eq!(restored.width, 600.);
+        assert!(!state.finish(restored, body(600.)));
     }
 
     #[test]

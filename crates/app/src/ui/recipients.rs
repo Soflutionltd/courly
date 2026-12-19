@@ -211,6 +211,12 @@ fn name_on_line<'a, M: Clone + 'a>(
     on_write: &dyn Fn(String) -> M,
 ) -> Element<'a, M> {
     let name = text(person.name.clone()).size(TEXT_SM).style(text::base);
+    let name = if last {
+        name.wrapping(text::Wrapping::None)
+            .ellipsis(text::Ellipsis::End)
+    } else {
+        name
+    };
     let name: Element<'a, M> = match person.write_address() {
         Some(address) => button(name)
             .on_press(on_write(address.to_owned()))
@@ -240,6 +246,39 @@ pub fn line<'a, M: Clone + 'a>(
         return None;
     }
     let mut parts = row![].spacing(SPACE_XXS).align_y(Alignment::Center);
+    // Keep interactive cards one line high throughout a panel slide. Prefer
+    // the receiving mailbox even when it occurs only in Cc.
+    if let Some(open) = on_open {
+        let copy = summary.cc.first().filter(|person| {
+            summary.to.is_empty()
+                || mailbox.is_some_and(|address| person.name.eq_ignore_ascii_case(address))
+        });
+        if copy.is_some() {
+            parts = parts.push(
+                text(t!("main.recipients.cc"))
+                    .size(TEXT_SM)
+                    .style(theme::TextClass::Tertiary.style()),
+            );
+        }
+        let first = copy.or_else(|| summary.to.first())?;
+        let hidden = summary.to.len() + summary.cc.len() + summary.hidden - 1;
+        let name = name_on_line(first, true, on_write);
+        parts = parts.push(container(name).width(Length::Fill).clip(true));
+        if hidden > 0 {
+            parts = parts.push(
+                button(
+                    text(more_label(hidden))
+                        .wrapping(text::Wrapping::None)
+                        .size(TEXT_SM)
+                        .style(theme::TextClass::Accent.style()),
+                )
+                .on_press(open)
+                .padding(0)
+                .style(theme::ButtonClass::BareTransparent.style()),
+            );
+        }
+        return Some(parts.into());
+    }
     for (place, person) in summary.to.iter().enumerate() {
         let last = place + 1 == summary.to.len();
         parts = parts.push(name_on_line(person, last, on_write));
@@ -259,15 +298,7 @@ pub fn line<'a, M: Clone + 'a>(
         let more = text(more_label(summary.hidden))
             .size(TEXT_SM)
             .style(theme::TextClass::Accent.style());
-        parts = parts.push(match on_open {
-            Some(on_open) => Element::from(
-                button(more)
-                    .on_press(on_open)
-                    .padding(0)
-                    .style(theme::ButtonClass::BareTransparent.style()),
-            ),
-            None => more.into(),
-        });
+        parts = parts.push(more);
     }
     Some(parts.wrap().into())
 }

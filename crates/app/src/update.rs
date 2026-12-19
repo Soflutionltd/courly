@@ -195,9 +195,6 @@ impl ReadyApp {
             Message::WindowResized(id, size) => {
                 if id == self.main_window_id {
                     self.window.set_size(size);
-                    // Clamp panel widths so minimums are respected after
-                    // the window shrinks.
-                    self.clamp_panel_widths();
                     return self.schedule_window_save();
                 } else {
                     match self.pop_out_windows.get_mut(&id) {

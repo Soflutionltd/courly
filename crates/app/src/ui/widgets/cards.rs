@@ -296,6 +296,7 @@ pub fn thread_card<'a, M: Clone + 'a>(
         .clip(true),
         container(
             text(date_str)
+                .wrapping(text::Wrapping::None)
                 .size(TEXT_SM)
                 .font(font::text())
                 .style(date_style)
@@ -753,6 +754,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     mailbox: Option<&str>,
     index: usize,
     date_display: DateDisplay,
+    compact: bool,
     first_message_date: Option<i64>,
     search_highlight_terms: &'a [String],
     // The state of leaving the list, the address a mail goes to when the
@@ -802,6 +804,9 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     let sender_email_owned = msg.from_address.clone().unwrap_or_default();
     let sender_element: Element<'a, M> = button(
         text(sender_name)
+            .wrapping(text::Wrapping::None)
+            .ellipsis(text::Ellipsis::End)
+            .width(Length::Fill)
             .size(TEXT_LG)
             .font(font::text_semibold())
             .style(text::base),
@@ -893,39 +898,44 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
         Some(on_recipients(index, None)),
         &on_write,
     );
+    let date = text(date_str)
+        .wrapping(text::Wrapping::None)
+        .ellipsis(text::Ellipsis::End)
+        .size(TEXT_SM)
+        .style(theme::TextClass::Tertiary.style());
+    let address = sender_address(sender_email_str, &on_write);
+    let mut name_row = row![
+        container(sender_element).width(Length::Fill).clip(true),
+        state_indicators
+    ]
+    .align_y(Alignment::Center)
+    .spacing(SPACE_XS);
+    let mut below = column![].spacing(SPACE_XXXS);
+    let details = if compact {
+        below = below.push(to_row).push(message_actions);
+        row![container(address).width(Length::Fill), date]
+    } else {
+        name_row = name_row.push(date).push(message_actions);
+        row![
+            container(address).width(Length::FillPortion(2)),
+            container(to_row).width(Length::FillPortion(3))
+        ]
+    };
+    let name_row = name_row
+        .push(pop_out_btn)
+        .push(header_icon_button(icon::chevron_up(), toggle));
     let avatar_rows = row![
         avatar,
         column![
-            row![
-                container(sender_element).align_y(Alignment::Center),
-                state_indicators,
-                Space::new().width(Length::Fill),
-                container(
-                    text(date_str)
-                        .size(TEXT_SM)
-                        .style(theme::TextClass::Tertiary.style()),
-                )
-                .align_y(Alignment::Center),
-                message_actions,
-                pop_out_btn,
-                header_icon_button(icon::chevron_up(), toggle),
-            ]
-            .align_y(Alignment::Center)
-            .spacing(SPACE_XS),
-            row![
-                container(sender_address(sender_email_str, &on_write))
-                    .width(Length::FillPortion(2)),
-                container(to_row).width(Length::FillPortion(3))
-            ]
-            .align_y(Alignment::Center)
-            .spacing(SPACE_XS),
+            name_row,
+            details.align_y(Alignment::Center).spacing(SPACE_XS)
         ]
         .spacing(SPACE_XXXS)
         .width(Length::Fill),
     ]
     .spacing(SPACE_SM)
     .align_y(Alignment::Start);
-    let header = avatar_rows;
+    let header = column![avatar_rows, below].spacing(SPACE_XXXS);
 
     let (html_message, quoted) = match html_body {
         Some(cards) => (Some(cards.message), cards.quoted),
@@ -1101,16 +1111,24 @@ pub fn sender_address<'a, M: Clone + 'a>(
     on_write: &dyn Fn(String) -> M,
 ) -> Element<'a, M> {
     let label = text(address.to_owned())
+        .wrapping(text::Wrapping::None)
+        .ellipsis(text::Ellipsis::End)
         .size(TEXT_SM)
         .style(theme::TextClass::Tertiary.style());
     if address.is_empty() {
         return label.into();
     }
-    button(label)
-        .on_press(on_write(address.to_owned()))
-        .padding(0)
-        .style(theme::ButtonClass::BareTransparent.style())
-        .into()
+    iced::widget::tooltip(
+        button(label)
+            .on_press(on_write(address.to_owned()))
+            .padding(0)
+            .style(theme::ButtonClass::BareTransparent.style()),
+        container(text(address.to_owned()).size(TEXT_SM))
+            .padding(PAD_BADGE)
+            .style(theme::ContainerClass::MessageCard.style()),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .into()
 }
 
 /// The "To" line under a card's sender: the first recipients and a count

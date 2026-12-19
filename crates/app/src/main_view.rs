@@ -6,9 +6,10 @@ use crate::pop_out::{self, PopOutWindow};
 use crate::ui;
 use crate::ui::add_account::AddAccountWizard;
 use crate::ui::layout::{
-    APP_RAIL_WIDTH, DRAG_GHOST_MAX_WIDTH, ICON_MD, PAD_ICON_BTN, PANE_GAP, READING_PANE_MIN_WIDTH,
-    SPACE_SM, SPACE_XS, TEXT_MD, THREAD_LIST_MIN_WIDTH,
+    DRAG_GHOST_MAX_WIDTH, ICON_MD, PAD_ICON_BTN, PANE_GAP, READING_PANE_MIN_WIDTH, SPACE_SM,
+    SPACE_XS, TEXT_MD, THREAD_LIST_MIN_WIDTH,
 };
+use crate::ui::mail_layout::{Columns, MailLayout, PANEL_MAX, PANEL_MIN};
 use cmdk::current_platform;
 use iced::widget::{Space, column, container, mouse_area, row, stack};
 use iced::{Element, Length, Padding, Point, Task};
@@ -477,15 +478,7 @@ impl ReadyApp {
         );
         let folders = self.sidebar.folder_content(azur).map(Message::Sidebar);
         let slide = self.side_panel.slide.current().map(|(_, slide)| slide);
-        let current = (self.sidebar_width, self.thread_list_width);
-        let previous = slide
-            .and(self.side_panel.previous_widths)
-            .unwrap_or(current);
-        let ((closed_sidebar, closed_list), (open_sidebar, open_list)) = if self.side_panel.open {
-            (previous, current)
-        } else {
-            (current, previous)
-        };
+        let plan = self.mail_layout(azur);
         let sidebar = ui::motion::resize(
             if azur {
                 ui::chrome::folders(
@@ -498,8 +491,8 @@ impl ReadyApp {
             },
             slide,
             self.side_panel.open,
-            closed_sidebar,
-            open_sidebar,
+            plan,
+            Divider::Sidebar,
         );
         let divider_sidebar = self.build_divider(Divider::Sidebar);
 
@@ -525,19 +518,12 @@ impl ReadyApp {
                     .into(),
                 None => results,
             };
-            let open_width =
-                if azur && (open_list - ui::layout::THREAD_LIST_WIDTH).abs() < f32::EPSILON {
-                    (self.window.width * ui::layout::AZUR_LIST_RATIO)
-                        .clamp(THREAD_LIST_MIN_WIDTH, open_list)
-                } else {
-                    open_list
-                };
             let thread_list = ui::motion::resize(
                 pane(results),
                 slide,
                 self.side_panel.open,
-                closed_list,
-                open_width,
+                plan,
+                Divider::ThreadList,
             );
             let divider_thread = self.build_divider(Divider::ThreadList);
             let reading_pane = match self.inline_compose_for_selected_thread() {
@@ -572,7 +558,7 @@ impl ReadyApp {
                     &self.registry,
                     &self.binding_table,
                     &ctx,
-                    slide.is_none(),
+                    plan.reader(slide.is_none()),
                 )),
             };
             row![thread_list, divider_thread, reading_pane]
@@ -625,10 +611,10 @@ impl ReadyApp {
                     },
                     &accounts,
                 ))
-                .width(self.extension_width())
+                .width(plan.panel - DIVIDER_WIDTH)
                 .height(Length::Fill),
             ]
-            .width(self.extension_width() + DIVIDER_WIDTH)
+            .width(plan.panel)
             .height(Length::Fill)
             .into();
             split = split.push(ui::motion::panel(panel, slide));
@@ -651,6 +637,7 @@ impl ReadyApp {
                 .height(Length::Fill)
                 .into()
         };
+        let body = ui::motion::workspace(body, slide, self.side_panel.open, plan);
         match self
             .thread_drag
             .as_ref()
@@ -733,87 +720,60 @@ impl ReadyApp {
     }
 
     pub(crate) fn handle_divider_drag(&mut self, point: Point) -> Task<Message> {
-        // Panes start right of the app rail and stop one gap short of the
-        // window edge.
-        let point = Point::new(point.x - APP_RAIL_WIDTH, point.y);
-        // Available width for the three main panels (excludes the side
-        // panel when open, and both dividers).
-        let available = self.window.width
-            - APP_RAIL_WIDTH
-            - PANE_GAP
-            - 2.0 * DIVIDER_WIDTH
-            - self.side_panel_used();
-
-        if self.dragging.is_some() {
-            self.side_panel.slide = Default::default();
-            self.side_panel.previous_widths = None;
-        }
-        match self.dragging {
-            Some(Divider::Extensions) => {
+        let Some(divider) = self.dragging else {
+            return Task::none();
+        };
+        let plan = self.mail_layout(ui::theme::azur::active(&self.theme()));
+        let columns = plan.settled(self.side_panel.open);
+        let available = plan.available - if self.side_panel.open { plan.panel } else { 0. };
+        let offset = point.x - plan.rail;
+        self.side_panel.slide = Default::default();
+        match divider {
+            Divider::Extensions => {
                 self.window.extensions.width =
-                    (self.window.width - APP_RAIL_WIDTH - point.x - PANE_GAP).clamp(246.0, 720.0);
+                    (self.window.width - point.x - plan.inset - DIVIDER_WIDTH / 2.)
+                        .round()
+                        .clamp(PANEL_MIN, PANEL_MAX);
                 self.settings.extensions.width = self.window.extensions.width;
-                self.clamp_panel_widths();
             }
-            Some(Divider::Sidebar) => {
-                // max: leave room for thread list min + reading pane min
-                let max_sidebar = available - THREAD_LIST_MIN_WIDTH - READING_PANE_MIN_WIDTH;
-                let min_sidebar = self.sidebar.density.sidebar_min_width();
-                self.sidebar_width = point.x.clamp(min_sidebar, max_sidebar.max(min_sidebar));
+            Divider::Sidebar => {
+                let maximum = available - THREAD_LIST_MIN_WIDTH - READING_PANE_MIN_WIDTH;
+                let minimum = self.sidebar.density.sidebar_min_width();
+                if maximum >= minimum {
+                    self.window.sidebar_width = (offset - DIVIDER_WIDTH / 2.)
+                        .round()
+                        .clamp(minimum, maximum);
+                }
             }
-            Some(Divider::ThreadList) => {
-                // max: leave room for reading pane min
-                let max_thread_list = available - self.sidebar_width - READING_PANE_MIN_WIDTH;
-                let new_width = (point.x - self.sidebar_width - DIVIDER_WIDTH).clamp(
-                    THREAD_LIST_MIN_WIDTH,
-                    max_thread_list.max(THREAD_LIST_MIN_WIDTH),
-                );
-                self.thread_list_width = new_width;
+            Divider::ThreadList => {
+                let maximum = available - columns.sidebar - READING_PANE_MIN_WIDTH;
+                if maximum >= THREAD_LIST_MIN_WIDTH {
+                    let reserve = if self.side_panel.open {
+                        plan.list_reserve
+                    } else {
+                        0.
+                    };
+                    self.window.thread_list_width = reserve
+                        + (offset - columns.sidebar - 1.5 * DIVIDER_WIDTH)
+                            .round()
+                            .clamp(THREAD_LIST_MIN_WIDTH, maximum);
+                }
             }
-            None => {}
         }
         Task::none()
     }
 
-    /// Clamp sidebar and thread-list widths so that all three panels
-    /// respect their minimums at the current window size.  Called after
-    /// every main-window resize.
-    pub(crate) fn clamp_panel_widths(&mut self) {
-        let available = self.window.width
-            - APP_RAIL_WIDTH
-            - PANE_GAP
-            - 2.0 * DIVIDER_WIDTH
-            - self.side_panel_used();
-
-        // 1. Ensure sidebar doesn't exceed what leaves room for the other
-        //    two panels at their minimums.
-        let min_sidebar = self.sidebar.density.sidebar_min_width();
-        let max_sidebar =
-            (available - THREAD_LIST_MIN_WIDTH - READING_PANE_MIN_WIDTH).max(min_sidebar);
-        self.sidebar_width = self.sidebar_width.clamp(min_sidebar, max_sidebar);
-
-        // 2. Ensure thread list doesn't exceed what leaves room for the
-        //    reading pane at its minimum.
-        let max_thread_list =
-            (available - self.sidebar_width - READING_PANE_MIN_WIDTH).max(THREAD_LIST_MIN_WIDTH);
-        self.thread_list_width = self
-            .thread_list_width
-            .clamp(THREAD_LIST_MIN_WIDTH, max_thread_list);
-    }
-
-    /// Width the open side panel and its gap take from the mail panes.
-    fn extension_width(&self) -> f32 {
-        self.window
-            .extensions
-            .width
-            .clamp(246.0, (self.window.width * 0.46).clamp(246.0, 720.0))
-    }
-    fn side_panel_used(&self) -> f32 {
-        if self.side_panel.open {
-            self.extension_width() + DIVIDER_WIDTH
-        } else {
-            0.0
-        }
+    fn mail_layout(&self, azur: bool) -> MailLayout {
+        MailLayout::new(
+            self.window.width,
+            azur,
+            self.sidebar.density.sidebar_min_width(),
+            Columns {
+                sidebar: self.window.sidebar_width,
+                list: self.window.thread_list_width,
+            },
+            self.window.extensions.width,
+        )
     }
 
     pub(crate) fn build_divider(&self, divider: Divider) -> Element<'_, Message> {

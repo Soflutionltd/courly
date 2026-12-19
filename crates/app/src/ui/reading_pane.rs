@@ -2229,13 +2229,13 @@ impl ReadingPane {
     /// directly. Internal reading pane messages are mapped via
     /// `Message::ReadingPane`.
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
-    pub fn view_with_commands(
+    pub(crate) fn view_with_commands(
         &self,
         accounts: &[crate::db::Account],
         registry: &CommandRegistry,
         binding_table: &BindingTable,
         ctx: &CommandContext,
-        stable_width: bool,
+        layout: super::mail_layout::ReaderLayout,
     ) -> Element<'_, Message> {
         if let Some(held) = &self.held_send {
             return held_send_view(held).map(Message::ReadingPane);
@@ -2249,7 +2249,7 @@ impl ReadingPane {
                 registry,
                 binding_table,
                 ctx,
-                stable_width,
+                layout,
             ),
         }
     }
@@ -2263,38 +2263,28 @@ fn thread_view_with_commands<'a>(
     registry: &CommandRegistry,
     binding_table: &BindingTable,
     ctx: &CommandContext,
-    stable_width: bool,
+    layout: super::mail_layout::ReaderLayout,
 ) -> Element<'a, Message> {
     let mut col = column![].spacing(0).width(Length::Fill);
 
     // Reply, Reply All and Forward live in each message's header; the
     // conversation-wide actions sit on the thread header's info line.
     let mut header_actions: Vec<Element<'a, Message>> = Vec::new();
-    header_actions.push(
-        button(
-            row![
-                icon::pencil().size(ICON_MD),
-                text(t!("daily.note")).size(TEXT_SM)
-            ]
-            .spacing(SPACE_XXS)
-            .align_y(Alignment::Center),
-        )
+    let note = t!("daily.note");
+    let note_btn = button(widgets::action_label(icon::pencil(), &note, layout.compact))
         .padding(PAD_CHIP)
         .style(theme::ButtonClass::Chip { active: false }.style())
         .on_press(crate::ui::side_panel::daily::message(
             crate::ui::side_panel::daily::Event::Note,
-        ))
-        .into(),
-    );
+        ));
+    header_actions.push(widgets::action_hint(note_btn.into(), note, layout.compact));
     if pane.ai_enabled && !pane.thread_messages.is_empty() {
-        let summarize_btn = button(
-            row![
-                icon::sparkles().size(ICON_MD),
-                text(t!("reading.ai_summarize")).size(TEXT_SM),
-            ]
-            .spacing(SPACE_XXS)
-            .align_y(Alignment::Center),
-        )
+        let summarize = t!("reading.ai_summarize");
+        let summarize_btn = button(widgets::action_label(
+            icon::sparkles(),
+            &summarize,
+            layout.compact,
+        ))
         .padding(PAD_CHIP)
         .style(
             theme::ButtonClass::Chip {
@@ -2307,7 +2297,11 @@ fn thread_view_with_commands<'a>(
         } else {
             Some(Message::ReadingPane(ReadingPaneMessage::SummarizeThread))
         });
-        header_actions.push(summarize_btn.into());
+        header_actions.push(widgets::action_hint(
+            summarize_btn.into(),
+            summarize,
+            layout.compact,
+        ));
     }
     header_actions.push(widgets::command_icon_button(
         CommandId::EmailArchive,
@@ -2315,6 +2309,7 @@ fn thread_view_with_commands<'a>(
         registry,
         binding_table,
         ctx,
+        layout.compact,
     ));
     header_actions.push(widgets::command_icon_button(
         CommandId::EmailTrash,
@@ -2322,6 +2317,7 @@ fn thread_view_with_commands<'a>(
         registry,
         binding_table,
         ctx,
+        layout.compact,
     ));
 
     col = col.push(thread_header(
@@ -2336,7 +2332,7 @@ fn thread_view_with_commands<'a>(
         col = col.push(card.map(Message::ReadingPane));
     }
 
-    col = col.push(message_list(pane, accounts, stable_width).map(Message::ReadingPane));
+    col = col.push(message_list(pane, accounts, layout).map(Message::ReadingPane));
     conversation_frame(col.into())
 }
 
@@ -2509,7 +2505,14 @@ fn thread_view<'a>(
         Vec::new(),
     ));
 
-    col = col.push(message_list(pane, accounts, true));
+    col = col.push(message_list(
+        pane,
+        accounts,
+        super::mail_layout::ReaderLayout {
+            stable: true,
+            compact: false,
+        },
+    ));
     conversation_frame(col.into())
 }
 
@@ -2550,12 +2553,17 @@ fn thread_header<'a, M: Clone + 'a>(
         detail.push_str(" · ");
         detail.push_str(&label.name);
     }
+    let detail = format!("{subject}\n{detail}");
     let heading = container(iced::widget::tooltip(
         text(subject)
+            .wrapping(text::Wrapping::None)
+            .ellipsis(text::Ellipsis::End)
+            .width(Length::Fill)
             .size(AZUR_SUBJECT)
             .font(crate::font::text_semibold())
             .style(text::base),
         container(text(detail).size(TEXT_MD))
+            .width(Length::Fit.max(480))
             .padding(PAD_BADGE)
             .style(theme::ContainerClass::MessageCard.style()),
         iced::widget::tooltip::Position::Bottom,
@@ -2585,7 +2593,7 @@ fn message_count_label(count: usize) -> String {
 fn message_list<'a>(
     pane: &'a ReadingPane,
     accounts: &[crate::db::Account],
-    stable_width: bool,
+    layout: super::mail_layout::ReaderLayout,
 ) -> Element<'a, ReadingPaneMessage> {
     let messages_pad = Padding::from([SPACE_XS, SPACE_LG]);
     let first_message_date = pane.thread_messages.last().and_then(|m| m.date);
@@ -2609,7 +2617,9 @@ fn message_list<'a>(
                 pane.html_bodies.get(i),
                 msg.body_text.as_deref(),
                 &pane.search_highlight_terms,
-                stable_width.then_some(move |width| ReadingPaneMessage::HtmlBodyResized(i, width)),
+                layout
+                    .stable
+                    .then_some(move |width| ReadingPaneMessage::HtmlBodyResized(i, width)),
                 move |action| ReadingPaneMessage::BodyLink(i, action),
                 move |action| ReadingPaneMessage::BodySelect(i, action),
                 ReadingPaneMessage::ShowRemoteImages(i),
@@ -2700,6 +2710,7 @@ fn message_list<'a>(
             super::recipients::receiving_address(accounts, &msg.account_id, msg.is_own_message),
             i,
             pane.date_display,
+            layout.compact,
             first_message_date,
             &pane.search_highlight_terms,
             unsubscribe,

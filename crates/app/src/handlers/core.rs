@@ -2081,8 +2081,6 @@ impl ReadyApp {
     /// Write the window geometry and layout to disk.
     pub(crate) fn persist_window_state(&mut self) {
         let data_dir = crate::APP_DATA_DIR.get().expect("APP_DATA_DIR not set");
-        self.window.sidebar_width = self.sidebar_width;
-        self.window.thread_list_width = self.thread_list_width;
         self.window.side_panel_open = self.side_panel.open;
         self.window.side_panel_module = self.side_panel.module;
         self.window.save(data_dir);

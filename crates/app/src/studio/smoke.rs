@@ -335,7 +335,8 @@ pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> 
                 Task::perform(
                     async {
                         // Same per-frame budget as the original nine-frame sequence.
-                        tokio::time::sleep(std::time::Duration::from_secs(30) * 17 / 9).await;
+                        let screens = u32::try_from(SCREENS.len()).expect("screen count");
+                        tokio::time::sleep(std::time::Duration::from_secs(30) * screens / 9).await;
                     },
                     |_| Tick::Timeout,
                 ),
@@ -350,6 +351,45 @@ pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> 
     }
     app.run()
 }
+const SCREENS: &[&str] = &[
+    "library",
+    "studio",
+    "image",
+    "shrinking",
+    "enlarging",
+    "released",
+    "masthead",
+    "deselected",
+    "rich",
+    "mobile",
+    "exit",
+    "folders",
+    "inside",
+    "edge",
+    "draft-tabs",
+    "tab-menu",
+    "extension-store",
+    "reader-tab",
+    "extensions-wide",
+    "extensions-compact",
+    "settings-signatures",
+    "motion-before",
+    "motion-opening",
+    "motion-open",
+    "motion-closing",
+    "motion-closed",
+    "today",
+    "notes",
+    "newsletters",
+    "reply-archive",
+    "panel-laptop",
+    "panel-narrow",
+    "panel-desktop",
+    "panel-small",
+    "panel-minimum",
+    "panel-wide",
+];
+
 fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
     let id = state.id;
     match event {
@@ -374,38 +414,6 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
         .map(Tick::Frame),
         Tick::Timeout => panic!("Native editor timeout"),
         Tick::Frame(frame) => {
-            let names = [
-                "library",
-                "studio",
-                "image",
-                "shrinking",
-                "enlarging",
-                "released",
-                "masthead",
-                "deselected",
-                "rich",
-                "mobile",
-                "exit",
-                "folders",
-                "inside",
-                "edge",
-                "draft-tabs",
-                "tab-menu",
-                "extension-store",
-                "reader-tab",
-                "extensions-wide",
-                "extensions-compact",
-                "settings-signatures",
-                "motion-before",
-                "motion-opening",
-                "motion-open",
-                "motion-closing",
-                "motion-closed",
-                "today",
-                "notes",
-                "newsletters",
-                "reply-archive",
-            ];
             assert!(
                 frame
                     .rgba
@@ -434,7 +442,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
             }
             let pixels = image::DynamicImage::ImageRgba8(pixels).thumbnail(1500, 960);
             pixels
-                .save(state.folder.join(format!("{}.png", names[state.step])))
+                .save(state.folder.join(format!("{}.png", SCREENS[state.step])))
                 .expect("capture");
             if matches!(state.step, 1 | 2 | 3 | 4 | 5 | 6 | 7 | 9) {
                 let artwork = pixels.crop_imm(650, 310, 120, 55).to_rgb8();
@@ -445,7 +453,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                         .count()
                         > 900,
                     "Missing artwork in {}",
-                    names[state.step]
+                    SCREENS[state.step]
                 );
             }
             if matches!(state.step, 3 | 4) {
@@ -646,6 +654,20 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     state.composer.reply_account_id = Some("demo".into());
                     state.composer.reply_thread_id = Some("example".into());
                 }
+                29 => {
+                    state.panel.my_day.daily.page = None;
+                    let (list, reader) = &mut state.mail;
+                    list.threads[0].subject = Some("Collection printemps été, confirmation de la commande et des détails de livraison".into());
+                    let messages = std::mem::take(&mut reader.thread_messages);
+                    reader.set_thread(list.threads.first());
+                    reader.thread_messages = messages;
+                    reader.thread_messages[0].date = Some(jiff::Timestamp::now().as_millisecond());
+                    reader.thread_messages[0].from_name =
+                        Some("Service de préparation des commandes".into());
+                    reader.thread_messages[0].from_address =
+                        Some("confirmation.commandes@example.com".into());
+                }
+                30..=34 => {}
                 18 => {
                     state
                         .toolbar
@@ -767,6 +789,31 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         let list = state.mail.0.view().map(|_| Tick::Ready);
         let registry = cmdk::CommandRegistry::new();
         let bindings = cmdk::BindingTable::new(&registry, cmdk::current_platform());
+        let slide = state.panel.slide.current().map(|(_, slide)| slide);
+        let plan = crate::ui::mail_layout::MailLayout::new(
+            match state.step {
+                30 => 1280.,
+                31 => 1100.,
+                33 => 1024.,
+                34 => 640.,
+                _ => 1500.,
+            },
+            true,
+            state.sidebar.density.sidebar_min_width(),
+            crate::ui::mail_layout::Columns {
+                sidebar: if state.step == 35 {
+                    220.
+                } else {
+                    crate::ui::layout::AZUR_SIDEBAR
+                },
+                list: if state.step == 35 {
+                    375.
+                } else {
+                    crate::ui::layout::THREAD_LIST_WIDTH
+                },
+            },
+            crate::ui::layout::SIDE_PANEL_WIDTH,
+        );
         let reader = state
             .mail
             .1
@@ -775,19 +822,24 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
                 &registry,
                 &bindings,
                 &cmdk::CommandContext::default(),
-                true,
+                plan.reader(slide.is_none()),
             )
             .map(|_| Tick::Ready);
-        let slide = state.panel.slide.current().map(|(_, slide)| slide);
         let mut panes = iced::widget::row![
-            iced::widget::container(sidebar).width(crate::ui::layout::AZUR_SIDEBAR),
+            crate::ui::motion::resize(
+                sidebar,
+                slide,
+                state.panel.open,
+                plan,
+                crate::app::Divider::Sidebar
+            ),
             crate::ui::widgets::pane_separator(crate::app::Divider::Sidebar, false),
             crate::ui::motion::resize(
                 list,
                 slide,
                 state.panel.open,
-                crate::ui::layout::THREAD_LIST_WIDTH,
-                1500. * crate::ui::layout::AZUR_LIST_RATIO
+                plan,
+                crate::app::Divider::ThreadList
             ),
             crate::ui::widgets::pane_separator(crate::app::Divider::ThreadList, state.step == 12),
             iced::widget::container(reader).width(iced::Length::Fill)
@@ -807,12 +859,23 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
                 &[],
             )
             .map(|_| Tick::Ready);
-            let panel = iced::widget::container(panel)
-                .width(crate::ui::layout::SIDE_PANEL_WIDTH)
-                .height(iced::Length::Fill)
-                .into();
+            let panel = iced::widget::row![
+                crate::ui::widgets::pane_separator(crate::app::Divider::Extensions, false),
+                iced::widget::container(panel).width(plan.panel - crate::app::DIVIDER_WIDTH)
+            ]
+            .width(plan.panel)
+            .height(iced::Length::Fill)
+            .into();
             panes = panes.push(crate::ui::motion::panel(panel, slide));
         }
+        let panes = crate::ui::motion::workspace(panes.into(), slide, state.panel.open, plan);
+        let panes = if state.step >= 30 {
+            iced::widget::container(panes)
+                .width(plan.available + 2. * crate::app::DIVIDER_WIDTH)
+                .into()
+        } else {
+            panes
+        };
         return iced::widget::column![bar, panes].into();
     }
     iced::widget::column![bar, state.editor.view(1500.).map(|_| Tick::Ready)].into()

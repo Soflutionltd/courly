@@ -51,6 +51,44 @@ pub fn command_button<'a>(
     btn.into()
 }
 
+pub(crate) fn action_label<'a>(
+    ico: iced::widget::Text<'a>,
+    label: &str,
+    compact: bool,
+) -> Element<'a, Message> {
+    let icon = ico.size(ICON_MD);
+    if compact {
+        return icon.into();
+    }
+    row![
+        icon,
+        text(label.to_owned())
+            .size(TEXT_SM)
+            .wrapping(text::Wrapping::None)
+    ]
+    .spacing(SPACE_XXS)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+pub(crate) fn action_hint<'a>(
+    action: Element<'a, Message>,
+    label: std::borrow::Cow<'static, str>,
+    compact: bool,
+) -> Element<'a, Message> {
+    if !compact {
+        return action;
+    }
+    iced::widget::tooltip(
+        action,
+        container(text(label).size(TEXT_SM))
+            .padding(PAD_ICON_BTN)
+            .style(theme::ContainerClass::MessageCard.style()),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .into()
+}
+
 /// Build a toolbar button for a registered command, with an icon.
 ///
 /// Same as [`command_button`] but prepends an icon glyph before the label.
@@ -60,6 +98,7 @@ pub fn command_icon_button<'a>(
     registry: &CommandRegistry,
     binding_table: &BindingTable,
     ctx: &CommandContext,
+    compact: bool,
 ) -> Element<'a, Message> {
     let desc = registry.get(id);
     let (label, available) = desc.map_or(("???", false), |d| {
@@ -72,20 +111,8 @@ pub fn command_icon_button<'a>(
     } else {
         theme::TextClass::Tertiary.style()
     };
-    let icon_style: fn(&Theme) -> text::Style = label_style;
-
-    let content = row![
-        container(ico.size(ICON_MD).style(icon_style)).align_y(Alignment::Center),
-        container(
-            text(crate::i18n::command(label))
-                .size(TEXT_SM)
-                .style(label_style),
-        )
-        .align_y(Alignment::Center),
-    ]
-    .spacing(SPACE_XXS)
-    .align_y(Alignment::Center);
-
+    let label = crate::i18n::command(label);
+    let content = action_label(ico.style(label_style), &label, compact);
     let mut btn = button(content)
         .padding(PAD_ICON_BTN)
         .style(theme::ButtonClass::Action.style());
@@ -95,7 +122,7 @@ pub fn command_icon_button<'a>(
     }
 
     let _ = keybinding;
-    btn.into()
+    action_hint(btn.into(), label, compact)
 }
 
 pub fn action_icon_button<'a, M: Clone + 'a>(

@@ -495,6 +495,8 @@ pub fn folders<'a>(
             row![
                 icon::pencil().size(ICON_XL),
                 text(t!("main.ribbon.new_mail"))
+                    .wrapping(text::Wrapping::None)
+                    .ellipsis(text::Ellipsis::End)
                     .size(TEXT_LG)
                     .font(crate::font::text_semibold())
             ]
