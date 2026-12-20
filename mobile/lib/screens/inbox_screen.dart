@@ -403,6 +403,9 @@ class _InboxScreenState extends State<InboxScreen> {
               accountId: _accountId,
               folder: _folder,
               custom: _custom,
+              onAccount: (id) {
+                if (id != _accountId) _select(id, _folder, keepQuery: true);
+              },
               onSelect: (accountId, folder, custom) {
                 _page.currentState?.closeDrawer();
                 _select(accountId, folder, custom: custom);

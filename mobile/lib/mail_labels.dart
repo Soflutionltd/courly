@@ -26,8 +26,8 @@ class MailLabels {
   String get allAccounts => _fr ? 'Tous les comptes' : 'All accounts';
   String get customFolders => _fr ? 'Dossiers' : 'Folders';
   String get saveFailed => _fr
-      ? 'Impossible de mémoriser les sections ouvertes.'
-      : 'Could not save open sections.';
+      ? 'Impossible de mémoriser les réglages du menu.'
+      : 'Could not save menu preferences.';
   String get expand => _fr ? 'Déplier' : 'Expand';
   String get collapse => _fr ? 'Replier' : 'Collapse';
   String countLabel(int count, bool total) {
@@ -37,7 +37,26 @@ class MailLabels {
     return _fr ? 'Messages non lus, $count' : 'Unread messages, $count';
   }
 
-  String get boxes => _fr ? 'Boîtes' : 'Mailboxes';
+  String get customize => _fr ? 'Personnaliser l’icône' : 'Customize icon';
+  List<String> get accountSymbols => _fr
+      ? const [
+          'Initiales',
+          'Maison',
+          'Travail',
+          'Bâtiment',
+          'Cœur',
+          'Voyage',
+          'Étoile',
+        ]
+      : const [
+          'Initials',
+          'Home',
+          'Work',
+          'Building',
+          'Heart',
+          'Travel',
+          'Star',
+        ];
   String get all => _fr ? 'Toutes les boîtes' : 'All mailboxes';
   String get settings => _fr ? 'Réglages des comptes' : 'Account settings';
   String get results => _fr ? 'Résultats' : 'Results';

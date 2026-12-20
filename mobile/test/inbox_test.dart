@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:courly_mobile/screens/inbox_screen.dart';
+import 'package:courly_mobile/widgets/folder_drawer.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:courly_mobile/src/rust/api/mailbox.dart';
 import 'package:courly_mobile/src/rust/frb_generated.dart';
 import 'package:courly_mobile/theme.dart';
@@ -38,6 +40,7 @@ class _Mailbox extends Fake implements RustLibApi {
   }) async => [message('$accountId/$folderId')];
 
   final delayed = Completer<List<ThreadSummary>>();
+  final opened = <(String?, MailFolder)>[];
   final searches = <(String?, String)>[];
 
   @override
@@ -64,7 +67,10 @@ class _Mailbox extends Fake implements RustLibApi {
     String? accountId,
     required MailFolder folder,
     required int limit,
-  }) async => [];
+  }) async {
+    opened.add((accountId, folder));
+    return [];
+  }
 
   @override
   Future<List<ThreadSummary>> crateApiMailboxSearchMail({
@@ -97,7 +103,8 @@ void main() {
     (tester) async {
       final directory = Directory.systemTemp.createTempSync('courly-drawer-');
       addTearDown(() => directory.deleteSync(recursive: true));
-      RustLib.initMock(api: _Mailbox());
+      final mailbox = _Mailbox();
+      RustLib.initMock(api: mailbox);
       addTearDown(RustLib.dispose);
       tester.view.physicalSize = const Size(375, 812);
       tester.view.devicePixelRatio = 1;
@@ -120,7 +127,15 @@ void main() {
         await tap(find.byKey(const Key('open-menu')));
         for (
           var attempt = 0;
-          attempt < 60 && find.text('All accounts').evaluate().isEmpty;
+          attempt < 60 &&
+              find
+                      .descendant(
+                        of: find.byType(FolderDrawer),
+                        matching: find.byType(ListTile),
+                      )
+                      .evaluate()
+                      .length <
+                  2;
           attempt++
         ) {
           await tester.runAsync(
@@ -135,18 +150,72 @@ void main() {
       expect(find.text('9'), findsOneWidget);
       await tap(find.text('All accounts'));
       expect(find.text('Outbox'), findsNothing);
-      await tap(find.text('contact@example.org'));
+      expect(find.byIcon(LucideIcons.globe), findsOneWidget);
+      expect(find.text('C1'), findsOneWidget);
+      expect(find.text('C2'), findsOneWidget);
+      final first = find.byKey(const ValueKey('scope-account:a'));
+      final second = find.byKey(const ValueKey('scope-account:b'));
+      await tap(first);
+      expect(mailbox.opened.last, ('a', MailFolder.inbox));
+      expect(find.text('All accounts'), findsNothing);
+      expect(find.text('Outbox'), findsOneWidget);
+      await tester.longPress(second);
+      await tester.pumpAndSettle();
+      expect(find.text('contact@example.net'), findsOneWidget);
+      await tap(find.byTooltip('Home'));
+      expect(find.byIcon(LucideIcons.house), findsOneWidget);
+      expect(mailbox.opened.last, ('a', MailFolder.inbox));
       await tap(find.text('Folders'));
       await tap(find.byTooltip('Expand Work'));
       expect(find.text('7'), findsOneWidget);
       await tap(find.text('Invoices'));
       expect(find.text('a/leaf'), findsOneWidget);
       await open();
+      expect(find.byIcon(LucideIcons.house), findsOneWidget);
+      expect(find.byTooltip('Collapse Work'), findsOneWidget);
+      await tap(second);
+      expect(mailbox.opened.last, ('b', MailFolder.inbox));
+      expect(find.text('Work'), findsNothing);
+      await tap(find.text('Folders'));
+      expect(find.text('2'), findsOneWidget);
+      await tap(find.byKey(const ValueKey('scope-all')));
+      expect(mailbox.opened.last, (null, MailFolder.inbox));
       expect(find.text('All accounts'), findsOneWidget);
       expect(find.byTooltip('Expand All accounts'), findsOneWidget);
+      await tap(first);
       expect(find.byTooltip('Collapse Work'), findsOneWidget);
       await tap(find.byTooltip('Collapse Work'));
       expect(find.byTooltip('Expand Work'), findsOneWidget);
+      await tap(find.text('Sent'));
+      expect(mailbox.opened.last, ('a', MailFolder.sent));
+      await tester.enterText(find.byType(TextField), 'budget');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(mailbox.searches.last, ('a', 'budget'));
+      // A pending search keeps its progress indicator animated.
+      await tester.tap(find.byKey(const Key('open-menu')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      for (
+        var attempt = 0;
+        attempt < 60 &&
+            find.byTooltip('Collapse contact@example.org').evaluate().isEmpty;
+        attempt++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      await tester.tap(second);
+      await tester.pumpAndSettle();
+      expect(mailbox.searches.last, ('b', 'budget'));
+      mailbox.delayed.complete([mailbox.message('Stale')]);
+      await tester.pumpAndSettle();
+      expect(find.text('Current'), findsOneWidget);
+      expect(find.text('Stale'), findsNothing);
+      expect(find.byTooltip('Collapse contact@example.net'), findsOneWidget);
+      await tap(find.text('Sent'));
+      expect(mailbox.opened.last, ('b', MailFolder.sent));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );

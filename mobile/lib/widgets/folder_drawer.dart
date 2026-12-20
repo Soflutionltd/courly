@@ -17,6 +17,7 @@ class FolderDrawer extends StatefulWidget {
     required this.accountId,
     required this.folder,
     required this.custom,
+    required this.onAccount,
     required this.onSelect,
     required this.onSettings,
   });
@@ -28,6 +29,7 @@ class FolderDrawer extends StatefulWidget {
   final MailFolder folder;
   final AccountFolder? custom;
   final void Function(String?, MailFolder, AccountFolder?) onSelect;
+  final ValueChanged<String?> onAccount;
   final VoidCallback onSettings;
 
   @override
@@ -36,9 +38,47 @@ class FolderDrawer extends StatefulWidget {
 
 class _FolderDrawerState extends State<FolderDrawer> {
   final _expanded = <String>{'all'};
+  final _symbols = <String, int>{};
+  static const _icons = <IconData?>[
+    null,
+    LucideIcons.house,
+    LucideIcons.briefcase,
+    LucideIcons.building2,
+    LucideIcons.heart,
+    LucideIcons.plane,
+    LucideIcons.star,
+  ];
+  final _strip = ScrollController();
+  static const _extent = 58.0;
+
+  @override
+  void dispose() {
+    _strip.dispose();
+    super.dispose();
+  }
+
+  void _revealActive() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_strip.hasClients) return;
+      final index =
+          widget.accounts.indexWhere((item) => item.id == widget.accountId) + 1;
+      final position = _strip.position;
+      final start = index * _extent;
+      if (start < position.pixels ||
+          start + _extent > position.pixels + position.viewportDimension) {
+        _strip.jumpTo(
+          (start - (position.viewportDimension - _extent) / 2)
+              .clamp(0, position.maxScrollExtent)
+              .toDouble(),
+        );
+      }
+    });
+  }
+
   Map<(String?, MailFolder), int> _counts = {};
   List<AccountFolder> _folders = const [];
   bool _failed = false;
+  bool _refreshing = false;
   bool _ready = false;
   static Future<void> _writes = Future.value();
   File get _file => File('${widget.dataDir}/sidebar-sections.json');
@@ -46,6 +86,7 @@ class _FolderDrawerState extends State<FolderDrawer> {
   @override
   void initState() {
     super.initState();
+    _revealActive();
     _restore();
     _refresh();
   }
@@ -55,17 +96,27 @@ class _FolderDrawerState extends State<FolderDrawer> {
     try {
       await _writes;
       if (await file.exists()) {
-        final saved = (jsonDecode(await file.readAsString()) as List)
-            .cast<String>()
-            .toSet();
+        final saved = jsonDecode(await file.readAsString());
+        final sections = saved is List ? saved : saved['sections'] as List;
+        if (saved is Map) {
+          for (final entry in (saved['symbols'] as Map).entries) {
+            final index = entry.value as int;
+            if (index >= 0 && index < _icons.length) {
+              _symbols[entry.key as String] = index;
+            }
+          }
+        }
         _expanded
           ..clear()
-          ..addAll(saved);
+          ..addAll(sections.cast<String>());
       }
     } catch (_) {
       _reportFailure();
     }
-    if (mounted) setState(() => _ready = true);
+    if (mounted) {
+      if (!_expanded.contains('collapsed:$_groupKey')) _expanded.add(_groupKey);
+      setState(() => _ready = true);
+    }
   }
 
   void _reportFailure() {
@@ -78,9 +129,23 @@ class _FolderDrawerState extends State<FolderDrawer> {
   void _toggle(String key) {
     setState(() {
       if (!_expanded.remove(key)) _expanded.add(key);
+      if (key == 'all' || key.startsWith('account:')) {
+        if (_expanded.contains(key)) {
+          _expanded.remove('collapsed:$key');
+        } else {
+          _expanded.add('collapsed:$key');
+        }
+      }
     });
+    _save();
+  }
+
+  void _save() {
     final file = _file;
-    final contents = jsonEncode(_expanded.toList());
+    final contents = jsonEncode({
+      'sections': _expanded.toList(),
+      'symbols': _symbols,
+    });
     _writes = _writes
         .then((_) async {
           final staging = File('${file.path}.new');
@@ -91,6 +156,8 @@ class _FolderDrawerState extends State<FolderDrawer> {
   }
 
   Future<void> _refresh() async {
+    if (_refreshing) return;
+    _refreshing = true;
     try {
       final folders = await accountFolders(dataDir: widget.dataDir);
       if (!mounted) return;
@@ -105,6 +172,8 @@ class _FolderDrawerState extends State<FolderDrawer> {
       });
     } catch (_) {
       if (mounted) setState(() => _failed = true);
+    } finally {
+      _refreshing = false;
     }
   }
 
@@ -185,27 +254,161 @@ class _FolderDrawerState extends State<FolderDrawer> {
     );
   }
 
-  Iterable<Widget> _section(AccountSummary? account) sync* {
+  String _initials(AccountSummary account) {
+    final parts = account.email.split('@');
+    final local = parts.first;
+    final domain = parts.last;
+    if (local.isEmpty || domain.isEmpty) return '@';
+    final first = local.characters.first;
+    final same = widget.accounts
+        .where(
+          (other) => other.email.toLowerCase().startsWith(first.toLowerCase()),
+        )
+        .toList();
+    if (same.length == 1) return first.toUpperCase();
+    final prefix = '$first${domain.characters.first}'.toUpperCase();
+    final similar = same
+        .where(
+          (other) => other.email
+              .split('@')
+              .last
+              .toLowerCase()
+              .startsWith(domain.characters.first.toLowerCase()),
+        )
+        .toList();
+    return similar.length == 1
+        ? prefix
+        : '${first.toUpperCase()}${similar.indexWhere((item) => item.id == account.id) + 1}';
+  }
+
+  Future<void> _personalize(AccountSummary account) async {
+    final choice = await showModalBottomSheet<int>(
+      context: context,
+      useSafeArea: true,
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            children: [
+              Text(
+                account.email,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  for (var index = 0; index < _icons.length; index++)
+                    IconButton(
+                      tooltip: widget.labels.accountSymbols[index],
+                      isSelected: index == (_symbols[account.id] ?? 0),
+                      style: IconButton.styleFrom(
+                        backgroundColor: index == (_symbols[account.id] ?? 0)
+                            ? Theme.of(context).colorScheme.primaryContainer
+                            : Theme.of(context).colorScheme.surfaceContainer,
+                      ),
+                      icon: index == 0
+                          ? Text(_initials(account))
+                          : Icon(_icons[index]),
+                      onPressed: () => Navigator.pop(context, index),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    setState(() => _symbols[account.id] = choice);
+    _save();
+  }
+
+  Widget _accountButton(AccountSummary? account) {
+    final scheme = Theme.of(context).colorScheme;
     final id = account?.id;
     final key = id == null ? 'all' : 'account:$id';
-    final active = widget.accountId == id;
-    final open = _expanded.contains(key);
-    yield _row(
-      heading: true,
-      title: account?.email ?? widget.labels.allAccounts,
-      icon: account == null ? LucideIcons.layers : LucideIcons.mail,
-      selected: active && !open,
-      toggle: key,
-      count: open ? 0 : _counts[(id, MailFolder.inbox)] ?? 0,
-      onTap: () => _toggle(key),
+    final selected = widget.accountId == id;
+    final icon = account == null
+        ? LucideIcons.globe
+        : _icons[_symbols[id] ?? 0];
+    final label = account?.email ?? widget.labels.allAccounts;
+    return Semantics(
+      label: label,
+      button: true,
+      selected: selected,
+      onLongPressHint: account == null ? null : widget.labels.customize,
+      child: InkWell(
+        key: ValueKey('scope-$key'),
+        customBorder: const CircleBorder(),
+        onTap: !_ready
+            ? null
+            : () {
+                if (!_expanded.contains(key) &&
+                    (selected || !_expanded.contains('collapsed:$key'))) {
+                  _toggle(key);
+                }
+                widget.onAccount(id);
+                if (!selected) unawaited(_refresh());
+                _revealActive();
+              },
+        onLongPress: account == null || !_ready
+            ? null
+            : () => _personalize(account),
+        child: Center(
+          child: ExcludeSemantics(
+            child: Container(
+              width: 50,
+              height: 50,
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: selected ? scheme.primary : Colors.transparent,
+                  width: 2,
+                ),
+              ),
+              child: CircleAvatar(
+                backgroundColor: selected
+                    ? scheme.primaryContainer
+                    : scheme.surfaceContainer,
+                foregroundColor: selected
+                    ? scheme.onPrimaryContainer
+                    : scheme.onSurface,
+                child: icon != null
+                    ? Icon(icon, size: 22)
+                    : FittedBox(
+                        child: Text(
+                          _initials(account!),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 15,
+                          ),
+                        ),
+                      ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
-    if (!open) return;
+  }
+
+  String get _groupKey =>
+      widget.accountId == null ? 'all' : 'account:${widget.accountId}';
+
+  Iterable<Widget> _section() sync* {
+    final id = widget.accountId;
+    if (!_expanded.contains(_groupKey)) return;
     for (final folder in MailFolder.values) {
       yield _row(
         title: widget.labels.folder(folder),
         icon: folder.icon,
-        depth: 1,
-        selected: active && widget.custom == null && widget.folder == folder,
+        depth: 0,
+        selected: widget.custom == null && widget.folder == folder,
         total: const {
           MailFolder.drafts,
           MailFolder.spam,
@@ -224,7 +427,7 @@ class _FolderDrawerState extends State<FolderDrawer> {
       icon: LucideIcons.folders,
       group: true,
       toggle: group,
-      depth: 1,
+      depth: 0,
       onTap: () => _toggle(group),
     );
     if (!_expanded.contains(group)) return;
@@ -241,7 +444,7 @@ class _FolderDrawerState extends State<FolderDrawer> {
           title: folder.name,
           icon: LucideIcons.folder,
           depth: depth,
-          selected: active && widget.custom?.id == folder.id,
+          selected: widget.custom?.id == folder.id,
           count: folder.unread,
           toggle: children.containsKey(folder.id) ? node : null,
           onTap: () => widget.onSelect(id, MailFolder.inbox, folder),
@@ -250,7 +453,7 @@ class _FolderDrawerState extends State<FolderDrawer> {
       }
     }
 
-    yield* branch(null, 2);
+    yield* branch(null, 1);
   }
 
   @override
@@ -259,29 +462,45 @@ class _FolderDrawerState extends State<FolderDrawer> {
     child: SafeArea(
       child: Column(
         children: [
+          SizedBox(
+            height: 66,
+            child: ListView.builder(
+              controller: _strip,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              scrollDirection: Axis.horizontal,
+              itemExtent: _extent,
+              itemCount: widget.accounts.length + 1,
+              itemBuilder: (_, index) => _accountButton(
+                index == 0 ? null : widget.accounts[index - 1],
+              ),
+            ),
+          ),
+          if (_ready)
+            _row(
+              heading: true,
+              title:
+                  widget.accounts
+                      .where((item) => item.id == widget.accountId)
+                      .firstOrNull
+                      ?.email ??
+                  widget.labels.allAccounts,
+              icon: widget.accountId == null
+                  ? LucideIcons.layers
+                  : LucideIcons.mail,
+              toggle: _groupKey,
+              onTap: () => _toggle(_groupKey),
+            ),
           Expanded(
             child: ListView(
+              key: ValueKey(_groupKey),
               padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
               children: [
-                Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Text(
-                    widget.labels.boxes,
-                    style: Theme.of(context).textTheme.headlineMedium,
-                  ),
-                ),
                 if (_failed)
                   TextButton(
                     onPressed: _refresh,
                     child: Text(widget.labels.retry),
                   ),
-                if (_ready) ...[
-                  ..._section(null),
-                  for (final account in widget.accounts) ...[
-                    const Divider(indent: 14, endIndent: 14),
-                    ..._section(account),
-                  ],
-                ],
+                if (_ready) ..._section(),
               ],
             ),
           ),
