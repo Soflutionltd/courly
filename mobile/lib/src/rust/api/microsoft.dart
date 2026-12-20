@@ -7,8 +7,8 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account_name_for`, `code_from_callback`, `default_account_color`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `PendingSignIn`
+// These functions are ignored because they are not marked as `pub`: `account_name_for`, `code_from_callback`, `default_account_color`, `start_sign_in`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `PendingSignIn`, `Reconnect`
 
 /// Prepare a Microsoft sign-in. A sign-in started earlier and never
 /// finished is replaced. With the address the user typed, Microsoft goes
@@ -18,6 +18,16 @@ Future<MicrosoftSignIn> microsoftSignInStart({String? emailHint}) => RustLib
     .instance
     .api
     .crateApiMicrosoftMicrosoftSignInStart(emailHint: emailHint);
+
+/// Call only after the user chooses to grant read access to personal contacts.
+/// Complete through microsoftSignInFinish, which updates the original account.
+Future<MicrosoftSignIn> microsoftContactsReconnectStart({
+  required String dataDir,
+  required String accountId,
+}) => RustLib.instance.api.crateApiMicrosoftMicrosoftContactsReconnectStart(
+  dataDir: dataDir,
+  accountId: accountId,
+);
 
 /// Finish the sign-in from the URL Microsoft redirected to: exchange the
 /// code, create the account and start its first sync.

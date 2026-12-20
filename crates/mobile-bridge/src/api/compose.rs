@@ -2,7 +2,7 @@
 //! sent through the engine's `action.send`, the journaled job the desktop
 //! uses, so a mail written offline leaves once the network is back.
 //!
-//! A reply follows the desktop's rules: it leaves from the account that
+//! A reply defaults to the account that
 //! received the message, goes to the sender (or, for our own message, to its
 //! recipients), and quotes the original under an Outlook-style header, with
 //! the inline images it shows attached so the recipient sees them too.
@@ -33,6 +33,7 @@ pub enum ComposeMode {
 
 /// The original a reply is written on.
 pub struct ReplySource {
+    pub account_id: String,
     pub thread_id: String,
     pub message_id: String,
     /// The reader's offset from UTC at the original's date, in minutes, so
@@ -315,7 +316,9 @@ fn account_email(data_dir: &Path, account_id: &str) -> Result<(String, Option<St
     let conn = open_read_only(&data_dir.join(db::db::DB_FILE_NAME))?;
     get_all_accounts_sync(&ReadConn::from_raw(&conn))?
         .into_iter()
-        .find(|account| account.id == account_id)
+        .find(|account| {
+            account.id == account_id && account.is_active == 1 && account.is_deleting == 0
+        })
         .map(|account| (account.email, account.display_name))
         .ok_or_else(|| format!("account {account_id} does not exist"))
 }
@@ -345,7 +348,7 @@ pub fn compose_draft(
         ComposeMode::ReplyAll => true,
     };
     let source = reply_source.ok_or("a reply needs the message it answers")?;
-    let original = load_original(dir, &account_id, &source)?;
+    let original = load_original(dir, &source.account_id, &source)?;
     let (to, cc) = reply_recipients(&original.message, &original.own_emails, reply_all);
     let images: HashMap<String, Vec<u8>> = original.quote.images.into_iter().collect();
     Ok(ComposeDraft {
@@ -541,21 +544,26 @@ pub fn send_mail(data_dir: String, mail: OutgoingMail) -> Result<(), String> {
         (ComposeMode::New, _) => (SendIntent::New, None, None, None),
         (_, None) => return Err("a reply needs the message it answers".to_owned()),
         (_, Some(source)) => {
-            let original = load_original(dir, &mail.account_id, &source)?;
+            // Provider message and thread IDs are valid only in the source mailbox.
+            let same_account = source.account_id == mail.account_id;
+            let original = load_original(dir, &source.account_id, &source)?;
             body_html.push_str("<br>");
             body_html.push_str(&original.quote.html);
             body_text.push_str("\n\n");
             body_text.push_str(&original.quote.text);
             images.extend(original.quote.images);
             (
-                SendIntent::Reply,
+                if same_account {
+                    SendIntent::Reply
+                } else {
+                    SendIntent::New
+                },
                 original
                     .message
                     .message_id_header
-                    .clone()
-                    .or_else(|| Some(original.message.id.clone())),
-                Some(source.thread_id),
-                Some(source.message_id),
+                    .or_else(|| same_account.then_some(original.message.id)),
+                same_account.then_some(source.thread_id),
+                same_account.then_some(source.message_id),
             )
         }
     };

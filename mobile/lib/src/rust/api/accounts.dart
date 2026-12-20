@@ -100,7 +100,7 @@ class ImapServers {
   final String imapHost;
   final int imapPort;
 
-  /// `tls`, `starttls` or `none`, as the desktop stores it.
+  /// Mobile accepts only encrypted mail servers.
   final String imapSecurity;
   final String smtpHost;
   final int smtpPort;

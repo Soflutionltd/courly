@@ -22,6 +22,7 @@ class ThreadScreen extends StatefulWidget {
     required this.dataDir,
     required this.accountId,
     required this.threadId,
+    this.matchedMessageId,
     required this.markRead,
     required this.canFile,
   });
@@ -29,6 +30,7 @@ class ThreadScreen extends StatefulWidget {
   final String dataDir;
   final String accountId;
   final String threadId;
+  final String? matchedMessageId;
 
   /// Whether opening the conversation should mark it read.
   final bool markRead;
@@ -106,7 +108,12 @@ class _ThreadScreenState extends State<ThreadScreen> {
   Future<void> _reply(ComposeMode mode) async {
     final thread = _thread;
     if (thread == null || thread.messages.isEmpty) return;
-    final latest = thread.messages.last;
+    final target = widget.matchedMessageId == null
+        ? thread.messages.last
+        : thread.messages
+              .where((item) => item.id == widget.matchedMessageId)
+              .firstOrNull;
+    if (target == null) return;
     final sent = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         fullscreenDialog: true,
@@ -115,10 +122,11 @@ class _ThreadScreenState extends State<ThreadScreen> {
           mode: mode,
           accountId: widget.accountId,
           replySource: ReplySource(
+            accountId: widget.accountId,
             threadId: widget.threadId,
-            messageId: latest.id,
+            messageId: target.id,
             utcOffsetMinutes: DateTime.fromMillisecondsSinceEpoch(
-              latest.dateMs.toInt(),
+              target.dateMs.toInt(),
             ).timeZoneOffset.inMinutes,
           ),
         ),
@@ -164,7 +172,13 @@ class _ThreadScreenState extends State<ThreadScreen> {
       ],
       // Built inside the page, where the padding includes the glass bar.
       body: Builder(builder: (context) => _body(context, thread)),
-      bottom: thread == null || thread.messages.isEmpty
+      bottom:
+          thread == null ||
+              thread.messages.isEmpty ||
+              (widget.matchedMessageId != null &&
+                  !thread.messages.any(
+                    (item) => item.id == widget.matchedMessageId,
+                  ))
           ? null
           : Row(
               children: [
@@ -207,7 +221,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
       return const Center(child: CircularProgressIndicator());
     }
     final theme = Theme.of(context);
-    final latest = thread.messages.isEmpty ? null : thread.messages.last.id;
+    final targetId = widget.matchedMessageId ?? thread.messages.lastOrNull?.id;
     return ListView(
       key: const Key('thread-view'),
       // Starts below the glass bar and ends above the reply buttons.
@@ -229,8 +243,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
           _MessageCard(
             key: ValueKey('${message.id}-$_loadRemoteImages'),
             message: message,
-            open: message.id == latest || _opened.contains(message.id),
-            onToggle: message.id == latest
+            open: message.id == targetId || _opened.contains(message.id),
+            onToggle: message.id == targetId
                 ? null
                 : () => setState(() {
                     if (!_opened.remove(message.id)) _opened.add(message.id);

@@ -34,6 +34,8 @@ class MailLabels {
   String get retry =>
       _fr ? 'Actualisation impossible. Réessayer' : 'Refresh failed. Retry';
   String get more => _fr ? 'Afficher plus' : 'Show more';
+  String get loadFailed =>
+      _fr ? 'Impossible de charger les messages.' : 'Unable to load messages.';
   String get empty => _fr ? 'Aucun résultat' : 'No results';
   String get emptyFolder => _fr ? 'Aucune conversation' : 'No conversations';
   String get folders => _fr ? 'Boîtes aux lettres' : 'Mailboxes';

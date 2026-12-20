@@ -14,7 +14,12 @@ class _SwipeMailbox extends Fake implements RustLibApi {
   Future<List<AccountSummary>> crateApiMailboxListAccounts({
     required String dataDir,
   }) async => const [
-    AccountSummary(id: 'a', email: 'mail@example.org', name: 'Mail'),
+    AccountSummary(
+      canSend: true,
+      id: 'a',
+      email: 'mail@example.org',
+      name: 'Mail',
+    ),
   ];
 
   @override

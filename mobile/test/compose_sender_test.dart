@@ -1,0 +1,147 @@
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:courly_mobile/screens/compose_screen.dart';
+import 'package:courly_mobile/src/rust/api/compose.dart';
+import 'package:courly_mobile/src/rust/api/contacts.dart';
+import 'package:courly_mobile/src/rust/api/mailbox.dart';
+import 'package:courly_mobile/src/rust/frb_generated.dart';
+import 'package:courly_mobile/theme.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+class _Composer extends Fake implements RustLibApi {
+  OutgoingMail? mail;
+  final queries = <String>[];
+
+  @override
+  Future<List<MailboxContact>> crateApiContactsMailboxContacts({
+    required String dataDir,
+    required String accountId,
+    required String query,
+  }) async {
+    queries.add('$accountId/$query');
+    return query == 'sam'
+        ? const [MailboxContact(name: 'Sam', email: 'sam@example.org')]
+        : [];
+  }
+
+  @override
+  Future<List<AccountSummary>> crateApiMailboxListAccounts({
+    required String dataDir,
+  }) async => const [
+    AccountSummary(
+      canSend: true,
+      id: 'a',
+      email: 'contact@example.org',
+      name: 'Contact',
+    ),
+    AccountSummary(
+      canSend: true,
+      id: 'b',
+      email: 'contact@example.net',
+      name: 'Contact',
+    ),
+  ];
+
+  @override
+  Future<ComposeDraft> crateApiComposeComposeDraft({
+    required String dataDir,
+    required String accountId,
+    required ComposeMode mode,
+    ReplySource? replySource,
+  }) async => const ComposeDraft(
+    accountId: 'a',
+    fromEmail: 'contact@example.org',
+    subject: '',
+    to: [],
+    cc: [],
+    quotePreviewHtml: '',
+  );
+
+  @override
+  Future<void> crateApiComposeSendMail({
+    required String dataDir,
+    required OutgoingMail mail,
+  }) async {
+    this.mail = mail;
+  }
+}
+
+void main() {
+  testWidgets(
+    'a different sender keeps the draft and adds only the selected contact',
+    (tester) async {
+      final composer = _Composer();
+      RustLib.initMock(api: composer);
+      addTearDown(RustLib.dispose);
+      tester.view.physicalSize = const Size(375, 812);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const channel = MethodChannel('courly/contacts');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'pickEmail');
+        return 'alex@example.org';
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CourlyTheme.light(),
+          home: const ComposeScreen(
+            dataDir: 'fake',
+            mode: ComposeMode.new_,
+            accountId: 'a',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('to-field')),
+        'cam@example.net',
+      );
+      await tester.enterText(find.byKey(const Key('subject-field')), 'Lunch');
+      await tester.enterText(find.byKey(const Key('body-field')), 'Tomorrow?');
+      await tester.tap(find.byKey(const Key('change-sender')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('contact@example.net'));
+      await tester.pumpAndSettle();
+      expect(find.text('contact@example.org'), findsNothing);
+      expect(find.text('contact@example.net'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('show-copies')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('cc-contacts')));
+      await tester.pumpAndSettle();
+      expect(find.text('Microsoft'), findsOneWidget);
+      expect(find.text('contact@example.net'), findsNWidgets(2));
+      await tester.tap(find.text('Device contacts'));
+      await tester.pumpAndSettle();
+      expect(find.text('alex@example.org'), findsOneWidget);
+      expect(find.text('cam@example.net'), findsOneWidget);
+      expect(find.text('Lunch'), findsOneWidget);
+      expect(find.text('Tomorrow?'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('to-contacts')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Microsoft'));
+      await tester.pumpAndSettle();
+      expect(find.text('No results'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Name or email'),
+        'sam',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(composer.queries, ['b/', 'b/sam']);
+      await tester.tap(find.text('sam@example.org'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(LucideIcons.send));
+      await tester.pumpAndSettle();
+      expect(composer.mail?.accountId, 'b');
+      expect(composer.mail?.cc, ['alex@example.org']);
+      expect(composer.mail?.to, ['cam@example.net', 'sam@example.org']);
+      expect(composer.mail?.subject, 'Lunch');
+      expect(composer.mail?.bodyText, 'Tomorrow?');
+    },
+  );
+}

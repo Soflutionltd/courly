@@ -220,6 +220,106 @@ fn is_unsupported(error: &Error) -> bool {
     )
 }
 
+/// Scoped to a resident slot. A detach drops the cache and a new sign-in
+/// cannot inherit addresses from an earlier session.
+#[derive(Default)]
+pub(crate) struct MailboxContacts {
+    fetched: Option<std::time::Instant>,
+    addresses: Vec<(String, String)>,
+}
+
+impl MailboxContacts {
+    pub(crate) async fn search(
+        &mut self,
+        engine: &SyncEngine,
+        account_id: String,
+        query: &str,
+    ) -> Result<Vec<(String, String)>, String> {
+        use conduit_types::{AccessErrorKind, AccountErrorKind, AuthErrorKind};
+        if self
+            .fetched
+            .is_none_or(|time| time.elapsed().as_secs() >= 60)
+        {
+            let (cards, failed) = collect_contact_pages(engine, &AccountId(account_id), None)
+                .await
+                .map_err(|error| match error {
+                    Error::Account(error)
+                        if matches!(
+                            error.kind(),
+                            AccountErrorKind::Authentication(
+                                AuthErrorKind::Expired
+                                    | AuthErrorKind::Revoked
+                                    | AuthErrorKind::ReauthorizationRequired
+                            ) | AccountErrorKind::Authorization(
+                                AccessErrorKind::InsufficientScope
+                                    | AccessErrorKind::PermissionDenied
+                            )
+                        ) =>
+                    {
+                        "contacts_reconnect_required"
+                    }
+                    _ => "contacts_unavailable",
+                })?;
+            if !failed.is_empty() {
+                return Err("contacts_unavailable".into());
+            }
+            self.addresses = graph_addresses(cards);
+            self.fetched = Some(std::time::Instant::now());
+        }
+        Ok(matching_addresses(&self.addresses, query))
+    }
+}
+
+fn graph_addresses(cards: Vec<ContactCard>) -> Vec<(String, String)> {
+    let mut addresses = std::collections::BTreeMap::new();
+    for card in cards {
+        if card.provenance.provider != ProtocolKind::Graph {
+            continue;
+        }
+        let name = card.display_name.as_deref().unwrap_or_default().trim();
+        for field in card.emails {
+            let email = field.value.trim();
+            let Some((local, domain)) = email.split_once('@') else {
+                continue;
+            };
+            if local.is_empty()
+                || domain.is_empty()
+                || domain.contains('@')
+                || email.contains(['<', '>', ',', ';'])
+                || email.contains(char::is_whitespace)
+                || email.contains(char::is_control)
+            {
+                continue;
+            }
+            let name = if name.is_empty() || name.contains(char::is_control) {
+                email
+            } else {
+                name
+            };
+            addresses
+                .entry(email.to_lowercase())
+                .or_insert_with(|| (name.to_owned(), email.to_owned()));
+        }
+    }
+    let mut addresses: Vec<_> = addresses.into_values().collect();
+    addresses.sort_by_cached_key(|(name, _)| name.to_lowercase());
+    addresses
+}
+
+fn matching_addresses(addresses: &[(String, String)], query: &str) -> Vec<(String, String)> {
+    let query = query.trim().to_lowercase();
+    addresses
+        .iter()
+        .filter(|(name, email)| {
+            query.is_empty()
+                || name.to_lowercase().contains(&query)
+                || email.to_lowercase().contains(&query)
+        })
+        .take(50)
+        .cloned()
+        .collect()
+}
+
 async fn collect_contact_pages(
     engine: &SyncEngine,
     account: &AccountId,
@@ -288,6 +388,55 @@ mod tests {
     use tempfile::TempDir;
 
     const ACCOUNT: &str = "acct-1";
+
+    #[test]
+    fn mailbox_contacts_search_personal_graph_addresses_only() {
+        use conduit_types::{ContactEmail, ContactId, ContactProvenance};
+        let card = ContactCard {
+            id: ContactId("one".into()),
+            address_book_id: None,
+            native_id: "one".into(),
+            etag: None,
+            provenance: ContactProvenance {
+                provider: ProtocolKind::Graph,
+                native: "one".into(),
+                address_book_native: None,
+            },
+            corpus: ContactCorpus::Main,
+            display_name: Some(" Éva ".into()),
+            emails: [
+                "eva@example.test",
+                "EVA@example.test",
+                "other@example.test",
+                "bad",
+                "a@b,c@d",
+            ]
+            .into_iter()
+            .map(|value| ContactEmail {
+                value: value.into(),
+                kind: None,
+                is_primary: false,
+            })
+            .collect(),
+            phones: vec![],
+            organizations: vec![],
+            addresses: vec![],
+            notes: None,
+            photo_url: None,
+            photo: None,
+        };
+        let mut foreign = card.clone();
+        foreign.provenance.provider = ProtocolKind::Jmap;
+        foreign.emails[0].value = "foreign@example.test".into();
+        let addresses = graph_addresses(vec![foreign, card]);
+        assert_eq!(matching_addresses(&addresses, "").len(), 2);
+        assert_eq!(matching_addresses(&addresses, "éVA").len(), 2);
+        assert_eq!(
+            matching_addresses(&addresses, " OTHER@ "),
+            vec![("Éva".into(), "other@example.test".into())]
+        );
+        assert!(matching_addresses(&addresses, "%").is_empty());
+    }
 
     fn fresh_db() -> (WriteDbState, TempDir) {
         let tmp = TempDir::new().expect("temp dir");

@@ -6,6 +6,7 @@
 import 'api/accounts.dart';
 import 'api/actions.dart';
 import 'api/compose.dart';
+import 'api/contacts.dart';
 import 'api/database.dart';
 import 'api/engine.dart';
 import 'api/mailbox.dart';
@@ -108,6 +109,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FolderUnread> dco_decode_list_folder_unread(dynamic raw);
 
   @protected
+  List<MailboxContact> dco_decode_list_mailbox_contact(dynamic raw);
+
+  @protected
   List<MessageView> dco_decode_list_message_view(dynamic raw);
 
   @protected
@@ -118,6 +122,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MailFolder dco_decode_mail_folder(dynamic raw);
+
+  @protected
+  MailboxContact dco_decode_mailbox_contact(dynamic raw);
 
   @protected
   MessageView dco_decode_message_view(dynamic raw);
@@ -264,6 +271,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<MailboxContact> sse_decode_list_mailbox_contact(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MessageView> sse_decode_list_message_view(SseDeserializer deserializer);
 
   @protected
@@ -276,6 +288,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MailFolder sse_decode_mail_folder(SseDeserializer deserializer);
+
+  @protected
+  MailboxContact sse_decode_mailbox_contact(SseDeserializer deserializer);
 
   @protected
   MessageView sse_decode_message_view(SseDeserializer deserializer);
@@ -460,6 +475,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_mailbox_contact(
+    List<MailboxContact> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_message_view(
     List<MessageView> self,
     SseSerializer serializer,
@@ -479,6 +500,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_mail_folder(MailFolder self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_mailbox_contact(
+    MailboxContact self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_message_view(MessageView self, SseSerializer serializer);

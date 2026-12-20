@@ -78,6 +78,7 @@ struct ResidentEngineInner {
 }
 
 struct ResidentSlot {
+    contacts: Mutex<super::contacts::pull::MailboxContacts>,
     cancel: CancellationToken,
     consumer_task: Mutex<Option<JoinHandle<()>>>,
     control_task: Mutex<Option<JoinHandle<()>>>,
@@ -370,6 +371,7 @@ impl ResidentEngine {
         let (caught_tx, _) = watch::channel(0);
         let (terminal_tx, _) = watch::channel(None);
         let slot = Arc::new(ResidentSlot {
+            contacts: Mutex::default(),
             cancel: CancellationToken::new(),
             consumer_task: Mutex::new(None),
             control_task: Mutex::new(None),
@@ -575,6 +577,55 @@ impl ResidentEngine {
                 slot.redrive_attempt.load(Ordering::SeqCst),
             )
         })
+    }
+
+    pub(crate) async fn mailbox_contacts(
+        &self,
+        account_id: String,
+        query: String,
+    ) -> Result<Vec<(String, String)>, String> {
+        let id = account_id.clone();
+        let granted = self
+            .inner
+            .read_db
+            .with_read(move |conn| {
+                conn.query_row(
+                    "SELECT oauth_extra_scopes FROM accounts WHERE id = ?1
+                     AND is_active = 1 AND is_deleting = 0 AND provider = 'graph'
+                     AND oauth_provider = 'microsoft_graph'",
+                    [&id],
+                    |row| {
+                        let scopes: Option<String> = row.get(0)?;
+                        Ok(scopes
+                            .as_deref()
+                            .unwrap_or_default()
+                            .split_ascii_whitespace()
+                            .any(|scope| scope == "Contacts.Read"))
+                    },
+                )
+                .map_err(|_| "contacts_unsupported".to_owned())
+            })
+            .await?;
+        if !granted {
+            return Err("contacts_reconnect_required".into());
+        }
+        let slot = self
+            .inner
+            .slots
+            .lock()
+            .await
+            .get(&account_id)
+            .cloned()
+            .ok_or_else(|| "contacts_unavailable".to_owned())?;
+        if !matches!(slot.provider, ConduitProviderKind::Graph) {
+            return Err("contacts_unsupported".into());
+        }
+        let mut contacts = slot.contacts.lock().await;
+        let engine = self.inner.engine.engine();
+        tokio::select! {
+            _ = slot.cancel.cancelled() => Err("contacts_unavailable".into()),
+            matches = contacts.search(&engine, account_id, &query) => matches,
+        }
     }
 
     pub(crate) async fn action_account(

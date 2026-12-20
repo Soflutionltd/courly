@@ -1,4 +1,6 @@
 import AudioToolbox
+import Contacts
+import ContactsUI
 import Flutter
 import NaturalLanguage
 import Translation
@@ -15,8 +17,76 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    EmailPicker.register(with: engineBridge.applicationRegistrar.messenger())
     MailChime.register(with: engineBridge.applicationRegistrar.messenger())
     MailTranslator.register(with: engineBridge.applicationRegistrar.messenger())
+  }
+}
+
+private final class EmailPicker: NSObject, CNContactPickerDelegate, UIAdaptivePresentationControllerDelegate {
+  private var pending: FlutterResult?
+
+  static func register(with messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "courly/contacts", binaryMessenger: messenger)
+    let handler = EmailPicker()
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "pickEmail" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      handler.present(result)
+    }
+  }
+
+  private func present(_ result: @escaping FlutterResult) {
+    guard pending == nil else {
+      result(FlutterError(code: "busy", message: nil, details: nil))
+      return
+    }
+    guard let presenter = UIApplication.shared.connectedScenes
+      .compactMap({ $0 as? UIWindowScene })
+      .first(where: { $0.activationState == .foregroundActive })?
+      .windows.first(where: { $0.isKeyWindow })?.rootViewController,
+      presenter.presentedViewController == nil
+    else {
+      result(FlutterError(code: "unavailable", message: nil, details: nil))
+      return
+    }
+
+    let picker = CNContactPickerViewController()
+    picker.delegate = self
+    picker.displayedPropertyKeys = [CNContactEmailAddressesKey]
+    picker.predicateForEnablingContact = NSPredicate(format: "emailAddresses.@count > 0")
+    picker.predicateForSelectionOfContact = NSPredicate(value: false)
+    picker.predicateForSelectionOfProperty = NSPredicate(format: "key == %@", CNContactEmailAddressesKey)
+    pending = result
+    picker.presentationController?.delegate = self
+    presenter.present(picker, animated: true)
+  }
+
+  func contactPicker(_ picker: CNContactPickerViewController, didSelect property: CNContactProperty) {
+    guard property.key == CNContactEmailAddressesKey,
+      let email = (property.value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !email.isEmpty
+    else {
+      finish(FlutterError(code: "invalid_email", message: nil, details: nil))
+      return
+    }
+    finish(email)
+  }
+
+  func contactPickerDidCancel(_ picker: CNContactPickerViewController) {
+    finish(nil)
+  }
+
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    finish(nil)
+  }
+
+  private func finish(_ value: Any?) {
+    let result = pending
+    pending = nil
+    result?(value)
   }
 }
 

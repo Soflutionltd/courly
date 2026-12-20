@@ -48,6 +48,12 @@ pub(crate) async fn handle_exchange_code(
     params: Box<OauthExchangeCodeParams>,
 ) -> Result<Value, ServiceError> {
     let p = *params;
+    let contacts = p.provider_id == "microsoft_graph"
+        && p.reauth_account_id.is_some()
+        && p.scopes.iter().any(|scope| scope == "Contacts.Read");
+    if contacts && p.expected_email.is_none() {
+        return Err(ServiceError::Internal("contacts_identity_required".into()));
+    }
     // Only Microsoft Graph reports every alias of the mailbox; elsewhere a
     // mailbox legitimately added under an alias would be refused.
     let expected_email = p
@@ -85,6 +91,20 @@ pub(crate) async fn handle_exchange_code(
         .await
         .map_err(ServiceError::Internal)?;
 
+    if contacts
+        && !bundle
+            .tokens
+            .scope
+            .as_deref()
+            .unwrap_or_default()
+            .split_ascii_whitespace()
+            .any(|scope| {
+                scope.eq_ignore_ascii_case("Contacts.Read")
+                    || scope.eq_ignore_ascii_case("https://graph.microsoft.com/Contacts.Read")
+            })
+    {
+        return Err(ServiceError::Internal("contacts_reconnect_required".into()));
+    }
     let email = bundle.user_info.email.clone();
     let display_name = if bundle.user_info.name.is_empty() {
         None
@@ -193,7 +213,23 @@ pub(crate) async fn handle_exchange_code(
         let account_id_write = account_id.clone();
         write_db
             .with_write(move |conn| {
-                db::db::queries_extra::update_account_tokens_sync(conn, &account_id_write, reauth)
+                if !contacts {
+                    return db::db::queries_extra::update_account_tokens_sync(conn, &account_id_write, reauth);
+                }
+                let tx = conn.transaction().map_err(|e| e.to_string())?;
+                let changed = tx.execute(
+                    "UPDATE accounts SET oauth_extra_scopes = CASE
+                        WHEN instr(' ' || oauth_extra_scopes || ' ', ' Contacts.Read ') > 0 THEN oauth_extra_scopes
+                        ELSE trim(coalesce(oauth_extra_scopes, '') || ' Contacts.Read') END
+                     WHERE id = ?1 AND email = ?2 AND is_active = 1 AND provider = 'graph'
+                        AND oauth_provider = 'microsoft_graph' AND is_deleting = 0",
+                    (&account_id_write, expected_email.as_deref()),
+                ).map_err(|e| e.to_string())?;
+                if changed != 1 {
+                    return Err("contacts_identity_mismatch".into());
+                }
+                db::db::queries_extra::update_account_tokens_sync(&tx, &account_id_write, reauth)?;
+                tx.commit().map_err(|e| e.to_string())
             })
             .await
             .map_err(ServiceError::Internal)?;
@@ -201,14 +237,20 @@ pub(crate) async fn handle_exchange_code(
 
         if let Some(sync_runtime) = boot_state.sync_runtime() {
             let aid = id_for_log.clone();
-            tokio::spawn(async move {
+            let reattach = tokio::spawn(async move {
                 if let Err(e) = sync_runtime.detach_resident_account(&aid).await {
                     log::debug!("oauth.exchange_code: resident detach before reattach {aid}: {e}");
                 }
                 if let Err(e) = sync_runtime.attach_resident_account(&aid).await {
                     log::warn!("oauth.exchange_code: resident reattach {aid} failed: {e}");
+                    return false;
                 }
+                true
             });
+            // A picker reload immediately after consent must use the new token.
+            if contacts && !matches!(reattach.await, Ok(true)) {
+                return Err(ServiceError::Internal("contacts_unavailable".into()));
+            }
         }
 
         return serde_json::to_value(OauthExchangeCodeAck {

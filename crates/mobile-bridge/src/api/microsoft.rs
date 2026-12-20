@@ -25,7 +25,14 @@ const REDIRECT_URI: &str = "msauth.com.soflution.courly://auth";
 /// engine key Microsoft Graph accounts on.
 const PROVIDER_ID: &str = "microsoft_graph";
 
+struct Reconnect {
+    account_id: String,
+    email: String,
+}
+
 struct PendingSignIn {
+    reconnect: Option<Reconnect>,
+    scopes: Vec<String>,
     state: String,
     code_verifier: Option<String>,
 }
@@ -52,6 +59,36 @@ pub struct AddedAccount {
 /// straight to that account instead of showing its account picker, as on
 /// the desktop.
 pub fn microsoft_sign_in_start(email_hint: Option<String>) -> Result<MicrosoftSignIn, String> {
+    start_sign_in(email_hint, None)
+}
+
+/// Call only after the user chooses to grant read access to personal contacts.
+/// Complete through microsoftSignInFinish, which updates the original account.
+pub fn microsoft_contacts_reconnect_start(
+    data_dir: String,
+    account_id: String,
+) -> Result<MicrosoftSignIn, String> {
+    super::engine::check_data_dir(&data_dir)?;
+    let conn = rusqlite::Connection::open_with_flags(
+        std::path::Path::new(&data_dir).join(db::db::DB_FILE_NAME),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .map_err(|_| "contacts_unavailable".to_owned())?;
+    let email: String = conn
+        .query_row(
+            "SELECT email FROM accounts WHERE id = ?1 AND is_active = 1 AND provider = 'graph'
+            AND oauth_provider = 'microsoft_graph' AND oauth_client_id = ?2 AND is_deleting = 0",
+            (&account_id, rtsk::oauth::default_microsoft_client_id()),
+            |row| row.get(0),
+        )
+        .map_err(|_| "contacts_unsupported".to_owned())?;
+    start_sign_in(Some(email.clone()), Some(Reconnect { account_id, email }))
+}
+
+fn start_sign_in(
+    email_hint: Option<String>,
+    reconnect: Option<Reconnect>,
+) -> Result<MicrosoftSignIn, String> {
     let provider = GenericOAuthProvider::microsoft_graph_mobile();
     let mut request = provider.authorization_request();
     if let Some(email) = email_hint
@@ -63,11 +100,19 @@ pub fn microsoft_sign_in_start(email_hint: Option<String>) -> Result<MicrosoftSi
             .extra_auth_params
             .push(("login_hint".to_owned(), email));
     }
+    if reconnect.is_some() {
+        request.scopes.push("Contacts.Read".into());
+        request
+            .extra_auth_params
+            .push(("prompt".into(), "consent".into()));
+    }
     let (auth_url, code_verifier, state) = build_authorization_url(&request, REDIRECT_URI)?;
     *PENDING
         .lock()
         .map_err(|_| "sign-in state poisoned".to_owned())? = Some(PendingSignIn {
         state,
+        reconnect,
+        scopes: request.scopes,
         code_verifier,
     });
     Ok(MicrosoftSignIn {
@@ -93,7 +138,7 @@ pub fn microsoft_sign_in_finish(callback_url: String) -> Result<AddedAccount, St
         params: Box::new(OauthExchangeCodeParams {
             provider_id: PROVIDER_ID.to_owned(),
             token_url: token_request.token_url,
-            scopes: authorization.scopes,
+            scopes: pending.scopes,
             user_info_url: None,
             use_pkce: authorization.use_pkce,
             client_id: authorization.client_id.clone(),
@@ -101,10 +146,26 @@ pub fn microsoft_sign_in_finish(callback_url: String) -> Result<AddedAccount, St
             redirect_uri: REDIRECT_URI.to_owned(),
             code: RedactedString::new(code),
             code_verifier: pending.code_verifier,
-            reauth_account_id: None,
-            expected_email: None,
+            reauth_account_id: pending
+                .reconnect
+                .as_ref()
+                .map(|target| target.account_id.clone()),
+            expected_email: pending
+                .reconnect
+                .as_ref()
+                .map(|target| target.email.clone()),
         }),
     })?;
+    if let Some(target) = pending.reconnect {
+        if exchange.wrong_identity {
+            return Err("contacts_identity_mismatch".into());
+        }
+        return Ok(AddedAccount {
+            account_id: target.account_id,
+            email: target.email,
+            display_name: exchange.display_name,
+        });
+    }
     let access_token = exchange
         .access_token
         .map(RedactedString::into_inner)
@@ -265,6 +326,28 @@ mod tests {
             pairs.get("code_challenge_method").map(String::as_str),
             Some("S256")
         );
+    }
+
+    #[test]
+    fn contact_consent_only_adds_read_permission() {
+        let email = "reader@example.test".to_owned();
+        let start = start_sign_in(
+            Some(email.clone()),
+            Some(Reconnect {
+                account_id: "first".into(),
+                email,
+            }),
+        )
+        .expect("start");
+        let url = url::Url::parse(&start.auth_url).expect("url");
+        let pairs: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        let base = GenericOAuthProvider::microsoft_graph_mobile().authorization_request();
+        assert_eq!(
+            pairs["scope"],
+            format!("{} Contacts.Read", base.scopes.join(" "))
+        );
+        assert_eq!(pairs["prompt"], "consent");
+        assert_eq!(pairs["login_hint"], "reader@example.test");
     }
 
     #[test]

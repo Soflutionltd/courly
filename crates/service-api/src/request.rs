@@ -1399,6 +1399,11 @@ pub enum RequestParams {
     FolderEmpty {
         params: FolderContentsParams,
     },
+    /// Read personal Graph addresses after explicit consent.
+    MailboxContacts {
+        account_id: String,
+        query: String,
+    },
     /// Phase 6a: UPSERT a contact group + replace its member email
     /// list. The plan's original split (group_create / group_update)
     /// collapsed to one method because today's underlying DB function
@@ -1867,6 +1872,7 @@ impl RequestParams {
             Self::PinnedSearchDelete { .. } => "pinned_search.delete",
             Self::PinnedSearchDeleteAll { .. } => "pinned_search.delete_all",
             Self::SmartFolderCreate { .. } => "smart_folder.create",
+            Self::MailboxContacts { .. } => "contacts.mailbox",
             Self::ContactsGroupSave { .. } => "contacts.group_save",
             Self::ContactsGroupDelete { .. } => "contacts.group_delete",
             Self::ContactsContactSave { .. } => "contacts.contact_save",
@@ -2042,7 +2048,9 @@ impl RequestParams {
             // Provider token endpoints can be slow under load; the
             // round-trip is two HTTPS calls (token + userinfo) plus
             // optional re-auth DB write.
-            Self::OauthExchangeCode { .. } => RequestTimeoutKind::Finite(Duration::from_secs(30)),
+            Self::MailboxContacts { .. } | Self::OauthExchangeCode { .. } => {
+                RequestTimeoutKind::Finite(Duration::from_secs(30))
+            }
             // Cache miss runs the provider's fetch_attachment, which
             // can be slow on large attachments over slow links.
             Self::AttachmentFetch { .. } => RequestTimeoutKind::Finite(Duration::from_secs(60)),
@@ -2132,6 +2140,7 @@ impl RequestParams {
         match self {
             Self::HealthPing
             | Self::BootReady
+            | Self::MailboxContacts { .. }
             | Self::ActionJobStatus { .. }
             | Self::ReadBootstrapSnapshots { .. }
             | Self::EncryptForStorage { .. }
@@ -2351,6 +2360,9 @@ impl RequestParams {
             Self::PinnedSearchDelete { params } => serde_json::json!({ "params": params }),
             Self::PinnedSearchDeleteAll { params } => serde_json::json!({ "params": params }),
             Self::SmartFolderCreate { params } => serde_json::json!({ "params": params }),
+            Self::MailboxContacts { account_id, query } => {
+                serde_json::json!({ "account_id": account_id, "query": query })
+            }
             Self::ContactsGroupSave { params } => serde_json::json!({ "params": params }),
             Self::ContactsGroupDelete { params } => serde_json::json!({ "params": params }),
             Self::ContactsContactSave { params } => serde_json::json!({ "params": params }),
@@ -2820,6 +2832,19 @@ impl RequestParams {
                 let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
                     .map_err(|e| format!("folder.empty params: {e}"))?;
                 Ok(Self::FolderEmpty { params: p.params })
+            }
+            "contacts.mailbox" => {
+                #[derive(Deserialize)]
+                struct P {
+                    account_id: String,
+                    query: String,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
+                    .map_err(|_| "invalid contacts.mailbox parameters".to_owned())?;
+                Ok(Self::MailboxContacts {
+                    account_id: p.account_id,
+                    query: p.query,
+                })
             }
             "contacts.group_save" => {
                 #[derive(Deserialize)]

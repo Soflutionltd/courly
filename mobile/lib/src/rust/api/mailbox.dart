@@ -49,6 +49,7 @@ Future<List<ThreadSummary>> folderThreads({
 
 /// One account as the phone lists it.
 class AccountSummary {
+  final bool canSend;
   final String id;
   final String email;
 
@@ -59,6 +60,7 @@ class AccountSummary {
   final String? color;
 
   const AccountSummary({
+    required this.canSend,
     required this.id,
     required this.email,
     required this.name,
@@ -67,13 +69,18 @@ class AccountSummary {
 
   @override
   int get hashCode =>
-      id.hashCode ^ email.hashCode ^ name.hashCode ^ color.hashCode;
+      canSend.hashCode ^
+      id.hashCode ^
+      email.hashCode ^
+      name.hashCode ^
+      color.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is AccountSummary &&
           runtimeType == other.runtimeType &&
+          canSend == other.canSend &&
           id == other.id &&
           email == other.email &&
           name == other.name &&
@@ -112,6 +119,7 @@ enum MailFolder { inbox, sent, archive, trash, spam }
 
 /// One conversation as a folder's list shows it.
 class ThreadSummary {
+  final String? matchedMessageId;
   final String id;
   final String accountId;
   final String subject;
@@ -127,6 +135,7 @@ class ThreadSummary {
   final bool isPinned;
 
   const ThreadSummary({
+    this.matchedMessageId,
     required this.id,
     required this.accountId,
     required this.subject,
@@ -140,6 +149,7 @@ class ThreadSummary {
 
   @override
   int get hashCode =>
+      matchedMessageId.hashCode ^
       id.hashCode ^
       accountId.hashCode ^
       subject.hashCode ^
@@ -155,6 +165,7 @@ class ThreadSummary {
       identical(this, other) ||
       other is ThreadSummary &&
           runtimeType == other.runtimeType &&
+          matchedMessageId == other.matchedMessageId &&
           id == other.id &&
           accountId == other.accountId &&
           subject == other.subject &&

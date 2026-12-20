@@ -233,6 +233,7 @@ class _InboxScreenState extends State<InboxScreen> {
           dataDir: widget.dataDir,
           accountId: thread.accountId,
           threadId: thread.id,
+          matchedMessageId: thread.matchedMessageId,
           markRead: !thread.isRead,
           canFile: _canFile,
         ),
@@ -587,10 +588,7 @@ class _InboxScreenState extends State<InboxScreen> {
           Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
-              child: Text(
-                'Les messages n\'ont pas pu être lus : $error',
-                textAlign: TextAlign.center,
-              ),
+              child: Text(_labels.loadFailed, textAlign: TextAlign.center),
             ),
           ),
         ),

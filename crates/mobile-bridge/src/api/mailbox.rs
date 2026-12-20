@@ -14,6 +14,7 @@ use db::db::types::AccountScope;
 
 /// One account as the phone lists it.
 pub struct AccountSummary {
+    pub can_send: bool,
     pub id: String,
     pub email: String,
     /// The name the user gave the account, else its domain.
@@ -64,6 +65,7 @@ pub struct FolderUnread {
 
 /// One conversation as a folder's list shows it.
 pub struct ThreadSummary {
+    pub matched_message_id: Option<String>,
     pub id: String,
     pub account_id: String,
     pub subject: String,
@@ -92,6 +94,7 @@ pub fn list_accounts(data_dir: String) -> Result<Vec<AccountSummary>, String> {
     Ok(accounts
         .into_iter()
         .map(|account| AccountSummary {
+            can_send: account.is_active == 1 && account.is_deleting == 0,
             name: account
                 .account_name
                 .filter(|name| !name.trim().is_empty())
@@ -168,7 +171,7 @@ pub fn search_mail(
                 CASE WHEN m.rowid IS NULL THEN t.snippet ELSE m.snippet END,
                 COALESCE(m.date, t.last_message_at), t.is_read, t.has_attachments, t.is_pinned,
                 CASE WHEN m.from_address LIKE ?2 ESCAPE '!' THEN m.from_address
-                     ELSE COALESCE(NULLIF(m.from_name, ''), m.from_address) END
+                     ELSE COALESCE(NULLIF(m.from_name, ''), m.from_address) END, m.id
              FROM threads t
              LEFT JOIN messages m ON m.rowid = (
                 SELECT candidate.rowid FROM messages candidate
@@ -188,6 +191,7 @@ pub fn search_mail(
     let rows = statement
         .query_map(rusqlite::params![account_id, pattern, limit], |row| {
             Ok(ThreadSummary {
+                matched_message_id: row.get(9)?,
                 id: row.get(0)?,
                 account_id: row.get(1)?,
                 subject: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
@@ -232,6 +236,7 @@ pub fn folder_threads(
                 .filter(|name| !name.trim().is_empty())
                 .or(thread.from_address)
                 .unwrap_or_default(),
+            matched_message_id: None,
             id: thread.id,
             account_id: thread.account_id,
             subject: thread.subject.unwrap_or_default(),
@@ -256,11 +261,11 @@ mod tests {
         conn.execute_batch(
             "CREATE TABLE threads(id, account_id, subject, snippet, last_message_at, is_read,
                 has_attachments, is_pinned, namespace_kind, is_chat_thread);
-             CREATE TABLE messages(account_id, thread_id, from_name, from_address, date, subject, snippet);
+             CREATE TABLE messages(account_id, thread_id, from_name, from_address, date, subject, snippet, id);
              INSERT INTO threads VALUES ('same','a','Budget',NULL,2,0,0,0,NULL,0),
                                         ('same','b','Budget',NULL,1,1,0,0,NULL,0);
-             INSERT INTO messages VALUES ('a','same',NULL,'alice@example.com',2,NULL,'100%_!'),
-                                         ('b','same',NULL,'bob@example.com',1,NULL,'10000!');"
+             INSERT INTO messages VALUES ('a','same',NULL,'alice@example.com',2,NULL,'100%_!','a1'),
+                                         ('b','same',NULL,'bob@example.com',1,NULL,'10000!','b1');"
         ).expect("fixture");
         let search = |account: Option<&str>, term: &str| {
             search_mail(path.clone(), account.map(str::to_owned), term.into(), 100).expect("search")
@@ -271,12 +276,13 @@ mod tests {
         assert_eq!(search(None, "100%_!").len(), 1);
         assert!(search(None, "  ").is_empty());
         conn.execute_batch(
-            "INSERT INTO messages VALUES ('a','same','Jean','jp@pine.example',0,'Earlier','Older');",
+            "INSERT INTO messages VALUES ('a','same','Jean','jp@pine.example',0,'Earlier','Older','a0');",
         )
         .expect("older message");
         let matches = search(None, "JP@pi");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].sender, "jp@pine.example");
+        assert_eq!(matches[0].matched_message_id.as_deref(), Some("a0"));
         assert_eq!(matches[0].subject, "Earlier");
         assert_eq!(matches[0].snippet, "Older");
         assert!(search(None, "jp@pi.invalid").is_empty());

@@ -13,6 +13,9 @@ use super::GraphAccount;
 use super::graph_error::{self, GraphErrorContext};
 
 const DEFAULT_CONTACTS_ID: &str = "contacts";
+#[cfg(any(target_os = "ios", target_os = "android"))]
+const CONTACT_SELECT: &str = "id,displayName,emailAddresses";
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const CONTACT_SELECT: &str = "id,displayName,emailAddresses,businessPhones,homePhones,mobilePhone,homeAddress,businessAddress,otherAddress,companyName,jobTitle,personalNotes,parentFolderId";
 
 pub(crate) async fn address_books_list(

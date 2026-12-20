@@ -15,8 +15,18 @@ class _Mailbox extends Fake implements RustLibApi {
   Future<List<AccountSummary>> crateApiMailboxListAccounts({
     required String dataDir,
   }) async => const [
-    AccountSummary(id: 'a', email: 'contact@example.org', name: 'Contact'),
-    AccountSummary(id: 'b', email: 'contact@example.net', name: 'Contact'),
+    AccountSummary(
+      canSend: true,
+      id: 'a',
+      email: 'contact@example.org',
+      name: 'Contact',
+    ),
+    AccountSummary(
+      canSend: true,
+      id: 'b',
+      email: 'contact@example.net',
+      name: 'Contact',
+    ),
   ];
 
   @override

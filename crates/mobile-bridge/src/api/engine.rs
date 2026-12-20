@@ -23,6 +23,7 @@ use tokio::sync::{Mutex, oneshot};
 const PIPE_CAPACITY: usize = 1024 * 1024;
 
 struct Engine {
+    data_dir: PathBuf,
     runtime: tokio::runtime::Runtime,
     to_service: Mutex<DuplexStream>,
     pending: std::sync::Mutex<HashMap<u64, oneshot::Sender<ServiceResponse>>>,
@@ -70,10 +71,11 @@ pub fn start_engine(data_dir: String) -> Result<EngineReady, String> {
     runtime.spawn(service::run_service_with_io(
         service_reader,
         service_writer,
-        data_dir,
+        data_dir.clone(),
     ));
 
     let engine = Engine {
+        data_dir,
         runtime,
         to_service: Mutex::new(app_writer),
         pending: std::sync::Mutex::new(HashMap::new()),
@@ -104,6 +106,13 @@ pub fn start_engine(data_dir: String) -> Result<EngineReady, String> {
 pub fn engine_ping() -> Result<u64, String> {
     let response: HealthPingResponse = call(RequestParams::HealthPing)?;
     Ok(response.uptime_ms)
+}
+
+pub(crate) fn check_data_dir(data_dir: &str) -> Result<(), String> {
+    if running_engine()?.data_dir != std::path::Path::new(data_dir) {
+        return Err("contacts_invalid_directory".into());
+    }
+    Ok(())
 }
 
 fn running_engine() -> Result<&'static Engine, String> {
@@ -206,6 +215,12 @@ mod tests {
         );
 
         engine_ping().expect("the running engine answers a ping");
+        let conn = rusqlite::Connection::open(dir.path().join(db::db::DB_FILE_NAME)).expect("db");
+        conn.execute("INSERT INTO accounts (id,email,provider,oauth_provider) VALUES ('first','first@example.test','graph','microsoft_graph')", []).expect("account");
+        let denied =
+            crate::api::contacts::mailbox_contacts(path.clone(), "first".into(), String::new());
+        assert_eq!(denied.err().as_deref(), Some("contacts_reconnect_required"));
+        assert!(check_data_dir("other").is_err());
         assert!(start_engine(path).is_err(), "a second engine is refused");
     }
 }

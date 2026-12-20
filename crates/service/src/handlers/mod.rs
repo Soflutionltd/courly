@@ -163,6 +163,18 @@ pub(crate) async fn dispatch(
             folder::handle_mark_all_read(&boot_state, params).await
         }
         RequestParams::FolderEmpty { params } => folder::handle_empty(&boot_state, params).await,
+        RequestParams::MailboxContacts { account_id, query } => {
+            let runtime = boot_state
+                .sync_runtime()
+                .ok_or_else(|| ServiceError::Internal("contacts_unavailable".into()))?;
+            let contacts = runtime
+                .resident_engine()
+                .mailbox_contacts(account_id, query)
+                .await
+                .map_err(ServiceError::Internal)?;
+            serde_json::to_value(contacts)
+                .map_err(|_| ServiceError::Internal("contacts_unavailable".into()))
+        }
         RequestParams::ContactsGroupSave { params } => {
             contacts::handle_group_save(&boot_state, params).await
         }

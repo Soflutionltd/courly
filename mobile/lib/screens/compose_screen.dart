@@ -1,3 +1,5 @@
+import 'package:courly_mobile/screens/compose_contacts.dart';
+import 'package:courly_mobile/src/rust/api/mailbox.dart';
 import 'package:courly_mobile/src/rust/api/compose.dart';
 import 'package:courly_mobile/widgets/glass.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -33,6 +35,125 @@ class _ComposeScreenState extends State<ComposeScreen> {
   final _body = TextEditingController();
 
   ComposeDraft? _draft;
+  AccountSummary? _sender;
+  bool get _fr =>
+      View.of(context).platformDispatcher.locale.languageCode == 'fr';
+  String _text(String english, String french) => _fr ? french : english;
+
+  Future<void> _chooseSender() async {
+    if (_sending) return;
+    final activeId = _sender?.id ?? _draft!.accountId;
+    FocusScope.of(context).unfocus();
+    try {
+      final accounts = await listAccounts(dataDir: widget.dataDir);
+      if (!mounted || _sending) return;
+      final selected = await showModalBottomSheet<AccountSummary>(
+        context: context,
+        builder: (context) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.all(12),
+            children: [
+              ListTile(
+                title: Text(
+                  _text('Send from', 'Envoyer depuis'),
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              for (final account in accounts.where((item) => item.canSend))
+                ListTile(
+                  title: Text(account.email),
+                  selected: account.id == activeId,
+                  trailing: account.id == activeId
+                      ? const Icon(LucideIcons.check)
+                      : null,
+                  onTap: () => Navigator.pop(context, account),
+                ),
+            ],
+          ),
+        ),
+      );
+      if (mounted && selected != null && !_sending) {
+        setState(() => _sender = selected);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      _tell(
+        _text('Unable to load accounts.', 'Impossible de charger les comptes.'),
+      );
+    }
+  }
+
+  Future<void> _pick(TextEditingController field) async {
+    if (_sending) return;
+    FocusScope.of(context).unfocus();
+    try {
+      final selected = await pickRecipient(
+        context,
+        dataDir: widget.dataDir,
+        french: _fr,
+        accountId: _sender?.id ?? _draft!.accountId,
+        email: _sender?.email ?? _draft!.fromEmail,
+      );
+      if (!mounted || selected == null || _sending) return;
+      final email = selected.trim();
+      if (!_address.hasMatch(email)) {
+        _tell(_text('Invalid email address.', 'Adresse e-mail invalide.'));
+        return;
+      }
+      final existing = _addresses(field.text);
+      if (existing.any(
+        (address) => address.toLowerCase() == email.toLowerCase(),
+      )) {
+        return;
+      }
+      final value = [...existing, email].join(', ');
+      field.value = TextEditingValue(
+        text: value,
+        selection: TextSelection.collapsed(offset: value.length),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      _tell(
+        _text('Unable to open contacts.', 'Impossible d’ouvrir les contacts.'),
+      );
+    }
+  }
+
+  Widget _recipient(String label, String key, TextEditingController field) {
+    final primary = field == _to;
+    return _Line(
+      label: label,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (primary && !_showCopies)
+            TextButton(
+              key: const Key('show-copies'),
+              onPressed: () => setState(() => _showCopies = true),
+              child: Text(_text('Cc/Bcc', 'Cc/Cci')),
+            ),
+          IconButton(
+            key: Key('$key-contacts'),
+            tooltip: _text(
+              'Add contact to $label',
+              'Ajouter un contact dans $label',
+            ),
+            icon: const Icon(LucideIcons.circleUserRound, size: 23),
+            color: Theme.of(context).colorScheme.primary,
+            onPressed: _sending ? null : () => _pick(field),
+          ),
+        ],
+      ),
+      child: _Field(
+        fieldKey: Key('$key-field'),
+        controller: field,
+        keyboardType: TextInputType.emailAddress,
+        autofocus: primary && widget.mode == ComposeMode.new_,
+      ),
+    );
+  }
+
   String? _loadError;
   bool _showCopies = false;
   bool _sending = false;
@@ -83,7 +204,12 @@ class _ComposeScreenState extends State<ComposeScreen> {
   bool get _dirty =>
       _body.text.trim().isNotEmpty ||
       (widget.mode == ComposeMode.new_ &&
-          (_to.text.trim().isNotEmpty || _subject.text.trim().isNotEmpty));
+          [
+            _to,
+            _cc,
+            _bcc,
+            _subject,
+          ].any((field) => field.text.trim().isNotEmpty));
 
   Future<void> _send() async {
     final draft = _draft;
@@ -93,12 +219,22 @@ class _ComposeScreenState extends State<ComposeScreen> {
     final bcc = _addresses(_bcc.text);
     final all = [...to, ...cc, ...bcc];
     if (all.isEmpty) {
-      _tell('Ajoutez au moins un destinataire.');
+      _tell(
+        _text(
+          'Add at least one recipient.',
+          'Ajoutez au moins un destinataire.',
+        ),
+      );
       return;
     }
     final invalid = all.where((address) => !_address.hasMatch(address));
     if (invalid.isNotEmpty) {
-      _tell('Adresse invalide : ${invalid.first}');
+      _tell(
+        _text(
+          'Invalid address: ${invalid.first}',
+          'Adresse invalide : ${invalid.first}',
+        ),
+      );
       return;
     }
     setState(() => _sending = true);
@@ -107,7 +243,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
         dataDir: widget.dataDir,
         mail: OutgoingMail(
           mode: widget.mode,
-          accountId: draft.accountId,
+          accountId: _sender?.id ?? draft.accountId,
           to: to,
           cc: cc,
           bcc: bcc,
@@ -118,10 +254,10 @@ class _ComposeScreenState extends State<ComposeScreen> {
       );
       if (!mounted) return;
       Navigator.of(context).pop(true);
-    } catch (error) {
+    } catch (_) {
       if (!mounted) return;
       setState(() => _sending = false);
-      _tell('Le message n\'a pas pu partir : $error');
+      _tell(_text('Unable to send message.', 'Le message n\'a pas pu partir.'));
     }
   }
 
@@ -137,17 +273,19 @@ class _ComposeScreenState extends State<ComposeScreen> {
     final discard = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Abandonner ce message ?'),
-        content: const Text('Le texte écrit sera perdu.'),
+        title: Text(_text('Discard this message?', 'Abandonner ce message ?')),
+        content: Text(
+          _text('Your changes will be lost.', 'Le texte écrit sera perdu.'),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Continuer'),
+            child: Text(_text('Keep writing', 'Continuer')),
           ),
           TextButton(
             key: const Key('discard-mail'),
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Abandonner'),
+            child: Text(_text('Discard', 'Abandonner')),
           ),
         ],
       ),
@@ -156,9 +294,9 @@ class _ComposeScreenState extends State<ComposeScreen> {
   }
 
   String get _title => switch (widget.mode) {
-    ComposeMode.new_ => 'Nouveau message',
-    ComposeMode.reply => 'Répondre',
-    ComposeMode.replyAll => 'Répondre à tous',
+    ComposeMode.new_ => _text('New message', 'Nouveau message'),
+    ComposeMode.reply => _text('Reply', 'Répondre'),
+    ComposeMode.replyAll => _text('Reply all', 'Répondre à tous'),
   };
 
   @override
@@ -174,14 +312,14 @@ class _ComposeScreenState extends State<ComposeScreen> {
           key: const Key('close-compose'),
           symbol: 'xmark',
           icon: LucideIcons.x,
-          label: 'Fermer',
+          label: _text('Close', 'Fermer'),
           onPressed: _close,
         ),
         actions: [
           AdaptiveAppBarAction(
             iosSymbol: 'arrow.up',
             icon: LucideIcons.send,
-            label: 'Envoyer',
+            label: _text('Send', 'Envoyer'),
             prominent: true,
             tintColor: Theme.of(context).colorScheme.primary,
             onPressed: _send,
@@ -219,7 +357,10 @@ class _ComposeScreenState extends State<ComposeScreen> {
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Text(
-            'Le message n\'a pas pu être préparé : $error',
+            _text(
+              'Unable to prepare message.',
+              'Le message n\'a pas pu être préparé.',
+            ),
             textAlign: TextAlign.center,
           ),
         ),
@@ -233,46 +374,40 @@ class _ComposeScreenState extends State<ComposeScreen> {
     return ListView(
       children: [
         _Line(
-          label: 'De',
-          child: Text(draft.fromEmail, style: theme.textTheme.bodyLarge),
-        ),
-        _Line(
-          label: 'À',
-          trailing: _showCopies
-              ? null
-              : IconButton(
-                  key: const Key('show-copies'),
-                  tooltip: 'Cc et Cci',
-                  icon: const Icon(LucideIcons.chevronDown, size: 20),
-                  onPressed: () => setState(() => _showCopies = true),
-                ),
-          child: _Field(
-            fieldKey: const Key('to-field'),
-            controller: _to,
-            keyboardType: TextInputType.emailAddress,
-            autofocus: widget.mode == ComposeMode.new_,
+          label: _text('From', 'De'),
+          child: InkWell(
+            key: const Key('change-sender'),
+            onTap: _sending ? null : _chooseSender,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 52),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _sender?.email ?? draft.fromEmail,
+                      style: theme.textTheme.bodyLarge,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Icon(
+                      LucideIcons.chevronDown,
+                      size: 18,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
+        _recipient(_text('To', 'À'), 'to', _to),
         if (_showCopies) ...[
-          _Line(
-            label: 'Cc',
-            child: _Field(
-              fieldKey: const Key('cc-field'),
-              controller: _cc,
-              keyboardType: TextInputType.emailAddress,
-            ),
-          ),
-          _Line(
-            label: 'Cci',
-            child: _Field(
-              fieldKey: const Key('bcc-field'),
-              controller: _bcc,
-              keyboardType: TextInputType.emailAddress,
-            ),
-          ),
+          _recipient('Cc', 'cc', _cc),
+          _recipient(_text('Bcc', 'Cci'), 'bcc', _bcc),
         ],
         _Line(
-          label: 'Objet',
+          label: _text('Subject', 'Objet'),
           child: _Field(
             fieldKey: const Key('subject-field'),
             controller: _subject,
@@ -289,7 +424,9 @@ class _ComposeScreenState extends State<ComposeScreen> {
             maxLines: null,
             keyboardType: TextInputType.multiline,
             textCapitalization: TextCapitalization.sentences,
-            decoration: _bareField.copyWith(hintText: 'Votre message'),
+            decoration: _bareField.copyWith(
+              hintText: _text('Your message', 'Votre message'),
+            ),
           ),
         ),
         if (draft.quotePreviewHtml.isNotEmpty)
@@ -309,18 +446,22 @@ class _Line extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return DecoratedBox(
+    return Container(
+      margin: const EdgeInsets.fromLTRB(18, 8, 18, 0),
       decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: theme.dividerColor)),
+        borderRadius: BorderRadius.circular(17),
+        color: theme.brightness == Brightness.light
+            ? const Color(0xfff4f5f7)
+            : theme.colorScheme.surfaceContainerHigh,
       ),
       child: Padding(
         padding: const EdgeInsets.only(left: 16, right: 4),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48),
+          constraints: const BoxConstraints(minHeight: 54),
           child: Row(
             children: [
               SizedBox(
-                width: 52,
+                width: 58,
                 child: Text(
                   label,
                   style: theme.textTheme.bodyMedium?.copyWith(
@@ -358,6 +499,8 @@ class _Field extends StatelessWidget {
     return TextField(
       key: fieldKey,
       controller: controller,
+      maxLines: keyboardType == TextInputType.emailAddress ? 4 : 2,
+      minLines: 1,
       keyboardType: keyboardType,
       textCapitalization: capitalization,
       autofocus: autofocus,
@@ -418,8 +561,7 @@ class _QuotePreviewState extends State<_QuotePreview> {
   }
 }
 
-/// A field with no box, as Mail's compose fields: the rows' own dividers
-/// frame it, so the app's filled and outlined field style must not apply.
+/// The row provides the rounded background for the entire field.
 const _bareField = InputDecoration(
   isCollapsed: true,
   filled: false,
