@@ -1,3 +1,4 @@
+import AudioToolbox
 import Flutter
 import NaturalLanguage
 import Translation
@@ -14,7 +15,47 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    MailChime.register(with: engineBridge.applicationRegistrar.messenger())
     MailTranslator.register(with: engineBridge.applicationRegistrar.messenger())
+  }
+}
+
+private enum MailChime {
+  static func register(with messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "courly/chime", binaryMessenger: messenger)
+    let key = "courly.foregroundChime"
+    channel.setMethodCallHandler { call, result in
+      let defaults = UserDefaults.standard
+      switch call.method {
+      case "enabled":
+        result(defaults.bool(forKey: key))
+      case "setEnabled":
+        guard let enabled = call.arguments as? Bool else {
+          result(FlutterError(code: "invalid", message: "Expected a Boolean", details: nil))
+          return
+        }
+        defaults.set(enabled, forKey: key)
+        result(nil)
+      case "play":
+        guard defaults.bool(forKey: key), UIApplication.shared.applicationState == .active else {
+          result(nil)
+          return
+        }
+        var sound: SystemSoundID = 0
+        guard let url = Bundle.main.url(forResource: "Courly-Plume", withExtension: "wav"),
+              AudioServicesCreateSystemSoundID(url as CFURL, &sound) == noErr else {
+          result(FlutterError(code: "audio", message: "Unable to load Plume", details: nil))
+          return
+        }
+        let soundID = sound
+        AudioServicesPlaySystemSoundWithCompletion(soundID) {
+          AudioServicesDisposeSystemSoundID(soundID)
+        }
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
   }
 }
 
