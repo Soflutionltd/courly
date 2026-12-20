@@ -1,8 +1,9 @@
 import 'package:courly_mobile/mail_folders.dart';
+import 'package:courly_mobile/mail_labels.dart';
+import 'package:courly_mobile/mail_chime.dart';
 import 'package:courly_mobile/screens/add_account_screen.dart';
 import 'package:courly_mobile/screens/inbox_screen.dart';
 import 'package:courly_mobile/src/rust/api/mailbox.dart';
-import 'package:courly_mobile/widgets/account_avatar.dart';
 import 'package:courly_mobile/widgets/glass.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -32,6 +33,23 @@ class _MailboxesScreenState extends State<MailboxesScreen> {
     MailFolder.spam,
   ];
 
+  bool _sound = false;
+  MailLabels get _labels =>
+      MailLabels(View.of(context).platformDispatcher.locale.languageCode);
+
+  Future<void> _toggleSound(bool enabled) async {
+    try {
+      await MailChime.setEnabled(enabled);
+      if (mounted) setState(() => _sound = enabled);
+      if (enabled) await MailChime.play();
+    } on PlatformException {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(_labels.soundError)));
+      }
+    }
+  }
+
   List<AccountSummary> _accounts = const [];
   List<FolderUnread> _unread = const [];
   String? _loadError;
@@ -48,9 +66,11 @@ class _MailboxesScreenState extends State<MailboxesScreen> {
   Future<void> _reload() async {
     try {
       final accounts = await listAccounts(dataDir: widget.dataDir);
+      final sound = await MailChime.enabled();
       final unread = await unreadCounts(dataDir: widget.dataDir);
       if (!mounted) return;
       setState(() {
+        _sound = sound;
         _accounts = accounts;
         _unread = unread;
         _loadError = null;
@@ -144,7 +164,10 @@ class _MailboxesScreenState extends State<MailboxesScreen> {
                 for (final account in _accounts)
                   _MailboxRow(
                     key: ValueKey('mailbox-${account.id}'),
-                    leading: AccountAvatar(account: account, size: 32),
+                    leading: _RoundIcon(
+                      icon: LucideIcons.mail,
+                      color: scheme.primary,
+                    ),
                     title: account.name,
                     subtitle: account.email,
                     unread: _unreadIn(account.id, MailFolder.inbox),
@@ -156,9 +179,7 @@ class _MailboxesScreenState extends State<MailboxesScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(32, 0, 32, 8),
               child: Text(
-                account.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                account.email,
                 style: theme.textTheme.titleSmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
@@ -189,6 +210,13 @@ class _MailboxesScreenState extends State<MailboxesScreen> {
                 onTap: _addAccount,
                 showChevron: false,
               ),
+              if (MailChime.supported)
+                SwitchListTile(
+                  title: Text(_labels.chime),
+                  subtitle: Text(_labels.foreground),
+                  value: _sound,
+                  onChanged: _toggleSound,
+                ),
               _MailboxRow(
                 key: const Key('courly-privacy'),
                 leading: _RoundIcon(

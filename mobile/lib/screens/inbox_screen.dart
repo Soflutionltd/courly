@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:courly_mobile/mail_folders.dart';
+import 'package:courly_mobile/mail_labels.dart';
+import 'package:courly_mobile/mail_chime.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:courly_mobile/screens/add_account_screen.dart';
 import 'package:courly_mobile/screens/compose_screen.dart';
 import 'package:courly_mobile/src/rust/api/actions.dart';
@@ -9,7 +12,6 @@ import 'package:courly_mobile/screens/thread_screen.dart';
 import 'package:courly_mobile/src/rust/api/mailbox.dart';
 import 'package:courly_mobile/theme.dart';
 import 'package:courly_mobile/widgets/glass.dart';
-import 'package:courly_mobile/widgets/sender_avatar.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -44,30 +46,140 @@ class _InboxScreenState extends State<InboxScreen> {
   String? _loadError;
   bool _loaded = false;
   Timer? _refresh;
+  Timer? _typing;
+  int _revision = 0;
+  int _limit = 100;
+  int _filing = 0;
+  int _lastArrival = DateTime.now().millisecondsSinceEpoch;
+  bool _loading = false;
+  final _query = TextEditingController();
+  final _page = GlobalKey<ScaffoldState>();
+  late String? _accountId = widget.accountId;
+  late MailFolder _folder = widget.folder;
+  MailLabels get _labels =>
+      MailLabels(View.of(context).platformDispatcher.locale.languageCode);
+  bool get _searching => _query.text.trim().isNotEmpty;
+  bool get _canFile => !_searching && _folder.canFile;
+
+  void _select(String? accountId, MailFolder folder, {bool keepQuery = false}) {
+    _lastArrival = DateTime.now().millisecondsSinceEpoch;
+    _typing?.cancel();
+    if (!keepQuery) _query.clear();
+    setState(() {
+      _accountId = accountId;
+      _folder = folder;
+      _limit = 100;
+      _threads = const [];
+      _loaded = false;
+      _loadError = null;
+    });
+    _reload();
+  }
+
+  void _search(String value) {
+    _typing?.cancel();
+    _revision++;
+    setState(() {
+      _limit = 100;
+      _threads = const [];
+      _loadError = null;
+      _loaded = false;
+    });
+    _typing = Timer(const Duration(milliseconds: 220), _reload);
+  }
 
   @override
   void initState() {
     super.initState();
     _reload();
-    _refresh = Timer.periodic(_refreshEvery, (_) => _reload());
+    _refresh = Timer.periodic(_refreshEvery, (_) {
+      if (!_loading &&
+          !_searching &&
+          _filing == 0 &&
+          !(_typing?.isActive ?? false) &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        _reload(checkArrivals: true);
+      }
+    });
   }
 
   @override
   void dispose() {
     _refresh?.cancel();
+    _typing?.cancel();
+    _query.dispose();
     super.dispose();
   }
 
-  Future<void> _reload() async {
+  Future<void> _notifyArrival(ThreadSummary thread) async {
+    try {
+      if (!await MailChime.enabled() ||
+          !mounted ||
+          _searching ||
+          _folder != MailFolder.inbox ||
+          (_accountId != null && thread.accountId != _accountId) ||
+          ModalRoute.of(context)?.isCurrent != true ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            thread.sender.isEmpty ? _labels.newMail : thread.sender,
+          ),
+          action: SnackBarAction(
+            label: _labels.open,
+            onPressed: () {
+              if (mounted) _openThread(thread);
+            },
+          ),
+        ),
+      );
+      await MailChime.play();
+    } on PlatformException {
+      if (mounted) _tell(_labels.soundError);
+    }
+  }
+
+  Future<void> _reload({bool checkArrivals = false}) async {
+    if (!mounted) return;
+    final revision = ++_revision;
+    _loading = true;
     try {
       final accounts = await listAccounts(dataDir: widget.dataDir);
-      final threads = await folderThreads(
-        dataDir: widget.dataDir,
-        accountId: widget.accountId,
-        folder: widget.folder,
-        limit: 100,
-      );
-      if (!mounted) return;
+      if (!mounted || revision != _revision) return;
+      final threads = _searching
+          ? await searchMail(
+              dataDir: widget.dataDir,
+              accountId: _accountId,
+              query: _query.text,
+              limit: _limit,
+            )
+          : await folderThreads(
+              dataDir: widget.dataDir,
+              accountId: _accountId,
+              folder: _folder,
+              limit: _limit,
+            );
+      if (!mounted || revision != _revision) return;
+      if (!_searching && _folder == MailFolder.inbox) {
+        final now = DateTime.now().millisecondsSinceEpoch;
+        ThreadSummary? latest;
+        for (final thread in threads) {
+          final stamp = thread.dateMs;
+          if (stamp == null ||
+              stamp <= _lastArrival ||
+              stamp > now ||
+              thread.isRead) {
+            continue;
+          }
+          _lastArrival = stamp;
+          latest = thread;
+        }
+        if (_loaded && latest != null && checkArrivals) {
+          unawaited(_notifyArrival(latest));
+        }
+      }
       setState(() {
         _accounts = accounts;
         _threads = threads;
@@ -75,11 +187,13 @@ class _InboxScreenState extends State<InboxScreen> {
         _loaded = true;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || revision != _revision) return;
       setState(() {
         _loadError = '$error';
         _loaded = true;
       });
+    } finally {
+      if (revision == _revision) _loading = false;
     }
   }
 
@@ -96,10 +210,11 @@ class _InboxScreenState extends State<InboxScreen> {
           accountId: thread.accountId,
           threadId: thread.id,
           markRead: !thread.isRead,
-          canFile: widget.folder.canFile,
+          canFile: _canFile,
         ),
       ),
     );
+    if (!mounted) return;
     if (outcome != null) _tellFiled(thread, outcome);
     _reload();
   }
@@ -132,6 +247,8 @@ class _InboxScreenState extends State<InboxScreen> {
   /// Archive or delete straight from the list: the row leaves at once and
   /// comes back if the engine refuses.
   Future<void> _actOnRow(ThreadSummary thread, ThreadOutcome outcome) async {
+    _filing++;
+    _revision++;
     setState(
       () => _threads = [
         for (final other in _threads)
@@ -148,11 +265,32 @@ class _InboxScreenState extends State<InboxScreen> {
     } catch (error) {
       _tell('L\'action a échoué : $error');
     }
-    _reload();
+    _filing--;
+    if (_filing == 0) _reload();
   }
 
   Future<void> _newMessage() async {
-    final accountId = widget.accountId ?? _accounts.first.id;
+    String? sender = _accountId;
+    if (sender == null && _accounts.length > 1) {
+      sender = await showModalBottomSheet<String>(
+        context: context,
+        builder: (context) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(title: Text(_labels.sendFrom)),
+              for (final account in _accounts)
+                ListTile(
+                  title: Text(account.email),
+                  onTap: () => Navigator.pop(context, account.id),
+                ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted || sender == null) return;
+    }
+    final accountId = sender ?? _accounts.single.id;
     final sent = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         fullscreenDialog: true,
@@ -189,7 +327,7 @@ class _InboxScreenState extends State<InboxScreen> {
 
   AccountSummary? get _selectedAccount {
     for (final account in _accounts) {
-      if (account.id == widget.accountId) return account;
+      if (account.id == _accountId) return account;
     }
     return null;
   }
@@ -199,19 +337,75 @@ class _InboxScreenState extends State<InboxScreen> {
     final selected = _selectedAccount;
     final theme = Theme.of(context);
     return GlassPage(
+      scaffoldKey: _page,
+      drawer: _accounts.isEmpty
+          ? null
+          : Drawer(
+              child: SafeArea(
+                child: ListView(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Text(
+                        _labels.boxes,
+                        style: theme.textTheme.headlineMedium,
+                      ),
+                    ),
+                    for (final account in <AccountSummary?>[null, ..._accounts])
+                      ListTile(
+                        title: Text(account?.email ?? _labels.all),
+                        selected: _accountId == account?.id,
+                        trailing: _accountId == account?.id
+                            ? const Icon(LucideIcons.check)
+                            : null,
+                        onTap: () {
+                          _page.currentState?.closeDrawer();
+                          _select(account?.id, MailFolder.inbox);
+                        },
+                      ),
+                    const Divider(),
+                    for (final folder in MailFolder.values)
+                      ListTile(
+                        leading: Icon(folder.icon),
+                        title: Text(_labels.folder(folder)),
+                        selected: folder == _folder,
+                        onTap: () {
+                          _page.currentState?.closeDrawer();
+                          _select(_accountId, folder);
+                        },
+                      ),
+                    const Divider(),
+                    ListTile(
+                      leading: const Icon(LucideIcons.settings),
+                      title: Text(_labels.settings),
+                      onTap: () {
+                        _page.currentState?.closeDrawer();
+                        Navigator.of(context).maybePop();
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
       leading: GlassIconButton(
         key: const Key('open-menu'),
-        symbol: 'chevron.left',
-        icon: LucideIcons.chevronLeft,
-        label: 'Boîtes aux lettres',
-        onPressed: () => Navigator.of(context).maybePop(),
+        symbol: 'sidebar.left',
+        icon: LucideIcons.panelLeft,
+        label: _labels.folders,
+        onPressed: () {
+          if (_accounts.isEmpty) {
+            Navigator.of(context).maybePop();
+          } else {
+            _page.currentState?.openDrawer();
+          }
+        },
       ),
       actions: [
         if (_accounts.isNotEmpty)
           AdaptiveAppBarAction(
             iosSymbol: 'square.and.pencil',
             icon: LucideIcons.squarePen,
-            label: 'Nouveau message',
+            label: _labels.newMessage,
             onPressed: _newMessage,
           ),
       ],
@@ -226,16 +420,109 @@ class _InboxScreenState extends State<InboxScreen> {
               sliver: SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-                  child: Text(
-                    widget.folder == MailFolder.inbox && selected != null
-                        ? selected.name
-                        : widget.folder.label,
-                    style: theme.textTheme.headlineMedium,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _searching ? _labels.results : _labels.folder(_folder),
+                        style: theme.textTheme.headlineMedium,
+                      ),
+                      if (selected != null)
+                        Text(selected.email, style: theme.textTheme.bodyMedium),
+                      if (_accounts.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Material(
+                          color: theme.colorScheme.surfaceContainer,
+                          borderRadius: BorderRadius.circular(26),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 60,
+                                height: 48,
+                                child: PopupMenuButton<({String? id})>(
+                                  tooltip: _labels.scope,
+                                  icon: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(LucideIcons.mail, size: 20),
+                                      Icon(LucideIcons.chevronDown, size: 14),
+                                    ],
+                                  ),
+                                  itemBuilder: (_) => [
+                                    for (final account in <AccountSummary?>[
+                                      null,
+                                      ..._accounts,
+                                    ])
+                                      CheckedPopupMenuItem<({String? id})>(
+                                        value: (id: account?.id),
+                                        checked: account?.id == _accountId,
+                                        child: Text(
+                                          account?.email ?? _labels.all,
+                                        ),
+                                      ),
+                                  ],
+                                  onSelected: (choice) => _select(
+                                    choice.id,
+                                    _folder,
+                                    keepQuery: true,
+                                  ),
+                                ),
+                              ),
+                              SizedBox(
+                                height: 20,
+                                child: VerticalDivider(
+                                  width: 1,
+                                  color: theme.colorScheme.outline,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: TextField(
+                                  controller: _query,
+                                  onChanged: _search,
+                                  textInputAction: TextInputAction.search,
+                                  decoration: InputDecoration(
+                                    border: InputBorder.none,
+                                    hintText: _labels.search,
+                                    suffixIcon: _query.text.isEmpty
+                                        ? null
+                                        : IconButton(
+                                            icon: const Icon(LucideIcons.x),
+                                            tooltip: _labels.clear,
+                                            onPressed: () {
+                                              _query.clear();
+                                              _search('');
+                                            },
+                                          ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (_loadError != null && _threads.isNotEmpty)
+                        TextButton(
+                          onPressed: _reload,
+                          child: Text(_labels.retry),
+                        ),
+                    ],
                   ),
                 ),
               ),
             ),
             ..._body(context),
+            if (_threads.length >= _limit)
+              SliverToBoxAdapter(
+                child: TextButton(
+                  onPressed: () {
+                    if (_loading) return;
+                    _limit += 100;
+                    _reload();
+                  },
+                  child: Text(_labels.more),
+                ),
+              ),
           ],
         ),
       ),
@@ -249,7 +536,7 @@ class _InboxScreenState extends State<InboxScreen> {
       return [fill(const Center(child: CircularProgressIndicator()))];
     }
     final error = _loadError;
-    if (error != null) {
+    if (error != null && _threads.isEmpty) {
       return [
         fill(
           Center(
@@ -272,9 +559,7 @@ class _InboxScreenState extends State<InboxScreen> {
         fill(
           Center(
             child: Text(
-              widget.folder == MailFolder.inbox
-                  ? 'Synchronisation en cours…'
-                  : 'Aucune conversation',
+              _searching ? _labels.empty : _labels.emptyFolder,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
@@ -292,7 +577,7 @@ class _InboxScreenState extends State<InboxScreen> {
             final thread = _threads[index];
             return Dismissible(
               key: ValueKey('thread-${thread.accountId}-${thread.id}'),
-              direction: widget.folder.canFile
+              direction: _canFile
                   ? DismissDirection.horizontal
                   : DismissDirection.none,
               background: const _SwipeAction(
@@ -436,9 +721,7 @@ class _NoAccount extends StatelessWidget {
   }
 }
 
-/// One conversation in the list, compact as in Outlook: the sender's
-/// coloured initials, their name and the time on one line, the subject,
-/// then one line of preview. Unread ones carry a teal dot and bold text.
+/// Compact sender, subject and preview. Unread mail has a blue dot and bold sender.
 class _ThreadRow extends StatelessWidget {
   const _ThreadRow({required this.thread, required this.onTap});
 
@@ -477,7 +760,6 @@ class _ThreadRow extends StatelessWidget {
                       )
                     : null,
               ),
-              SenderAvatar(name: sender),
               const SizedBox(width: 12),
               Expanded(
                 child: DecoratedBox(
@@ -503,6 +785,9 @@ class _ThreadRow extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.titleMedium?.copyWith(
+                                  color: unread
+                                      ? scheme.primary
+                                      : scheme.onSurface,
                                   fontWeight: unread
                                       ? FontWeight.w700
                                       : FontWeight.w500,

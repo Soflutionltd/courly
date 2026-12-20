@@ -1,15 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Courly's look on the phone: the desktop palette (Outlook's neutrals and
-/// the teal of the logo), Inter, and flat white or dark surfaces with none
-/// of Material's tinted backgrounds.
+/// Signal blue distinguishes actions and unread mail in both appearances.
 abstract final class CourlyTheme {
-  /// The logo's teal, darkened until white text on it reads at 4.8 to 1,
-  /// as on the desktop.
-  static const _tealLight = Color(0xFF0C7F7D);
-
-  /// The logo's teal as it is, which needs no darkening on a dark ground.
-  static const _tealDark = Color(0xFF16B3B0);
+  static const _blueLight = Color(0xFF0F6CBD);
+  static const _blueDark = Color(0xFF479EF5);
 
   /// Archive green and delete red of the swipe actions, the desktop's
   /// success and danger colours.
@@ -19,11 +13,11 @@ abstract final class CourlyTheme {
   static ThemeData light() => _theme(
     const ColorScheme(
       brightness: Brightness.light,
-      primary: _tealLight,
+      primary: _blueLight,
       onPrimary: Colors.white,
-      primaryContainer: Color(0xFFE3F2F2),
-      onPrimaryContainer: Color(0xFF064241),
-      secondary: _tealLight,
+      primaryContainer: Color(0xFFE5F1FC),
+      onPrimaryContainer: Color(0xFF083663),
+      secondary: _blueLight,
       onSecondary: Colors.white,
       error: delete,
       onError: Colors.white,
@@ -44,12 +38,12 @@ abstract final class CourlyTheme {
   static ThemeData dark() => _theme(
     const ColorScheme(
       brightness: Brightness.dark,
-      primary: _tealDark,
-      onPrimary: Color(0xFF00201F),
-      primaryContainer: Color(0xFF0E3D3C),
-      onPrimaryContainer: Color(0xFFBDEBEA),
-      secondary: _tealDark,
-      onSecondary: Color(0xFF00201F),
+      primary: _blueDark,
+      onPrimary: Color(0xFF001D39),
+      primaryContainer: Color(0xFF10385D),
+      onPrimaryContainer: Color(0xFFCBE6FF),
+      secondary: _blueDark,
+      onSecondary: Color(0xFF001D39),
       error: Color(0xFFDC626D),
       onError: Colors.black,
       surface: Color(0xFF1B1B1B),
