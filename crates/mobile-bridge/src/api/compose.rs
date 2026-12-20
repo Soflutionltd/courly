@@ -477,6 +477,33 @@ mod signature_tests {
     }
 }
 
+fn signature_enabled(dir: &Path) -> Result<bool, String> {
+    #[derive(serde::Deserialize)]
+    struct MailPreferences {
+        #[serde(rename = "signatureEnabled")]
+        signature_enabled: Option<bool>,
+    }
+    match std::fs::read(dir.join("mail-preferences.json")) {
+        Ok(bytes) => serde_json::from_slice::<MailPreferences>(&bytes)
+            .map(|prefs| prefs.signature_enabled.unwrap_or(true))
+            .map_err(|_| "Invalid mail preferences".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(format!("Cannot read mail preferences: {error}")),
+    }
+}
+
+#[test]
+fn respects_the_saved_signature_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(signature_enabled(dir.path()).unwrap());
+    std::fs::write(
+        dir.path().join("mail-preferences.json"),
+        r#"{"signatureEnabled":false}"#,
+    )
+    .unwrap();
+    assert!(!signature_enabled(dir.path()).unwrap());
+}
+
 /// Hand the mail to the engine, which journals it and sends it, retrying
 /// while the network is down.
 pub fn send_mail(data_dir: String, mail: OutgoingMail) -> Result<(), String> {
@@ -492,7 +519,9 @@ pub fn send_mail(data_dir: String, mail: OutgoingMail) -> Result<(), String> {
     }
     let dir = Path::new(&data_dir);
     let (email, display_name) = account_email(dir, &mail.account_id)?;
-    let signature = {
+    let signature = if !signature_enabled(dir)? {
+        None
+    } else {
         let connection = open_read_only(&dir.join(db::db::DB_FILE_NAME))?;
         db::db::queries_extra::signature_for_mobile(
             &ReadConn::from_raw(&connection),

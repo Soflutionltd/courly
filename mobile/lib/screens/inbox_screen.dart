@@ -1,3 +1,5 @@
+import 'package:courly_mobile/mail_preferences.dart';
+
 import 'dart:async';
 
 import 'package:courly_mobile/mail_folders.dart';
@@ -239,8 +241,12 @@ class _InboxScreenState extends State<InboxScreen> {
 
   Future<void> _settings() async {
     _page.currentState?.closeDrawer();
-    await Navigator.of(context)
-        .push<void>(MaterialPageRoute(builder: (_) => const SettingsScreen()));
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) =>
+            SettingsScreen(directory: widget.dataDir, accounts: _accounts),
+      ),
+    );
     if (mounted) await _reload();
   }
 
@@ -636,7 +642,7 @@ class _InboxScreenState extends State<InboxScreen> {
             );
             return Dismissible(
               key: ValueKey('thread-${thread.accountId}-${thread.id}'),
-              direction: _canFile
+              direction: _canFile && mailPreferences.swipeEnabled
                   ? DismissDirection.horizontal
                   : DismissDirection.none,
               background: ltr ? pin : trash,
@@ -903,17 +909,22 @@ class _ThreadRow extends StatelessWidget {
                                 : FontWeight.w400,
                           ),
                         ),
-                        const SizedBox(height: 2),
-                        SearchHighlight(
-                          thread.snippet,
-                          terms: terms,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                            fontSize: 13.5,
+                        if (terms.isNotEmpty ||
+                            mailPreferences.previewLines > 0) ...[
+                          const SizedBox(height: 2),
+                          SearchHighlight(
+                            thread.snippet,
+                            terms: terms,
+                            maxLines: terms.isEmpty
+                                ? mailPreferences.previewLines
+                                : 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                              fontSize: 13.5,
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ),

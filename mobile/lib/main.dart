@@ -1,3 +1,4 @@
+import 'package:courly_mobile/mail_preferences.dart';
 import 'package:courly_mobile/screens/inbox_screen.dart';
 import 'package:courly_mobile/src/rust/api/engine.dart';
 import 'package:courly_mobile/src/rust/frb_generated.dart';
@@ -21,6 +22,7 @@ Future<String> deviceDataDir() async {
 /// Starts the Courly engine on the device data folder and returns it.
 Future<String> startDeviceEngine() async {
   final dataDir = await deviceDataDir();
+  await mailPreferences.init(dataDir);
   await startEngine(dataDir: dataDir);
   return dataDir;
 }
@@ -32,12 +34,17 @@ class CourlyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'Courly',
-      theme: CourlyTheme.light(),
-      darkTheme: CourlyTheme.dark(),
-      home: _EngineGate(startEngine: startEngine),
+    return ListenableBuilder(
+      listenable: mailPreferences,
+      builder: (context, child) => MaterialApp(
+        themeMode: mailPreferences.themeMode,
+        debugShowCheckedModeBanner: false,
+        title: 'Courly',
+        theme: CourlyTheme.light(),
+        darkTheme: CourlyTheme.dark(),
+        home: child,
+      ),
+      child: _EngineGate(startEngine: startEngine),
     );
   }
 }
@@ -66,7 +73,10 @@ class _EngineGateState extends State<_EngineGate> {
               child: Padding(
                 padding: const EdgeInsets.all(24),
                 child: Text(
-                  'Le moteur Courly n\'a pas démarré : ${snapshot.error}',
+                  View.of(context).platformDispatcher.locale.languageCode ==
+                          'fr'
+                      ? 'Le moteur Courly n\'a pas démarré : ${snapshot.error}'
+                      : 'Courly could not start: ${snapshot.error}',
                   key: const Key('engine-error'),
                   textAlign: TextAlign.center,
                 ),

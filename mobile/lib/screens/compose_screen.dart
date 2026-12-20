@@ -1,3 +1,5 @@
+import 'package:courly_mobile/mail_preferences.dart';
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart'
@@ -795,18 +797,21 @@ class _AddressSuggestionsState extends State<_AddressSuggestions> {
           ),
         ),
       );
-      if (defaultTargetPlatform == TargetPlatform.iOS) {
+      if (mailPreferences.appleContacts &&
+          defaultTargetPlatform == TargetPlatform.iOS) {
         unawaited(include(_appleMatches(query), apple: true));
       }
-      unawaited(
-        include(
-          mailboxContacts(
-            dataDir: widget.directory,
-            accountId: widget.accountId,
-            query: query,
+      if (mailPreferences.microsoftContacts) {
+        unawaited(
+          include(
+            mailboxContacts(
+              dataDir: widget.directory,
+              accountId: widget.accountId,
+              query: query,
+            ),
           ),
-        ),
-      );
+        );
+      }
     });
   }
 
