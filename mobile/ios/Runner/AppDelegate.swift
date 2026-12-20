@@ -173,6 +173,7 @@ private enum MailChime {
   static func register(with messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: "courly/chime", binaryMessenger: messenger)
     let key = "courly.foregroundChime"
+    UserDefaults.standard.register(defaults: [key: true])
     channel.setMethodCallHandler { call, result in
       let defaults = UserDefaults.standard
       switch call.method {
