@@ -182,7 +182,7 @@ export async function wellKnownFolderIds(token: TokenSource): Promise<Map<string
 	return roles;
 }
 
-const MESSAGE_FIELDS =
+export const MESSAGE_FIELDS =
 	'subject,from,receivedDateTime,isRead,bodyPreview,hasAttachments,flag,conversationId';
 
 export type DeltaPage = { messages: GraphMessage[]; next?: string; deltaLink?: string };

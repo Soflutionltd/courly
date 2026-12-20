@@ -22,6 +22,7 @@
 		type TokenSource
 	} from '#lib/graph.ts';
 	import { t } from '#lib/i18n.ts';
+	import { folderWithPins, pinKey, readPins, writePin } from '#lib/pins.ts';
 	import { composeStart, type ComposeStart } from '#lib/recipients.ts';
 	import { openMailDatabase, type StoredFolder, type StoredMessage } from '#lib/store.ts';
 	import { mergeMessage, sortFolders, syncFolderMessages, syncFolders } from '#lib/sync.ts';
@@ -39,7 +40,15 @@
 	let account = $state<MailAccount | undefined>();
 	let folders = $state<StoredFolder[]>([]);
 	let messages = $state<StoredMessage[]>([]);
+	let pins = $state<StoredMessage[]>([]);
+	let pinOwner = $state<string>();
+	let savingPin = $state(false);
+	let pinRevision = 0;
+	let pollingPins = false;
+	const pinnedKeys = $derived(new Set(pins.map(pinKey)));
 	let selectedFolderId = $state<string | undefined>();
+	// Keep an older pin readable until the reader closes it, even after remote unpin.
+	let opened = $state<StoredMessage>();
 	let selectedMessageId = $state<string | undefined>();
 	let syncing = $state(false);
 	let errorText = $state<string | undefined>();
@@ -71,7 +80,8 @@
 	const inboxId = $derived(folders.find((folder) => folder.role === 'inbox')?.id);
 	const inSearch = $derived(searchQuery !== '');
 	/** What the list shows: the search when there is one, else the open folder. */
-	const listed = $derived(inSearch ? (searchResults ?? []) : messages);
+	const listed = $derived(inSearch ? (searchResults ?? []) :
+		folderWithPins(messages, pins, account?.mailboxId ?? '', selectedFolderId ?? '', opened?.id === selectedMessageId ? opened : undefined));
 	const selectedIndex = $derived(listed.findIndex((message) => message.id === selectedMessageId));
 	const selectedMessage = $derived(selectedIndex >= 0 ? listed[selectedIndex] : undefined);
 	const listTitle = $derived(
@@ -139,6 +149,73 @@
 		return () => subscription.unsubscribe();
 	});
 
+	function pinToken(owner: MailAccount): TokenSource {
+		return async () => {
+			const access = await graphToken(owner);
+			if (account?.id !== owner.id || phase !== 'ready') throw new Error(t.pinAccountChanged);
+			return access;
+		};
+	}
+
+	async function refreshPins(owner: MailAccount) {
+		const revision = ++pinRevision;
+		const rows = await readPins(pinToken(owner), owner.mailboxId);
+		if (revision !== pinRevision || account?.id !== owner.id) return;
+		pins = rows;
+		pinOwner = owner.mailboxId;
+	}
+
+	$effect(() => {
+		const owner = account;
+		if (phase !== 'ready' || !owner) return;
+		const poll = async () => {
+			if (pollingPins || savingPin || document.visibilityState === 'hidden') return;
+			pollingPins = true;
+			try {
+				await refreshPins(owner);
+			} catch (error) {
+				if (account?.id === owner.id) {
+					pinOwner = undefined;
+					showError(error);
+				}
+			} finally {
+				pollingPins = false;
+			}
+		};
+		const run = () => { void poll(); };
+		queueMicrotask(run);
+		const timer = setInterval(run, MESSAGE_POLL_MS);
+		document.addEventListener('visibilitychange', run);
+		return () => {
+			pinRevision++;
+			clearInterval(timer);
+			document.removeEventListener('visibilitychange', run);
+		};
+	});
+
+	async function togglePin() {
+		const owner = account;
+		const message = selectedMessage;
+		if (!owner || !message || savingPin || pinOwner !== owner.mailboxId || message.accountId !== owner.mailboxId) return;
+		const target = !pinnedKeys.has(pinKey(message));
+		savingPin = true;
+		pinOwner = undefined;
+		pinRevision++;
+		try {
+			await writePin(pinToken(owner), message, target);
+		} catch (error) {
+			showError(error);
+		} finally {
+			try {
+				if (account?.id === owner.id) await refreshPins(owner);
+			} catch (error) {
+				showError(error);
+			} finally {
+				savingPin = false;
+			}
+		}
+	}
+
 	async function refreshFolders() {
 		const accountId = account?.mailboxId;
 		if (!accountId) return;
@@ -192,6 +269,8 @@
 	/** Records a read state in the local copy and in the search on screen. */
 	async function storeRead(messageId: string, isRead: boolean) {
 		await db.messages.update(messageId, { isRead });
+		if (opened?.id === messageId) opened = { ...opened, isRead };
+		pins = pins.map(pin => pin.id === messageId ? { ...pin, isRead } : pin);
 		searchResults = searchResults?.map((found) => (found.id === messageId ? { ...found, isRead } : found));
 	}
 
@@ -202,8 +281,9 @@
 	}
 
 	async function openMessage(messageId: string) {
-		selectedMessageId = messageId;
 		const message = listed.find((candidate) => candidate.id === messageId);
+		opened = message;
+		selectedMessageId = messageId;
 		if (!message || message.isRead) return;
 		await storeRead(messageId, true);
 		try {
@@ -255,6 +335,8 @@
 		selectedMessageId = undefined;
 		try {
 			await moveMessage(token, message.id, destination);
+			pinRevision++;
+			pins = pins.filter(pin => pin.id !== message.id);
 			notice = destination === 'archive' ? t.archived : t.deleted;
 		} catch (error) {
 			if (stored) await db.messages.put(stored);
@@ -383,11 +465,12 @@
 				<div
 					class={[
 						'w-full shrink-0 border-r border-rule md:w-[380px]',
-						selectedMessageId ? 'hidden md:block' : 'block'
+						selectedMessage ? 'hidden md:block' : 'block'
 					]}
 				>
 					<ThreadList
 						messages={listed}
+						{pinnedKeys}
 						selectedId={selectedMessageId}
 						title={listTitle}
 						unread={inSearch ? 0 : (selectedFolder?.unread ?? 0)}
@@ -396,9 +479,11 @@
 						onselect={open}
 					/>
 				</div>
-				<div class={['min-w-0 flex-1', selectedMessageId ? 'block' : 'hidden md:block']}>
+				<div class={['min-w-0 flex-1', selectedMessage ? 'block' : 'hidden md:block']}>
 					<ReadingPane
 						message={selectedMessage}
+						pinned={selectedMessage ? pinnedKeys.has(pinKey(selectedMessage)) : false}
+						onpin={savingPin || pinOwner !== account.mailboxId ? undefined : togglePin}
 						{token}
 						ownAddresses={[account.username]}
 						onback={() => (selectedMessageId = undefined)}
@@ -423,7 +508,7 @@
 		</div>
 	</div>
 
-	{#if !composing && !selectedMessageId}
+	{#if !composing && !selectedMessage}
 		<button
 			type="button"
 			class="fixed right-4 bottom-4 z-10 flex h-11 items-center gap-2 rounded-full bg-primary px-4 text-body font-medium text-white shadow-lg lg:hidden"
