@@ -160,14 +160,33 @@ pub fn register_monitors(
     }
     engine::check_data_dir(&data_dir).map_err(|_| "push_invalid_directory")?;
     let dir = Path::new(&data_dir);
-    let monitors = {
+    let (monitors, counts) = {
         let conn = Connection::open_with_flags(
             dir.join(db::db::DB_FILE_NAME),
             OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .map_err(|_| "push_database")?;
         let key = crypto_key::load_encryption_key(dir).map_err(|_| "push_credentials")?;
-        monitored_accounts(&conn, key.expose(), &client_state, delegate_microsoft)?
+        // Aggregate coverage only. No account IDs or addresses in request URLs.
+        let counts = conn
+            .query_row(
+                "SELECT count(*), count(*) FILTER (WHERE is_active=1),
+                    count(*) FILTER (WHERE is_active=1 AND provider='graph'),
+                    count(*) FILTER (WHERE is_active=1 AND provider='imap')
+               FROM accounts WHERE is_deleting=0",
+                [],
+                |row| Ok([row.get::<_, u32>(0)?, row.get(1)?, row.get(2)?, row.get(3)?]),
+            )
+            .map_err(|_| "push_database")?;
+        let eligible = active_accounts(&conn).map_err(|_| "push_database")?.len();
+        let coverage = format!(
+            "{}-{}-{}-{}-{}",
+            counts[0], counts[1], counts[2], counts[3], eligible
+        );
+        (
+            monitored_accounts(&conn, key.expose(), &client_state, delegate_microsoft)?,
+            coverage,
+        )
     };
     engine::block_on(async {
         let client = Client::builder()
@@ -177,7 +196,7 @@ pub fn register_monitors(
             .timeout(Duration::from_secs(15))
             .build()
             .map_err(|_| "push_network")?;
-        let response = client.post("https://relay.soflution.com/courly-notify/devices")
+        let response = client.post(format!("https://relay.soflution.com/courly-notify/devices?coverage={counts}"))
             .header("X-Courly-Build",profile).header("X-Courly-Registration","2")
             .json(&json!({"secret":client_state,"token":device_token,"sound":sound,
                 "enabled":!monitors.is_empty() || !subscriptions.is_empty(),"accounts":monitors,"subscriptions":subscriptions}))
