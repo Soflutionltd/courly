@@ -1,4 +1,4 @@
-//! AI assistants tab.
+//! Permissions and activity in Settings > AI.
 //!
 //! What agents connected to Courly's local server may do on each account
 //! (a level, or one grant per capability), the actions they asked for that
@@ -31,7 +31,25 @@ fn when(created_at_ms: i64) -> String {
     format_relative_time(created_at_ms / 1000)
 }
 
-pub(super) fn assistants_tab(state: &Settings) -> Element<'_, SettingsMessage> {
+pub(super) fn pending_approvals(state: &Settings) -> Option<Element<'_, SettingsMessage>> {
+    let agents = &state.agents;
+    if !agents.loaded {
+        return None;
+    }
+    let waiting: Vec<RowBuilder<'_>> = agents
+        .waiting()
+        .map(|approval| approval_row(approval, agents.deciding))
+        .collect();
+    (!waiting.is_empty()).then(|| {
+        section_with_subtitle(
+            tr(t!("settings.assistants.waiting")),
+            tr(t!("settings.assistants.waiting_description")),
+            waiting,
+        )
+    })
+}
+
+pub(super) fn permissions_and_activity(state: &Settings) -> Element<'_, SettingsMessage> {
     let agents = &state.agents;
     let mut col = column![]
         .spacing(SPACE_LG)
@@ -77,18 +95,6 @@ pub(super) fn assistants_tab(state: &Settings) -> Element<'_, SettingsMessage> {
                 .style(theme::TextClass::Tertiary.style()),
         );
         return col.into();
-    }
-
-    let waiting: Vec<RowBuilder<'_>> = agents
-        .waiting()
-        .map(|approval| approval_row(approval, agents.deciding))
-        .collect();
-    if !waiting.is_empty() {
-        col = col.push(section_with_subtitle(
-            tr(t!("settings.assistants.waiting")),
-            tr(t!("settings.assistants.waiting_description")),
-            waiting,
-        ));
     }
 
     let mut rights: Vec<RowBuilder<'_>> = Vec::new();
@@ -658,6 +664,29 @@ mod tests {
             decided_at: None,
             error: None,
         }
+    }
+
+    #[test]
+    fn ai_adds_a_section_only_while_an_approval_is_waiting() {
+        let sections = |state: &Settings| {
+            let mut tab = super::super::ai::ai_tab(state);
+            let mut tree = iced::advanced::widget::Tree::new(tab.as_widget());
+            tab.as_widget_mut().diff(&mut tree);
+            tree.children.len()
+        };
+        let mut settings = Settings::default();
+        settings.agents.apply(service_api::AgentAck::default());
+        let baseline = sections(&settings);
+        settings
+            .agents
+            .ack
+            .approvals
+            .push(held("send_draft", None, 1, ""));
+        assert_eq!(sections(&settings), baseline + 1);
+        settings.agents.ack.approvals[0].status = ApprovalStatus::Running;
+        assert_eq!(sections(&settings), baseline + 1);
+        settings.agents.ack.approvals[0].status = ApprovalStatus::Done;
+        assert_eq!(sections(&settings), baseline);
     }
 
     #[test]

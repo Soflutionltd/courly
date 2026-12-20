@@ -258,6 +258,9 @@ pub(super) fn ai_tab(state: &Settings) -> Element<'_, SettingsMessage> {
         .spacing(SPACE_LG)
         .width(Length::Fill.max(SETTINGS_CONTENT_MAX_WIDTH));
 
+    if let Some(waiting) = super::assistants::pending_approvals(state) {
+        col = col.push(waiting);
+    }
     col = col.push(assistant_section(state));
     col = col.push(agents_section(state));
     if let Some(accesses) = accesses_section(state) {
@@ -267,7 +270,8 @@ pub(super) fn ai_tab(state: &Settings) -> Element<'_, SettingsMessage> {
         col = col.push(connect);
     }
 
-    col.into()
+    col.push(super::assistants::permissions_and_activity(state))
+        .into()
 }
 
 fn assistant_section(state: &Settings) -> Element<'_, SettingsMessage> {

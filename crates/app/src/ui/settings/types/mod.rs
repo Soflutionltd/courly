@@ -56,7 +56,6 @@ pub enum Tab {
     Appearance,
     Notifications,
     Ai,
-    Assistants,
     Translator,
     Shortcuts,
     Layout,
@@ -102,12 +101,7 @@ impl Tab {
         ),
         (
             "settings.prefs.tools",
-            &[
-                Tab::Extensions,
-                Tab::Assistants,
-                Tab::Translator,
-                Tab::People,
-            ],
+            &[Tab::Extensions, Tab::Translator, Tab::People],
         ),
         (
             "settings.tabs.general",
@@ -145,7 +139,6 @@ impl Tab {
             Tab::Notifications => t!("settings.prefs.sounds"),
             Tab::Ai => t!("settings.tabs.ai"),
             Tab::Extensions => t!("ext.title"),
-            Tab::Assistants => t!("settings.tabs.assistants"),
             Tab::Translator => t!("settings.tabs.translator"),
             Tab::Shortcuts => t!("settings.tabs.shortcuts"),
             Tab::Layout => t!("settings.prefs.list"),
@@ -181,7 +174,6 @@ impl Tab {
             Tab::Notifications => icon::bell(),
             Tab::Ai => icon::sparkles(),
             Tab::Extensions => icon::layout_template(),
-            Tab::Assistants => icon::shield(),
             Tab::Translator => icon::globe(),
             Tab::Shortcuts => icon::zap(),
             Tab::Layout => icon::layout_template(),

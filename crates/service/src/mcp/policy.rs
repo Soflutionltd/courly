@@ -18,7 +18,7 @@ use crate::boot::BootSharedState;
 /// Told to an agent refused by the policy, so it explains rather than
 /// retries.
 const WHERE_TO_CHANGE: &str =
-    "The user can change what AI assistants may do in Courly: Settings > AI assistants.";
+    "The user can change what AI assistants may do in Courly: Settings > AI.";
 
 /// The grants in force for this call.
 pub(crate) struct Access {

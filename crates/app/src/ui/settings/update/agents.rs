@@ -1,4 +1,4 @@
-//! Settings > AI assistants: turn clicks into `agent.call` requests and the
+//! Settings > AI: turn clicks into `agent.call` requests and the
 //! Service's answers back into the screen.
 
 use rust_i18n::t;

@@ -1,4 +1,4 @@
-//! Settings > AI assistants: what agents may do per account, the actions
+//! Settings > AI: what agents may do per account, the actions
 //! waiting for the user's approval, and the action log. The Service owns
 //! all of it; this state is the last `agent.call` answer plus which menu is
 //! open.

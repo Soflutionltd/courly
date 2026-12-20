@@ -1,4 +1,4 @@
-//! Settings > AI assistants: hand the tab's `agent.call` requests to the
+//! Settings > AI: hand the tab's `agent.call` requests to the
 //! Service and its answers back to the Settings panel, and tell the user
 //! when an assistant waits for their approval.
 

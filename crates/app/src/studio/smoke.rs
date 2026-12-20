@@ -1018,7 +1018,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     );
                 }
                 57 => {
-                    state.settings.active_tab = crate::ui::settings::Tab::Assistants;
+                    state.settings.active_tab = crate::ui::settings::Tab::Ai;
                     state.settings.agents.loaded = true;
                     state
                         .settings

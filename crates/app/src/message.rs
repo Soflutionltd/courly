@@ -251,7 +251,7 @@ pub enum Message {
         crate::ui::settings::RulesOp,
         Result<service_api::RulesAck, String>,
     ),
-    /// The Service answered an `agent.call` from Settings > AI assistants.
+    /// The Service answered an `agent.call` from Settings > AI.
     /// The `u64` numbers the call, so a late answer is told apart.
     AgentsAnswered(
         crate::ui::settings::AgentOp,
