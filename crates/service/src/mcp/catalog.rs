@@ -351,7 +351,7 @@ fn build() -> Vec<ToolSpec> {
             capability: AgentCapability::Send,
             description: "Send a saved draft of this account (draft_id from create_draft, \
                           draft_reply or draft_forward) in the user's name. Sent mail cannot be \
-                          taken back. A send to an address the user never wrote to, or past ten \
+                          taken back. A send to an unknown recipient, or past ten \
                           sends in an hour, always waits for the user's approval.",
             input_schema: object(
                 json!({
@@ -368,7 +368,7 @@ fn build() -> Vec<ToolSpec> {
             capability: AgentCapability::Send,
             description: "Reply to a message and send at once, in the user's name. Recipients \
                           and subject are taken from the message. Sent mail cannot be taken back. \
-                          A reply to an address the user never wrote to always waits for the \
+                          A reply to an unknown recipient or after ten sends in an hour waits for the \
                           user's approval.",
             input_schema: object(
                 json!({
