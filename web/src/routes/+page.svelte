@@ -16,6 +16,7 @@
 		sendMail,
 		setRead,
 		type AnswerKind,
+		type ReplyAttempt,
 		type GraphMessageDetail,
 		type OutgoingMail,
 		type TokenSource
@@ -56,7 +57,7 @@
 		title: string;
 		start: ComposeStart;
 		/** The message being answered or forwarded; absent for a new one. */
-		answer?: { id: string; kind: AnswerKind };
+		answer?: { id: string; kind: AnswerKind } & ReplyAttempt;
 	};
 	let composing = $state<Composing | undefined>();
 	let composeCount = 0;
@@ -305,9 +306,18 @@
 	}
 
 	async function send(mail: OutgoingMail) {
-		const answered = composing?.answer;
-		if (answered) await answerMessage(token, answered.id, answered.kind, mail);
-		else await sendMail(token, mail);
+		const current = composing;
+		const answered = current?.answer;
+		const sender = account;
+		if (!sender) throw new Error('Not signed in');
+		const sendingToken = async () => {
+			const access = await graphToken(sender);
+			if (account?.id !== sender.id) throw new Error('Sending account changed');
+			return access;
+		};
+		if (answered) await answerMessage(sendingToken, answered.id, answered.kind, mail, answered);
+		else await sendMail(sendingToken, mail);
+		if (current !== composing) return;
 		composing = undefined;
 		notice = t.sent;
 	}
