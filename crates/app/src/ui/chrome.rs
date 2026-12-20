@@ -94,12 +94,8 @@ pub fn rail<'a>(
         ))
         .width(ICON_RAIL)
         .height(ICON_RAIL)
-        .style(move |_, _| svg::Style {
-            color: Some(if in_mail {
-                theme::azur::LINK
-            } else {
-                theme::azur::SUBTLE
-            }),
+        .style(move |theme: &iced::Theme, _| svg::Style {
+            color: Some(rail_glyph_color(theme, in_mail)),
         });
         button(container(glyph).center(RAIL_BUTTON_SIZE))
             .padding(0)
@@ -162,6 +158,15 @@ pub fn rail<'a>(
     .into()
 }
 
+fn rail_glyph_color(theme: &iced::Theme, active: bool) -> iced::Color {
+    match (theme.palette().is_dark, active) {
+        (true, true) => theme.palette().primary.base.color,
+        (true, false) => theme.palette().background.base.text.scale_alpha(0.7),
+        (false, true) => theme::azur::LINK,
+        (false, false) => theme::azur::SUBTLE,
+    }
+}
+
 fn extension_glyph<'a>(active: bool, size: f32) -> Element<'a, Message> {
     use iced::widget::svg;
     svg(svg::Handle::from_memory(
@@ -169,12 +174,8 @@ fn extension_glyph<'a>(active: bool, size: f32) -> Element<'a, Message> {
     ))
     .width(size)
     .height(size)
-    .style(move |_, _| svg::Style {
-        color: Some(if active {
-            theme::azur::LINK
-        } else {
-            theme::azur::SUBTLE
-        }),
+    .style(move |theme: &iced::Theme, _| svg::Style {
+        color: Some(rail_glyph_color(theme, active)),
     })
     .into()
 }

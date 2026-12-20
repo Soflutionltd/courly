@@ -259,7 +259,7 @@ impl ReadyApp {
                 self.edit_draft_row(idx)
             }
             ThreadListEvent::SelectedRowClicked(_)
-                if crate::ui::theme::azur::active(&self.theme()) =>
+                if crate::ui::theme::azur::workspace(&self.theme()) =>
             {
                 self.suspend_draft_tab();
                 Task::none()

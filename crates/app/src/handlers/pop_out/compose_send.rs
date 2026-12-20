@@ -516,7 +516,7 @@ impl ReadyApp {
                 self.service_health,
                 crate::service_client::ServiceHealth::Healthy
             )
-            && (!self.side_panel.library_open || crate::ui::theme::azur::active(&self.theme()));
+            && (!self.side_panel.library_open || crate::ui::theme::azur::workspace(&self.theme()));
         let now = Instant::now();
         Task::batch(self.delayed_sends.iter_mut().filter_map(|pending| {
             if !matches!(pending.clock, UndoClock::Paused(_)) {

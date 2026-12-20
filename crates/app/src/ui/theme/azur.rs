@@ -9,6 +9,12 @@ pub(super) const SEED: Seed = Seed {
     ..super::catalog::OUTLOOK_LIGHT
 };
 
+/// Both window colors use the same tabs, compose lifecycle, ribbon and pane layout.
+/// The light-specific surface colors below must remain exclusive to White.
+pub fn workspace(theme: &Theme) -> bool {
+    active(theme) || theme.seed() == super::catalog::OUTLOOK_DARK
+}
+
 pub fn active(theme: &Theme) -> bool {
     theme.seed() == SEED
 }
@@ -72,12 +78,22 @@ pub fn initials(color: Color) -> (Color, Color) {
     )
 }
 
-pub fn feature(_: &Theme) -> container::Style {
+pub fn feature(theme: &Theme) -> container::Style {
+    library_card(theme, Color::from_rgb8(235, 240, 247))
+}
+
+fn library_card(theme: &Theme, light: Color) -> container::Style {
+    let (fill, edge) = if theme.palette().is_dark {
+        let background = theme.palette().background;
+        (background.weaker.color, background.stronger.color)
+    } else {
+        (light, LINE)
+    };
     container::Style {
-        background: Some(Color::from_rgb8(235, 240, 247).into()),
+        background: Some(fill.into()),
         border: iced::border::rounded(crate::ui::layout::RADIUS_MESSAGE)
             .width(1)
-            .color(LINE),
+            .color(edge),
         ..Default::default()
     }
 }
@@ -86,7 +102,11 @@ pub fn rail(theme: &Theme) -> container::Style {
     sidebar(theme)
 }
 pub fn line(theme: &Theme) -> container::Style {
-    surface(theme, LINE)
+    if theme.palette().is_dark {
+        container::background(theme.palette().background.weak.color)
+    } else {
+        surface(theme, LINE)
+    }
 }
 pub fn chip(theme: &Theme) -> container::Style {
     container::Style {
@@ -94,14 +114,8 @@ pub fn chip(theme: &Theme) -> container::Style {
         ..surface(theme, Color::from_rgb8(232, 235, 239))
     }
 }
-pub fn tile(_: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Color::WHITE.into()),
-        border: iced::border::rounded(crate::ui::layout::RADIUS_MESSAGE)
-            .width(1)
-            .color(LINE),
-        ..Default::default()
-    }
+pub fn tile(theme: &Theme) -> container::Style {
+    library_card(theme, Color::WHITE)
 }
 pub fn templates<'a, M: 'a>(size: f32) -> iced::Element<'a, M> {
     use iced::widget::svg;

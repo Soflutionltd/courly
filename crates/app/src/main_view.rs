@@ -49,7 +49,7 @@ impl ReadyApp {
 
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub(crate) fn view_main_window(&self) -> Element<'_, Message> {
-        if !ui::theme::azur::active(&self.theme())
+        if !ui::theme::azur::workspace(&self.theme())
             && let Some(editor) = self.side_panel.studio.view(self.window.width)
         {
             return editor;
@@ -261,7 +261,7 @@ impl ReadyApp {
             || self.side_panel.studio.open
             || self.side_panel.library_open
             || self.add_account_wizard.is_some()
-            || !ui::theme::azur::active(&self.theme())
+            || !ui::theme::azur::workspace(&self.theme())
         {
             return None;
         }
@@ -275,7 +275,7 @@ impl ReadyApp {
     /// rail, and the floating panes for the current mode.
     #[cfg_attr(feature = "hotpath", hotpath::measure)]
     pub(crate) fn view_main_layout(&self) -> Element<'_, Message> {
-        let azur = ui::theme::azur::active(&self.theme());
+        let azur = ui::theme::azur::workspace(&self.theme());
         let composing = self.inline_compose_for_selected_thread().is_some();
         let studio = &self.side_panel.studio;
         let library = self.side_panel.library_open && !studio.open;
@@ -460,7 +460,7 @@ impl ReadyApp {
     /// the chat timeline when a chat is open).
     fn view_mail_body(&self) -> Element<'_, Message> {
         let ctx = command_dispatch::build_context(self);
-        let azur = ui::theme::azur::active(&self.theme());
+        let azur = ui::theme::azur::workspace(&self.theme());
         let composing = self.inline_compose_for_selected_thread();
         let ribbon = if azur
             && self.active_chat.is_none()
@@ -707,7 +707,7 @@ impl ReadyApp {
         let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get(&id) else {
             return None;
         };
-        if state.inline && ui::theme::azur::active(&self.theme()) {
+        if state.inline && ui::theme::azur::workspace(&self.theme()) {
             return Some((id, state));
         }
         let Some(reply_thread_id) = state.reply_thread_id.as_deref() else {
@@ -732,7 +732,7 @@ impl ReadyApp {
         let Some(divider) = self.dragging else {
             return Task::none();
         };
-        let plan = self.mail_layout(ui::theme::azur::active(&self.theme()));
+        let plan = self.mail_layout(ui::theme::azur::workspace(&self.theme()));
         let columns = plan.settled(self.side_panel.open);
         let available = plan.available - if self.side_panel.open { plan.panel } else { 0. };
         let offset = point.x - plan.rail;

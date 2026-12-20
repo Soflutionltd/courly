@@ -337,7 +337,7 @@ impl ReadyApp {
             return false;
         }
         // An inactive tab still owns its attachments, editor history and async callbacks.
-        if !crate::ui::theme::azur::active(&self.theme()) {
+        if !crate::ui::theme::azur::workspace(&self.theme()) {
             self.pop_out_windows.remove(&previous);
         }
         self.inline_compose = None;
@@ -406,7 +406,7 @@ impl ReadyApp {
     /// answers. Only opening the draft itself, or clicking the conversation
     /// already on screen, keeps the message being written.
     pub(crate) fn leave_inline_compose(&mut self, selected: Option<&str>) {
-        if crate::ui::theme::azur::active(&self.theme()) {
+        if crate::ui::theme::azur::workspace(&self.theme()) {
             self.suspend_draft_tab();
             return;
         }

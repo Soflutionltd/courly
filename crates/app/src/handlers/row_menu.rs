@@ -272,7 +272,7 @@ impl ReadyApp {
             ),
         ];
 
-        if crate::ui::theme::azur::active(&self.theme()) {
+        if crate::ui::theme::azur::workspace(&self.theme()) {
             main.insert(
                 1,
                 plain(
