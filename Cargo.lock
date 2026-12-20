@@ -1439,6 +1439,7 @@ dependencies = [
  "css-inline",
  "db",
  "getrandom 0.4.3",
+ "hex",
  "hotpath 0.27.0",
  "jiff 0.2.46",
  "log",
@@ -1447,9 +1448,11 @@ dependencies = [
  "regex",
  "reqwest",
  "rusqlite",
+ "security-framework",
  "seen",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "store",
  "tokio",
  "types",
@@ -7702,6 +7705,7 @@ name = "runner"
 version = "0.2.30"
 dependencies = [
  "app",
+ "common",
  "libc",
  "mail-html",
  "service",

@@ -5,6 +5,8 @@ pub mod email_parsing;
 pub mod encoding;
 pub mod error;
 pub use db::db::folder_roles;
+#[cfg(target_os = "macos")]
+pub mod google_keychain;
 pub mod headers;
 pub mod html_sanitizer;
 pub mod http;

@@ -724,13 +724,21 @@ pub async fn oauth_exchange_token(
     client_secret: Option<String>,
     scope: Option<String>,
 ) -> Result<TokenExchangeResult, String> {
+    #[cfg(target_os = "macos")]
+    let keychain = common::google_keychain::for_request(&client_id, &token_url).await?;
+    let client_secret = client_secret.as_deref();
+    #[cfg(target_os = "macos")]
+    let client_secret = keychain
+        .as_ref()
+        .map(|value| value.as_str())
+        .or(client_secret);
     let mut params = vec![
-        ("code", code),
-        ("client_id", client_id),
-        ("redirect_uri", redirect_uri),
-        ("grant_type", "authorization_code".to_string()),
+        ("code", code.as_str()),
+        ("client_id", client_id.as_str()),
+        ("redirect_uri", redirect_uri.as_str()),
+        ("grant_type", "authorization_code"),
     ];
-    if let Some(verifier) = code_verifier {
+    if let Some(verifier) = code_verifier.as_deref() {
         params.push(("code_verifier", verifier));
     }
     if let Some(secret) = client_secret
@@ -738,7 +746,7 @@ pub async fn oauth_exchange_token(
     {
         params.push(("client_secret", secret));
     }
-    if let Some(s) = scope {
+    if let Some(s) = scope.as_deref() {
         params.push(("scope", s));
     }
 

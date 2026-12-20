@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Stage a private Apple Silicon app with Google Mail credentials from LocalVault."""
+"""Stage a private Apple Silicon app and provision its login Keychain from LocalVault."""
 import hashlib
 import json
 import os
 from pathlib import Path
 import platform
 import resource
-import secrets
 import socket
 import subprocess as sp
 import sys
@@ -77,12 +76,13 @@ def build(credentials, folder):
     secret = credentials.get("client_secret", "")
     require("courly" in project and "soflution" in project, "Unexpected project")
     verify_client(client, installed)
-    require(isinstance(secret, str) and secret.isascii() and 20 <= len(secret) <= 256, "Invalid credential")
-    # Rust records option_env! values in dep-info. Reserve the exact byte length
-    # with a unique build token and personalize only the unsigned app before signing.
-    token = secrets.token_hex(len(secret))[:len(secret)]
-    require(token != secret, "Build token collision")
-    env = dict(os.environ, COURLY_GOOGLE_CLIENT_ID=client, COURLY_GOOGLE_CLIENT_SECRET=token)
+    require(isinstance(secret, str) and 20 <= len(secret) <= 256
+            and all(33 <= ord(char) <= 126 for char in secret), "Invalid credential")
+    # Cargo records compile-time environment values in dep-info. Only the public
+    # ID and the fingerprint used to verify provisioning may reach the compiler.
+    fingerprint = hashlib.sha256(secret.encode()).hexdigest()
+    env = dict(os.environ, COURLY_GOOGLE_CLIENT_ID=client, COURLY_GOOGLE_KEYCHAIN_SHA256=fingerprint)
+    env.pop("COURLY_GOOGLE_CLIENT_SECRET", None)
     print("Validated LocalVault attachment. Building Courly.", flush=True)
     log = folder / "build.log"
     with log.open("xb") as output:
@@ -91,19 +91,25 @@ def build(credentials, folder):
     require(b"warning:" not in log.read_bytes(), "Build warnings, staging stopped")
     executable = Path("target") / TARGET / "release/courly"
     raw = executable.read_bytes()
-    require(raw.count(token.encode()) >= 1 and client.encode() in raw, "OAuth slot missing")
+    require(fingerprint.encode() in raw and client.encode() in raw, "Keychain configuration missing")
     require(secret.encode() not in raw, "Unexpected credential in compiler output")
     stage = folder / APP.name
-    sp.run(["/usr/bin/ditto", APP, stage], check=True)
+    (stage / BINARY).parent.mkdir(parents=True)
+    for entry in ("Contents/Info.plist", "Contents/Resources"):
+        sp.run(["/usr/bin/ditto", APP / entry, stage / entry], check=True)
     (stage / "Contents/Resources/NOTICE").write_bytes(Path("NOTICE").read_bytes())
-    (stage / BINARY).write_bytes(raw.replace(token.encode(), secret.encode()))
+    sp.run(["/usr/bin/ditto", executable, stage / BINARY], check=True)
     sp.run(["/usr/bin/codesign", "--force", "--options", "runtime", "--timestamp",
             "--entitlements", "assets/macos/Courly.entitlements", "--sign",
             f"Developer ID Application: Soflution ltd ({TEAM})", stage], check=True)
-    sp.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", stage], check=True)
+    verify_app(stage)
     signed = (stage / BINARY).read_bytes()
-    require(secret.encode() in signed and token.encode() not in signed and client.encode() in signed,
-            "Signed app credential check failed")
+    require(fingerprint.encode() in signed and client.encode() in signed, "Signed app configuration missing")
+    for path in stage.rglob("*"):
+        if path.is_file():
+            require(secret.encode() not in path.read_bytes(), "Unexpected credential in signed app")
+    sp.run([stage / BINARY, "--provision-google-keychain"], input=secret.encode(), timeout=90, check=True)
+    sp.run([stage / BINARY, "--verify-google-keychain"], stdin=sp.DEVNULL, timeout=45, check=True)
     for name, content in [("before", installed), ("new", signed)]:
         (folder / (name + ".sha256")).write_text(hashlib.sha256(content).hexdigest() + "\n")
     print("Signature and Google Mail configuration verified.", flush=True)

@@ -582,12 +582,14 @@ pub fn update_tokens_and_scopes_sync(
     account_id: &str,
     params: ReauthAccountParams,
     scopes: Option<String>,
-    google_client: Option<(String, String)>,
+    google_client: Option<(String, Option<String>)>,
 ) -> Result<(), String> {
     let mut sets: Vec<(&str, Box<dyn rusqlite::types::ToSql>)> = Vec::new();
     if let Some((client_id, encrypted_secret)) = google_client {
         sets.push(("oauth_client_id", Box::new(client_id)));
-        sets.push(("oauth_client_secret", Box::new(encrypted_secret)));
+        if let Some(secret) = encrypted_secret {
+            sets.push(("oauth_client_secret", Box::new(secret)));
+        }
     }
     if let Some(v) = scopes {
         sets.push(("oauth_extra_scopes", Box::new(v)));
@@ -754,7 +756,7 @@ mod sync_account_tests {
             "acc-a",
             tokens("renewed", None),
             None,
-            Some(("desktop".into(), "sealed".into())),
+            Some(("desktop".into(), Some("sealed".into()))),
         )
         .expect("save verified Google sign-in");
         let read = |col| get_text_col(&conn, "acc-a", col);
@@ -765,6 +767,20 @@ mod sync_account_tests {
         assert_eq!(read("oauth_client_id").as_deref(), Some("desktop"));
         assert_eq!(read("oauth_client_secret").as_deref(), Some("sealed"));
         assert_eq!(get_text_col(&conn, "acc-b", "oauth_client_secret"), None);
+        update_tokens_and_scopes_sync(
+            &write(&conn),
+            "acc-b",
+            tokens("renewed", None),
+            None,
+            Some(("keychain-client".into(), None)),
+        )
+        .expect("repair client ID without copying the Keychain item");
+        assert_eq!(
+            get_text_col(&conn, "acc-b", "oauth_client_id").as_deref(),
+            Some("keychain-client")
+        );
+        assert_eq!(get_text_col(&conn, "acc-b", "oauth_client_secret"), None);
+        assert_eq!(read("oauth_client_secret").as_deref(), Some("sealed"));
     }
 
     #[test]

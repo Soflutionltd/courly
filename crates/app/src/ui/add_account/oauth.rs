@@ -668,9 +668,14 @@ pub(crate) fn configured_google_client(saved_id: Option<&str>) -> (String, Optio
     let configured_id = option_env!("COURLY_GOOGLE_CLIENT_ID")
         .map(str::to_owned)
         .or_else(|| std::env::var("COURLY_GOOGLE_CLIENT_ID").ok());
-    let configured_secret = option_env!("COURLY_GOOGLE_CLIENT_SECRET")
-        .map(str::to_owned)
-        .or_else(|| std::env::var("COURLY_GOOGLE_CLIENT_SECRET").ok());
+    let configured_secret =
+        if cfg!(target_os = "macos") && option_env!("COURLY_GOOGLE_KEYCHAIN_SHA256").is_some() {
+            None
+        } else {
+            option_env!("COURLY_GOOGLE_CLIENT_SECRET")
+                .map(str::to_owned)
+                .or_else(|| std::env::var("COURLY_GOOGLE_CLIENT_SECRET").ok())
+        };
     google_desktop_client(
         saved_id,
         configured_id.as_deref(),

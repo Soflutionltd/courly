@@ -196,10 +196,14 @@ pub(crate) async fn handle_exchange_code(
         let google_client = if p.provider_id == "google" {
             let request = provider.token_request();
             match request.client_secret.filter(|value| !value.is_empty()) {
+                #[cfg(target_os = "macos")]
+                _ if common::google_keychain::manages(&request.client_id) => {
+                    Some((request.client_id, None))
+                }
                 Some(secret) if !request.client_id.is_empty() => {
                     let sealed = common::crypto::encrypt_value(&key, &secret)
                         .map_err(ServiceError::Internal)?;
-                    Some((request.client_id, sealed))
+                    Some((request.client_id, Some(sealed)))
                 }
                 _ => None,
             }

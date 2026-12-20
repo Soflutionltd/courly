@@ -159,6 +159,18 @@ async fn refresh_oauth_token_typed(
     client_secret: Option<&str>,
     scope: Option<&str>,
 ) -> Result<TokenRefreshResult, Error> {
+    #[cfg(target_os = "macos")]
+    let keychain = common::google_keychain::for_request(client_id, token_endpoint)
+        .await
+        .map_err(|detail| Error::InvalidRequest {
+            field: "Google Keychain",
+            detail,
+        })?;
+    #[cfg(target_os = "macos")]
+    let client_secret = keychain
+        .as_ref()
+        .map(|value| value.as_str())
+        .or(client_secret);
     let mut params = vec![
         ("refresh_token", refresh_token),
         ("client_id", client_id),

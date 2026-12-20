@@ -20,6 +20,9 @@ app = { path = "../app", default-features = false }
 mail-html = { path = "../mail-html" }
 service = { path = "../service", default-features = false }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+common = { path = "../common" }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

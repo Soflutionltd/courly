@@ -389,7 +389,16 @@ async fn ensure_valid_access_token(
         ("refresh_token", refresh_token.as_str()),
         ("client_id", accounts[idx].client_id.as_str()),
     ];
-    if let Some(cs) = client_secret.as_deref() {
+    #[cfg(target_os = "macos")]
+    let keychain =
+        common::google_keychain::for_request(&accounts[idx].client_id, token_url).await?;
+    let client_secret = client_secret.as_deref();
+    #[cfg(target_os = "macos")]
+    let client_secret = keychain
+        .as_ref()
+        .map(|value| value.as_str())
+        .or(client_secret);
+    if let Some(cs) = client_secret {
         form.push(("client_secret", cs));
     }
     if let Some(sc) = scope {

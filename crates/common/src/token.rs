@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 
 use serde::Deserialize;
 
-const GOOGLE_TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
+pub(super) const GOOGLE_TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
 const MICROSOFT_TOKEN_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
 const FASTMAIL_TOKEN_URL: &str = "https://api.fastmail.com/oauth/token";
 const YAHOO_TOKEN_URL: &str = "https://api.login.yahoo.com/oauth2/get_token";
@@ -47,6 +47,16 @@ pub async fn refresh_oauth_token(
     client_id: &str,
     client_secret: Option<&str>,
 ) -> Result<TokenRefreshResult, String> {
+    #[cfg(target_os = "macos")]
+    let keychain = crate::google_keychain::for_request(client_id, token_endpoint).await?;
+    #[cfg(target_os = "macos")]
+    let (http, client_secret) = match keychain.as_ref() {
+        Some(secret) => (
+            crate::http::oauth_token_http_client(),
+            Some(secret.as_str()),
+        ),
+        None => (http, client_secret),
+    };
     let mut params = vec![
         ("refresh_token", refresh_token),
         ("client_id", client_id),

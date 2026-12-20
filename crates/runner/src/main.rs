@@ -3,6 +3,24 @@
 fn main() -> app::RunResult {
     install_abort_on_panic_hook();
 
+    #[cfg(target_os = "macos")]
+    if let Some(operation) = std::env::args_os().nth(1) {
+        let status = if operation == "--provision-google-keychain" {
+            Some(common::google_keychain::provision())
+        } else if operation == "--verify-google-keychain" {
+            Some(common::google_keychain::verify())
+        } else {
+            None
+        };
+        if let Some(status) = status {
+            if let Err(message) = status {
+                eprintln!("{message}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+    }
+
     // The parent-death test helper is a hidden mode of this same binary
     // rather than a separate sibling executable. Folding it in means the
     // single `courly` binary the harness build produces always carries
