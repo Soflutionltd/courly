@@ -1,3 +1,4 @@
+import { composeHtml, readSignatures, selectSignature, withHistory } from './mail-signatures';
 const GRAPH_ROOT = 'https://graph.microsoft.com/v1.0';
 const MAX_THROTTLE_RETRIES = 3;
 
@@ -39,7 +40,7 @@ export async function graphFetch(
 		if (response.ok) return response;
 
 		const throttled = response.status === 429 || response.status === 503 || response.status === 504;
-		if (throttled && attempt < MAX_THROTTLE_RETRIES) {
+		if (throttled && (init.method !== 'POST' || response.status === 429) && attempt < MAX_THROTTLE_RETRIES) {
 			await sleep(retryDelayMs(response, attempt));
 			continue;
 		}
@@ -268,45 +269,50 @@ function toGraphRecipients(recipients: Recipient[]): GraphRecipient[] {
 
 export type OutgoingMail = { to: Recipient[]; cc: Recipient[]; subject: string; text: string };
 
-/** Sends a new message. It lands in Sent Items like any other. */
+async function signedHtml(token: TokenSource, mail: OutgoingMail, reply: boolean) {
+	const entries = await readSignatures(<T>(path: string) => graphJson<T>(token, path, {
+		headers: { Prefer: 'outlook.body-content-type="text"' }
+	}));
+	return composeHtml(mail.text, selectSignature(entries, reply, mail.to.length === 1 ? mail.to[0].address : undefined));
+}
+
+function messageFields(mail: OutgoingMail, content: string) {
+	return {
+		subject: mail.subject,
+		body: { contentType: 'HTML', content },
+		toRecipients: toGraphRecipients(mail.to),
+		ccRecipients: toGraphRecipients(mail.cc)
+	};
+}
+
 export async function sendMail(token: TokenSource, mail: OutgoingMail): Promise<void> {
-	await graphFetch(
-		token,
-		'/me/sendMail',
-		jsonPost({
-			message: {
-				subject: mail.subject,
-				body: { contentType: 'Text', content: mail.text },
-				toRecipients: toGraphRecipients(mail.to),
-				ccRecipients: toGraphRecipients(mail.cc)
-			}
-		})
-	);
+	const content = await signedHtml(token, mail, false);
+	await graphFetch(token, '/me/sendMail', jsonPost({ message: messageFields(mail, content) }));
 }
 
 export type AnswerKind = 'reply' | 'replyAll' | 'forward';
 
-/**
- * Answers or forwards the message `id`. Microsoft quotes the original under
- * `text` and keeps the conversation together; the recipients given replace
- * the ones it would have picked.
- */
+type ReplyDraft = { id: string; body: { contentType: string; content: string } };
+export type ReplyAttempt = { draft?: ReplyDraft };
+
+// Let Exchange construct the conversation, original body and forwarded attachments.
 export async function answerMessage(
 	token: TokenSource,
 	id: string,
 	kind: AnswerKind,
-	mail: OutgoingMail
+	mail: OutgoingMail,
+	attempt: ReplyAttempt = {}
 ): Promise<void> {
-	await graphFetch(
-		token,
-		`/me/messages/${encodeURIComponent(id)}/${kind}`,
-		jsonPost({
-			comment: mail.text,
-			message: {
-				subject: mail.subject,
-				toRecipients: toGraphRecipients(mail.to),
-				ccRecipients: toGraphRecipients(mail.cc)
-			}
-		})
+	const content = await signedHtml(token, mail, true);
+	const action = {reply: 'createReply', replyAll: 'createReplyAll', forward: 'createForward'}[kind];
+	const draft = attempt.draft ??= await graphJson<ReplyDraft>(
+		token, `/me/messages/${encodeURIComponent(id)}/${action}`, jsonPost({})
 	);
+	if (!draft.id || draft.body?.contentType?.toLowerCase() !== 'html' || !draft.body.content) {
+		throw new Error('Missing quoted message in Exchange draft');
+	}
+	const path = `/me/messages/${encodeURIComponent(draft.id)}`;
+	const message = messageFields(mail, withHistory(content, draft.body.content));
+	await graphFetch(token, path, { ...jsonPost(message), method: 'PATCH' });
+	await graphFetch(token, path + '/send', { method: 'POST' });
 }
