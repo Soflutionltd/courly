@@ -264,9 +264,9 @@ pub fn search_mail(
                 WHERE candidate.account_id=t.account_id AND candidate.thread_id=t.id
                   AND (candidate.from_address LIKE ?2 ESCAPE '!'
                     OR (NOT ?4 AND (candidate.from_name LIKE ?2 ESCAPE '!'
-                        OR COALESCE(candidate.subject,t.subject) LIKE ?2 ESCAPE '!'
+                        OR (NOT ?5 AND COALESCE(candidate.subject,t.subject) LIKE ?2 ESCAPE '!')
                         OR (?5 AND (candidate.from_name LIKE ?6 ESCAPE '!'
-                            OR COALESCE(candidate.subject,t.subject) LIKE ?6 ESCAPE '!'))
+                            OR instr(' ' || lower(COALESCE(candidate.subject,t.subject)) || ' ', ' ' || lower(?7) || ' ') > 0))
                         OR (NOT ?5 AND candidate.snippet LIKE ?2 ESCAPE '!'))))
                 ORDER BY candidate.date DESC LIMIT 1
              )
@@ -279,7 +279,7 @@ pub fn search_mail(
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map(
-            rusqlite::params![account_id, pattern, limit, address, short, word],
+            rusqlite::params![account_id, pattern, limit, address, short, word, term],
             |row| {
                 Ok(ThreadSummary {
                     matched_message_id: row.get(9)?,
@@ -402,7 +402,7 @@ mod tests {
         .expect("older message");
         conn.execute_batch(
             "INSERT INTO threads VALUES ('forward','a','Forward','jp@pine.example',10,0,0,0,NULL,0);
-             INSERT INTO messages VALUES ('a','forward','Cam','cam@example.org',10,'Forward','Photo.jpg quoted jp@pine.example','f1'),
+             INSERT INTO messages VALUES ('a','forward','Cam','cam@example.org',10,'Document JPG','Photo.jpg quoted jp@pine.example','f1'),
                                          ('a','same','Cam','cam@example.org',11,'Forward','Photo.jpg quoted jp@pine.example','f2');"
         ).expect("forwarded addresses");
         for prefix in ["JP", "jp@pi"] {
