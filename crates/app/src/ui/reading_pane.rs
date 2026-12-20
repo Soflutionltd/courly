@@ -6,6 +6,7 @@ use rust_i18n::t;
 
 use cmdk::{BindingTable, CommandContext, CommandId, CommandRegistry};
 
+use super::mail_body;
 use crate::Message;
 use crate::component::Component;
 use crate::db::{
@@ -97,6 +98,7 @@ pub enum ReadingPaneMessage {
     BodySelect(usize, super::mail_selection::SelectAction),
     /// The HTML body of the message at this index was laid out at a new width.
     HtmlBodyResized(usize, f32),
+    Outgoing(uuid::Uuid, OutgoingEvent),
     /// A background HTML render finished.
     HtmlBodyRendered {
         index: usize,
@@ -470,7 +472,7 @@ pub struct HeldSendPreview {
     pub send_id: String,
     pub subject: Option<String>,
     pub to: Option<String>,
-    pub body: String,
+    pub body: OutgoingBody,
     /// Still in its undo delay: it can be taken back. Once the Service
     /// sends it, it cannot.
     pub cancellable: bool,
@@ -494,7 +496,99 @@ pub(crate) fn fresh_verification_code(
     rtsk::verification_code::find(&format!("{}\n{body}", subject.unwrap_or_default()))
 }
 
-/// Minimal reference to the currently selected thread for display purposes.
+#[derive(Debug, Clone)]
+pub enum OutgoingEvent {
+    Width(f32),
+    Remote,
+    Local(u64, Option<std::sync::Arc<mail_body::RenderedBody>>),
+    Rendered(
+        mail_body::RenderInputs,
+        Option<std::sync::Arc<mail_body::RenderedBody>>,
+    ),
+}
+
+/// One immutable copy of the message, independent of the editable undo draft.
+/// Outbox and conversation can display the same send at different widths.
+#[derive(Debug, Clone)]
+pub struct OutgoingBody {
+    id: uuid::Uuid,
+    html: String,
+    plain: String,
+    state: mail_body::HtmlBodyState,
+}
+
+impl From<(String, String)> for OutgoingBody {
+    fn from((html, plain): (String, String)) -> Self {
+        // Keep the editor's size through undo, even with a compact reading zoom.
+        let mut state = mail_body::HtmlBodyState::default();
+        state.set_zoom(mail_body::reading_zoom().max(1.0));
+        Self {
+            id: uuid::Uuid::new_v4(),
+            html,
+            plain,
+            state,
+        }
+    }
+}
+
+impl OutgoingBody {
+    fn view(&self, stable: bool) -> Element<'_, ReadingPaneMessage> {
+        let id = self.id;
+        let body = mail_body::view_cards(
+            Some(&self.state),
+            Some(&self.plain),
+            stable.then_some(move |width| {
+                ReadingPaneMessage::Outgoing(id, OutgoingEvent::Width(width))
+            }),
+            ReadingPaneMessage::LinkClicked,
+            ReadingPaneMessage::Outgoing(id, OutgoingEvent::Remote),
+        )
+        .stacked();
+        iced::widget::keyed_column(vec![(id, body)]).into()
+    }
+
+    fn update(&mut self, event: OutgoingEvent) -> Task<ReadingPaneMessage> {
+        let start = match event {
+            OutgoingEvent::Width(width) => self.state.set_width(width),
+            OutgoingEvent::Remote => self.state.allow_remote(),
+            OutgoingEvent::Local(ticket, page) => {
+                self.state.preview(ticket, page);
+                false
+            }
+            OutgoingEvent::Rendered(inputs, page) => self.state.finish(inputs, page),
+        };
+        if start { self.render() } else { Task::none() }
+    }
+
+    fn render(&mut self) -> Task<ReadingPaneMessage> {
+        let Some(inputs) = self.state.start() else {
+            return Task::none();
+        };
+        let id = self.id;
+        // Never hold the signature and local images back for a remote logo.
+        let local = if inputs.allow_remote && self.state.awaits_first_render() {
+            let offline = mail_body::RenderInputs {
+                allow_remote: false,
+                ..inputs
+            };
+            Task::perform(
+                mail_body::render(self.html.clone(), offline, HashMap::new()),
+                move |page| {
+                    ReadingPaneMessage::Outgoing(id, OutgoingEvent::Local(inputs.ticket, page))
+                },
+            )
+        } else {
+            Task::none()
+        };
+        let full = Task::perform(
+            self.state
+                .render_for_width(self.html.clone(), inputs, HashMap::new()),
+            move |page| ReadingPaneMessage::Outgoing(id, OutgoingEvent::Rendered(inputs, page)),
+        );
+        Task::batch([local, full])
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ReplyStage {
     Waiting,
@@ -509,7 +603,8 @@ struct OutgoingReply {
     account: String,
     thread: String,
     sender: String,
-    body: String,
+    body: OutgoingBody,
+    authored_prefix: String,
     created: i64,
     stage: ReplyStage,
     existing: Vec<String>,
@@ -532,7 +627,7 @@ impl OutgoingReply {
         {
             return false;
         }
-        let mut words = self.body.split_whitespace().take(12).peekable();
+        let mut words = self.authored_prefix.split_whitespace().peekable();
         if words.peek().is_none() {
             return true;
         }
@@ -550,6 +645,7 @@ impl OutgoingReply {
     }
 }
 
+/// Minimal reference to the currently selected thread for display purposes.
 #[derive(Debug, Clone)]
 struct ThreadRef {
     account_id: String,
@@ -1047,6 +1143,13 @@ impl ReadingPane {
         }
     }
 
+    fn outgoing_bodies(&mut self) -> impl Iterator<Item = &mut OutgoingBody> {
+        self.held_send
+            .iter_mut()
+            .map(|held| &mut held.body)
+            .chain(self.outgoing.iter_mut().map(|reply| &mut reply.body))
+    }
+
     /// Re-render every open HTML body at a new reading zoom.
     pub fn set_reading_zoom(&mut self, zoom: f32) -> Task<ReadingPaneMessage> {
         let starts: Vec<usize> = self
@@ -1055,11 +1158,15 @@ impl ReadingPane {
             .enumerate()
             .filter_map(|(index, state)| state.set_zoom(zoom).then_some(index))
             .collect();
-        Task::batch(
+        let messages = Task::batch(
             starts
                 .into_iter()
                 .map(|index| self.start_html_render(index, true)),
-        )
+        );
+        let outgoing = self
+            .outgoing_bodies()
+            .filter_map(|body| body.state.set_zoom(zoom.max(1.0)).then(|| body.render()));
+        Task::batch([messages, Task::batch(outgoing)])
     }
 
     /// Re-render every open HTML body on a new page appearance.
@@ -1073,11 +1180,15 @@ impl ReadingPane {
             .enumerate()
             .filter_map(|(index, state)| state.set_appearance(appearance).then_some(index))
             .collect();
-        Task::batch(
+        let messages = Task::batch(
             starts
                 .into_iter()
                 .map(|index| self.start_html_render(index, true)),
-        )
+        );
+        let outgoing = self
+            .outgoing_bodies()
+            .filter_map(|body| body.state.set_appearance(appearance).then(|| body.render()));
+        Task::batch([messages, Task::batch(outgoing)])
     }
 
     pub fn new() -> Self {
@@ -1132,7 +1243,7 @@ impl ReadingPane {
         account: String,
         thread: String,
         sender: String,
-        body: &str,
+        compose: &crate::pop_out::compose::ComposeState,
     ) {
         self.outgoing
             .retain(|reply| reply.visible() && reply.draft != draft);
@@ -1156,7 +1267,13 @@ impl ReadingPane {
             thread,
             sender,
             existing,
-            body: body.chars().take(4096).collect(),
+            body: compose.reply_preview().into(),
+            authored_prefix: compose
+                .authored_plain_text()
+                .split_whitespace()
+                .take(12)
+                .collect::<Vec<_>>()
+                .join(" "),
             created: jiff::Timestamp::now().as_millisecond(),
             stage: ReplyStage::Waiting,
         });
@@ -1453,6 +1570,11 @@ impl ReadingPane {
             .iter_mut()
             .map(super::mail_body::HtmlBodyState::evict_render)
             .sum();
+        let html_bytes = html_bytes
+            + self
+                .outgoing_bodies()
+                .map(|body| body.state.evict_render())
+                .sum::<usize>();
         let inline_bytes: usize = self
             .inline_image_bytes
             .values()
@@ -1504,11 +1626,16 @@ impl ReadingPane {
             .enumerate()
             .filter_map(|(index, state)| state.needs_render().then_some(index))
             .collect();
-        Task::batch(
+        let messages = Task::batch(
             starts
                 .into_iter()
                 .map(|index| self.start_html_render(index, true)),
-        )
+        );
+        let outgoing = self
+            .outgoing_bodies()
+            .filter(|body| body.state.needs_render())
+            .map(OutgoingBody::render);
+        Task::batch([messages, Task::batch(outgoing)])
     }
 
     /// Open the loaded conversation on the message a search result was
@@ -2042,6 +2169,13 @@ impl Component for ReadingPane {
                     copied.map_or_else(Task::none, |text| iced::clipboard::write(text).discard());
                 (task, None)
             }
+            ReadingPaneMessage::Outgoing(id, event) => {
+                let task = self
+                    .outgoing_bodies()
+                    .find(|body| body.id == id)
+                    .map_or_else(Task::none, |body| body.update(event));
+                (task, None)
+            }
             ReadingPaneMessage::HtmlBodyResized(index, width) => {
                 let start = self
                     .html_bodies
@@ -2425,7 +2559,7 @@ impl ReadingPane {
         layout: super::mail_layout::ReaderLayout,
     ) -> Element<'_, Message> {
         if let Some(held) = &self.held_send {
-            return held_send_view(held).map(Message::ReadingPane);
+            return held_send_view(held, layout.stable).map(Message::ReadingPane);
         }
         match self.current_thread.as_ref() {
             None => empty_reading_pane().map(Message::ReadingPane),
@@ -2621,7 +2755,7 @@ fn cancel_send_button(id: &str) -> Element<'static, ReadingPaneMessage> {
     .into()
 }
 
-fn held_send_view(held: &HeldSendPreview) -> Element<'_, ReadingPaneMessage> {
+fn held_send_view(held: &HeldSendPreview, stable: bool) -> Element<'_, ReadingPaneMessage> {
     let subject = held
         .subject
         .clone()
@@ -2657,7 +2791,7 @@ fn held_send_view(held: &HeldSendPreview) -> Element<'_, ReadingPaneMessage> {
     ]
     .spacing(SPACE_XS);
     let body = scrollable(
-        container(text(held.body.as_str()).size(TEXT_LG))
+        container(held.body.view(stable))
             .padding(PAD_BODY)
             .width(Length::Fill),
     )
@@ -2817,7 +2951,7 @@ fn message_list<'a>(
             header = header.push(cancel_send_button(&reply.send_id));
         }
         msg_col = msg_col.push(
-            container(column![header, text(reply.body.as_str()).size(TEXT_LG)].spacing(SPACE_SM))
+            container(column![header, reply.body.view(layout.stable)].spacing(SPACE_SM))
                 .padding(PAD_BODY)
                 .width(Length::Fill)
                 .style(theme::ContainerClass::MessageCard.style()),
@@ -3300,6 +3434,67 @@ mod tests {
         assert!(pane.update(click).1.is_none());
     }
 
+    #[tokio::test]
+    async fn outgoing_reply_keeps_the_complete_body_and_signature_without_repeating_the_quote() {
+        use crate::pop_out::compose::{ComposeState, HtmlBlock, ReplySource};
+        let mut pane = pane_with_one_message();
+        let mut compose = ComposeState::new(&[]);
+        compose.body =
+            rte::EditorState::from_html(&format!("<p>{}last line</p>", "word ".repeat(950)));
+        compose.signature =
+            HtmlBlock::signature("<table><tr><td><strong>Alex Martin</strong></td></tr></table>");
+        compose.quote = HtmlBlock::quote(&ReplySource {
+            body_text: Some("Previous message"),
+            ..Default::default()
+        });
+        let (sent, _) = compose.outgoing_body();
+        pane.preview_reply(
+            "draft".into(),
+            "send".into(),
+            "account".into(),
+            "thread".into(),
+            "alex@example.com".into(),
+            &compose,
+        );
+        let body = &mut pane.outgoing[0].body;
+        assert!(sent.starts_with(&body.html));
+        assert!(sent.contains("Previous message"));
+        assert!(!body.html.contains("Previous message"));
+        assert!(body.plain.contains("last line"));
+        assert!(body.plain.contains("Alex Martin"));
+        assert!(body.html.contains("<table"));
+        assert!(body.state.set_width(640.0));
+        let inputs = body.state.start().expect("render inputs");
+        assert!(inputs.zoom >= 1.0);
+        let page = mail_body::render(body.html.clone(), inputs, HashMap::new()).await;
+        let id = body.id;
+        let _ = pane.update(ReadingPaneMessage::Outgoing(
+            id,
+            OutgoingEvent::Rendered(inputs, page),
+        ));
+        for stage in 0..3 {
+            match stage {
+                1 => pane.sending_reply("draft"),
+                2 => pane.settle_reply("draft", true),
+                _ => {}
+            }
+            let shown = pane.outgoing[0]
+                .body
+                .state
+                .rendered_text()
+                .expect("rendered reply");
+            assert!(shown.contains("last line"));
+            assert!(shown.contains("Alex Martin"));
+            assert!(!shown.contains("Previous message"));
+        }
+        pane.settle_reply("draft", false);
+        let _ = pane.update(ReadingPaneMessage::Outgoing(
+            id,
+            OutgoingEvent::Width(500.0),
+        ));
+        assert!(pane.outgoing.is_empty());
+    }
+
     #[test]
     fn previews_follow_send_and_only_reconcile_once_per_own_copy() {
         let mut pane = pane_with_one_message();
@@ -3308,6 +3503,9 @@ mod tests {
         incoming.is_own_message = true;
         incoming.date = Some(jiff::Timestamp::now().as_millisecond());
         incoming.body_text = Some("Hi   there!".into());
+        let mut compose = crate::pop_out::compose::ComposeState::new(&[]);
+        compose.body = rte::EditorState::from_html("<p>Hi there!</p>");
+        compose.signature = crate::pop_out::compose::HtmlBlock::signature("<p>Signature</p>");
         for id in ["one", "two"] {
             pane.preview_reply(
                 id.into(),
@@ -3315,7 +3513,7 @@ mod tests {
                 "account".into(),
                 "thread".into(),
                 "ann@example.com".into(),
-                "Hi there!",
+                &compose,
             );
         }
         pane.reconcile_replies(std::slice::from_ref(&incoming));

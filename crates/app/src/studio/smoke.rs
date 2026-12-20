@@ -1008,13 +1008,20 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 }
                 56 => {
                     state.mail = mail_sample();
+                    let mut reply = crate::pop_out::compose::ComposeState::new(&[]);
+                    reply.body = rte::EditorState::from_html(
+                        "<p>Merci, je vous confirme le rendez-vous de <strong>jeudi</strong>.</p>",
+                    );
+                    reply.signature = crate::pop_out::compose::HtmlBlock::signature(
+                        "<p>Bien cordialement,</p><table><tr><td style='border-left:3px solid #347466;padding-left:12px'><strong>Alex Martin</strong><br>Studio Azur<br><a href='mailto:alex@example.com'>alex@example.com</a></td></tr></table>",
+                    );
                     state.mail.1.preview_reply(
                         "sample".into(),
                         "demo".into(),
                         "team".into(),
                         "thread-0".into(),
                         "alex@example.com".into(),
-                        "Merci, je vous confirme le rendez-vous de jeudi.",
+                        &reply,
                     );
                 }
                 57 => {

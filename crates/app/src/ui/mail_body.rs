@@ -894,7 +894,14 @@ pub fn view<'a, M: Clone + 'a>(
     on_link: impl Fn(String) -> M + 'a,
     on_show_remote: M,
 ) -> Element<'a, M> {
-    view_cards(state, fallback_text, on_width, on_link, on_show_remote).stacked()
+    view_cards(
+        state,
+        fallback_text,
+        Some(on_width),
+        on_link,
+        on_show_remote,
+    )
+    .stacked()
 }
 
 /// The same body as [`view`], as the cards it is made of: the message, then
@@ -902,14 +909,14 @@ pub fn view<'a, M: Clone + 'a>(
 pub fn view_cards<'a, M: Clone + 'a>(
     state: Option<&'a HtmlBodyState>,
     fallback_text: Option<&'a str>,
-    on_width: impl Fn(f32) -> M + 'a,
+    on_width: Option<impl Fn(f32) -> M + 'a>,
     on_link: impl Fn(String) -> M + 'a,
     on_show_remote: M,
 ) -> BodyCards<'a, M> {
     body_view(
         state,
         fallback_text,
-        Some(on_width),
+        on_width,
         &Links::OpenOnly(Rc::new(on_link)),
         on_show_remote,
     )
