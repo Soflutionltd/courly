@@ -1,14 +1,32 @@
 import AudioToolbox
 import Contacts
 import ContactsUI
+import CryptoKit
 import Flutter
 import NaturalLanguage
+import Security
 import Translation
 import UIKit
 import UserNotifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private let push = PushRegistration()
+
+  override func application(
+    _ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+  ) {
+    push.registered(deviceToken)
+    super.application(application, didRegisterForRemoteNotificationsWithDeviceToken: deviceToken)
+  }
+
+  override func application(
+    _ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error
+  ) {
+    push.failed()
+    super.application(application, didFailToRegisterForRemoteNotificationsWithError: error)
+  }
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -19,7 +37,7 @@ import UserNotifications
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     EmailPicker.register(with: engineBridge.applicationRegistrar.messenger())
-    MailChime.register(with: engineBridge.applicationRegistrar.messenger())
+    MailChime.register(with: engineBridge.applicationRegistrar.messenger(), push: push)
     MailTranslator.register(with: engineBridge.applicationRegistrar.messenger())
   }
 }
@@ -170,8 +188,111 @@ private final class EmailPicker: NSObject, CNContactPickerDelegate, UIAdaptivePr
   }
 }
 
+// Flutter and UIApplication deliver callbacks on the main queue.
+private final class PushRegistration {
+  private var pending: [FlutterResult] = []
+  private var attempt: UUID?
+  private var awaitingToken = false
+  private let keychain = DispatchQueue(label: "courly.push.keychain")
+
+  func register(_ reply: @escaping FlutterResult) {
+    pending.append(reply)
+    guard attempt == nil else { return }
+    let id = UUID()
+    attempt = id
+    DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+      guard let self, self.attempt == id else { return }
+      self.fail()
+    }
+    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) {
+      granted, error in
+      DispatchQueue.main.async {
+        guard self.attempt == id else { return }
+        guard error == nil, granted else {
+          self.fail(error == nil ? "denied" : "unavailable")
+          return
+        }
+        self.awaitingToken = true
+        UIApplication.shared.registerForRemoteNotifications()
+      }
+    }
+  }
+
+  func registered(_ token: Data) {
+    guard awaitingToken, let id = attempt else { return }
+    awaitingToken = false
+    guard !token.isEmpty else {
+      fail()
+      return
+    }
+    keychain.async {
+      let secret = Self.loadSecret()
+      let profile = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision")
+        .flatMap { try? Data(contentsOf: $0) }
+      let build = profile.map { Self.hex(Data(SHA256.hash(data: $0))) }
+      DispatchQueue.main.async {
+        guard self.attempt == id else { return }
+        guard let secret, let build else {
+          self.fail()
+          return
+        }
+        self.finish(["token": Self.hex(token), "secret": Self.hex(secret), "build": build])
+      }
+    }
+  }
+
+  func failed() {
+    guard awaitingToken else { return }
+    fail()
+  }
+
+  private func fail(_ code: String = "unavailable") {
+    finish(FlutterError(code: code, message: nil, details: nil))
+  }
+
+  private func finish(_ value: Any) {
+    let replies = pending
+    pending.removeAll()
+    attempt = nil
+    awaitingToken = false
+    for reply in replies { reply(value) }
+  }
+
+  private static func hex(_ bytes: Data) -> String {
+    bytes.map { String(format: "%02x", $0) }.joined()
+  }
+
+  private static func loadSecret() -> Data? {
+    guard let bundle = Bundle.main.bundleIdentifier else { return nil }
+    var item: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: bundle + ".push",
+      kSecAttrAccount as String: "registration-secret",
+      kSecAttrSynchronizable as String: false,
+      kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+    ]
+    var query = item
+    query[kSecReturnData as String] = true
+    var stored: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &stored)
+    if status == errSecSuccess {
+      guard let secret = stored as? Data, secret.count == 32 else { return nil }
+      return secret
+    }
+    guard status == errSecItemNotFound else { return nil }
+    var bytes = [UInt8](repeating: 0, count: 32)
+    guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+      return nil
+    }
+    let secret = Data(bytes)
+    item[kSecValueData as String] = secret
+    guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { return nil }
+    return secret
+  }
+}
+
 private enum MailChime {
-  static func register(with messenger: FlutterBinaryMessenger) {
+  static func register(with messenger: FlutterBinaryMessenger, push: PushRegistration) {
     let channel = FlutterMethodChannel(name: "courly/chime", binaryMessenger: messenger)
     let key = "courly.foregroundChime"
     UserDefaults.standard.register(defaults: [key: true])
@@ -187,6 +308,12 @@ private enum MailChime {
         }
         defaults.set(enabled, forKey: key)
         result(nil)
+      case "registerPush":
+        guard call.arguments == nil else {
+          result(FlutterError(code: "unavailable", message: nil, details: nil))
+          return
+        }
+        push.register(result)
       case "testNotification":
         let center = UNUserNotificationCenter.current()
         let french = call.arguments as? Bool == true

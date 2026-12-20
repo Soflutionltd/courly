@@ -1,3 +1,4 @@
+import 'package:courly_mobile/mail_push.dart';
 import 'package:courly_mobile/mail_labels.dart';
 import 'package:courly_mobile/mail_chime.dart';
 import 'package:courly_mobile/mail_preferences.dart';
@@ -48,6 +49,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       await MailChime.setEnabled(enabled);
       if (mounted) setState(() => _sound = enabled);
+      _refreshPush();
       if (enabled) await MailChime.play();
     } on PlatformException {
       if (mounted) {
@@ -55,6 +57,60 @@ class _SettingsScreenState extends State<SettingsScreen> {
             .showSnackBar(SnackBar(content: Text(_labels.soundError)));
       }
     }
+  }
+
+  void _refreshPush() {
+    final directory = widget.directory;
+    if (directory != null) {
+      MailPush.instance.refresh(
+        directory,
+        widget.accounts.map((account) => account.id),
+        force: true,
+      );
+    }
+  }
+
+  Widget _pushStatus(bool fr) {
+    final push = MailPush.instance;
+    return ListenableBuilder(
+      listenable: push,
+      builder: (context, _) {
+        final detail = switch (push.state) {
+          PushState.active =>
+            fr
+                ? 'Comptes Microsoft actifs · ${push.covered}'
+                : 'Active Microsoft accounts · ${push.covered}',
+          PushState.partial =>
+            fr
+                ? 'Comptes actifs · ${push.covered}. Touchez pour réessayer les autres.'
+                : 'Active accounts · ${push.covered}. Tap to retry the others.',
+          PushState.denied =>
+            fr
+                ? 'Autorisez les alertes dans iOS.'
+                : 'Allow alerts in iOS Settings.',
+          PushState.error =>
+            fr
+                ? 'Connexion impossible. Touchez pour réessayer.'
+                : 'Could not connect. Tap to retry.',
+          PushState.unsupported =>
+            fr
+                ? 'Nécessite un compte Microsoft.'
+                : 'Requires a Microsoft account.',
+          PushState.idle => fr ? 'Activer les alertes' : 'Enable alerts',
+          PushState.connecting => fr ? 'Connexion en cours' : 'Connecting',
+        };
+        return ListTile(
+          leading: const Icon(LucideIcons.bell),
+          title: Text(fr ? 'Nouveaux messages' : 'New messages'),
+          subtitle: Text(detail),
+          onTap: switch (push.state) {
+            PushState.denied => () => _notifications(preview: false),
+            PushState.connecting || PushState.unsupported => null,
+            _ => _refreshPush,
+          },
+        );
+      },
+    );
   }
 
   Future<void> _notifications({required bool preview}) async {
@@ -279,6 +335,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ]);
 
     group('Notifications', [
+      if (MailPush.supported &&
+          matches(
+            fr
+                ? 'Notifications nouveaux messages Microsoft'
+                : 'Notifications new messages Microsoft',
+          ))
+        _pushStatus(fr),
       if (matches('Notifications ${_labels.chime}'))
         if (MailChime.supported && _sound == null)
           ListTile(
@@ -292,7 +355,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         else if (MailChime.supported)
           SwitchListTile(
             title: Text(_labels.chime),
-            subtitle: Text(_labels.foreground),
+            subtitle: Text(
+              MailPush.supported
+                  ? (fr
+                        ? 'Dans Courly et pour les alertes Microsoft'
+                        : 'In Courly and for Microsoft alerts')
+                  : _labels.foreground,
+            ),
             value: _sound!,
             onChanged: _loading ? null : _toggleSound,
           ),
@@ -307,8 +376,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           title: Text(fr ? 'Tester une notification' : 'Test a notification'),
           subtitle: Text(
             fr
-                ? 'Alerte locale dans 10 secondes. Les alertes de nouveaux mails hors de Courly ne sont pas encore actives.'
-                : 'Local alert in 10 seconds. New mail alerts outside Courly are not active yet.',
+                ? 'Alerte locale dans 10 secondes.'
+                : 'Local alert in 10 seconds.',
           ),
           onTap: () => _notifications(preview: true),
         ),

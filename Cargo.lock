@@ -5145,6 +5145,7 @@ dependencies = [
  "label-colors",
  "log",
  "native-tls",
+ "reqwest",
  "rtsk",
  "rusqlite",
  "serde",

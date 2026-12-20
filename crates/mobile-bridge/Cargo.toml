@@ -16,6 +16,7 @@ db = { path = "../db" }
 db-read = { path = "../db-read" }
 types = { path = "../types" }
 rusqlite.workspace = true
+reqwest.workspace = true
 service = { path = "../service" }
 service-api = { path = "../service-api" }
 crypto-key = { path = "../crypto-key" }

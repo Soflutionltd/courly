@@ -1,3 +1,4 @@
+import 'package:courly_mobile/mail_push.dart';
 import 'package:courly_mobile/mail_preferences.dart';
 
 import 'dart:async';
@@ -183,6 +184,9 @@ class _InboxScreenState extends State<InboxScreen> {
     try {
       final accounts = await listAccounts(dataDir: widget.dataDir);
       if (!mounted || revision != _revision) return;
+      unawaited(
+        MailPush.instance.refresh(widget.dataDir, accounts.map((a) => a.id)),
+      );
       final threads = _searching
           ? await searchMail(
               dataDir: widget.dataDir,
