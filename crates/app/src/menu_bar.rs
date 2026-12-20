@@ -500,11 +500,6 @@ fn build(profiles: &[ProfileRow]) -> (Menu, Vec<Entry>) {
     let theme = submenu(&view, &tr("main.menu_bar.theme"));
     b.check(&theme, A::Theme("Light"), &tr("main.menu_bar.theme_light"));
     b.check(&theme, A::Theme("Dark"), &tr("main.menu_bar.theme_dark"));
-    b.check(
-        &theme,
-        A::Theme("System"),
-        &tr("main.menu_bar.theme_system"),
-    );
     let density = submenu(&view, &tr("main.menu_bar.density"));
     for (level, key) in [
         (Density::Compact, "main.menu_bar.density_compact"),

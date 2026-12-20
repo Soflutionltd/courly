@@ -448,7 +448,6 @@ pub fn dispatch_command(id: CommandId, app: &ReadyApp) -> Option<Message> {
         )),
         CommandId::ViewSetThemeLight => Some(Message::SetTheme("Light".to_string())),
         CommandId::ViewSetThemeDark => Some(Message::SetTheme("Dark".to_string())),
-        CommandId::ViewSetThemeSystem => Some(Message::SetTheme("System".to_string())),
         CommandId::ViewToggleTaskPanel => Some(Message::TaskAction(TaskAction::TogglePanel)),
         CommandId::ViewReadingPaneRight => {
             Some(Message::SetReadingPanePosition(ReadingPanePosition::Right))

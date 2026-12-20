@@ -825,6 +825,19 @@ impl Settings {
         self.apply_preferences(&committed);
     }
 
+    /// Resolve old preferences once, after recording the stored snapshot.
+    /// Keep the wire values stable and let the usual preferences writer save the choice.
+    pub(crate) fn migrate_legacy_theme(&mut self, mode: crate::appearance::Mode) {
+        let dark = match self.theme.as_str() {
+            "System" => mode == crate::appearance::Mode::Dark,
+            "Theme" => self
+                .selected_theme
+                .is_some_and(|index| crate::ui::theme::theme_by_index(index).palette().is_dark),
+            _ => return,
+        };
+        self.set_theme(if dark { "Dark" } else { "Light" }.into());
+    }
+
     /// Theme picked outside the panel (menu bar, command palette). Written
     /// to the committed preferences, so it is persisted, and to an open
     /// editing shadow, so closing the panel does not revert it.
@@ -1326,6 +1339,31 @@ mod tests {
                 Some(crate::ui::mail_body::reading_zoom()),
                 email_zoom_factor(expected)
             );
+        }
+    }
+
+    #[test]
+    fn legacy_appearance_resolves_once_to_white_or_black() {
+        use crate::appearance::Mode;
+        for (old, name, mode, choice) in [
+            ("System", None, Mode::Dark, "Dark"),
+            ("System", None, Mode::Light, "Light"),
+            ("System", None, Mode::Unspecified, "Light"),
+            ("Theme", Some("Nord"), Mode::Light, "Dark"),
+            ("Theme", Some("Solarized Light"), Mode::Dark, "Light"),
+            ("Theme", Some("unknown"), Mode::Dark, "Light"),
+            ("Dark", None, Mode::Light, "Dark"),
+            ("Light", None, Mode::Dark, "Light"),
+        ] {
+            let mut ui = empty_ui_snapshot();
+            ui.theme = Some(old.into());
+            ui.color_theme = name.map(str::to_owned);
+            let mut settings = Settings::default();
+            settings.apply_bootstrap(&ui, &default_settings_snapshot());
+            settings.migrate_legacy_theme(mode);
+            settings.migrate_legacy_theme(Mode::Light);
+            assert_eq!(settings.theme, choice);
+            assert_eq!(settings.committed_preferences.theme, choice);
         }
     }
 

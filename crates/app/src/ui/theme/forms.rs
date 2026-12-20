@@ -316,6 +316,8 @@ fn style_settings_toggler(theme: &Theme, status: toggler::Status) -> toggler::St
         toggler::Status::Active { is_toggled } | toggler::Status::Hovered { is_toggled } => {
             if is_toggled {
                 p.primary.base.color
+            } else if p.is_dark {
+                p.background.strongest.color
             } else {
                 p.background.strong.color
             }
@@ -324,7 +326,16 @@ fn style_settings_toggler(theme: &Theme, status: toggler::Status) -> toggler::St
     };
     toggler::Style {
         background: background.into(),
-        foreground: p.background.base.color.into(),
+        foreground: if p.is_dark
+            && matches!(
+                status,
+                toggler::Status::Active { is_toggled: false }
+                    | toggler::Status::Hovered { is_toggled: false }
+            ) {
+            p.background.base.text.into()
+        } else {
+            p.background.base.color.into()
+        },
         foreground_border_width: 0.0,
         foreground_border_color: Color::TRANSPARENT,
         background_border_width: 0.0,

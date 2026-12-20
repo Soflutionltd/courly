@@ -134,6 +134,37 @@ mod tests {
     use iced::widget::button;
 
     #[test]
+    fn both_colors_keep_the_tabbed_workspace_and_legible_controls() {
+        for appearance in [theme::light_theme(), theme::dark_theme()] {
+            assert!(workspace(&appearance));
+            let background = appearance.palette().background;
+            assert_ne!(background.base.color, background.strong.color);
+        }
+        let black = theme::dark_theme();
+        assert_ne!(tile(&black).background, Some(Color::WHITE.into()));
+        assert_ne!(
+            feature(&black).background,
+            feature(&theme::light_theme()).background
+        );
+    }
+
+    #[test]
+    fn black_appearance_uses_a_black_window_and_keeps_white_mail_optional() {
+        use crate::ui::settings::types::EmailBodyBackground;
+        let black = theme::dark_theme();
+        assert_eq!(black.palette().background.base.color, Color::BLACK);
+        assert!(black.palette().is_dark);
+        let previous = theme::EMAIL_BODY_BG_PREF.get();
+        theme::set_email_body_background(EmailBodyBackground::Auto);
+        let body = theme::email_body_appearance(&black);
+        assert!(body.dark);
+        assert_eq!(body.background, [0; 3]);
+        theme::set_email_body_background(EmailBodyBackground::AlwaysWhite);
+        assert!(!theme::email_body_appearance(&black).dark);
+        theme::set_email_body_background(previous);
+    }
+
+    #[test]
     fn only_default_light_uses_azur() {
         assert!(active(&theme::light_theme()));
         assert!(!active(&theme::dark_theme()));

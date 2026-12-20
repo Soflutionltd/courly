@@ -565,7 +565,7 @@ impl ReadyApp {
             },
             status_bar: StatusBar::new(),
             status: "Service ready".to_string(),
-            mode: appearance::Mode::Dark,
+            mode: appearance::Mode::Unspecified,
             app_mode: AppMode::Mail,
             calendar: CalendarState::with_default_view(calendar_default_view),
             dragging: None,
@@ -818,17 +818,10 @@ impl ReadyApp {
     }
 
     pub(crate) fn theme(&self) -> Theme {
-        match self.settings.theme.as_str() {
-            "Light" => crate::ui::theme::light_theme(),
-            "Dark" => crate::ui::theme::dark_theme(),
-            "Theme" => {
-                let idx = self.settings.selected_theme.unwrap_or(0);
-                crate::ui::theme::theme_by_index(idx)
-            }
-            _ => match self.mode {
-                appearance::Mode::Light => crate::ui::theme::light_theme(),
-                _ => crate::ui::theme::dark_theme(),
-            },
+        if self.settings.theme == "Dark" {
+            crate::ui::theme::dark_theme()
+        } else {
+            crate::ui::theme::light_theme()
         }
     }
 }
@@ -937,9 +930,7 @@ pub struct BootingApp {
     pub(crate) splash: SplashState,
     pub(crate) service_client: Option<Arc<ServiceClient>>,
     pub(crate) service_notifications: Option<ServiceNotificationReceiver>,
-    /// AppearanceChanged events that arrive while Booting are stashed here
-    /// and applied after ReadyApp construction so the user's first sight of
-    /// the real UI matches their system theme.
+    /// Used for the splash and the one-time migration of the old system preference.
     pub(crate) appearance_mode: Option<appearance::Mode>,
 }
 

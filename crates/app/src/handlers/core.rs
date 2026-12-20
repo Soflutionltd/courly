@@ -2494,6 +2494,7 @@ impl ReadyApp {
         self.sidebar.message_grouping = self.settings.message_grouping.clone();
         self.sync_sidebar_favorites();
         self.settings.persisted_preferences = Some(self.settings.committed_preferences.clone());
+        self.settings.migrate_legacy_theme(self.mode);
     }
 
     pub(crate) fn handle_accounts_loaded(&mut self, accounts: Vec<db::Account>) -> Task<Message> {

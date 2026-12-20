@@ -1,4 +1,4 @@
-use iced::theme::palette::Seed;
+use iced::theme::palette::{Background, Palette, Seed};
 use iced::{Color, Theme};
 use serde::Deserialize;
 
@@ -20,7 +20,7 @@ pub const OUTLOOK_LIGHT: Seed = Seed {
 /// primary is the logo's teal as it is: on a dark ground it needs no
 /// darkening.
 pub const OUTLOOK_DARK: Seed = Seed {
-    background: Color::from_rgb8(0x29, 0x29, 0x29),
+    background: Color::BLACK,
     text: Color::from_rgb8(0xF5, 0xF5, 0xF5),
     primary: Color::from_rgb8(0x16, 0xB3, 0xB0),
     success: Color::from_rgb8(0x54, 0xB0, 0x54),
@@ -33,7 +33,16 @@ pub fn light_theme() -> Theme {
 }
 
 pub fn dark_theme() -> Theme {
-    Theme::custom(String::from("Dark"), OUTLOOK_DARK)
+    Theme::custom_with_fn("Dark", OUTLOOK_DARK, |seed| {
+        // Deriving every surface from pure black makes controls nearly invisible.
+        // Keep the window and message body black and lift only the other surfaces.
+        let mut palette = Palette::generate(seed);
+        palette.background = Background {
+            base: palette.background.base,
+            ..Background::new(Color::from_rgb8(22, 22, 22), seed.text)
+        };
+        palette
+    })
 }
 
 pub struct ThemeEntry {

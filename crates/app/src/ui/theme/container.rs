@@ -575,7 +575,11 @@ fn style_select_menu_container(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(p.background.base.color.into()),
         border: iced::Border {
-            color: p.background.strongest.color.scale_alpha(0.2),
+            color: if p.is_dark {
+                p.background.strongest.color
+            } else {
+                p.background.strongest.color.scale_alpha(0.2)
+            },
             width: 1.0,
             radius: RADIUS_LG.into(),
         },

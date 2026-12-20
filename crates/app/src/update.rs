@@ -27,9 +27,6 @@ impl ReadyApp {
             // Appearance
             Message::AppearanceChanged(mode) => {
                 self.mode = mode;
-                if !ui::theme::azur::active(&self.theme()) {
-                    self.sidebar.folder_query.clear();
-                }
                 Task::none()
             }
 

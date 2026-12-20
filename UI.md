@@ -211,10 +211,10 @@ When the user reports a visual bug and the fix isn't obvious from reading the co
 
 Uses iced's built-in `Theme::custom(name, Seed)` with 6 seed colors. `Seed` (background, text, primary, success, warning, danger) auto-generates a full `Palette` via OKLCh derivation: 8 background levels, primary/secondary/success/warning/danger with base/weak/strong variants. Access via `theme.palette()`.
 
-**Built-in themes:** 21 palettes in `THEMES` array (Light, Dark, Dracula, Nord, Solarized, Gruvbox, Catppuccin, Tokyo Night, Kanagawa, etc.). Theme files are 8-line TOMLs with 6 hex colors.
+**Appearance:** White and Black are the only choices. Their persisted values remain `Light` and `Dark`. The indexed `THEMES` array is kept for compatibility with named preferences during migration.
 
 **Custom styles:** ~30 style functions for email-specific widgets (thread cards, nav buttons, badges, popovers, etc.). All use `theme.palette()` to derive colors from the current theme.
 
 **Fonts:** Inter variable (regular + italic) for text, Lucide for icons. Constants in `src/font.rs`: `TEXT`, `TEXT_BOLD`, `TEXT_ITALIC`, `TEXT_SEMIBOLD`, `ICON`. Inter is set as `default_font`.
 
-**Dark mode:** `src/appearance.rs` uses `mundy` to stream OS color scheme changes via `iced::advanced::graphics::futures::subscription::Recipe`.
+**System appearance:** The OS color scheme is used for the splash and to resolve the legacy System preference once. Changing the OS color scheme leaves a saved White or Black selection alone.

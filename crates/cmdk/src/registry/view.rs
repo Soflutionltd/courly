@@ -31,35 +31,24 @@ pub(super) fn register_view(out: &mut Vec<CommandDescriptor>) {
     out.push(with_docs(
         desc(
             CommandId::ViewSetThemeLight,
-            "Light Theme",
+            "White Theme",
             "View",
             None,
             always,
         ),
-        "Light Theme",
-        "Switch to the light color theme.",
+        "White Theme",
+        "Switch to the white color theme.",
     ));
     out.push(with_docs(
         desc(
             CommandId::ViewSetThemeDark,
-            "Dark Theme",
+            "Black Theme",
             "View",
             None,
             always,
         ),
-        "Dark Theme",
-        "Switch to the dark color theme.",
-    ));
-    out.push(with_docs(
-        desc(
-            CommandId::ViewSetThemeSystem,
-            "System Theme",
-            "View",
-            None,
-            always,
-        ),
-        "System Theme",
-        "Follow the operating system's light/dark preference.",
+        "Black Theme",
+        "Switch to the black color theme.",
     ));
     out.push(with_docs(
         desc(

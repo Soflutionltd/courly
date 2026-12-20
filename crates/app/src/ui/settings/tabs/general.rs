@@ -11,10 +11,8 @@ use crate::ui::widgets;
 /// Display name of a canonical select value on the General tab.
 fn option_label(value: &str) -> Option<&'static str> {
     Some(tr(match value {
-        "System" => t!("settings.general.option.system"),
         "Light" => t!("settings.general.option.light"),
         "Dark" => t!("settings.general.option.dark"),
-        "Theme" => t!("settings.general.option.theme"),
         "Compact" => t!("settings.general.option.compact"),
         "Comfortable" => t!("settings.general.option.comfortable"),
         "Default" => t!("settings.general.option.default"),
@@ -49,7 +47,7 @@ pub(super) fn appearance_section(state: &Settings) -> iced::Element<'_, Settings
             setting_row(
                 tr(t!("settings.general.theme")),
                 translated_select(
-                    &["System", "Light", "Dark", "Theme"],
+                    &["Light", "Dark"],
                     &state.theme,
                     option_label,
                     state.open_select == Some(SelectField::Theme),

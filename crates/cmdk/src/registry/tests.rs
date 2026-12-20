@@ -546,10 +546,7 @@ fn recency_bonus_is_log_scaled() {
 
 #[test]
 fn fuzzy_recency_breaks_ties() {
-    // "Set Theme: Light" / "Set Theme: Dark" / "Set Theme: System" all
-    // share the matched prefix for "theme", so without recency the
-    // ranking is determined by alphabetical/registration order. Pumping
-    // usage on Dark should move it ahead of Light and System.
+    // Both appearance commands match "theme". Recency should lift the second one.
     let mut registry = CommandRegistry::new();
     let ctx = empty_context();
 

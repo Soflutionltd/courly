@@ -363,7 +363,7 @@ pub fn run_template_preview(description: String, folder: std::path::PathBuf) -> 
     };
     let mut app = iced::daemon(boot, update, view)
         .theme(|state: &Preview, _| {
-            if state.step == 63 {
+            if state.settings.theme == "Dark" {
                 crate::ui::theme::dark_theme()
             } else {
                 crate::ui::theme::light_theme()
@@ -440,6 +440,8 @@ const SCREENS: &[&str] = &[
     "preview-off",
     "preview-settings",
     "dark-tabs",
+    "black-appearance",
+    "white-appearance",
 ];
 
 fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
@@ -1047,8 +1049,22 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     state.mail.0.show_message_preview = state.settings.show_message_preview;
                 }
                 61 => state.settings.active_tab = crate::ui::settings::Tab::Layout,
-                62 => {}
+                62 => state.settings.set_theme("Dark".into()),
                 63 => {
+                    state.settings.active_tab = crate::ui::settings::Tab::Appearance;
+                    state.settings.open_select = Some(crate::ui::settings::SelectField::Theme);
+                }
+                64 => {
+                    let _ =
+                        state
+                            .settings
+                            .update(crate::ui::settings::SettingsMessage::ThemeChanged(
+                                "Light".into(),
+                            ));
+                    assert_eq!(state.settings.theme, "Light");
+                    assert!(state.settings.open_select.is_none());
+                }
+                65 => {
                     return window::close(id).chain(iced::exit());
                 }
                 18 => {
@@ -1130,7 +1146,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         .center(iced::Length::Fill)
         .into();
     }
-    if matches!(state.step, 20 | 58 | 62) {
+    if matches!(state.step, 20 | 58 | 62 | 64 | 65) {
         return state.settings.view().map(|_| Tick::Ready);
     }
     if matches!(state.step, 18 | 19) {
