@@ -126,8 +126,15 @@ impl TokenSource for DbWriteBackTokenSource {
                     cached.refresh_token = rotated.clone();
                 }
             }
-            persist_refreshed_token_best_effort(writer, account_id, client_id, refreshed, key)
-                .await;
+            persist_refreshed_token_best_effort(
+                writer,
+                account_id,
+                client_id,
+                refresh_token,
+                refreshed,
+                key,
+            )
+            .await;
             Ok(token)
         })
     }
@@ -278,6 +285,7 @@ async fn persist_refreshed_token_best_effort(
     writer: WriterPool,
     account_id: String,
     client_id: String,
+    previous_grant: String,
     refreshed: TokenRefreshResult,
     key: [u8; 32],
 ) {
@@ -305,6 +313,20 @@ async fn persist_refreshed_token_best_effort(
     let expires_at = refreshed.expires_at;
     if let Err(error) = writer
         .with_write(move |conn| {
+            // The same OAuth client can receive a new grant while the network
+            // request is running. Compare inside the serialized writer.
+            let stored = conn
+                .query_row(
+                    "SELECT refresh_token FROM accounts WHERE id = ?1",
+                    [&account_id],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .map_err(|error| format!("read current grant: {error}"))?;
+            if crypto::StoredSecret::decrypt_optional(stored, &key)?.as_deref()
+                != Some(previous_grant.as_str())
+            {
+                return Ok(());
+            }
             db::db::queries::persist_refreshed_token(
                 conn,
                 &account_id,
@@ -337,6 +359,41 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     const KEY: [u8; 32] = [7u8; 32];
+
+    #[tokio::test]
+    async fn stale_refresh_cannot_overwrite_a_new_grant_for_the_same_client() {
+        let (writer, dir) = test_writer("same-client");
+        seed_account(&writer, "acct-reconnected", "current", 100).await;
+        let endpoint = token_endpoint(
+            "HTTP/1.1 200 OK",
+            r#"{"access_token":"stale-access","refresh_token":"stale-rotation","expires_in":3600}"#,
+        )
+        .await;
+        let source = source(
+            writer.clone(),
+            "acct-reconnected",
+            "old",
+            Some(100),
+            endpoint,
+        );
+        source.cached.write().await.refresh_token = "previous-grant".into();
+        source.refresh().await.expect("old grant refreshed");
+        let (expiry, grant) = writer
+            .with_read(|conn| {
+                conn.query_row(
+            "SELECT token_expires_at, refresh_token FROM accounts WHERE id='acct-reconnected'", [],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+        ).map_err(|error| error.to_string())
+            })
+            .await
+            .expect("read current grant");
+        assert_eq!(expiry, 100);
+        assert_eq!(
+            crypto::decrypt_value(&KEY, &grant).expect("decrypt grant"),
+            "refresh-secret"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[tokio::test]
     async fn stale_desktop_refresh_cannot_replace_a_native_grant() {
