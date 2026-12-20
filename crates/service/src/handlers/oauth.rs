@@ -197,7 +197,7 @@ pub(crate) async fn handle_exchange_code(
             let request = provider.token_request();
             match request.client_secret.filter(|value| !value.is_empty()) {
                 #[cfg(target_os = "macos")]
-                _ if common::google_keychain::manages(&request.client_id) => {
+                _ if request.client_id == common::google_keychain::NATIVE_CLIENT_ID => {
                     Some((request.client_id, None))
                 }
                 Some(secret) if !request.client_id.is_empty() => {

@@ -9,6 +9,9 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
+#[cfg(target_os = "macos")]
+pub mod google_mac;
+
 pub const OAUTH_CALLBACK_PORT: u16 = 17248;
 const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
@@ -376,6 +379,10 @@ pub async fn run_oauth_authorization_flow(
     request: OAuthAuthorizationRequest,
     open_url: &(dyn Fn(&str) -> Result<(), String> + Send + Sync),
 ) -> Result<OAuthAuthorizationFlow, String> {
+    #[cfg(target_os = "macos")]
+    if request.client_id == common::google_keychain::NATIVE_CLIENT_ID {
+        return google_mac::authorize(request, open_url).await;
+    }
     let (listener, actual_port) = bind_oauth_listener(OAUTH_CALLBACK_PORT).await?;
     let redirect_uri = format!("http://127.0.0.1:{actual_port}");
 
@@ -411,6 +418,8 @@ pub async fn exchange_code_with_provider<P: OAuthIdentityProvider>(
     auth: OAuthAuthorizationFlow,
 ) -> Result<OAuthAuthorizationBundle, String> {
     let token_request = provider.token_request();
+    #[cfg(target_os = "macos")]
+    let native = token_request.client_id == common::google_keychain::NATIVE_CLIENT_ID;
     let tokens = oauth_exchange_token(
         token_request.token_url,
         auth.code,
@@ -421,6 +430,11 @@ pub async fn exchange_code_with_provider<P: OAuthIdentityProvider>(
         token_request.scope,
     )
     .await?;
+    #[cfg(target_os = "macos")]
+    if native && tokens.refresh_token.as_deref().is_none_or(str::is_empty) {
+        // Never pair a new client with a previous client's refresh token.
+        return Err(google_mac::OFFLINE.into());
+    }
     let user_info = provider.fetch_user_info(&tokens).await?;
 
     Ok(OAuthAuthorizationBundle { tokens, user_info })
@@ -725,13 +739,21 @@ pub async fn oauth_exchange_token(
     scope: Option<String>,
 ) -> Result<TokenExchangeResult, String> {
     #[cfg(target_os = "macos")]
+    if client_id == common::google_keychain::NATIVE_CLIENT_ID
+        && (redirect_uri != google_mac::redirect_uri()
+            || code_verifier
+                .as_deref()
+                .is_none_or(|value| value.len() != 43)
+            || client_secret.is_some())
+    {
+        return Err(google_mac::INVALID.into());
+    }
+    #[cfg(target_os = "macos")]
     let keychain = common::google_keychain::for_request(&client_id, &token_url).await?;
     let client_secret = client_secret.as_deref();
     #[cfg(target_os = "macos")]
-    let client_secret = keychain
-        .as_ref()
-        .map(|value| value.as_str())
-        .or(client_secret);
+    let client_secret =
+        common::google_keychain::request_secret(&client_id, keychain.as_ref(), client_secret);
     let mut params = vec![
         ("code", code.as_str()),
         ("client_id", client_id.as_str()),
@@ -834,7 +856,7 @@ fn token_endpoint_refusal(body: &str) -> Option<String> {
 // helper this module used to expose had no callers.
 
 async fn fetch_google_userinfo(access_token: &str) -> Result<OAuthUserInfo, String> {
-    let response = shared_http_client()
+    let response = oauth_token_http_client()
         .get(GOOGLE_USERINFO_URL)
         .header(AUTHORIZATION, format!("Bearer {access_token}"))
         .send()
@@ -861,6 +883,10 @@ async fn fetch_provider_userinfo(
     provider: &GenericOAuthProvider,
     tokens: &TokenExchangeResult,
 ) -> Result<OAuthUserInfo, String> {
+    #[cfg(target_os = "macos")]
+    if provider.client_id == common::google_keychain::NATIVE_CLIENT_ID {
+        return fetch_google_userinfo(&tokens.access_token).await;
+    }
     if provider.is_microsoft {
         if provider.provider_id == "microsoft_graph" {
             return fetch_microsoft_userinfo(&tokens.access_token).await;
@@ -1014,6 +1040,7 @@ struct MicrosoftIdTokenClaims {
 #[derive(Debug, Deserialize)]
 struct GoogleUserInfo {
     email: String,
+    #[serde(default)]
     name: String,
     picture: Option<String>,
 }

@@ -587,9 +587,12 @@ pub fn update_tokens_and_scopes_sync(
     let mut sets: Vec<(&str, Box<dyn rusqlite::types::ToSql>)> = Vec::new();
     if let Some((client_id, encrypted_secret)) = google_client {
         sets.push(("oauth_client_id", Box::new(client_id)));
-        if let Some(secret) = encrypted_secret {
-            sets.push(("oauth_client_secret", Box::new(secret)));
+        // The client, grant and endpoint must move together. An Apple client
+        // must never inherit the desktop secret or an old endpoint override.
+        if encrypted_secret.is_none() {
+            sets.push(("oauth_token_url", Box::new(None::<String>)));
         }
+        sets.push(("oauth_client_secret", Box::new(encrypted_secret)));
     }
     if let Some(v) = scopes {
         sets.push(("oauth_extra_scopes", Box::new(v)));
@@ -781,6 +784,17 @@ mod sync_account_tests {
         );
         assert_eq!(get_text_col(&conn, "acc-b", "oauth_client_secret"), None);
         assert_eq!(read("oauth_client_secret").as_deref(), Some("sealed"));
+        update_tokens_and_scopes_sync(
+            &write(&conn),
+            "acc-a",
+            tokens("apple", Some("new-grant")),
+            None,
+            Some(("apple-client".into(), None)),
+        )
+        .expect("switch verified account");
+        assert_eq!(read("oauth_client_secret"), None);
+        assert_eq!(read("oauth_client_id").as_deref(), Some("apple-client"));
+        assert_eq!(read("refresh_token").as_deref(), Some("new-grant"));
     }
 
     #[test]

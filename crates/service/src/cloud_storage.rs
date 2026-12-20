@@ -158,7 +158,8 @@ async fn save_stored_accounts(
 }
 
 async fn has_google_oauth_client(write_db: &WriteDbState) -> bool {
-    if option_env!("COURLY_GOOGLE_CLIENT_ID").is_some_and(|v| !v.trim().is_empty())
+    if cfg!(target_os = "macos")
+        || option_env!("COURLY_GOOGLE_CLIENT_ID").is_some_and(|v| !v.trim().is_empty())
         || std::env::var("COURLY_GOOGLE_CLIENT_ID")
             .ok()
             .is_some_and(|v| !v.trim().is_empty())
@@ -394,10 +395,11 @@ async fn ensure_valid_access_token(
         common::google_keychain::for_request(&accounts[idx].client_id, token_url).await?;
     let client_secret = client_secret.as_deref();
     #[cfg(target_os = "macos")]
-    let client_secret = keychain
-        .as_ref()
-        .map(|value| value.as_str())
-        .or(client_secret);
+    let client_secret = common::google_keychain::request_secret(
+        &accounts[idx].client_id,
+        keychain.as_ref(),
+        client_secret,
+    );
     if let Some(cs) = client_secret {
         form.push(("client_secret", cs));
     }

@@ -15,7 +15,7 @@ mod views;
 mod welcome;
 
 pub(crate) use email_input::profile_list;
-pub(crate) use oauth::{GraphFeature, configured_google_client, open_browser_url};
+pub(crate) use oauth::{GraphFeature, configured_google_client, oauth_error, open_browser_url};
 pub use state::{AddAccountEvent, AddAccountMessage, AddAccountWizard};
 
 /// The text shown when `account.verify` could not open the mailbox.

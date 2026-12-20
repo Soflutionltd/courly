@@ -412,6 +412,8 @@ impl ReadyApp {
                 let secret = Some(google_client_secret.trim().to_string())
                     .filter(|s| !s.is_empty())
                     .or(configured_secret);
+                #[cfg(target_os = "macos")]
+                let secret = secret.filter(|_| cid != rtsk::oauth::google_mac::NATIVE_CLIENT_ID);
                 (cid, secret)
             }
         };
@@ -464,8 +466,9 @@ impl ReadyApp {
                 let open_url = |url: &str| -> Result<(), String> {
                     crate::ui::add_account::open_browser_url(url)
                 };
-                let flow =
-                    rtsk::oauth::run_oauth_authorization_flow(auth_request, &open_url).await?;
+                let flow = rtsk::oauth::run_oauth_authorization_flow(auth_request, &open_url)
+                    .await
+                    .map_err(crate::ui::add_account::oauth_error)?;
                 let params = service_api::CloudStorageConnectParams {
                     provider,
                     code: service_api::RedactedString::new(flow.code),
@@ -477,7 +480,7 @@ impl ReadyApp {
                 client
                     .cloud_storage_connect(params)
                     .await
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| crate::ui::add_account::oauth_error(e.to_string()))
             },
             Message::CloudStorageConfigLoaded,
         )

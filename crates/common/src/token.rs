@@ -50,13 +50,14 @@ pub async fn refresh_oauth_token(
     #[cfg(target_os = "macos")]
     let keychain = crate::google_keychain::for_request(client_id, token_endpoint).await?;
     #[cfg(target_os = "macos")]
-    let (http, client_secret) = match keychain.as_ref() {
-        Some(secret) => (
-            crate::http::oauth_token_http_client(),
-            Some(secret.as_str()),
-        ),
-        None => (http, client_secret),
+    let http = if crate::google_keychain::manages(client_id) {
+        crate::http::oauth_token_http_client()
+    } else {
+        http
     };
+    #[cfg(target_os = "macos")]
+    let client_secret =
+        crate::google_keychain::request_secret(client_id, keychain.as_ref(), client_secret);
     let mut params = vec![
         ("refresh_token", refresh_token),
         ("client_id", client_id),

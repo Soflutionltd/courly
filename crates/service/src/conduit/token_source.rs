@@ -167,10 +167,8 @@ async fn refresh_oauth_token_typed(
             detail,
         })?;
     #[cfg(target_os = "macos")]
-    let client_secret = keychain
-        .as_ref()
-        .map(|value| value.as_str())
-        .or(client_secret);
+    let client_secret =
+        common::google_keychain::request_secret(client_id, keychain.as_ref(), client_secret);
     let mut params = vec![
         ("refresh_token", refresh_token),
         ("client_id", client_id),
