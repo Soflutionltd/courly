@@ -1,0 +1,8 @@
+{
+  "name": "courly-notifications",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": { "test": "node --test relay.test.mjs", "start": "node server.mjs" }
+}

@@ -1,0 +1,25 @@
+[Unit]
+Description=Courly iPhone notification relay
+After=network-online.target
+[Service]
+DynamicUser=yes
+StateDirectory=courly-notify
+StateDirectoryMode=0700
+WorkingDirectory=/opt/courly-notify/current
+ExecStart=/opt/plesk/node/24/bin/node server.mjs
+Environment=APNS_KEY_ID=LHCSVPSPMJ
+LoadCredentialEncrypted=apns:/etc/credstore.encrypted/courly-apns
+LoadCredentialEncrypted=registry:/etc/credstore.encrypted/courly-registry
+LoadCredential=build:/opt/courly-notify/build.sha256
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+LimitCORE=0
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+[Install]
+WantedBy=multi-user.target
