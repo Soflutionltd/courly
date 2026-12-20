@@ -50,14 +50,33 @@ def receive():
                 raise SystemExit("Expected a Google desktop client") from None
 
 
+def verify_app(bundle):
+    requirement = f'anchor apple generic and certificate leaf[subject.OU] = {TEAM} and identifier "com.soflution.mail"'
+    sp.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", "-R=" + requirement, bundle], check=True)
+
+
+def verify_client(client, installed):
+    require(isinstance(client, str) and client.endswith(".apps.googleusercontent.com"),
+            "Invalid Google Mail client")
+    reference = installed
+    if b".apps.googleusercontent.com" not in installed:
+        # A build without OAuth has no public client ID to compare. Require a
+        # signed prior installation, never a substitute for a mismatching ID.
+        prior = os.environ.get("COURLY_SIGNED_REFERENCE")
+        require(prior, "Missing signed Google Mail reference")
+        bundle = Path(prior).resolve(strict=True)
+        verify_app(bundle)
+        reference = (bundle / BINARY).read_bytes()
+    require(client.encode() in reference, "Unexpected Google Mail client")
+
+
 def build(credentials, folder):
     installed = (APP / BINARY).read_bytes()
     project = credentials.get("project_id", "").lower()
     client = credentials.get("client_id", "")
     secret = credentials.get("client_secret", "")
     require("courly" in project and "soflution" in project, "Unexpected project")
-    require(client.endswith(".apps.googleusercontent.com") and client.encode() in installed,
-            "Unexpected Google Mail client")
+    verify_client(client, installed)
     require(isinstance(secret, str) and secret.isascii() and 20 <= len(secret) <= 256, "Invalid credential")
     # Rust records option_env! values in dep-info. Reserve the exact byte length
     # with a unique build token and personalize only the unsigned app before signing.
@@ -96,7 +115,7 @@ if __name__ == "__main__":
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.chdir(Path(__file__).resolve().parents[1])
     sp.run(["git", "diff", "--quiet", "HEAD"], check=True)
-    sp.run(["/usr/bin/codesign", "--verify", "--strict", "-R=anchor apple generic and certificate leaf[subject.OU] = TB8CC687M3 and identifier \"com.soflution.mail\"", APP], check=True)
+    verify_app(APP)
     revision = sp.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
     folder = Path("target") / ("mac-" + revision)
     folder.mkdir(mode=0o700, exist_ok=True)
