@@ -42,3 +42,14 @@ Future<void> restoreThreadToInbox({
   threadId: threadId,
   fromTrash: fromTrash,
 );
+
+/// Pin or unpin a conversation using the same operation as desktop.
+Future<void> setThreadPinned({
+  required String accountId,
+  required String threadId,
+  required bool pinned,
+}) => RustLib.instance.api.crateApiActionsSetThreadPinned(
+  accountId: accountId,
+  threadId: threadId,
+  pinned: pinned,
+);

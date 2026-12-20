@@ -248,7 +248,7 @@ class _InboxScreenState extends State<InboxScreen> {
     _tell(
       outcome == ThreadOutcome.archived
           ? 'Conversation archivée'
-          : 'Conversation supprimée',
+          : _labels.trashed,
       onUndo: () => _putBack(thread, outcome),
     );
   }
@@ -268,9 +268,27 @@ class _InboxScreenState extends State<InboxScreen> {
     _reload();
   }
 
-  /// Archive or delete straight from the list: the row leaves at once and
-  /// comes back if the engine refuses.
-  Future<void> _actOnRow(ThreadSummary thread, ThreadOutcome outcome) async {
+  Future<bool> _confirmSwipe(ThreadSummary thread, bool movingRight) async {
+    if (!movingRight) return true;
+    _filing++;
+    _revision++;
+    try {
+      await setThreadPinned(
+        accountId: thread.accountId,
+        threadId: thread.id,
+        pinned: !thread.isPinned,
+      );
+    } catch (error) {
+      if (mounted) _tell(_labels.actionFailed(error));
+    } finally {
+      _filing--;
+      if (_filing == 0) _reload();
+    }
+    // A pin reorders the list without dismissing the conversation.
+    return false;
+  }
+
+  Future<void> _trashRow(ThreadSummary thread) async {
     _filing++;
     _revision++;
     setState(
@@ -281,13 +299,10 @@ class _InboxScreenState extends State<InboxScreen> {
       ],
     );
     try {
-      final run = outcome == ThreadOutcome.archived
-          ? archiveThread
-          : trashThread;
-      await run(accountId: thread.accountId, threadId: thread.id);
-      _tellFiled(thread, outcome);
+      await trashThread(accountId: thread.accountId, threadId: thread.id);
+      if (mounted) _tellFiled(thread, ThreadOutcome.deleted);
     } catch (error) {
-      _tell('L\'action a échoué : $error');
+      if (mounted) _tell(_labels.actionFailed(error));
     }
     _filing--;
     if (_filing == 0) _reload();
@@ -341,7 +356,7 @@ class _InboxScreenState extends State<InboxScreen> {
           action: onUndo == null
               ? null
               : SnackBarAction(
-                  label: 'Annuler',
+                  label: _labels.undo,
                   textColor: Theme.of(context).colorScheme.inversePrimary,
                   onPressed: onUndo,
                 ),
@@ -599,29 +614,31 @@ class _InboxScreenState extends State<InboxScreen> {
           itemCount: _threads.length,
           itemBuilder: (context, index) {
             final thread = _threads[index];
+            final ltr = Directionality.of(context) == TextDirection.ltr;
+            final pin = _SwipeAction(
+              color: Theme.of(context).colorScheme.primary,
+              icon: thread.isPinned ? LucideIcons.pinOff : LucideIcons.pin,
+              label: thread.isPinned ? _labels.unpin : _labels.pin,
+              alignment: Alignment.centerLeft,
+            );
+            final trash = _SwipeAction(
+              color: CourlyTheme.delete,
+              icon: LucideIcons.trash2,
+              label: _labels.trash,
+              alignment: Alignment.centerRight,
+            );
             return Dismissible(
               key: ValueKey('thread-${thread.accountId}-${thread.id}'),
               direction: _canFile
                   ? DismissDirection.horizontal
                   : DismissDirection.none,
-              background: const _SwipeAction(
-                color: CourlyTheme.archive,
-                icon: LucideIcons.archive,
-                label: 'Archiver',
-                alignment: Alignment.centerLeft,
-              ),
-              secondaryBackground: const _SwipeAction(
-                color: CourlyTheme.delete,
-                icon: LucideIcons.trash2,
-                label: 'Supprimer',
-                alignment: Alignment.centerRight,
-              ),
-              onDismissed: (direction) => _actOnRow(
+              background: ltr ? pin : trash,
+              secondaryBackground: ltr ? trash : pin,
+              confirmDismiss: (direction) => _confirmSwipe(
                 thread,
-                direction == DismissDirection.startToEnd
-                    ? ThreadOutcome.archived
-                    : ThreadOutcome.deleted,
+                (direction == DismissDirection.startToEnd) == ltr,
               ),
+              onDismissed: (_) => _trashRow(thread),
               child: _ThreadRow(
                 thread: thread,
                 onTap: () => _openThread(thread),
@@ -634,8 +651,7 @@ class _InboxScreenState extends State<InboxScreen> {
   }
 }
 
-/// What shows under a row while it is swiped, as in Outlook: archive to
-/// the right in green, delete to the left in red.
+/// Swipe actions keep their physical direction in every language.
 class _SwipeAction extends StatelessWidget {
   const _SwipeAction({
     required this.color,
@@ -818,6 +834,21 @@ class _ThreadRow extends StatelessWidget {
                                 ),
                               ),
                             ),
+                            if (thread.isPinned)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: Icon(
+                                  LucideIcons.pin,
+                                  size: 15,
+                                  color: scheme.primary,
+                                  semanticLabel: MailLabels(
+                                    View.of(context)
+                                        .platformDispatcher
+                                        .locale
+                                        .languageCode,
+                                  ).pinned,
+                                ),
+                              ),
                             if (thread.hasAttachments)
                               Padding(
                                 padding: const EdgeInsets.only(right: 6),

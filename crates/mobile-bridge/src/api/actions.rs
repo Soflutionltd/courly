@@ -62,3 +62,16 @@ pub fn restore_thread_to_inbox(
         },
     )
 }
+
+/// Pin or unpin a conversation using the same operation as desktop.
+pub fn set_thread_pinned(
+    account_id: String,
+    thread_id: String,
+    pinned: bool,
+) -> Result<(), String> {
+    run_on_thread(
+        account_id,
+        thread_id,
+        WireMailOperation::SetPinned { to: pinned },
+    )
+}

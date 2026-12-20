@@ -5,6 +5,16 @@ class MailLabels {
   const MailLabels(String language) : _fr = language == 'fr';
 
   final bool _fr;
+  String get pin => _fr ? 'Épingler' : 'Pin';
+  String get unpin => _fr ? 'Désépingler' : 'Unpin';
+  String get pinned => _fr ? 'Conversation épinglée' : 'Pinned conversation';
+  String get trash => _fr ? 'Corbeille' : 'Trash';
+  String get trashed => _fr
+      ? 'Conversation placée dans la corbeille'
+      : 'Conversation moved to Trash';
+  String get undo => _fr ? 'Annuler' : 'Undo';
+  String actionFailed(Object error) =>
+      _fr ? 'Échec de l’action : $error' : 'Action failed: $error';
   String get chime => _fr ? 'Son Plume' : 'Plume sound';
   String get foreground => _fr
       ? 'À la réception, quand la boîte est ouverte'

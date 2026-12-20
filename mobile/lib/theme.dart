@@ -5,9 +5,6 @@ abstract final class CourlyTheme {
   static const _blueLight = Color(0xFF0F6CBD);
   static const _blueDark = Color(0xFF479EF5);
 
-  /// Archive green and delete red of the swipe actions, the desktop's
-  /// success and danger colours.
-  static const archive = Color(0xFF107C10);
   static const delete = Color(0xFFC50F1F);
 
   static ThemeData light() => _theme(
