@@ -12,5 +12,11 @@ class MailChime {
   static Future<void> setEnabled(bool value) =>
       _channel.invokeMethod<void>('setEnabled', value);
 
+  static Future<void> testNotification(bool french) =>
+      _channel.invokeMethod<void>('testNotification', french);
+
+  static Future<void> notificationSettings() =>
+      _channel.invokeMethod<void>('notificationSettings');
+
   static Future<void> play() => _channel.invokeMethod<void>('play');
 }

@@ -5,6 +5,7 @@ import Flutter
 import NaturalLanguage
 import Translation
 import UIKit
+import UserNotifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -186,6 +187,51 @@ private enum MailChime {
         }
         defaults.set(enabled, forKey: key)
         result(nil)
+      case "testNotification":
+        let center = UNUserNotificationCenter.current()
+        let french = call.arguments as? Bool == true
+        center.requestAuthorization(options: [.alert, .sound]) { granted, error in
+          guard error == nil && granted else {
+            DispatchQueue.main.async {
+              result(FlutterError(code: error == nil ? "denied" : "unavailable",
+                                  message: nil, details: nil))
+            }
+            return
+          }
+          let content = UNMutableNotificationContent()
+          content.title = "Courly"
+          content.body = french ? "Notification de test" : "Test notification"
+          if defaults.bool(forKey: key) {
+            content.sound = UNNotificationSound(named: UNNotificationSoundName("Courly-Plume.wav"))
+          }
+          let request = UNNotificationRequest(
+            identifier: "courly.settings.preview", content: content,
+            trigger: UNTimeIntervalNotificationTrigger(timeInterval: 10, repeats: false))
+          center.add(request) { failure in
+            DispatchQueue.main.async {
+              if failure != nil {
+                result(FlutterError(code: "unavailable", message: nil, details: nil))
+              } else {
+                result(nil)
+              }
+            }
+          }
+        }
+      case "notificationSettings":
+        let target: String
+        if #available(iOS 16.0, *) {
+          target = UIApplication.openNotificationSettingsURLString
+        } else {
+          target = UIApplication.openSettingsURLString
+        }
+        guard let url = URL(string: target) else {
+          result(FlutterError(code: "unavailable", message: nil, details: nil))
+          return
+        }
+        UIApplication.shared.open(url) { opened in
+          if opened { result(nil) }
+          else { result(FlutterError(code: "unavailable", message: nil, details: nil)) }
+        }
       case "play":
         guard defaults.bool(forKey: key), UIApplication.shared.applicationState == .active else {
           result(nil)

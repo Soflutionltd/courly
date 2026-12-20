@@ -57,6 +57,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _notifications({required bool preview}) async {
+    final fr = _fr;
+    String notice;
+    try {
+      if (!preview) {
+        await MailChime.notificationSettings();
+        return;
+      }
+      await MailChime.testNotification(fr);
+      notice = fr
+          ? 'Verrouillez votre iPhone. Alerte de test dans 10 secondes.'
+          : 'Lock your iPhone. Test alert in 10 seconds.';
+    } on PlatformException catch (error) {
+      notice = error.code == 'denied'
+          ? (fr
+                ? 'Autorisez les notifications dans les réglages iOS.'
+                : 'Allow notifications in iOS Settings.')
+          : (fr
+                ? 'Notifications indisponibles.'
+                : 'Notifications unavailable.');
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(notice)));
+    }
+  }
+
   Future<void> _addAccount() async {
     final added = await showAddAccountSheet(context);
     if (added == true && mounted) Navigator.of(context).pop();
@@ -269,6 +296,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
             value: _sound!,
             onChanged: _loading ? null : _toggleSound,
           ),
+      if (MailChime.supported &&
+          matches(
+            fr
+                ? 'Notifications Tester une notification Alerte locale son Plume'
+                : 'Notifications Test a notification Local alert Plume sound',
+          ))
+        ListTile(
+          leading: const Icon(LucideIcons.bellRing),
+          title: Text(fr ? 'Tester une notification' : 'Test a notification'),
+          subtitle: Text(
+            fr
+                ? 'Alerte locale dans 10 secondes. Les alertes de nouveaux mails hors de Courly ne sont pas encore actives.'
+                : 'Local alert in 10 seconds. New mail alerts outside Courly are not active yet.',
+          ),
+          onTap: () => _notifications(preview: true),
+        ),
+      if (MailChime.supported &&
+          matches(
+            fr
+                ? 'Notifications dans iOS écran verrouillé autorisations'
+                : 'iOS notification settings lock screen permissions',
+          ))
+        ListTile(
+          leading: const Icon(LucideIcons.settings),
+          title: Text(
+            fr ? 'Notifications dans iOS' : 'iOS notification settings',
+          ),
+          trailing: const Icon(LucideIcons.externalLink, size: 18),
+          onTap: () => _notifications(preview: false),
+        ),
     ]);
     group('Contacts', [
       if (matches('Contacts Apple $suggestions'))
