@@ -38,6 +38,7 @@
 
 use std::sync::Arc;
 
+use rtsk::oauth::OAuthIdentityProvider;
 use serde_json::Value;
 use service_api::{OauthExchangeCodeAck, OauthExchangeCodeParams, RedactedString, ServiceError};
 
@@ -190,6 +191,21 @@ pub(crate) async fn handle_exchange_code(
                 None,
             )
             .await?;
+        // A verified Google sign-in can repair an older account whose client
+        // credentials were missing. Keep its refresh token if none was reissued.
+        let google_client = if p.provider_id == "google" {
+            let request = provider.token_request();
+            match request.client_secret.filter(|value| !value.is_empty()) {
+                Some(secret) if !request.client_id.is_empty() => {
+                    let sealed = common::crypto::encrypt_value(&key, &secret)
+                        .map_err(ServiceError::Internal)?;
+                    Some((request.client_id, sealed))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         let reauth = db::db::queries_extra::ReauthAccountParams {
             access_token,
             refresh_token,
@@ -206,6 +222,7 @@ pub(crate) async fn handle_exchange_code(
                     &account_id_write,
                     reauth,
                     graph_grant,
+                    google_client,
                 )
             })
             .await

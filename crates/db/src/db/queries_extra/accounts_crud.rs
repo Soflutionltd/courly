@@ -573,7 +573,7 @@ pub fn update_account_tokens_sync(
     account_id: &str,
     params: ReauthAccountParams,
 ) -> Result<(), String> {
-    update_tokens_and_scopes_sync(conn, account_id, params, None)
+    update_tokens_and_scopes_sync(conn, account_id, params, None, None)
 }
 
 /// Commit the verified grant and its token in one SQL statement.
@@ -582,8 +582,13 @@ pub fn update_tokens_and_scopes_sync(
     account_id: &str,
     params: ReauthAccountParams,
     scopes: Option<String>,
+    google_client: Option<(String, String)>,
 ) -> Result<(), String> {
     let mut sets: Vec<(&str, Box<dyn rusqlite::types::ToSql>)> = Vec::new();
+    if let Some((client_id, encrypted_secret)) = google_client {
+        sets.push(("oauth_client_id", Box::new(client_id)));
+        sets.push(("oauth_client_secret", Box::new(encrypted_secret)));
+    }
     if let Some(v) = scopes {
         sets.push(("oauth_extra_scopes", Box::new(v)));
     }
@@ -730,6 +735,36 @@ mod sync_account_tests {
         let sql = format!("SELECT {col} FROM accounts WHERE id = ?1");
         conn.query_row(&sql, params![id], |row| row.get(0))
             .expect("text col")
+    }
+
+    #[test]
+    fn google_reauth_repairs_client_and_keeps_unreplaced_credentials() {
+        let conn = setup_db();
+        let tokens = |access: &str, refresh: Option<&str>| ReauthAccountParams {
+            access_token: Some(access.into()),
+            refresh_token: refresh.map(str::to_owned),
+            token_expires_at: Some(123),
+            imap_password: None,
+            smtp_password: None,
+        };
+        update_account_tokens_sync(&write(&conn), "acc-a", tokens("old", Some("refresh")))
+            .expect("seed existing tokens");
+        update_tokens_and_scopes_sync(
+            &write(&conn),
+            "acc-a",
+            tokens("renewed", None),
+            None,
+            Some(("desktop".into(), "sealed".into())),
+        )
+        .expect("save verified Google sign-in");
+        let read = |col| get_text_col(&conn, "acc-a", col);
+        assert_eq!(read("access_token").as_deref(), Some("renewed"));
+        assert_eq!(read("refresh_token").as_deref(), Some("refresh"));
+        update_account_tokens_sync(&write(&conn), "acc-a", tokens("later", None))
+            .expect("update access token only");
+        assert_eq!(read("oauth_client_id").as_deref(), Some("desktop"));
+        assert_eq!(read("oauth_client_secret").as_deref(), Some("sealed"));
+        assert_eq!(get_text_col(&conn, "acc-b", "oauth_client_secret"), None);
     }
 
     #[test]
