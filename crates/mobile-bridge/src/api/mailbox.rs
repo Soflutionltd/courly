@@ -163,17 +163,26 @@ pub fn search_mail(
     );
     let mut statement = conn
         .prepare(
-            "SELECT t.id, t.account_id, t.subject, t.snippet, t.last_message_at,
-                t.is_read, t.has_attachments, t.is_pinned,
-                (SELECT COALESCE(NULLIF(m.from_name, ''), m.from_address) FROM messages m
-                 WHERE m.account_id=t.account_id AND m.thread_id=t.id ORDER BY m.date DESC LIMIT 1)
-         FROM threads t
-         WHERE (?1 IS NULL OR t.account_id=?1) AND t.namespace_kind IS NULL AND t.is_chat_thread=0
-           AND (t.subject LIKE ?2 ESCAPE '!' OR t.snippet LIKE ?2 ESCAPE '!' OR EXISTS (
-             SELECT 1 FROM messages m WHERE m.account_id=t.account_id AND m.thread_id=t.id
-               AND (m.from_name LIKE ?2 ESCAPE '!' OR m.from_address LIKE ?2 ESCAPE '!'
-                    OR m.subject LIKE ?2 ESCAPE '!' OR m.snippet LIKE ?2 ESCAPE '!')))
-         ORDER BY t.last_message_at DESC, t.account_id, t.id LIMIT ?3",
+            "SELECT t.id, t.account_id,
+                COALESCE(m.subject, t.subject),
+                CASE WHEN m.rowid IS NULL THEN t.snippet ELSE m.snippet END,
+                COALESCE(m.date, t.last_message_at), t.is_read, t.has_attachments, t.is_pinned,
+                CASE WHEN m.from_address LIKE ?2 ESCAPE '!' THEN m.from_address
+                     ELSE COALESCE(NULLIF(m.from_name, ''), m.from_address) END
+             FROM threads t
+             LEFT JOIN messages m ON m.rowid = (
+                SELECT candidate.rowid FROM messages candidate
+                WHERE candidate.account_id=t.account_id AND candidate.thread_id=t.id
+                  AND (candidate.from_name LIKE ?2 ESCAPE '!'
+                    OR candidate.from_address LIKE ?2 ESCAPE '!'
+                    OR candidate.subject LIKE ?2 ESCAPE '!'
+                    OR candidate.snippet LIKE ?2 ESCAPE '!'
+                    OR t.subject LIKE ?2 ESCAPE '!' AND candidate.subject IS NULL)
+                ORDER BY candidate.date DESC LIMIT 1
+             )
+             WHERE (?1 IS NULL OR t.account_id=?1) AND t.namespace_kind IS NULL AND t.is_chat_thread=0
+               AND (m.rowid IS NOT NULL OR t.subject LIKE ?2 ESCAPE '!' OR t.snippet LIKE ?2 ESCAPE '!')
+             ORDER BY COALESCE(m.date, t.last_message_at) DESC, t.account_id, t.id LIMIT ?3",
         )
         .map_err(|error| error.to_string())?;
     let rows = statement
@@ -261,6 +270,17 @@ mod tests {
         assert!(search(Some("b"), "alice").is_empty());
         assert_eq!(search(None, "100%_!").len(), 1);
         assert!(search(None, "  ").is_empty());
+        conn.execute_batch(
+            "INSERT INTO messages VALUES ('a','same','Jean','jp@pine.example',0,'Earlier','Older');",
+        )
+        .expect("older message");
+        let matches = search(None, "JP@pi");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].sender, "jp@pine.example");
+        assert_eq!(matches[0].subject, "Earlier");
+        assert_eq!(matches[0].snippet, "Older");
+        assert!(search(None, "jp@pi.invalid").is_empty());
+        assert!(search(Some("b"), "jp@pi").is_empty());
     }
 
     #[test]

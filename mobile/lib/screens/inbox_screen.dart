@@ -519,6 +519,12 @@ class _InboxScreenState extends State<InboxScreen> {
                                 child: TextField(
                                   controller: _query,
                                   onChanged: _search,
+                                  autocorrect: false,
+                                  enableSuggestions: false,
+                                  onSubmitted: (_) {
+                                    _typing?.cancel();
+                                    _reload();
+                                  },
                                   textInputAction: TextInputAction.search,
                                   decoration: InputDecoration(
                                     border: InputBorder.none,

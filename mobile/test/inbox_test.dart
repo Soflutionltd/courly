@@ -35,6 +35,7 @@ class _Mailbox extends Fake implements RustLibApi {
     required int limit,
   }) {
     searches.add((accountId, query));
+    if (query == 'jp@pi.invalid') return Future.value([]);
     if (accountId == 'a') return delayed.future;
     return Future.value([message('Current')]);
   }
@@ -94,6 +95,12 @@ void main() {
     await tester.pump();
     expect(find.text('Current'), findsOneWidget);
     expect(find.text('Stale'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'jp@pi.invalid');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(mailbox.searches.last, ('b', 'jp@pi.invalid'));
+    expect(find.text('Current'), findsNothing);
+    expect(find.text('No results'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
