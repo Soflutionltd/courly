@@ -70,3 +70,20 @@ describe('mailbox signatures and history', () => {
 		expect(fetchMock.mock.calls[3][0]).toMatch(/draft\/send$/);
 	});
 });
+
+it('refreshes an incomplete Exchange draft on retry without creating a duplicate', async () => {
+	const attempt = {};
+	const empty = {id:'draft',body:{contentType:'html',content:''}};
+	const fetchMock = vi.fn<typeof fetch>();
+	for (const item of [{value:[]}, empty, empty, {value:[]},
+		{id:'draft',body:{contentType:'html',content:'<body>original</body>'}}, {}]) {
+		fetchMock.mockResolvedValueOnce(Response.json(item));
+	}
+	fetchMock.mockResolvedValueOnce(new Response(null, {status:202}));
+	vi.stubGlobal('fetch', fetchMock);
+	await expect(answerMessage(token, 'id', 'reply', mail, attempt)).rejects.toThrow('Missing quoted');
+	expect(fetchMock).toHaveBeenCalledTimes(3);
+	await answerMessage(token, 'id', 'reply', mail, attempt);
+	expect(fetchMock.mock.calls.filter(([url]) => typeof url === 'string' && url.includes('createReply'))).toHaveLength(1);
+	expect(fetchMock.mock.calls[4][0]).toContain('/messages/draft?$select=id,body');
+});

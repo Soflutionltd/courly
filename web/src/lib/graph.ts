@@ -305,13 +305,25 @@ export async function answerMessage(
 ): Promise<void> {
 	const content = await signedHtml(token, mail, true);
 	const action = {reply: 'createReply', replyAll: 'createReplyAll', forward: 'createForward'}[kind];
-	const draft = attempt.draft ??= await graphJson<ReplyDraft>(
+	let draft = attempt.draft ??= await graphJson<ReplyDraft>(
 		token, `/me/messages/${encodeURIComponent(id)}/${action}`, jsonPost({})
 	);
-	if (!draft.id || draft.body?.contentType?.toLowerCase() !== 'html' || !draft.body.content) {
-		throw new Error('Missing quoted message in Exchange draft');
+	if (!draft.id) {
+		delete attempt.draft;
+		throw new Error('Missing Exchange draft ID');
 	}
 	const path = `/me/messages/${encodeURIComponent(draft.id)}`;
+	const hasHistory = (value: ReplyDraft) =>
+		value.body?.contentType?.toLowerCase() === 'html' && value.body.content?.trim();
+	if (!hasHistory(draft)) {
+		const refreshed = await graphJson<ReplyDraft>(token, `${path}?$select=id,body`, {
+			headers: { Prefer: 'outlook.body-content-type="html"' }
+		});
+		if (refreshed.id !== draft.id || !hasHistory(refreshed)) {
+			throw new Error('Missing quoted message in Exchange draft');
+		}
+		draft = attempt.draft = refreshed;
+	}
 	const { withHistory } = await import('./mail-signatures');
 	const message = messageFields(mail, withHistory(content, draft.body.content));
 	await graphFetch(token, path, { ...jsonPost(message), method: 'PATCH' });
