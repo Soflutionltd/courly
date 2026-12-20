@@ -8,6 +8,21 @@ import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+Future<void> authorizeMicrosoftContacts(
+  String directory,
+  String accountId,
+) async {
+  final start = await microsoftContactsReconnectStart(
+    dataDir: directory,
+    accountId: accountId,
+  );
+  final callback = await FlutterWebAuth2.authenticate(
+    url: start.authUrl,
+    callbackUrlScheme: start.callbackScheme,
+  );
+  await microsoftSignInFinish(callbackUrl: callback);
+}
+
 enum _Directory { device, mailbox }
 
 Future<String?> pickRecipient(
@@ -94,16 +109,7 @@ class _MailboxDirectoryState extends State<_MailboxDirectory> {
     if (_connecting) return;
     setState(() => _connecting = true);
     try {
-      final start = await microsoftContactsReconnectStart(
-        dataDir: widget.dataDir,
-        accountId: widget.accountId,
-      );
-      if (!mounted) return;
-      final callback = await FlutterWebAuth2.authenticate(
-        url: start.authUrl,
-        callbackUrlScheme: start.callbackScheme,
-      );
-      await microsoftSignInFinish(callbackUrl: callback);
+      await authorizeMicrosoftContacts(widget.dataDir, widget.accountId);
       if (mounted) _search(_term);
     } catch (error) {
       if (mounted &&

@@ -1,5 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/services.dart' show MethodChannel, PlatformException;
+
 import 'package:courly_mobile/src/rust/api/contacts.dart';
 import 'package:courly_mobile/screens/compose_contacts.dart';
 import 'package:courly_mobile/src/rust/api/mailbox.dart';
@@ -648,13 +652,19 @@ class _AddressSuggestions extends StatefulWidget {
 class _AddressSuggestionsState extends State<_AddressSuggestions> {
   Timer? _timer;
   bool _focused = false;
+  late String _previousText;
+  static const _channel = MethodChannel('courly/contacts');
   bool _failed = false;
+  bool _needsApple = false;
+  bool _needsMicrosoft = false;
+  bool _authorizing = false;
   int _revision = 0;
   List<MailboxContact> _options = const [];
 
   @override
   void initState() {
     super.initState();
+    _previousText = widget.controller.text;
     widget.controller.addListener(_changed);
   }
 
@@ -689,18 +699,24 @@ class _AddressSuggestionsState extends State<_AddressSuggestions> {
   }
 
   void _changed() {
+    final edited = _previousText != widget.controller.text;
+    _previousText = widget.controller.text;
     _timer?.cancel();
     final revision = ++_revision;
-    if (_options.isNotEmpty || _failed) {
+    if (_options.isNotEmpty || _failed || _needsApple || _needsMicrosoft) {
       setState(() {
         _options = const [];
         _failed = false;
+        _needsApple = false;
+        _needsMicrosoft = false;
       });
     }
     final range = _token;
     if (!_focused || range == null) return;
     final text = widget.controller.text;
     final query = range.textInside(text);
+    // Restoring focus after switching senders must not reopen an existing address.
+    if (!edited && _ComposeScreenState._address.hasMatch(query)) return;
     final used =
         [
               range.textBefore(text),
@@ -710,29 +726,123 @@ class _AddressSuggestionsState extends State<_AddressSuggestions> {
             .expand(_ComposeScreenState._addresses)
             .map((item) => item.toLowerCase())
             .toSet();
-    _timer = Timer(const Duration(milliseconds: 125), () async {
-      try {
-        final contacts = await recipientSuggestions(
-          accountId: widget.accountId,
-          dataDir: widget.directory,
-          query: query,
-        );
-        if (!mounted || revision != _revision) return;
-        setState(
-          () => _options = contacts
-              .where(
-                (item) =>
-                    _ComposeScreenState._address.hasMatch(item.email) &&
-                    item.email.toLowerCase() != query.toLowerCase() &&
-                    used.add(item.email.toLowerCase()),
-              )
-              .take(5)
-              .toList(),
-        );
-      } catch (_) {
-        if (mounted && revision == _revision) setState(() => _failed = true);
+    _timer = Timer(const Duration(milliseconds: 125), () {
+      // Show local matches immediately, even when Microsoft is offline.
+      final prefix = query.toLowerCase();
+      final batches = <List<MailboxContact>>[];
+      Future<void> include(
+        Future<List<MailboxContact>> source, {
+        bool apple = false,
+      }) async {
+        try {
+          final contacts = await source;
+          if (!mounted || revision != _revision) return;
+          final batch = <MailboxContact>[];
+          for (final item in contacts) {
+            final email = item.email.toLowerCase();
+            if (email == prefix ||
+                used.contains(email) ||
+                !_ComposeScreenState._address.hasMatch(email) ||
+                email.contains(RegExp(r'[,;<>]'))) {
+              continue;
+            }
+            final name = item.name.toLowerCase();
+            if (!apple &&
+                !email.startsWith(prefix) &&
+                !name
+                    .split(RegExp(r'[\s-]+'))
+                    .any((word) => word.startsWith(prefix))) {
+              continue;
+            }
+            batch.add(item);
+          }
+          setState(() {
+            batches.add(batch);
+            final matches = <String, MailboxContact>{};
+            // Reserve room for each source even with a long local history.
+            for (var index = 0; index < 50 && matches.length < 5; index++) {
+              for (final rows in batches) {
+                if (index >= rows.length) continue;
+                final item = rows[index];
+                matches.putIfAbsent(item.email.toLowerCase(), () => item);
+              }
+            }
+            _options = matches.values.take(5).toList();
+          });
+        } catch (error) {
+          if (!mounted || revision != _revision) return;
+          if (error.toString().contains('contacts_unsupported')) return;
+          setState(() {
+            if (error is PlatformException && error.code == 'needs_access') {
+              _needsApple = true;
+            } else if (error.toString().contains(
+              'contacts_reconnect_required',
+            )) {
+              _needsMicrosoft = true;
+            } else {
+              _failed = true;
+            }
+          });
+        }
       }
+
+      unawaited(
+        include(
+          recipientSuggestions(
+            accountId: widget.accountId,
+            dataDir: widget.directory,
+            query: query,
+          ),
+        ),
+      );
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        unawaited(include(_appleMatches(query), apple: true));
+      }
+      unawaited(
+        include(
+          mailboxContacts(
+            dataDir: widget.directory,
+            accountId: widget.accountId,
+            query: query,
+          ),
+        ),
+      );
     });
+  }
+
+  Future<List<MailboxContact>> _appleMatches(String query) async {
+    final rows = await _channel.invokeListMethod<Map<Object?, Object?>>(
+      'suggestEmails',
+      query,
+    );
+    return [
+      for (final row in rows ?? const <Map<Object?, Object?>>[])
+        MailboxContact(
+          name: row['name'] as String,
+          email: row['email'] as String,
+        ),
+    ];
+  }
+
+  Future<void> _authorize({required bool apple}) async {
+    if (_authorizing) return;
+    final account = widget.accountId;
+    setState(() => _authorizing = true);
+    try {
+      if (apple) {
+        await _channel.invokeMethod<bool>('requestContactAccess');
+      } else {
+        await authorizeMicrosoftContacts(widget.directory, account);
+      }
+      if (mounted && widget.accountId == account) _changed();
+    } catch (error) {
+      if (mounted &&
+          !(error is PlatformException && error.code == 'CANCELED')) {
+        setState(() => _failed = true);
+      }
+    } finally {
+      if (mounted) setState(() => _authorizing = false);
+    }
   }
 
   void _select(MailboxContact contact) {
@@ -762,14 +872,15 @@ class _AddressSuggestionsState extends State<_AddressSuggestions> {
         child: Column(
           children: [
             widget.child,
-            if (_failed)
-              Text(
-                widget.french
-                    ? 'Suggestions indisponibles'
-                    : 'Suggestions unavailable',
+            if (_options.isNotEmpty)
+              Semantics(
+                liveRegion: true,
+                label: 'Suggestions, ${_options.length}',
+                child: const SizedBox.shrink(),
               ),
             for (final item in _options)
               ListTile(
+                key: ValueKey(item.email.toLowerCase()),
                 contentPadding: const EdgeInsets.symmetric(horizontal: 24),
                 dense: true,
                 title: Text(
@@ -779,6 +890,33 @@ class _AddressSuggestionsState extends State<_AddressSuggestions> {
                 ),
                 subtitle: item.name.isEmpty ? null : Text(item.email),
                 onTap: () => _select(item),
+              ),
+            if (_needsApple)
+              TextButton(
+                onPressed: _authorizing ? null : () => _authorize(apple: true),
+                child: Text(
+                  widget.french
+                      ? 'Inclure les contacts Apple'
+                      : 'Include Apple contacts',
+                ),
+              ),
+            if (_needsMicrosoft)
+              TextButton(
+                onPressed: _authorizing ? null : () => _authorize(apple: false),
+                child: Text(
+                  widget.french
+                      ? 'Inclure les contacts Microsoft'
+                      : 'Include Microsoft contacts',
+                ),
+              ),
+            if (_failed)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  widget.french
+                      ? 'Certaines suggestions sont indisponibles.'
+                      : 'Some suggestions are unavailable.',
+                ),
               ),
           ],
         ),

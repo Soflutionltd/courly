@@ -240,7 +240,7 @@ impl MailboxContacts {
             .fetched
             .is_none_or(|time| time.elapsed().as_secs() >= 60)
         {
-            let (cards, failed) = collect_contact_pages(engine, &AccountId(account_id), None)
+            let (cards, failed) = collect_graph_books(engine, &AccountId(account_id))
                 .await
                 .map_err(|error| match error {
                     Error::Account(error)
@@ -268,6 +268,41 @@ impl MailboxContacts {
         }
         Ok(matching_addresses(&self.addresses, query))
     }
+}
+
+async fn collect_graph_books(
+    engine: &SyncEngine,
+    account: &AccountId,
+) -> Result<(Vec<ContactCard>, HashSet<String>), Error> {
+    let (mut cards, failed) = collect_contact_pages(engine, account, None).await?;
+    let books = match engine.address_books_list(account).await {
+        Ok(books) => books,
+        Err(_) if !cards.is_empty() => {
+            log::warn!("Microsoft contact folders unavailable, using default contacts");
+            return Ok((cards, failed));
+        }
+        Err(error) => return Err(error),
+    };
+    for book in books
+        .into_iter()
+        .filter(|book| !book.is_default && book.provenance.provider == ProtocolKind::Graph)
+    {
+        match collect_contact_pages(engine, account, Some(book.id)).await {
+            Ok((extra, missing)) => {
+                if !missing.is_empty() {
+                    log::warn!("Incomplete Microsoft contact folder");
+                }
+                cards.extend(extra);
+            }
+            Err(error) => {
+                log::warn!("Microsoft contact folder unavailable");
+                if cards.is_empty() {
+                    return Err(error);
+                }
+            }
+        }
+    }
+    Ok((cards, failed))
 }
 
 fn graph_addresses(cards: Vec<ContactCard>) -> Vec<(String, String)> {
@@ -308,15 +343,29 @@ fn graph_addresses(cards: Vec<ContactCard>) -> Vec<(String, String)> {
 
 fn matching_addresses(addresses: &[(String, String)], query: &str) -> Vec<(String, String)> {
     let query = query.trim().to_lowercase();
-    addresses
+    let mut ranked = addresses
         .iter()
-        .filter(|(name, email)| {
-            query.is_empty()
-                || name.to_lowercase().contains(&query)
-                || email.to_lowercase().contains(&query)
+        .filter_map(|pair| {
+            let name = pair.0.to_lowercase();
+            let email = pair.1.to_lowercase();
+            if email.starts_with(&query)
+                || name
+                    .split(|ch: char| !ch.is_alphanumeric())
+                    .any(|part| part.starts_with(&query))
+            {
+                Some((0, pair))
+            } else if name.contains(&query) || email.contains(&query) {
+                Some((1, pair))
+            } else {
+                None
+            }
         })
+        .collect::<Vec<_>>();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked
+        .into_iter()
         .take(50)
-        .cloned()
+        .map(|(_, pair)| pair.clone())
         .collect()
 }
 
@@ -391,6 +440,9 @@ mod tests {
 
     #[test]
     fn mailbox_contacts_search_personal_graph_addresses_only() {
+        let mut crowded = vec![("Other".to_string(), "otherjp@example.org".to_string()); 55];
+        crowded.push(("Jean-Pierre".to_string(), "jp@example.org".to_string()));
+        assert_eq!(matching_addresses(&crowded, "jp")[0].1, "jp@example.org");
         use conduit_types::{ContactEmail, ContactId, ContactProvenance};
         let card = ContactCard {
             id: ContactId("one".into()),

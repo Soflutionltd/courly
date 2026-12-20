@@ -30,11 +30,90 @@ private final class EmailPicker: NSObject, CNContactPickerDelegate, UIAdaptivePr
     let channel = FlutterMethodChannel(name: "courly/contacts", binaryMessenger: messenger)
     let handler = EmailPicker()
     channel.setMethodCallHandler { call, result in
-      guard call.method == "pickEmail" else {
+      switch call.method {
+      case "pickEmail":
+        handler.present(result)
+      case "requestContactAccess":
+        CNContactStore().requestAccess(for: .contacts) { granted, error in
+          DispatchQueue.main.async {
+            if error != nil && CNContactStore.authorizationStatus(for: .contacts) == .notDetermined {
+              result(FlutterError(code: "unavailable", message: nil, details: nil))
+            } else {
+              result(granted || handler.authorized)
+            }
+          }
+        }
+      case "suggestEmails":
+        guard let query = call.arguments as? String, !query.isEmpty else {
+          result([])
+          return
+        }
+        handler.suggest(query, result)
+      default:
         result(FlutterMethodNotImplemented)
-        return
       }
-      handler.present(result)
+    }
+    for event in [Notification.Name.CNContactStoreDidChange, UIApplication.didEnterBackgroundNotification] {
+      NotificationCenter.default.addObserver(handler, selector: #selector(clearIndex), name: event, object: nil)
+    }
+  }
+
+  private let queue = DispatchQueue(label: "courly.contactSearch", qos: .userInitiated)
+  private var index: [(name: String, email: String)]?
+
+  private var authorized: Bool {
+    let status = CNContactStore.authorizationStatus(for: .contacts)
+    if #available(iOS 18.0, *), status == .limited { return true }
+    return status == .authorized
+  }
+
+  @objc private func clearIndex() {
+    queue.async { self.index = nil }
+  }
+
+  private func suggest(_ query: String, _ result: @escaping FlutterResult) {
+    guard authorized else {
+      clearIndex()
+      if CNContactStore.authorizationStatus(for: .contacts) == .notDetermined {
+        result(FlutterError(code: "needs_access", message: nil, details: nil))
+      } else {
+        result([])
+      }
+      return
+    }
+    queue.async {
+      do {
+        if self.index == nil {
+          let request = CNContactFetchRequest(keysToFetch: [
+            CNContactGivenNameKey as CNKeyDescriptor,
+            CNContactFamilyNameKey as CNKeyDescriptor,
+            CNContactOrganizationNameKey as CNKeyDescriptor,
+            CNContactEmailAddressesKey as CNKeyDescriptor,
+          ])
+          var entries: [(String, String)] = []
+          try CNContactStore().enumerateContacts(with: request) { contact, _ in
+            let name = [contact.givenName, contact.familyName].filter { !$0.isEmpty }.joined(separator: " ")
+            for address in contact.emailAddresses {
+              let email = (address.value as String).trimmingCharacters(in: .whitespacesAndNewlines)
+              entries.append((name.isEmpty ? contact.organizationName : name, email))
+            }
+          }
+          self.index = entries
+        }
+        let matches = (self.index ?? []).lazy.filter {
+          let options: String.CompareOptions = [.anchored, .caseInsensitive, .diacriticInsensitive]
+          return $0.email.range(of: query, options: options) != nil ||
+            $0.name.components(separatedBy: CharacterSet.alphanumerics.inverted).contains {
+              $0.range(of: query, options: options) != nil
+            }
+        }.prefix(50).map { ["name": $0.name, "email": $0.email] }
+        let rows = Array(matches)
+        DispatchQueue.main.async {
+          if self.authorized { result(rows) } else { result([]) }
+        }
+      } catch {
+        DispatchQueue.main.async { result(FlutterError(code: "unavailable", message: nil, details: nil)) }
+      }
     }
   }
 

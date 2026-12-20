@@ -11,6 +11,8 @@
 		<string>en</string>
 		<string>fr</string>
 	</array>
+	<key>NSContactsUsageDescription</key>
+	<string>Courly uses contact names and email addresses to suggest recipients as you type. Suggestions are matched on this device.</string>
 	<key>CFBundleDisplayName</key>
 	<string>Courly</string>
 	<key>ITSAppUsesNonExemptEncryption</key>

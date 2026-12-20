@@ -38,6 +38,13 @@ class _Composer extends Fake implements RustLibApi {
     required String query,
   }) async {
     queries.add('$accountId/$query');
+    if (query == 'new') {
+      return const [
+        MailboxContact(name: 'New work', email: 'new.work@example.org'),
+        MailboxContact(name: 'New shared', email: 'NEW.SHARED@example.org'),
+      ];
+    }
+    if (query == 'offline') throw Exception('contacts_unavailable');
     return query == 'sam'
         ? const [MailboxContact(name: 'Sam', email: 'sam@example.org')]
         : [];
@@ -86,6 +93,74 @@ class _Composer extends Fake implements RustLibApi {
 }
 
 void main() {
+  testWidgets(
+    'suggests new Apple and Microsoft contacts without mail history',
+    (tester) async {
+      final composer = _Composer();
+      RustLib.initMock(api: composer);
+      addTearDown(RustLib.dispose);
+      const channel = MethodChannel('courly/contacts');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var granted = false;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'requestContactAccess') {
+          granted = true;
+          return true;
+        }
+        expect(call.method, 'suggestEmails');
+        if (!granted) throw PlatformException(code: 'needs_access');
+        if (call.arguments == 'offline') {
+          return [
+            {'name': 'Offline', 'email': 'offline@example.org'},
+          ];
+        }
+        return [
+          {'name': 'New device', 'email': 'new.device@example.org'},
+          {'name': 'New shared', 'email': 'new.shared@example.org'},
+        ];
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CourlyTheme.light(),
+          home: const ComposeScreen(
+            dataDir: 'fake',
+            mode: ComposeMode.new_,
+            accountId: 'a',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final field = find.byKey(const Key('to-field'));
+      await tester.enterText(field, 'new');
+      await tester.pump(const Duration(milliseconds: 160));
+      await tester.pumpAndSettle();
+      expect(granted, isFalse);
+      expect(find.text('New work'), findsOneWidget);
+      expect(find.text('New device'), findsNothing);
+      await tester.tap(find.text('Include Apple contacts'));
+      await tester.pump(const Duration(milliseconds: 160));
+      await tester.pumpAndSettle();
+      expect(granted, isTrue);
+      expect(find.text('New device'), findsOneWidget);
+      expect(find.text('New work'), findsOneWidget);
+      expect(find.text('New shared'), findsOneWidget);
+      expect(composer.queries, contains('a/new'));
+      await tester.tap(find.text('New work'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(field).controller!.text,
+        'new.work@example.org, ',
+      );
+      await tester.enterText(field, 'offline');
+      await tester.pump(const Duration(milliseconds: 160));
+      await tester.pumpAndSettle();
+      expect(find.text('Offline'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
   testWidgets(
     'typing completes only the active address and discards stale results',
     (tester) async {
