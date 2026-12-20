@@ -50,7 +50,19 @@ class _InboxScreenState extends State<InboxScreen> {
   int _revision = 0;
   int _limit = 100;
   int _filing = 0;
-  int _lastArrival = DateTime.now().millisecondsSinceEpoch;
+  final _seen = <(String, String), int>{};
+  int _openedAt = DateTime.now().millisecondsSinceEpoch;
+  int _alertContext = 0;
+  VoidCallback? _closeAlert;
+
+  void _resetAlerts() {
+    _closeAlert?.call();
+    _closeAlert = null;
+    _alertContext++;
+    _seen.clear();
+    _openedAt = DateTime.now().millisecondsSinceEpoch;
+  }
+
   bool _loading = false;
   final _query = TextEditingController();
   final _page = GlobalKey<ScaffoldState>();
@@ -62,7 +74,7 @@ class _InboxScreenState extends State<InboxScreen> {
   bool get _canFile => !_searching && _folder.canFile;
 
   void _select(String? accountId, MailFolder folder, {bool keepQuery = false}) {
-    _lastArrival = DateTime.now().millisecondsSinceEpoch;
+    _resetAlerts();
     _typing?.cancel();
     if (!keepQuery) _query.clear();
     setState(() {
@@ -77,6 +89,7 @@ class _InboxScreenState extends State<InboxScreen> {
   }
 
   void _search(String value) {
+    _resetAlerts();
     _typing?.cancel();
     _revision++;
     setState(() {
@@ -112,8 +125,10 @@ class _InboxScreenState extends State<InboxScreen> {
   }
 
   Future<void> _notifyArrival(ThreadSummary thread) async {
+    final scope = _alertContext;
     try {
       if (!await MailChime.enabled() ||
+          scope != _alertContext ||
           !mounted ||
           _searching ||
           _folder != MailFolder.inbox ||
@@ -122,7 +137,8 @@ class _InboxScreenState extends State<InboxScreen> {
           WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
+      _closeAlert?.call();
+      final alert = ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             thread.sender.isEmpty ? _labels.newMail : thread.sender,
@@ -130,10 +146,17 @@ class _InboxScreenState extends State<InboxScreen> {
           action: SnackBarAction(
             label: _labels.open,
             onPressed: () {
-              if (mounted) _openThread(thread);
+              if (mounted && scope == _alertContext) _openThread(thread);
             },
           ),
         ),
+      );
+      final close = alert.close;
+      _closeAlert = close;
+      unawaited(
+        alert.closed.then((_) {
+          if (_closeAlert == close) _closeAlert = null;
+        }),
       );
       await MailChime.play();
     } on PlatformException {
@@ -164,17 +187,17 @@ class _InboxScreenState extends State<InboxScreen> {
       if (!mounted || revision != _revision) return;
       if (!_searching && _folder == MailFolder.inbox) {
         final now = DateTime.now().millisecondsSinceEpoch;
+        final cutoff = now - const Duration(minutes: 10).inMilliseconds;
+        _seen.removeWhere((_, stamp) => stamp < cutoff);
         ThreadSummary? latest;
         for (final thread in threads) {
           final stamp = thread.dateMs;
-          if (stamp == null ||
-              stamp <= _lastArrival ||
-              stamp > now ||
-              thread.isRead) {
-            continue;
-          }
-          _lastArrival = stamp;
-          latest = thread;
+          if (stamp == null || stamp < cutoff || stamp > now) continue;
+          final key = (thread.accountId, thread.id);
+          final previous = _seen[key] ?? _openedAt;
+          if (stamp <= previous) continue;
+          _seen[key] = stamp;
+          if (!thread.isRead && stamp > (latest?.dateMs ?? 0)) latest = thread;
         }
         if (_loaded && latest != null && checkArrivals) {
           unawaited(_notifyArrival(latest));
@@ -203,6 +226,7 @@ class _InboxScreenState extends State<InboxScreen> {
   }
 
   Future<void> _openThread(ThreadSummary thread) async {
+    _resetAlerts();
     final outcome = await Navigator.of(context).push<ThreadOutcome>(
       MaterialPageRoute(
         builder: (_) => ThreadScreen(
