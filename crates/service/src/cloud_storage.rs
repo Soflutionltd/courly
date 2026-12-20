@@ -138,6 +138,10 @@ async fn load_stored_accounts(write_db: &WriteDbState) -> Result<Vec<StoredCloud
                 .map_err(|e| format!("read {SETTING_ACCOUNTS}: {e}"))
         })
         .await?;
+    decode_accounts(raw)
+}
+
+fn decode_accounts(raw: Option<String>) -> Result<Vec<StoredCloudAccount>, String> {
     match raw {
         Some(json) if !json.trim().is_empty() => {
             serde_json::from_str(&json).map_err(|e| format!("parse {SETTING_ACCOUNTS}: {e}"))
@@ -146,15 +150,36 @@ async fn load_stored_accounts(write_db: &WriteDbState) -> Result<Vec<StoredCloud
     }
 }
 
-async fn save_stored_accounts(
+// Read and write on the same writer so concurrent changes to other accounts survive.
+async fn update_stored_accounts(
     write_db: &WriteDbState,
-    accounts: &[StoredCloudAccount],
+    update: impl FnOnce(&mut Vec<StoredCloudAccount>) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
-    let serialized = serde_json::to_string(accounts)
-        .map_err(|e| format!("serialize {SETTING_ACCOUNTS}: {e}"))?;
     write_db
-        .with_write(move |conn| db::db::queries::set_setting(conn, SETTING_ACCOUNTS, &serialized))
+        .with_write(move |conn| {
+            let mut accounts =
+                decode_accounts(db::db::queries::get_setting(conn, SETTING_ACCOUNTS)?)?;
+            update(&mut accounts)?;
+            let serialized = serde_json::to_string(&accounts)
+                .map_err(|e| format!("serialize {SETTING_ACCOUNTS}: {e}"))?;
+            db::db::queries::set_setting(conn, SETTING_ACCOUNTS, &serialized)
+        })
         .await
+}
+
+fn apply_refresh(
+    accounts: &mut [StoredCloudAccount],
+    previous_access: &str,
+    refreshed: StoredCloudAccount,
+) -> Result<(), String> {
+    let current = accounts
+        .iter_mut()
+        .find(|account| account.id == refreshed.id && account.client_id == refreshed.client_id)
+        .ok_or_else(|| "Cloud storage account changed during refresh".to_owned())?;
+    if current.access_token_enc == previous_access {
+        *current = refreshed;
+    }
+    Ok(())
 }
 
 async fn has_google_oauth_client(write_db: &WriteDbState) -> bool {
@@ -286,9 +311,7 @@ pub(crate) async fn connect_storage_account(
     let expires_in = i64::try_from(bundle.tokens.expires_in).unwrap_or(3600);
     let token_expires_at = jiff::Timestamp::now().as_second() + expires_in;
 
-    let mut accounts = load_stored_accounts(write_db).await?;
-    accounts.retain(|a| a.id != storage_id);
-    accounts.push(StoredCloudAccount {
+    let connected = StoredCloudAccount {
         id: storage_id,
         provider: params.provider,
         email,
@@ -298,8 +321,13 @@ pub(crate) async fn connect_storage_account(
         token_expires_at,
         client_id: params.client_id,
         client_secret_enc,
-    });
-    save_stored_accounts(write_db, &accounts).await?;
+    };
+    update_stored_accounts(write_db, move |accounts| {
+        accounts.retain(|a| a.id != connected.id);
+        accounts.push(connected);
+        Ok(())
+    })
+    .await?;
     get_config_summary(write_db).await
 }
 
@@ -307,9 +335,12 @@ pub(crate) async fn disconnect_storage_account(
     write_db: &WriteDbState,
     storage_id: &str,
 ) -> Result<CloudStorageConfigSummary, String> {
-    let mut accounts = load_stored_accounts(write_db).await?;
-    accounts.retain(|a| a.id != storage_id);
-    save_stored_accounts(write_db, &accounts).await?;
+    let removed = storage_id.to_owned();
+    update_stored_accounts(write_db, move |accounts| {
+        accounts.retain(|a| a.id != removed);
+        Ok(())
+    })
+    .await?;
 
     let default_host = load_default_host(write_db).await;
     if matches!(
@@ -437,6 +468,7 @@ async fn ensure_valid_access_token(
     let parsed: RefreshResponse = serde_json::from_str(&text)
         .map_err(|e| format!("parse cloud storage refresh response: {e}"))?;
 
+    let previous_access = accounts[idx].access_token_enc.clone();
     accounts[idx].access_token_enc =
         common::crypto::encrypt_value(encryption_key, &parsed.access_token)
             .map_err(|e| format!("encrypt refreshed access token: {e}"))?;
@@ -450,7 +482,11 @@ async fn ensure_valid_access_token(
     }
     let expires_in = i64::try_from(parsed.expires_in.unwrap_or(3600)).unwrap_or(3600);
     accounts[idx].token_expires_at = jiff::Timestamp::now().as_second() + expires_in;
-    save_stored_accounts(write_db, accounts).await?;
+    let refreshed = accounts[idx].clone();
+    update_stored_accounts(write_db, move |current| {
+        apply_refresh(current, &previous_access, refreshed)
+    })
+    .await?;
     Ok(parsed.access_token)
 }
 
@@ -884,6 +920,31 @@ fn parse_google_web_view_link(json: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloud_refresh_cannot_restore_an_old_or_disconnected_account() {
+        let mut refreshed = StoredCloudAccount {
+            id: "drive".into(),
+            provider: CloudStorageProvider::GoogleDrive,
+            email: "person@example.org".into(),
+            display_name: None,
+            access_token_enc: "renewed".into(),
+            refresh_token_enc: None,
+            token_expires_at: 300,
+            client_id: "desktop".into(),
+            client_secret_enc: None,
+        };
+        assert!(apply_refresh(&mut [], "old", refreshed.clone()).is_err());
+        let mut current = [refreshed.clone()];
+        current[0].client_id = "native".into();
+        current[0].access_token_enc = "fresh".into();
+        assert!(apply_refresh(&mut current, "old", refreshed.clone()).is_err());
+        refreshed.client_id = "native".into();
+        apply_refresh(&mut current, "old", refreshed.clone()).expect("concurrent refresh");
+        assert_eq!(current[0].access_token_enc, "fresh");
+        apply_refresh(&mut current, "fresh", refreshed).expect("current refresh");
+        assert_eq!(current[0].access_token_enc, "renewed");
+    }
 
     #[test]
     fn percent_encodes_spaces_and_specials() {

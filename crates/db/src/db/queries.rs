@@ -39,6 +39,7 @@ pub fn get_setting(
 pub fn persist_refreshed_token(
     conn: &impl WriteTarget,
     account_id: &str,
+    expected_client_id: &str,
     encrypted_access_token: &str,
     expires_at: i64,
     encrypted_rotated_refresh_token: Option<&str>,
@@ -46,12 +47,13 @@ pub fn persist_refreshed_token(
     conn.execute(
         "UPDATE accounts SET access_token = ?1, token_expires_at = ?2, \
          refresh_token = COALESCE(?4, refresh_token), \
-         updated_at = unixepoch() WHERE id = ?3",
+         updated_at = unixepoch() WHERE id = ?3 AND oauth_client_id = ?5",
         params![
             encrypted_access_token,
             expires_at,
             account_id,
-            encrypted_rotated_refresh_token
+            encrypted_rotated_refresh_token,
+            expected_client_id
         ],
     )
     .map_err(|e| format!("Failed to persist refreshed token: {e}"))?;

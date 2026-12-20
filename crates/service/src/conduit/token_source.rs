@@ -126,7 +126,8 @@ impl TokenSource for DbWriteBackTokenSource {
                     cached.refresh_token = rotated.clone();
                 }
             }
-            persist_refreshed_token_best_effort(writer, account_id, refreshed, key).await;
+            persist_refreshed_token_best_effort(writer, account_id, client_id, refreshed, key)
+                .await;
             Ok(token)
         })
     }
@@ -276,6 +277,7 @@ fn body_contains_invalid_grant(body: &Bytes) -> bool {
 async fn persist_refreshed_token_best_effort(
     writer: WriterPool,
     account_id: String,
+    client_id: String,
     refreshed: TokenRefreshResult,
     key: [u8; 32],
 ) {
@@ -306,6 +308,7 @@ async fn persist_refreshed_token_best_effort(
             db::db::queries::persist_refreshed_token(
                 conn,
                 &account_id,
+                &client_id,
                 &encrypted,
                 expires_at,
                 encrypted_refresh.as_deref(),
@@ -334,6 +337,38 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     const KEY: [u8; 32] = [7u8; 32];
+
+    #[tokio::test]
+    async fn stale_desktop_refresh_cannot_replace_a_native_grant() {
+        let (writer, dir) = test_writer("stale-client");
+        seed_account(&writer, "acct-native", "current", 100).await;
+        writer
+            .with_write(|conn| {
+                db::db::queries::persist_refreshed_token(
+                    conn,
+                    "acct-native",
+                    "previous-client",
+                    "stale-access",
+                    444,
+                    Some("stale-refresh"),
+                )
+            })
+            .await
+            .expect("discard old refresh");
+        let expiry = writer
+            .with_read(|conn| {
+                conn.query_row(
+                    "SELECT token_expires_at FROM accounts WHERE id='acct-native'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .map_err(|error| error.to_string())
+            })
+            .await
+            .expect("read current grant");
+        assert_eq!(expiry, 100);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[tokio::test]
     async fn conduit_token_source_refresh_persists_encrypted() {
