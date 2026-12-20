@@ -24,9 +24,12 @@ pub fn push_account_count(data_dir: String) -> Result<u32, String> {
         OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .map_err(|_| "push_database")?;
-    active_accounts(&conn)
-        .map(|ids| ids.len() as u32)
-        .map_err(|_| "push_database".into())
+    conn.query_row(
+        "SELECT count(*) FROM accounts WHERE is_active=1 AND is_deleting=0",
+        [],
+        |row| row.get(0),
+    )
+    .map_err(|_| "push_database".into())
 }
 
 /// Returns only subscription IDs for active accounts. Partial success counts only confirmed
@@ -77,6 +80,120 @@ pub fn sync_push_subscriptions(
             return Err("push_sync_failed".to_owned());
         }
         Ok(covered)
+    })?
+}
+
+fn monitored_accounts(
+    conn: &Connection,
+    key: &[u8; 32],
+    state: &str,
+    delegate_microsoft: bool,
+) -> Result<Vec<serde_json::Value>, String> {
+    let mut statement = conn.prepare(
+        "SELECT id,provider,coalesce(nullif(imap_username,''),email),imap_host,imap_port,imap_security,imap_password,refresh_token,oauth_client_id
+         FROM accounts WHERE is_active=1 AND is_deleting=0 AND
+         ((provider='imap' AND auth_method='password') OR
+          (?1 AND provider='graph' AND oauth_provider='microsoft_graph'))"
+    ).map_err(|_| "push_database")?;
+    let mut rows = statement
+        .query([delegate_microsoft])
+        .map_err(|_| "push_database")?;
+    let mut monitors = Vec::new();
+    while let Some(row) = rows.next().map_err(|_| "push_database")? {
+        let field = |index: usize| {
+            row.get::<_, Option<String>>(index)
+                .ok()
+                .flatten()
+                .filter(|value| !value.is_empty())
+        };
+        let decrypt = |index| {
+            StoredSecret::decrypt_optional(field(index), key)
+                .ok()
+                .flatten()
+                .filter(|value| !value.is_empty())
+        };
+        let Some(id) = field(0) else { continue };
+        if field(1).as_deref() == Some("imap") {
+            let (Some(user), Some(host), Ok(port), Some(security), Some(password)) = (
+                field(2),
+                field(3),
+                row.get::<_, u16>(4),
+                field(5),
+                decrypt(6),
+            ) else {
+                continue;
+            };
+            if !matches!(security.as_str(), "tls" | "starttls") || !matches!(port, 143 | 993) {
+                continue;
+            }
+            monitors.push(json!({"kind":"imap","id":id,"user":user,"host":host,"port":port,"security":security,"password":password}));
+        } else if let Some(refresh) = decrypt(7) {
+            let client = rtsk::oauth::default_microsoft_client_id();
+            if field(8).as_deref().is_some_and(|value| value != client) {
+                continue;
+            }
+            monitors.push(
+                json!({"kind":"graph","id":id,"state":state,"client":client,"refresh":refresh,
+                "scope":"https://graph.microsoft.com/Mail.ReadWrite offline_access"}),
+            );
+        }
+    }
+    Ok(monitors)
+}
+
+/// Keep mailbox credentials inside Rust. Return only confirmed and pending counts.
+pub fn register_monitors(
+    data_dir: String,
+    client_state: String,
+    device_token: String,
+    profile: String,
+    sound: bool,
+    subscriptions: Vec<String>,
+    delegate_microsoft: bool,
+) -> Result<(u32, u32), String> {
+    if !valid_state(&client_state)
+        || !valid_state(&profile)
+        || !(32..=256).contains(&device_token.len())
+        || !device_token.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err("push_invalid_state".into());
+    }
+    engine::check_data_dir(&data_dir).map_err(|_| "push_invalid_directory")?;
+    let dir = Path::new(&data_dir);
+    let monitors = {
+        let conn = Connection::open_with_flags(
+            dir.join(db::db::DB_FILE_NAME),
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .map_err(|_| "push_database")?;
+        let key = crypto_key::load_encryption_key(dir).map_err(|_| "push_credentials")?;
+        monitored_accounts(&conn, key.expose(), &client_state, delegate_microsoft)?
+    };
+    engine::block_on(async {
+        let client = Client::builder()
+            .https_only(true)
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(15))
+            .build()
+            .map_err(|_| "push_network")?;
+        let response = client.post("https://relay.soflution.com/courly-notify/devices")
+            .header("X-Courly-Build",profile).header("X-Courly-Registration","2")
+            .json(&json!({"secret":client_state,"token":device_token,"sound":sound,
+                "enabled":!monitors.is_empty() || !subscriptions.is_empty(),"accounts":monitors,"subscriptions":subscriptions}))
+            .send().await.map_err(|_|"push_network")?;
+        if response.status() != StatusCode::NO_CONTENT {
+            return Err("push_registration".to_owned());
+        }
+        let count = |header: &str| {
+            response
+                .headers()
+                .get(header)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.parse::<u32>().ok())
+                .ok_or_else(|| "push_protocol".to_owned())
+        };
+        Ok((count("x-courly-active")?, count("x-courly-pending")?))
     })?
 }
 
@@ -318,6 +435,35 @@ mod tests {
         let mut ids = active_accounts(&conn).unwrap();
         ids.sort();
         assert_eq!(ids, ["a", "b"]);
+    }
+
+    #[test]
+    fn registration_uses_active_accounts_only_and_requires_delegation() {
+        let conn = Connection::open_in_memory().unwrap();
+        let key = [7; 32];
+        let stored = common::crypto::encrypt_value(&key, "fixture").unwrap();
+        conn.execute_batch("CREATE TABLE accounts(id TEXT, provider TEXT, email TEXT, imap_username TEXT, imap_host TEXT, imap_port INTEGER, imap_security TEXT, imap_password TEXT, refresh_token TEXT, oauth_client_id TEXT, is_active INTEGER, is_deleting INTEGER, auth_method TEXT, oauth_provider TEXT);").unwrap();
+        for (id, host, active) in [
+            ("a", "imap.gmail.com", 1),
+            ("b", "imap.example.org", 1),
+            ("c", "imap.example.org", 0),
+        ] {
+            conn.execute("INSERT INTO accounts VALUES (?1,'imap','user@example.org',NULL,?2,993,'tls',?3,NULL,NULL,?4,0,'password',NULL)",rusqlite::params![id,host,stored,active]).unwrap();
+        }
+        conn.execute("INSERT INTO accounts VALUES ('d','graph','example@example.org',NULL,NULL,NULL,NULL,NULL,?1,NULL,1,0,'oauth2','microsoft_graph')",[stored]).unwrap();
+        let local = monitored_accounts(&conn, &key, "state", false).unwrap();
+        assert_eq!(local.len(), 2);
+        assert!(
+            local
+                .iter()
+                .all(|row| row["kind"] == "imap" && row["password"] == "fixture")
+        );
+        assert_eq!(
+            monitored_accounts(&conn, &key, "state", true)
+                .unwrap()
+                .len(),
+            3
+        );
     }
 
     #[test]

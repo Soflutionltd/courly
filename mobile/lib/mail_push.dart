@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:courly_mobile/mail_chime.dart';
@@ -13,13 +12,18 @@ class MailPush extends ChangeNotifier {
   static final instance = MailPush();
   static const _channel = MethodChannel('courly/chime');
   static const _sandbox = bool.fromEnvironment('COURLY_SANDBOX_PUSH');
-  static bool get supported => Platform.isIOS && _sandbox;
+  static bool get supported =>
+      Platform.isIOS &&
+      _sandbox &&
+      const bool.fromEnvironment('COURLY_PRIVATE_RELAY');
   PushState state = PushState.idle;
   int covered = 0;
   DateTime? _next;
   String? _accounts;
   bool _pending = false;
-  bool _registered = false;
+  static const _delegateMicrosoft = bool.fromEnvironment(
+    'COURLY_DELEGATE_MICROSOFT',
+  );
   bool _again = false;
 
   Future<void> refresh(
@@ -45,7 +49,8 @@ class MailPush extends ChangeNotifier {
     notifyListeners();
     try {
       final total = await pushAccountCount(dataDir: directory);
-      if (total == 0 && !_registered) {
+      if (total == 0) {
+        await _channel.invokeMethod<void>('stopPush');
         covered = 0;
         state = PushState.unsupported;
         return;
@@ -60,14 +65,35 @@ class MailPush extends ChangeNotifier {
         throw StateError('push_unavailable');
       }
       final sound = await MailChime.enabled();
-      final subscriptions = await syncPushSubscriptions(
-        dataDir: directory,
-        clientState: secret,
-        enabled: true,
-      );
-      await _register(token, secret, sound, build, subscriptions);
-      _registered = total > 0;
-      covered = subscriptions.length;
+      var subscriptions = <String>[];
+      if (!_delegateMicrosoft) {
+        try {
+          subscriptions = await syncPushSubscriptions(
+            dataDir: directory,
+            clientState: secret,
+            enabled: true,
+          );
+        } catch (_) {
+          // A Graph outage must not prevent IMAP registration.
+          if (_accounts != accounts) return;
+        }
+      }
+      for (var attempt = 0; attempt < 6; attempt++) {
+        final (active, pending) = await registerMonitors(
+          dataDir: directory,
+          clientState: secret,
+          deviceToken: token,
+          profile: build,
+          sound: sound,
+          subscriptions: subscriptions,
+          delegateMicrosoft: _delegateMicrosoft,
+        );
+        covered = active;
+        if (pending == 0 || _again || _accounts != accounts || attempt == 5) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
       state = total == 0
           ? PushState.unsupported
           : covered == total
@@ -78,6 +104,13 @@ class MailPush extends ChangeNotifier {
       }
     } on PlatformException catch (error) {
       state = error.code == 'denied' ? PushState.denied : PushState.error;
+      if (state == PushState.denied) {
+        try {
+          await _channel.invokeMethod<void>('stopPush');
+        } catch (_) {
+          state = PushState.error;
+        }
+      }
     } catch (_) {
       state = PushState.error;
     } finally {
@@ -87,43 +120,6 @@ class MailPush extends ChangeNotifier {
         _again = false;
         unawaited(refresh(directory, _accounts!.split('\n'), force: true));
       }
-    }
-  }
-
-  Future<void> _register(
-    String token,
-    String secret,
-    bool sound,
-    String build,
-    List<String> subscriptions,
-  ) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 10);
-    try {
-      final request = await client.postUrl(
-        Uri.https('relay.soflution.com', '/courly-notify/devices'),
-      );
-      request.followRedirects = false;
-      request.headers.contentType = ContentType.json;
-      request.headers.set('X-Courly-Build', build);
-      request.add(
-        utf8.encode(
-          jsonEncode({
-            'token': token,
-            'secret': secret,
-            'sound': sound,
-            'enabled': subscriptions.isNotEmpty,
-            'subscriptions': subscriptions,
-          }),
-        ),
-      );
-      final response = await request.close().timeout(
-        const Duration(seconds: 12),
-      );
-      if (response.statusCode != 204) throw StateError('registration_failed');
-      await response.drain<void>();
-    } finally {
-      client.close(force: true);
     }
   }
 }

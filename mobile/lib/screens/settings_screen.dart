@@ -78,8 +78,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final detail = switch (push.state) {
           PushState.active =>
             fr
-                ? 'Comptes Microsoft actifs · ${push.covered}'
-                : 'Active Microsoft accounts · ${push.covered}',
+                ? 'Comptes actifs · ${push.covered}'
+                : 'Active accounts · ${push.covered}',
           PushState.partial =>
             fr
                 ? 'Comptes actifs · ${push.covered}. Touchez pour réessayer les autres.'
@@ -94,8 +94,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 : 'Could not connect. Tap to retry.',
           PushState.unsupported =>
             fr
-                ? 'Nécessite un compte Microsoft.'
-                : 'Requires a Microsoft account.',
+                ? 'Ajoutez un compte pour recevoir les alertes.'
+                : 'Add an account to receive alerts.',
           PushState.idle => fr ? 'Activer les alertes' : 'Enable alerts',
           PushState.connecting => fr ? 'Connexion en cours' : 'Connecting',
         };

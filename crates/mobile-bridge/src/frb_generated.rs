@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 273954837;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1698503527;
 
 // Section: executor
 
@@ -686,6 +686,53 @@ fn wire__crate__api__contacts__recipient_suggestions_impl(
                         api_account_id,
                         api_data_dir,
                         api_query,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__push__register_monitors_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "register_monitors",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_data_dir = <String>::sse_decode(&mut deserializer);
+            let api_client_state = <String>::sse_decode(&mut deserializer);
+            let api_device_token = <String>::sse_decode(&mut deserializer);
+            let api_profile = <String>::sse_decode(&mut deserializer);
+            let api_sound = <bool>::sse_decode(&mut deserializer);
+            let api_subscriptions = <Vec<String>>::sse_decode(&mut deserializer);
+            let api_delegate_microsoft = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::push::register_monitors(
+                        api_data_dir,
+                        api_client_state,
+                        api_device_token,
+                        api_profile,
+                        api_sound,
+                        api_subscriptions,
+                        api_delegate_microsoft,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -1621,6 +1668,15 @@ impl SseDecode for crate::api::compose::OutgoingMail {
     }
 }
 
+impl SseDecode for (u32, u32) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_field0 = <u32>::sse_decode(deserializer);
+        let mut var_field1 = <u32>::sse_decode(deserializer);
+        return (var_field0, var_field1);
+    }
+}
+
 impl SseDecode for crate::api::compose::ReplySource {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1784,29 +1840,30 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        19 => wire__crate__api__actions__restore_thread_to_inbox_impl(
+        19 => wire__crate__api__push__register_monitors_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__actions__restore_thread_to_inbox_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        20 => wire__crate__api__mailbox__search_mail_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__compose__send_mail_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__actions__set_thread_pinned_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__engine__start_engine_impl(port, ptr, rust_vec_len, data_len),
-        24 => {
+        21 => wire__crate__api__mailbox__search_mail_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__compose__send_mail_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__actions__set_thread_pinned_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__engine__start_engine_impl(port, ptr, rust_vec_len, data_len),
+        25 => {
             wire__crate__api__push__sync_push_subscriptions_impl(port, ptr, rust_vec_len, data_len)
         }
-        25 => wire__crate__api__thread__thread_detail_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__translate__translatable_segments_impl(
+        26 => wire__crate__api__thread__thread_detail_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__translate__translatable_segments_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        27 => wire__crate__api__actions__trash_thread_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__mailbox__unread_counts_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__translate__with_translated_text_impl(
+        28 => wire__crate__api__actions__trash_thread_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__mailbox__unread_counts_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__translate__with_translated_text_impl(
             port,
             ptr,
             rust_vec_len,
@@ -2743,6 +2800,14 @@ impl SseEncode for crate::api::compose::OutgoingMail {
         <String>::sse_encode(self.subject, serializer);
         <String>::sse_encode(self.body_text, serializer);
         <Option<crate::api::compose::ReplySource>>::sse_encode(self.reply_source, serializer);
+    }
+}
+
+impl SseEncode for (u32, u32) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.0, serializer);
+        <u32>::sse_encode(self.1, serializer);
     }
 }
 

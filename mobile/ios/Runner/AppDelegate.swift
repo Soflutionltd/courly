@@ -241,6 +241,34 @@ private final class PushRegistration {
     }
   }
 
+  func stop(_ reply: @escaping FlutterResult) {
+    keychain.async {
+      guard let secret = Self.loadSecret(create: false) else {
+        DispatchQueue.main.async { reply(nil) }
+        return
+      }
+      guard let profile = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision")
+        .flatMap({ try? Data(contentsOf: $0) }),
+        let url = URL(string: "https://relay.soflution.com/courly-notify/devices") else {
+        DispatchQueue.main.async { reply(FlutterError(code: "profile", message: nil, details: nil)) }
+        return
+      }
+      var request = URLRequest(url: url, timeoutInterval: 12)
+      request.httpMethod = "POST"
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      request.setValue(Self.hex(Data(SHA256.hash(data: profile))), forHTTPHeaderField: "X-Courly-Build")
+      request.httpBody = try? JSONSerialization.data(withJSONObject: ["unsubscribe": Self.hex(secret)])
+      let session = URLSession(configuration: .ephemeral, delegate: NoPushRedirect(), delegateQueue: nil)
+      session.dataTask(with: request) { _, response, _ in
+        session.finishTasksAndInvalidate()
+        let ok = (response as? HTTPURLResponse)?.statusCode == 204
+        DispatchQueue.main.async {
+          reply(ok ? nil : FlutterError(code: "unregister", message: nil, details: nil))
+        }
+      }.resume()
+    }
+  }
+
   func failed() {
     guard awaitingToken else { return }
     fail()
@@ -262,7 +290,7 @@ private final class PushRegistration {
     bytes.map { String(format: "%02x", $0) }.joined()
   }
 
-  private static func loadSecret() -> Data? {
+  private static func loadSecret(create: Bool = true) -> Data? {
     guard let bundle = Bundle.main.bundleIdentifier else { return nil }
     var item: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
@@ -279,7 +307,7 @@ private final class PushRegistration {
       guard let secret = stored as? Data, secret.count == 32 else { return nil }
       return secret
     }
-    guard status == errSecItemNotFound else { return nil }
+    guard create, status == errSecItemNotFound else { return nil }
     var bytes = [UInt8](repeating: 0, count: 32)
     guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
       return nil
@@ -308,6 +336,8 @@ private enum MailChime {
         }
         defaults.set(enabled, forKey: key)
         result(nil)
+      case "stopPush":
+        push.stop(result)
       case "registerPush":
         guard call.arguments == nil else {
           result(FlutterError(code: "unavailable", message: nil, details: nil))
@@ -510,5 +540,14 @@ enum MailTranslator {
         }
       }
     }
+  }
+}
+
+private final class NoPushRedirect: NSObject, URLSessionTaskDelegate {
+  func urlSession(_ session: URLSession, task: URLSessionTask,
+                  willPerformHTTPRedirection response: HTTPURLResponse,
+                  newRequest request: URLRequest,
+                  completionHandler: @escaping (URLRequest?) -> Void) {
+    completionHandler(nil)
   }
 }

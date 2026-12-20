@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `access_token`, `active_accounts`, `candidate`, `creation`, `owned`, `page_url`, `reconcile`, `valid_state`
+// These functions are ignored because they are not marked as `pub`: `access_token`, `active_accounts`, `candidate`, `creation`, `monitored_accounts`, `owned`, `page_url`, `reconcile`, `valid_state`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Page`, `Subscription`
 
 /// Check eligibility before asking the user for iOS notification permission.
@@ -24,4 +24,23 @@ Future<List<String>> syncPushSubscriptions({
   dataDir: dataDir,
   clientState: clientState,
   enabled: enabled,
+);
+
+/// Keep mailbox credentials inside Rust. Return only confirmed and pending counts.
+Future<(int, int)> registerMonitors({
+  required String dataDir,
+  required String clientState,
+  required String deviceToken,
+  required String profile,
+  required bool sound,
+  required List<String> subscriptions,
+  required bool delegateMicrosoft,
+}) => RustLib.instance.api.crateApiPushRegisterMonitors(
+  dataDir: dataDir,
+  clientState: clientState,
+  deviceToken: deviceToken,
+  profile: profile,
+  sound: sound,
+  subscriptions: subscriptions,
+  delegateMicrosoft: delegateMicrosoft,
 );
