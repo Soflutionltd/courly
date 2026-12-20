@@ -758,15 +758,31 @@ impl SearchReadState {
                     .all(|c| c.is_alphanumeric() || "@._+-".contains(c))
                 && text.starts_with(char::is_alphanumeric)
             {
-                let address = Box::new(PhrasePrefixQuery::new(vec![Term::from_field_text(
+                // Only alphanumerics and the five literal characters above
+                // reach the pattern. Account for case in existing raw terms.
+                let escaped = text.replace('.', r"\.").replace('+', r"\+");
+                let address = tantivy::query::RegexQuery::from_pattern(
+                    &format!("(?i){escaped}.*"),
                     self.fields.from_address,
-                    &text.to_lowercase(),
-                )]));
+                )
+                .map_err(|error| format!("sender prefix: {error}"))?;
+                let mut alternatives: Vec<Box<dyn Query>> = vec![Box::new(address)];
                 if text.contains('@') {
-                    address
+                    for field in [
+                        self.fields.to_addresses,
+                        self.fields.body_text,
+                        self.fields.snippet,
+                        self.fields.subject,
+                        self.fields.from_name,
+                    ] {
+                        if let Some(phrase) = name_prefix_query(searcher.index(), field, text)? {
+                            alternatives.push(phrase);
+                        }
+                    }
                 } else {
-                    Box::new(BooleanQuery::union(vec![words, address]))
+                    alternatives.push(words);
                 }
+                Box::new(BooleanQuery::union(alternatives))
             } else {
                 words
             };

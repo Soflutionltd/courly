@@ -506,12 +506,12 @@ mod tests {
         conn.execute_batch("INSERT INTO accounts(id,email) VALUES ('a','a@example.org'),('b','b@example.org');
             INSERT INTO threads(account_id,id,subject,is_pinned,last_message_at) VALUES ('a','one','Latest',1,200),('a','two','Contest',0,300);
             INSERT INTO messages(account_id,id,thread_id,subject,from_address,date) VALUES
-            ('a','first','one','Test plan','jp@example.org',100),('a','second','two','Contest','other@example.org',300);").unwrap();
+            ('a','first','one','Test plan','Jp@example.org',100),('a','second','two','Contest','other@example.org',300);").unwrap();
         let (index, schema) = open_or_create_search_index(dir.path()).unwrap();
         let fields = Fields::from_schema(&schema);
         let mut writer = index.writer_with_num_threads(1, 20000000).unwrap();
         for (id, thread, subject, sender) in [
-            ("first", "one", "Test plan", "jp@example.org"),
+            ("first", "one", "Test plan", "Jp@example.org"),
             ("second", "two", "Contest", "other@example.org"),
         ] {
             let doc = SearchDocument {
@@ -521,7 +521,7 @@ mod tests {
                 subject: Some(subject.into()),
                 from_address: Some(sender.into()),
                 from_name: None,
-                to_addresses: None,
+                to_addresses: (id == "first").then(|| "person@example.org".into()),
                 body_text: None,
                 snippet: None,
                 date: 100,
@@ -535,7 +535,7 @@ mod tests {
                 .unwrap();
         }
         writer.commit().unwrap();
-        for term in ["test", "JP", "jp@ex"] {
+        for term in ["test", "JP", "jp@ex", "person@ex"] {
             let hits = search_mail(path.clone(), None, term.into(), 100).unwrap();
             assert_eq!(hits.len(), 1, "{term}");
             assert_eq!(hits[0].matched_message_id.as_deref(), Some("first"));
