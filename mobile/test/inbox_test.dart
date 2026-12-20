@@ -216,6 +216,16 @@ void main() {
       expect(find.byTooltip('Collapse contact@example.net'), findsOneWidget);
       await tap(find.text('Sent'));
       expect(mailbox.opened.last, ('b', MailFolder.sent));
+      await open();
+      await tap(find.text('Settings'));
+      expect(find.byKey(const Key('drawer-add-account')), findsOneWidget);
+      expect(find.byKey(const Key('courly-privacy')), findsOneWidget);
+      expect(find.text('Sent'), findsNothing);
+      expect(find.text('Outbox'), findsNothing);
+      expect(find.text('contact@example.net'), findsNothing);
+      await tap(find.byKey(const Key('settings-back')));
+      expect(mailbox.opened.last, ('b', MailFolder.sent));
+      expect(find.text('Sent'), findsOneWidget);
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );

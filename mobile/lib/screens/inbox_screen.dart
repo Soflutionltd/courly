@@ -6,6 +6,7 @@ import 'package:courly_mobile/mail_labels.dart';
 import 'package:courly_mobile/mail_chime.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:courly_mobile/screens/add_account_screen.dart';
+import 'package:courly_mobile/screens/settings_screen.dart';
 import 'package:courly_mobile/screens/compose_screen.dart';
 import 'package:courly_mobile/src/rust/api/actions.dart';
 import 'package:courly_mobile/src/rust/api/compose.dart';
@@ -17,8 +18,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// One folder's conversations, of every account or of [accountId] alone,
-/// opened over the mailboxes page as in Apple Mail: the glass back button
-/// returns to it.
+/// with a drawer for switching accounts and folders.
 class InboxScreen extends StatefulWidget {
   const InboxScreen({
     super.key,
@@ -236,6 +236,13 @@ class _InboxScreenState extends State<InboxScreen> {
     }
   }
 
+  Future<void> _settings() async {
+    _page.currentState?.closeDrawer();
+    await Navigator.of(context)
+        .push<void>(MaterialPageRoute(builder: (_) => const SettingsScreen()));
+    if (mounted) await _reload();
+  }
+
   Future<void> _addAccount() async {
     final added = await showAddAccountSheet(context);
     if (added == true) _reload();
@@ -410,19 +417,16 @@ class _InboxScreenState extends State<InboxScreen> {
                 _page.currentState?.closeDrawer();
                 _select(accountId, folder, custom: custom);
               },
-              onSettings: () {
-                _page.currentState?.closeDrawer();
-                Navigator.of(context).maybePop();
-              },
+              onSettings: _settings,
             ),
       leading: GlassIconButton(
         key: const Key('open-menu'),
-        symbol: 'sidebar.left',
-        icon: LucideIcons.panelLeft,
-        label: _labels.folders,
+        symbol: _accounts.isEmpty ? 'gearshape' : 'sidebar.left',
+        icon: _accounts.isEmpty ? LucideIcons.settings : LucideIcons.panelLeft,
+        label: _accounts.isEmpty ? _labels.settings : _labels.folders,
         onPressed: () {
           if (_accounts.isEmpty) {
-            Navigator.of(context).maybePop();
+            _settings();
           } else {
             _page.currentState?.openDrawer();
           }
@@ -699,6 +703,9 @@ class _NoAccount extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final labels = MailLabels(
+      View.of(context).platformDispatcher.locale.languageCode,
+    );
     return Center(
       key: const Key('no-account'),
       child: Padding(
@@ -721,14 +728,14 @@ class _NoAccount extends StatelessWidget {
             ),
             const SizedBox(height: 20),
             Text(
-              'Aucun compte',
+              labels.noAccount,
               style: theme.textTheme.titleLarge?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
             ),
             const SizedBox(height: 8),
             Text(
-              'Ajoutez votre adresse Outlook, Gmail, Exchange, iCloud ou autre.',
+              labels.addAccountHint,
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
@@ -749,7 +756,7 @@ class _NoAccount extends StatelessWidget {
                   fontWeight: FontWeight.w600,
                 ),
               ),
-              child: const Text('Ajouter un compte'),
+              child: Text(labels.addAccount),
             ),
           ],
         ),

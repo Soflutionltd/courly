@@ -58,7 +58,13 @@ class MailLabels {
           'Star',
         ];
   String get all => _fr ? 'Toutes les boîtes' : 'All mailboxes';
-  String get settings => _fr ? 'Réglages des comptes' : 'Account settings';
+  String get settings => _fr ? 'Réglages' : 'Settings';
+  String get noAccount => _fr ? 'Aucun compte' : 'No accounts';
+  String get addAccountHint => _fr
+      ? 'Ajoutez votre adresse Outlook, Gmail, Exchange, iCloud ou autre.'
+      : 'Add your Outlook, Gmail, Exchange, iCloud or other email address.';
+  String get addAccount => _fr ? 'Ajouter un compte' : 'Add account';
+  String get back => _fr ? 'Retour' : 'Back';
   String get results => _fr ? 'Résultats' : 'Results';
   String get search => _fr ? 'Rechercher' : 'Search';
   String get scope =>
