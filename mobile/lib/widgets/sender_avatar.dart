@@ -1,11 +1,23 @@
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/services.dart'
+    show MethodChannel, PlatformException, MissingPluginException;
 import 'package:material_ui/material_ui.dart';
 
 /// A sender's round badge: their initials on a colour picked from their
 /// name, the same colour every time, so a sender is recognised at a glance.
 class SenderAvatar extends StatelessWidget {
-  const SenderAvatar({super.key, required this.name, this.size = 40});
+  const SenderAvatar({
+    super.key,
+    required this.name,
+    this.size = 40,
+    this.email,
+  });
 
   final String name;
+  final String? email;
   final double size;
 
   /// Muted tones that keep white initials readable, in light and dark.
@@ -41,7 +53,7 @@ class SenderAvatar extends StatelessWidget {
       0,
       (value, unit) => (value * 31 + unit) & 0x7fffffff,
     );
-    return Container(
+    final badge = Container(
       width: size,
       height: size,
       alignment: Alignment.center,
@@ -59,5 +71,64 @@ class SenderAvatar extends StatelessWidget {
         ),
       ),
     );
+    final address = email;
+    if (address == null ||
+        address.isEmpty ||
+        defaultTargetPlatform != TargetPlatform.iOS) {
+      return badge;
+    }
+    return _ContactPhoto(
+      key: ValueKey(address),
+      address: address,
+      size: size,
+      badge: badge,
+    );
   }
+}
+
+class _ContactPhoto extends StatefulWidget {
+  const _ContactPhoto({
+    super.key,
+    required this.address,
+    required this.size,
+    required this.badge,
+  });
+  final String address;
+  final double size;
+  final Widget badge;
+  @override
+  State<_ContactPhoto> createState() => _ContactPhotoState();
+}
+
+class _ContactPhotoState extends State<_ContactPhoto> {
+  late final Future<Uint8List?> _thumbnail = _load();
+
+  Future<Uint8List?> _load() async {
+    try {
+      return await const MethodChannel('courly/contacts')
+          .invokeMethod<Uint8List>('thumbnail', widget.address);
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Uint8List?>(
+    future: _thumbnail,
+    builder: (context, snapshot) {
+      final bytes = snapshot.data;
+      if (bytes == null) return widget.badge;
+      return ClipOval(
+        child: Image.memory(
+          bytes,
+          width: widget.size,
+          height: widget.size,
+          fit: BoxFit.cover,
+          errorBuilder: (context, error, stack) => widget.badge,
+        ),
+      );
+    },
+  );
 }

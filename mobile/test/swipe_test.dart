@@ -1,3 +1,4 @@
+import 'package:courly_mobile/widgets/mail_field.dart';
 import 'package:courly_mobile/screens/inbox_screen.dart';
 import 'package:courly_mobile/src/rust/api/mailbox.dart';
 import 'package:courly_mobile/src/rust/frb_generated.dart';
@@ -72,7 +73,68 @@ class _SwipeMailbox extends Fake implements RustLibApi {
   }
 }
 
+class _GroupedMailbox extends _SwipeMailbox {
+  @override
+  Future<List<ThreadSummary>> crateApiMailboxFolderThreads({
+    required String dataDir,
+    String? accountId,
+    required MailFolder folder,
+    required int limit,
+  }) async {
+    final now = DateTime.now();
+    return [
+      for (final offset in [0, 1, 2])
+        ThreadSummary(
+          id: 'row-$offset',
+          accountId: 'a',
+          subject: 'Note $offset',
+          sender: 'Camille Martin',
+          snippet: 'Notes',
+          isPinned: offset == 2,
+          dateMs: DateTime(
+            now.year,
+            now.month,
+            now.day - offset,
+            10,
+          ).millisecondsSinceEpoch,
+          isRead: true,
+          hasAttachments: false,
+        ),
+    ];
+  }
+}
+
 void main() {
+  testWidgets('pinned items precede dates and appear only once', (
+    tester,
+  ) async {
+    RustLib.initMock(api: _GroupedMailbox());
+    addTearDown(RustLib.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CourlyTheme.light(),
+        home: const InboxScreen(dataDir: 'fake'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('CM'), findsNWidgets(3));
+    final headings = [
+      find.byKey(const Key('toggle-pinned')),
+      find.text('Today'),
+      find.text('Yesterday'),
+    ];
+    final positions = headings
+        .map((item) => tester.getTopLeft(item).dy)
+        .toList();
+    expect(positions[0], lessThan(positions[1]));
+    expect(positions[1], lessThan(positions[2]));
+    await tester.tap(headings.first);
+    await tester.pumpAndSettle();
+    expect(find.text('CM'), findsNWidgets(2));
+    expect(find.byKey(const ValueKey('thread-a-row-2')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('right toggles pin in place, left trashes with undo', (
     tester,
   ) async {
@@ -90,6 +152,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(MailField)), const Size(354, 48));
     final row = find.byKey(const ValueKey('thread-a-thread'));
     for (final expected in [true, false]) {
       await tester.drag(row, const Offset(250, 0));
@@ -97,6 +160,16 @@ void main() {
       expect(row, findsOneWidget);
       expect(mailbox.pinned, expected);
       expect(mailbox.trashed, isFalse);
+      if (expected) {
+        final toggle = find.byKey(const Key('toggle-pinned'));
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(row, findsNothing);
+        expect(mailbox.pinned, isTrue);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(row, findsOneWidget);
+      }
     }
     await tester.drag(row, const Offset(-250, 0));
     await tester.pumpAndSettle();

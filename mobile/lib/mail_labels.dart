@@ -5,6 +5,10 @@ class MailLabels {
   const MailLabels(String language) : _fr = language == 'fr';
 
   final bool _fr;
+  String get pinnedGroup => _fr ? 'Épinglés' : 'Pinned';
+  String get today => _fr ? 'Aujourd’hui' : 'Today';
+  String get yesterday => _fr ? 'Hier' : 'Yesterday';
+  String get earlier => _fr ? 'Plus anciens' : 'Earlier';
   String get pin => _fr ? 'Épingler' : 'Pin';
   String get unpin => _fr ? 'Désépingler' : 'Unpin';
   String get pinned => _fr ? 'Conversation épinglée' : 'Pinned conversation';

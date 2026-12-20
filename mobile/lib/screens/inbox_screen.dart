@@ -1,3 +1,5 @@
+import 'package:courly_mobile/widgets/mail_field.dart';
+import 'package:courly_mobile/widgets/sender_avatar.dart';
 import 'package:courly_mobile/mail_push.dart';
 import 'package:courly_mobile/mail_preferences.dart';
 
@@ -47,6 +49,7 @@ class _InboxScreenState extends State<InboxScreen> {
   static const _refreshEvery = Duration(seconds: 5);
 
   List<AccountSummary> _accounts = const [];
+  bool _folded = false;
   List<ThreadSummary> _threads = const [];
   String? _loadError;
   bool _loaded = false;
@@ -416,6 +419,9 @@ class _InboxScreenState extends State<InboxScreen> {
     final theme = Theme.of(context);
     return GlassPage(
       scaffoldKey: _page,
+      title: _searching
+          ? _labels.results
+          : _custom?.name ?? _labels.folder(_folder),
       drawer: _accounts.isEmpty
           ? null
           : FolderDrawer(
@@ -466,23 +472,20 @@ class _InboxScreenState extends State<InboxScreen> {
               bottom: false,
               sliver: SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                  padding: const EdgeInsets.fromLTRB(18, 8, 18, 8),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        _searching
-                            ? _labels.results
-                            : _custom?.name ?? _labels.folder(_folder),
-                        style: theme.textTheme.headlineMedium,
-                      ),
                       if (selected != null)
-                        Text(selected.email, style: theme.textTheme.bodyMedium),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Text(
+                            selected.email,
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
                       if (_accounts.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        Material(
-                          color: theme.colorScheme.surfaceContainer,
-                          borderRadius: BorderRadius.circular(26),
+                        MailField(
                           child: Row(
                             children: [
                               SizedBox(
@@ -540,6 +543,11 @@ class _InboxScreenState extends State<InboxScreen> {
                                   },
                                   textInputAction: TextInputAction.search,
                                   decoration: InputDecoration(
+                                    isDense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    filled: false,
+                                    focusedBorder: InputBorder.none,
+                                    enabledBorder: InputBorder.none,
                                     border: InputBorder.none,
                                     hintText: _labels.search,
                                     suffixIcon: _query.text.isEmpty
@@ -624,13 +632,98 @@ class _InboxScreenState extends State<InboxScreen> {
       ];
     }
     final terms = searchTerms(_query.text);
+    final rows = <Object>[];
+    if (_searching) {
+      rows.addAll(_threads);
+    } else {
+      final now = DateTime.now();
+      final today = DateTime(
+        now.year,
+        now.month,
+        now.day,
+      ).millisecondsSinceEpoch;
+      final yesterday = DateTime(
+        now.year,
+        now.month,
+        now.day - 1,
+      ).millisecondsSinceEpoch;
+      final groups = <String, List<ThreadSummary>>{
+        _labels.pinnedGroup: [],
+        _labels.today: [],
+        _labels.yesterday: [],
+        _labels.earlier: [],
+      };
+      for (final item in _threads) {
+        final stamp = item.dateMs ?? 0;
+        final name = item.isPinned
+            ? _labels.pinnedGroup
+            : stamp >= today
+            ? _labels.today
+            : stamp >= yesterday
+            ? _labels.yesterday
+            : _labels.earlier;
+        groups[name]!.add(item);
+      }
+      for (final entry in groups.entries) {
+        if (entry.value.isEmpty) continue;
+        final collapsible = entry.key == _labels.pinnedGroup;
+        final heading = Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          child: SizedBox(
+            height: collapsible ? 44 : 32,
+            child: Row(
+              children: [
+                Text(
+                  collapsible
+                      ? '${entry.key}  ·  ${entry.value.length}'
+                      : entry.key,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                if (collapsible) ...[
+                  const Spacer(),
+                  Icon(
+                    _folded
+                        ? LucideIcons.chevronRight
+                        : LucideIcons.chevronDown,
+                    color: Theme.of(context).colorScheme.primary,
+                    size: 18,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+        if (collapsible) {
+          rows.add(
+            Semantics(
+              button: true,
+              expanded: !_folded,
+              child: InkWell(
+                key: const Key('toggle-pinned'),
+                onTap: () => setState(() => _folded = !_folded),
+                child: heading,
+              ),
+            ),
+          );
+          if (_folded) continue;
+        } else {
+          rows.add(heading);
+        }
+        rows.addAll(entry.value);
+      }
+    }
     return [
       SliverPadding(
         padding: const EdgeInsets.only(bottom: 96),
         sliver: SliverList.builder(
-          itemCount: _threads.length,
+          itemCount: rows.length,
           itemBuilder: (context, index) {
-            final thread = _threads[index];
+            final row = rows[index];
+            if (row is Widget) return row;
+            final thread = row as ThreadSummary;
             final ltr = Directionality.of(context) == TextDirection.ltr;
             final pin = _SwipeAction(
               color: Theme.of(context).colorScheme.primary,
@@ -800,13 +893,17 @@ class _ThreadRow extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final unread = !thread.isRead;
-    final sender = thread.sender.isEmpty ? '(sans expéditeur)' : thread.sender;
+    final language = View.of(context).platformDispatcher.locale.languageCode;
+    final french = language == 'fr';
+    final sender = thread.sender.isEmpty
+        ? (french ? '(sans expéditeur)' : '(no sender)')
+        : thread.sender;
     return Material(
       color: scheme.surface,
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(0, 12, 16, 0),
+          padding: const EdgeInsets.fromLTRB(0, 8, 16, 0),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -827,6 +924,13 @@ class _ThreadRow extends StatelessWidget {
                       )
                     : null,
               ),
+              SenderAvatar(
+                name: sender,
+                size: 32,
+                email: mailPreferences.appleContacts
+                    ? thread.senderAddress
+                    : null,
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: DecoratedBox(
@@ -840,7 +944,7 @@ class _ThreadRow extends StatelessWidget {
                     ),
                   ),
                   child: Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.only(bottom: 9),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -853,6 +957,7 @@ class _ThreadRow extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.titleMedium?.copyWith(
+                                  fontSize: 15,
                                   color: unread
                                       ? scheme.primary
                                       : scheme.onSurface,
@@ -887,7 +992,11 @@ class _ThreadRow extends StatelessWidget {
                                 ),
                               ),
                             Text(
-                              _when(thread.dateMs),
+                              _when(
+                                thread.dateMs,
+                                french,
+                                thread.isPinned || terms.isNotEmpty,
+                              ),
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: unread
                                     ? scheme.primary
@@ -902,7 +1011,7 @@ class _ThreadRow extends StatelessWidget {
                         const SizedBox(height: 2),
                         SearchHighlight(
                           thread.subject.isEmpty
-                              ? '(sans objet)'
+                              ? (french ? '(sans objet)' : '(no subject)')
                               : thread.subject,
                           terms: terms,
                           maxLines: 1,
@@ -953,17 +1062,22 @@ class _ThreadRow extends StatelessWidget {
 
   /// The time today, "Hier", the weekday within the week, else the date,
   /// as Outlook's list shows it.
-  static String _when(int? dateMs) {
+  static String _when(int? dateMs, bool french, bool showDay) {
     if (dateMs == null) return '';
     final date = DateTime.fromMillisecondsSinceEpoch(dateMs);
     final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final day = DateTime(date.year, date.month, date.day);
+    final today = DateTime.utc(now.year, now.month, now.day);
+    final day = DateTime.utc(date.year, date.month, date.day);
     final daysAgo = today.difference(day).inDays;
     String two(int value) => value.toString().padLeft(2, '0');
-    if (daysAgo <= 0) return '${two(date.hour)}:${two(date.minute)}';
-    if (daysAgo == 1) return 'Hier';
-    if (daysAgo < 7) return _weekdays[date.weekday - 1];
+    if (daysAgo <= 0 || (daysAgo == 1 && !showDay)) {
+      return '${two(date.hour)}:${two(date.minute)}';
+    }
+    if (daysAgo == 1) return french ? 'Hier' : 'Yesterday';
+    if (daysAgo < 7) {
+      const english = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      return (french ? _weekdays : english)[date.weekday - 1];
+    }
     if (date.year == now.year) return '${two(date.day)}/${two(date.month)}';
     return '${two(date.day)}/${two(date.month)}/${date.year % 100}';
   }
