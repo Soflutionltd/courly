@@ -1,3 +1,7 @@
+import 'dart:ui' show ImageFilter;
+import 'dart:typed_data';
+
+import 'package:courly_mobile/widgets/mail_field.dart';
 import 'package:courly_mobile/mail_preferences.dart';
 
 import 'dart:async';
@@ -261,7 +265,141 @@ class _ComposeScreenState extends State<ComposeScreen> {
 
   static final _address = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
 
+  final _files = <LocalAttachment>[];
+  bool _picking = false;
+
+  Future<void> _attach(String source) async {
+    if (_sending || _picking) return;
+    if (source == 'hide') {
+      FocusScope.of(context).unfocus();
+      return;
+    }
+    setState(() => _picking = true);
+    try {
+      final remaining = _files.fold<int>(
+        20 * 1024 * 1024,
+        (budget, file) => budget - file.bytes.length,
+      );
+      final file = await const MethodChannel('courly/attachments')
+          .invokeMapMethod<String, dynamic>(source, remaining);
+      if (mounted && file != null) {
+        setState(
+          () => _files.add(
+            LocalAttachment(
+              filename: file['filename'] as String,
+              mime: file['mime'] as String,
+              bytes: file['bytes'] as Uint8List,
+            ),
+          ),
+        );
+      }
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      _tell(
+        error.code == 'size'
+            ? _text(
+                'Attachments cannot exceed 20 MB in total.',
+                'Les pièces jointes sont limitées à 20 Mo au total.',
+              )
+            : _text(
+                'Could not attach the file. Check access and try again.',
+                'Ajout impossible. Vérifiez les autorisations et réessayez.',
+              ),
+      );
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  Widget _attachmentBar(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    Widget action(String source, IconData icon, String label) => IconButton(
+      key: Key('attach-$source'),
+      tooltip: label,
+      icon: Icon(icon, size: 22),
+      onPressed: () => _attach(source),
+    );
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        heightFactor: 1,
+        child: DecoratedBox(
+          decoration: const BoxDecoration(
+            borderRadius: BorderRadius.all(Radius.circular(28)),
+            boxShadow: [
+              BoxShadow(
+                color: Color(0x190c2744),
+                blurRadius: 16,
+                offset: Offset(0, 4),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(28),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: Material(
+                color: scheme.surface.withValues(alpha: .82),
+                shape: StadiumBorder(
+                  side: BorderSide(color: scheme.outlineVariant, width: .6),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      action(
+                        'file',
+                        LucideIcons.paperclip,
+                        _text('Attach a file', 'Joindre un fichier'),
+                      ),
+                      action(
+                        'photo',
+                        LucideIcons.image,
+                        _text('Photo library', 'Photothèque'),
+                      ),
+                      action(
+                        'camera',
+                        LucideIcons.camera,
+                        _text('Take a photo', 'Prendre une photo'),
+                      ),
+                      PopupMenuButton<String>(
+                        tooltip: _text('More options', 'Autres options'),
+                        icon: const Icon(LucideIcons.ellipsis),
+                        onSelected: _attach,
+                        itemBuilder: (_) => [
+                          PopupMenuItem(
+                            value: 'scan',
+                            child: Text(
+                              _text('Scan a document', 'Numériser un document'),
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'hide',
+                            child: Text(
+                              _text('Hide keyboard', 'Masquer le clavier'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   bool get _dirty =>
+      _files.isNotEmpty ||
       _body.text.trim().isNotEmpty ||
       (widget.mode == ComposeMode.new_ &&
           [
@@ -273,7 +411,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
 
   Future<void> _send() async {
     final draft = _draft;
-    if (draft == null || _sending) return;
+    if (draft == null || _sending || _picking) return;
     final to = _addresses(_to.text);
     final cc = _addresses(_cc.text);
     final bcc = _addresses(_bcc.text);
@@ -309,6 +447,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
           bcc: bcc,
           subject: _subject.text,
           bodyText: _body.text,
+          files: _files.toList(),
           replySource: widget.replySource,
         ),
       );
@@ -403,6 +542,12 @@ class _ComposeScreenState extends State<ComposeScreen> {
                   child: _bodyView(context),
                 ),
               ),
+              if (_picking) const LinearProgressIndicator(),
+              if (!_sending &&
+                  !_picking &&
+                  _draft != null &&
+                  defaultTargetPlatform == TargetPlatform.iOS)
+                _attachmentBar(context),
             ],
           ),
         ),
@@ -439,7 +584,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
             key: const Key('change-sender'),
             onTap: _sending ? null : _chooseSender,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 52),
+              constraints: const BoxConstraints(minHeight: 48),
               child: Row(
                 children: [
                   Expanded(
@@ -474,8 +619,28 @@ class _ComposeScreenState extends State<ComposeScreen> {
             capitalization: TextCapitalization.sentences,
           ),
         ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(18, 12, 18, 0),
+          child: Divider(height: 1, thickness: .5),
+        ),
+        if (_files.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            child: Wrap(
+              spacing: 6,
+              children: [
+                for (final file in _files)
+                  InputChip(
+                    label: Text(file.filename, overflow: TextOverflow.ellipsis),
+                    onDeleted: _sending
+                        ? null
+                        : () => setState(() => _files.remove(file)),
+                  ),
+              ],
+            ),
+          ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
           child: TextField(
             key: const Key('body-field'),
             controller: _body,
@@ -506,18 +671,11 @@ class _Line extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Container(
-      margin: const EdgeInsets.fromLTRB(18, 8, 18, 0),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(17),
-        color: theme.brightness == Brightness.light
-            ? const Color(0xfff4f5f7)
-            : theme.colorScheme.surfaceContainerHigh,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.only(left: 16, right: 4),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 54),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+      child: MailField(
+        child: Padding(
+          padding: const EdgeInsets.only(left: 16, right: 4),
           child: Row(
             children: [
               SizedBox(

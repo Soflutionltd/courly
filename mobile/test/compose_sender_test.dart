@@ -1,3 +1,4 @@
+import 'package:courly_mobile/widgets/mail_field.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:courly_mobile/screens/compose_screen.dart';
 import 'package:courly_mobile/src/rust/api/compose.dart';
@@ -93,6 +94,60 @@ class _Composer extends Fake implements RustLibApi {
 }
 
 void main() {
+  testWidgets(
+    'compact fields and selected attachment reach the outgoing message',
+    (tester) async {
+      final composer = _Composer();
+      RustLib.initMock(api: composer);
+      addTearDown(RustLib.dispose);
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const channel = MethodChannel('courly/attachments');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'file');
+        return {
+          'filename': 'Invoice.pdf',
+          'mime': 'application/pdf',
+          'bytes': Uint8List.fromList([1, 2, 3]),
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CourlyTheme.light(),
+          home: const ComposeScreen(
+            dataDir: 'fake',
+            mode: ComposeMode.new_,
+            accountId: 'a',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(MailField), findsNWidgets(3));
+      for (final field in find.byType(MailField).evaluate()) {
+        expect(field.size, const Size(354, 48));
+      }
+      await tester.enterText(
+        find.byKey(const Key('to-field')),
+        'cam@example.net',
+      );
+      await tester.enterText(find.byKey(const Key('subject-field')), 'Invoice');
+      await tester.enterText(find.byKey(const Key('body-field')), 'Here it is');
+      await tester.tap(find.byKey(const Key('attach-file')));
+      await tester.pumpAndSettle();
+      expect(find.text('Invoice.pdf'), findsOneWidget);
+      await tester.tap(find.byIcon(LucideIcons.send));
+      await tester.pumpAndSettle();
+      expect(composer.mail?.files?.single.bytes, [1, 2, 3]);
+      expect(composer.mail?.files?.single.filename, 'Invoice.pdf');
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
   testWidgets(
     'suggests new Apple and Microsoft contacts without mail history',
     (tester) async {
