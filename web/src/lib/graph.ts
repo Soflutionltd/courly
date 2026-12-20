@@ -1,4 +1,3 @@
-import { composeHtml, readSignatures, selectSignature, withHistory } from './mail-signatures';
 const GRAPH_ROOT = 'https://graph.microsoft.com/v1.0';
 const MAX_THROTTLE_RETRIES = 3;
 
@@ -270,6 +269,7 @@ function toGraphRecipients(recipients: Recipient[]): GraphRecipient[] {
 export type OutgoingMail = { to: Recipient[]; cc: Recipient[]; subject: string; text: string };
 
 async function signedHtml(token: TokenSource, mail: OutgoingMail, reply: boolean) {
+	const { composeHtml, readSignatures, selectSignature } = await import('./mail-signatures');
 	const entries = await readSignatures(<T>(path: string) => graphJson<T>(token, path, {
 		headers: { Prefer: 'outlook.body-content-type="text"' }
 	}));
@@ -312,6 +312,7 @@ export async function answerMessage(
 		throw new Error('Missing quoted message in Exchange draft');
 	}
 	const path = `/me/messages/${encodeURIComponent(draft.id)}`;
+	const { withHistory } = await import('./mail-signatures');
 	const message = messageFields(mail, withHistory(content, draft.body.content));
 	await graphFetch(token, path, { ...jsonPost(message), method: 'PATCH' });
 	await graphFetch(token, path + '/send', { method: 'POST' });
