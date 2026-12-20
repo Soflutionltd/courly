@@ -544,7 +544,7 @@ pub(crate) async fn hold(
         "status": "approval_required",
         "approval_id": approval_id,
         "message": "The user's settings require approval for this action. It waits in Courly \
-                    (Settings > AI assistants) and runs once the user approves it. Tell the \
+                    (Settings > AI) and runs once the user approves it. Tell the \
                     user, then check it with get_approval; do not ask for it again.",
     }))
 }
