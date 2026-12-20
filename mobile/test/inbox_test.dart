@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:courly_mobile/screens/inbox_screen.dart';
 import 'package:courly_mobile/src/rust/api/mailbox.dart';
@@ -8,6 +9,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _Mailbox extends Fake implements RustLibApi {
+  @override
+  Future<List<AccountFolder>> crateApiMailboxAccountFolders({
+    required String dataDir,
+  }) async => const [
+    AccountFolder(accountId: 'a', id: 'root', name: 'Work', unread: 0),
+    AccountFolder(
+      accountId: 'a',
+      id: 'leaf',
+      name: 'Invoices',
+      parentId: 'root',
+      unread: 7,
+    ),
+    AccountFolder(accountId: 'b', id: 'leaf', name: 'Invoices', unread: 2),
+  ];
+
+  @override
+  Future<List<FolderUnread>> crateApiMailboxUnreadCounts({
+    required String dataDir,
+  }) async => const [FolderUnread(folder: MailFolder.inbox, unread: 9)];
+
+  @override
+  Future<List<ThreadSummary>> crateApiMailboxAccountFolderThreads({
+    required String dataDir,
+    required String accountId,
+    required String folderId,
+    required int limit,
+  }) async => [message('$accountId/$folderId')];
+
   final delayed = Completer<List<ThreadSummary>>();
   final searches = <(String?, String)>[];
 
@@ -63,6 +92,68 @@ class _Mailbox extends Fake implements RustLibApi {
 }
 
 void main() {
+  testWidgets(
+    'drawer remembers independent sections and opens the right nested folder',
+    (tester) async {
+      final directory = Directory.systemTemp.createTempSync('courly-drawer-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      RustLib.initMock(api: _Mailbox());
+      addTearDown(RustLib.dispose);
+      tester.view.physicalSize = const Size(375, 812);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CourlyTheme.light(),
+          home: InboxScreen(dataDir: directory.path),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder item) async {
+        await tester.ensureVisible(item);
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> open() async {
+        await tap(find.byKey(const Key('open-menu')));
+        for (
+          var attempt = 0;
+          attempt < 60 && find.text('All accounts').evaluate().isEmpty;
+          attempt++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pumpAndSettle();
+        }
+      }
+
+      await open();
+      expect(find.text('Outbox'), findsOneWidget);
+      expect(find.text('9'), findsOneWidget);
+      await tap(find.text('All accounts'));
+      expect(find.text('Outbox'), findsNothing);
+      await tap(find.text('contact@example.org'));
+      await tap(find.text('Folders'));
+      await tap(find.byTooltip('Expand Work'));
+      expect(find.text('7'), findsOneWidget);
+      await tap(find.text('Invoices'));
+      expect(find.text('a/leaf'), findsOneWidget);
+      await open();
+      expect(find.text('All accounts'), findsOneWidget);
+      expect(find.byTooltip('Expand All accounts'), findsOneWidget);
+      expect(find.byTooltip('Collapse Work'), findsOneWidget);
+      await tap(find.byTooltip('Collapse Work'));
+      expect(find.byTooltip('Expand Work'), findsOneWidget);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('changing mailbox keeps the query and discards late results', (
     tester,
   ) async {

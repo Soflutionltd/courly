@@ -6,7 +6,12 @@ import 'package:material_ui/material_ui.dart';
 extension MailFolderLook on MailFolder {
   String get label => switch (this) {
     MailFolder.inbox => 'Boîte de réception',
-    MailFolder.sent => 'Envoyés',
+    MailFolder.sent => 'Éléments envoyés',
+    MailFolder.drafts => 'Brouillons',
+    MailFolder.outbox => 'Boîte d’envoi',
+    MailFolder.starred => 'Suivi',
+    MailFolder.snoozed => 'En attente',
+    MailFolder.allMail => 'Tous les messages',
     MailFolder.archive => 'Archives',
     MailFolder.trash => 'Corbeille',
     MailFolder.spam => 'Courrier indésirable',
@@ -15,6 +20,11 @@ extension MailFolderLook on MailFolder {
   IconData get icon => switch (this) {
     MailFolder.inbox => LucideIcons.inbox,
     MailFolder.sent => LucideIcons.send,
+    MailFolder.drafts => LucideIcons.filePen,
+    MailFolder.outbox => LucideIcons.sendHorizontal,
+    MailFolder.starred => LucideIcons.star,
+    MailFolder.snoozed => LucideIcons.clock,
+    MailFolder.allMail => LucideIcons.mails,
     MailFolder.archive => LucideIcons.archive,
     MailFolder.trash => LucideIcons.trash2,
     MailFolder.spam => LucideIcons.shieldAlert,

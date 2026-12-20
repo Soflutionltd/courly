@@ -36,6 +36,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AccountFolder dco_decode_account_folder(dynamic raw);
+
+  @protected
   AccountSummary dco_decode_account_summary(dynamic raw);
 
   @protected
@@ -100,6 +103,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<AccountFolder> dco_decode_list_account_folder(dynamic raw);
 
   @protected
   List<AccountSummary> dco_decode_list_account_summary(dynamic raw);
@@ -186,6 +192,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AccountFolder sse_decode_account_folder(SseDeserializer deserializer);
+
+  @protected
   AccountSummary sse_decode_account_summary(SseDeserializer deserializer);
 
   @protected
@@ -256,6 +265,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<AccountFolder> sse_decode_list_account_folder(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<AccountSummary> sse_decode_list_account_summary(
@@ -360,6 +374,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_account_folder(AccountFolder self, SseSerializer serializer);
+
+  @protected
   void sse_encode_account_summary(
     AccountSummary self,
     SseSerializer serializer,
@@ -457,6 +474,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_account_folder(
+    List<AccountFolder> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_account_summary(

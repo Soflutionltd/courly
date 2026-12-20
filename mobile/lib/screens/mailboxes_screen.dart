@@ -26,12 +26,9 @@ class MailboxesScreen extends StatefulWidget {
 
 class _MailboxesScreenState extends State<MailboxesScreen> {
   /// The folders listed under each account, the inbox being above.
-  static const _accountFolders = [
-    MailFolder.sent,
-    MailFolder.archive,
-    MailFolder.trash,
-    MailFolder.spam,
-  ];
+  static final _accountFolders = MailFolder.values.where(
+    (item) => item != MailFolder.inbox,
+  );
 
   bool _sound = false;
   MailLabels get _labels =>
@@ -191,7 +188,7 @@ class _MailboxesScreenState extends State<MailboxesScreen> {
                   _MailboxRow(
                     key: ValueKey('folder-${account.id}-${folder.name}'),
                     leading: Icon(folder.icon, size: 20, color: scheme.primary),
-                    title: folder.label,
+                    title: _labels.folder(folder),
                     unread: _unreadIn(account.id, folder),
                     onTap: () => _openInbox(account.id, folder: folder),
                   ),

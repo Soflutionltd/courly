@@ -7,8 +7,11 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `id`, `open`
+// These functions are ignored because they are not marked as `pub`: `id`, `open`, `summaries`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `eq`, `fmt`
+
+Future<List<AccountFolder>> accountFolders({required String dataDir}) =>
+    RustLib.instance.api.crateApiMailboxAccountFolders(dataDir: dataDir);
 
 /// Every account on the device, in the order the user set.
 Future<List<AccountSummary>> listAccounts({required String dataDir}) =>
@@ -46,6 +49,54 @@ Future<List<ThreadSummary>> folderThreads({
   folder: folder,
   limit: limit,
 );
+
+Future<List<ThreadSummary>> accountFolderThreads({
+  required String dataDir,
+  required String accountId,
+  required String folderId,
+  required int limit,
+}) => RustLib.instance.api.crateApiMailboxAccountFolderThreads(
+  dataDir: dataDir,
+  accountId: accountId,
+  folderId: folderId,
+  limit: limit,
+);
+
+/// A server folder id is unique only within its account.
+class AccountFolder {
+  final String accountId;
+  final String id;
+  final String? parentId;
+  final String name;
+  final int unread;
+
+  const AccountFolder({
+    required this.accountId,
+    required this.id,
+    this.parentId,
+    required this.name,
+    required this.unread,
+  });
+
+  @override
+  int get hashCode =>
+      accountId.hashCode ^
+      id.hashCode ^
+      parentId.hashCode ^
+      name.hashCode ^
+      unread.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AccountFolder &&
+          runtimeType == other.runtimeType &&
+          accountId == other.accountId &&
+          id == other.id &&
+          parentId == other.parentId &&
+          name == other.name &&
+          unread == other.unread;
+}
 
 /// One account as the phone lists it.
 class AccountSummary {
@@ -87,7 +138,7 @@ class AccountSummary {
           color == other.color;
 }
 
-/// How many unread conversations a folder holds.
+/// Counts for the sidebar, including the total number of pending messages.
 class FolderUnread {
   /// The account the folder belongs to, or `None` for the inbox of every
   /// account together.
@@ -115,7 +166,18 @@ class FolderUnread {
 }
 
 /// A system folder the phone can open.
-enum MailFolder { inbox, sent, archive, trash, spam }
+enum MailFolder {
+  inbox,
+  outbox,
+  sent,
+  drafts,
+  archive,
+  starred,
+  snoozed,
+  trash,
+  spam,
+  allMail,
+}
 
 /// One conversation as a folder's list shows it.
 class ThreadSummary {

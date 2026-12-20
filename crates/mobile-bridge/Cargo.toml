@@ -13,6 +13,8 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 [dependencies]
 flutter_rust_bridge = "=2.13.0"
 db = { path = "../db" }
+db-read = { path = "../db-read" }
+types = { path = "../types" }
 rusqlite.workspace = true
 service = { path = "../service" }
 service-api = { path = "../service-api" }

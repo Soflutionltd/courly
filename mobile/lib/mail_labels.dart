@@ -23,6 +23,20 @@ class MailLabels {
   String get open => _fr ? 'Ouvrir' : 'Open';
   String get newMail => _fr ? 'Nouveau message' : 'New mail';
   String get sendFrom => _fr ? 'Envoyer depuis' : 'Send from';
+  String get allAccounts => _fr ? 'Tous les comptes' : 'All accounts';
+  String get customFolders => _fr ? 'Dossiers' : 'Folders';
+  String get saveFailed => _fr
+      ? 'Impossible de mémoriser les sections ouvertes.'
+      : 'Could not save open sections.';
+  String get expand => _fr ? 'Déplier' : 'Expand';
+  String get collapse => _fr ? 'Replier' : 'Collapse';
+  String countLabel(int count, bool total) {
+    if (total) {
+      return _fr ? 'Messages au total, $count' : 'Total messages, $count';
+    }
+    return _fr ? 'Messages non lus, $count' : 'Unread messages, $count';
+  }
+
   String get boxes => _fr ? 'Boîtes' : 'Mailboxes';
   String get all => _fr ? 'Toutes les boîtes' : 'All mailboxes';
   String get settings => _fr ? 'Réglages des comptes' : 'Account settings';
@@ -45,6 +59,11 @@ class MailLabels {
       : switch (folder) {
           MailFolder.inbox => 'Inbox',
           MailFolder.sent => 'Sent',
+          MailFolder.drafts => 'Drafts',
+          MailFolder.outbox => 'Outbox',
+          MailFolder.starred => 'Starred',
+          MailFolder.snoozed => 'Snoozed',
+          MailFolder.allMail => 'All Mail',
           MailFolder.archive => 'Archive',
           MailFolder.trash => 'Trash',
           MailFolder.spam => 'Junk',

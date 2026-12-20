@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:courly_mobile/mail_folders.dart';
+import 'package:courly_mobile/widgets/folder_drawer.dart';
 import 'package:courly_mobile/mail_labels.dart';
 import 'package:courly_mobile/mail_chime.dart';
 import 'package:flutter/services.dart' show PlatformException;
@@ -71,15 +72,22 @@ class _InboxScreenState extends State<InboxScreen> {
   MailLabels get _labels =>
       MailLabels(View.of(context).platformDispatcher.locale.languageCode);
   bool get _searching => _query.text.trim().isNotEmpty;
-  bool get _canFile => !_searching && _folder.canFile;
+  AccountFolder? _custom;
+  bool get _canFile => !_searching && _custom == null && _folder.canFile;
 
-  void _select(String? accountId, MailFolder folder, {bool keepQuery = false}) {
+  void _select(
+    String? accountId,
+    MailFolder folder, {
+    bool keepQuery = false,
+    AccountFolder? custom,
+  }) {
     _resetAlerts();
     _typing?.cancel();
     if (!keepQuery) _query.clear();
     setState(() {
       _accountId = accountId;
       _folder = folder;
+      _custom = custom;
       _limit = 100;
       _threads = const [];
       _loaded = false;
@@ -131,6 +139,7 @@ class _InboxScreenState extends State<InboxScreen> {
           scope != _alertContext ||
           !mounted ||
           _searching ||
+          _custom != null ||
           _folder != MailFolder.inbox ||
           (_accountId != null && thread.accountId != _accountId) ||
           ModalRoute.of(context)?.isCurrent != true ||
@@ -178,6 +187,13 @@ class _InboxScreenState extends State<InboxScreen> {
               query: _query.text,
               limit: _limit,
             )
+          : _custom != null
+          ? await accountFolderThreads(
+              dataDir: widget.dataDir,
+              accountId: _custom!.accountId,
+              folderId: _custom!.id,
+              limit: _limit,
+            )
           : await folderThreads(
               dataDir: widget.dataDir,
               accountId: _accountId,
@@ -185,7 +201,7 @@ class _InboxScreenState extends State<InboxScreen> {
               limit: _limit,
             );
       if (!mounted || revision != _revision) return;
-      if (!_searching && _folder == MailFolder.inbox) {
+      if (_canFile) {
         final now = DateTime.now().millisecondsSinceEpoch;
         final cutoff = now - const Duration(minutes: 10).inMilliseconds;
         _seen.removeWhere((_, stamp) => stamp < cutoff);
@@ -380,52 +396,21 @@ class _InboxScreenState extends State<InboxScreen> {
       scaffoldKey: _page,
       drawer: _accounts.isEmpty
           ? null
-          : Drawer(
-              child: SafeArea(
-                child: ListView(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Text(
-                        _labels.boxes,
-                        style: theme.textTheme.headlineMedium,
-                      ),
-                    ),
-                    for (final account in <AccountSummary?>[null, ..._accounts])
-                      ListTile(
-                        title: Text(account?.email ?? _labels.all),
-                        selected: _accountId == account?.id,
-                        trailing: _accountId == account?.id
-                            ? const Icon(LucideIcons.check)
-                            : null,
-                        onTap: () {
-                          _page.currentState?.closeDrawer();
-                          _select(account?.id, MailFolder.inbox);
-                        },
-                      ),
-                    const Divider(),
-                    for (final folder in MailFolder.values)
-                      ListTile(
-                        leading: Icon(folder.icon),
-                        title: Text(_labels.folder(folder)),
-                        selected: folder == _folder,
-                        onTap: () {
-                          _page.currentState?.closeDrawer();
-                          _select(_accountId, folder);
-                        },
-                      ),
-                    const Divider(),
-                    ListTile(
-                      leading: const Icon(LucideIcons.settings),
-                      title: Text(_labels.settings),
-                      onTap: () {
-                        _page.currentState?.closeDrawer();
-                        Navigator.of(context).maybePop();
-                      },
-                    ),
-                  ],
-                ),
-              ),
+          : FolderDrawer(
+              dataDir: widget.dataDir,
+              labels: _labels,
+              accounts: _accounts,
+              accountId: _accountId,
+              folder: _folder,
+              custom: _custom,
+              onSelect: (accountId, folder, custom) {
+                _page.currentState?.closeDrawer();
+                _select(accountId, folder, custom: custom);
+              },
+              onSettings: () {
+                _page.currentState?.closeDrawer();
+                Navigator.of(context).maybePop();
+              },
             ),
       leading: GlassIconButton(
         key: const Key('open-menu'),
@@ -464,7 +449,9 @@ class _InboxScreenState extends State<InboxScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        _searching ? _labels.results : _labels.folder(_folder),
+                        _searching
+                            ? _labels.results
+                            : _custom?.name ?? _labels.folder(_folder),
                         style: theme.textTheme.headlineMedium,
                       ),
                       if (selected != null)
@@ -505,6 +492,9 @@ class _InboxScreenState extends State<InboxScreen> {
                                     choice.id,
                                     _folder,
                                     keepQuery: true,
+                                    custom: choice.id == _accountId
+                                        ? _custom
+                                        : null,
                                   ),
                                 ),
                               ),

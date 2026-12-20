@@ -5139,6 +5139,7 @@ dependencies = [
  "common",
  "crypto-key",
  "db",
+ "db-read",
  "flutter_rust_bridge",
  "jiff 0.2.46",
  "label-colors",
@@ -5152,6 +5153,7 @@ dependencies = [
  "service-api",
  "tempfile",
  "tokio",
+ "types",
  "url",
 ]
 

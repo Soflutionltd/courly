@@ -5,12 +5,12 @@
 
 use std::path::Path;
 
-use db::db::ReadConn;
-use db::db::queries_extra::{
-    get_all_accounts_sync, get_threads_scoped, get_unread_counts_by_folder,
-    get_unread_counts_by_folder_and_account,
+use db_read::db::ReadConn;
+use db_read::db::queries_extra::{
+    get_all_accounts_sync, get_outbox_message_count, get_snoozed_threads, get_starred_threads,
+    get_threads_scoped, get_unread_counts_by_folder, get_unread_counts_by_folder_and_account,
 };
-use db::db::types::AccountScope;
+use db_read::db::types::{AccountScope, DbThread};
 
 /// One account as the phone lists it.
 pub struct AccountSummary {
@@ -27,34 +27,97 @@ pub struct AccountSummary {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MailFolder {
     Inbox,
+    Outbox,
     Sent,
+    Drafts,
     Archive,
+    Starred,
+    Snoozed,
     Trash,
     Spam,
+    AllMail,
 }
 
 impl MailFolder {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 10] = [
         Self::Inbox,
+        Self::Outbox,
         Self::Sent,
+        Self::Drafts,
         Self::Archive,
+        Self::Starred,
+        Self::Snoozed,
         Self::Trash,
         Self::Spam,
+        Self::AllMail,
     ];
 
     /// The folder's id in the database, the same on every provider.
     fn id(self) -> &'static str {
         match self {
             Self::Inbox => "INBOX",
+            Self::Outbox => "OUTBOX",
             Self::Sent => "SENT",
+            Self::Drafts => "DRAFT",
             Self::Archive => "archive",
+            Self::Starred => "STARRED",
+            Self::Snoozed => "SNOOZED",
             Self::Trash => "TRASH",
             Self::Spam => "SPAM",
+            Self::AllMail => "all-mail",
         }
     }
 }
 
-/// How many unread conversations a folder holds.
+/// A server folder id is unique only within its account.
+pub struct AccountFolder {
+    pub account_id: String,
+    pub id: String,
+    pub parent_id: Option<String>,
+    pub name: String,
+    pub unread: u32,
+}
+
+pub fn account_folders(data_dir: String) -> Result<Vec<AccountFolder>, String> {
+    let conn = open(&data_dir)?;
+    let mut statement = conn
+        .prepare(
+            "SELECT f.account_id, f.id, f.parent_id, f.name,
+            (SELECT COUNT(*) FROM thread_folders tf JOIN threads t
+                ON t.account_id = tf.account_id AND t.id = tf.thread_id
+             WHERE tf.account_id=f.account_id AND tf.folder_id=f.id
+                AND t.is_read=0 AND t.namespace_kind IS NULL AND t.is_chat_thread=0)
+         FROM folders f WHERE f.visible=1 AND COALESCE(f.right_read,1)=1
+         ORDER BY f.account_id, f.sort_order, f.name COLLATE NOCASE",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(AccountFolder {
+                account_id: row.get(0)?,
+                id: row.get(1)?,
+                parent_id: row.get(2)?,
+                name: row.get(3)?,
+                unread: row.get(4)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    let mut folders = Vec::new();
+    for row in rows {
+        let folder = row.map_err(|error| error.to_string())?;
+        if !MailFolder::ALL
+            .iter()
+            .any(|system| system.id() == folder.id)
+            && !types::outbox::is_outbox_name(&folder.name)
+            && !db_read::db::folder_roles::is_message_state_label_id(&folder.id)
+        {
+            folders.push(folder);
+        }
+    }
+    Ok(folders)
+}
+
+/// Counts for the sidebar, including the total number of pending messages.
 pub struct FolderUnread {
     /// The account the folder belongs to, or `None` for the inbox of every
     /// account together.
@@ -132,16 +195,31 @@ pub fn unread_counts(data_dir: String) -> Result<Vec<FolderUnread>, String> {
                 })
             })
             .collect();
-    counts.extend(
-        get_unread_counts_by_folder(&conn, &AccountScope::All)?
-            .into_iter()
-            .filter(|count| count.folder_id == MailFolder::Inbox.id())
-            .map(|count| FolderUnread {
-                folder: MailFolder::Inbox,
+    for count in get_unread_counts_by_folder(&conn, &AccountScope::All)? {
+        if let Some(folder) = folder_of(&count.folder_id) {
+            counts.push(FolderUnread {
+                folder,
                 account_id: None,
                 unread: unread_of(count.unread_count.as_i64()),
-            }),
-    );
+            });
+        }
+    }
+    for account_id in std::iter::once(None).chain(
+        get_all_accounts_sync(&conn)?
+            .into_iter()
+            .map(|account| Some(account.id)),
+    ) {
+        let scope = account_id
+            .clone()
+            .map_or(AccountScope::All, AccountScope::Single);
+        if let Some(total) = get_outbox_message_count(&conn, &scope)? {
+            counts.push(FolderUnread {
+                folder: MailFolder::Outbox,
+                account_id,
+                unread: unread_of(total),
+            });
+        }
+    }
     counts.retain(|count| count.unread > 0);
     Ok(counts)
 }
@@ -221,14 +299,43 @@ pub fn folder_threads(
         Some(id) => AccountScope::Single(id),
         None => AccountScope::All,
     };
+    let reader = ReadConn::from_raw(&conn);
+    let limit = Some(i64::from(limit));
+    let threads = match folder {
+        MailFolder::Snoozed => get_snoozed_threads(&reader, &scope, limit, Some(0))?,
+        MailFolder::Starred => get_starred_threads(&reader, &scope, limit, Some(0))?,
+        MailFolder::AllMail => get_threads_scoped(&reader, &scope, None, limit, Some(0))?,
+        _ => get_threads_scoped(&reader, &scope, Some(folder.id()), limit, Some(0))?,
+    };
+    Ok(summaries(threads))
+}
+
+pub fn account_folder_threads(
+    data_dir: String,
+    account_id: String,
+    folder_id: String,
+    limit: u32,
+) -> Result<Vec<ThreadSummary>, String> {
+    let conn = open(&data_dir)?;
+    let allowed: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM folders WHERE account_id=?1 AND id=?2 AND visible=1 AND COALESCE(right_read,1)=1)",
+        (&account_id, &folder_id), |row| row.get(0),
+    ).map_err(|error| error.to_string())?;
+    if !allowed {
+        return Err("folder_unavailable".into());
+    }
     let threads = get_threads_scoped(
         &ReadConn::from_raw(&conn),
-        &scope,
-        Some(folder.id()),
+        &AccountScope::Single(account_id),
+        Some(&folder_id),
         Some(i64::from(limit)),
         Some(0),
     )?;
-    Ok(threads
+    Ok(summaries(threads))
+}
+
+fn summaries(threads: Vec<DbThread>) -> Vec<ThreadSummary> {
+    threads
         .into_iter()
         .map(|thread| ThreadSummary {
             sender: thread
@@ -246,7 +353,7 @@ pub fn folder_threads(
             has_attachments: thread.has_attachments,
             is_pinned: thread.is_pinned,
         })
-        .collect())
+        .collect()
 }
 
 #[cfg(test)]
@@ -287,6 +394,59 @@ mod tests {
         assert_eq!(matches[0].snippet, "Older");
         assert!(search(None, "jp@pi.invalid").is_empty());
         assert!(search(Some("b"), "jp@pi").is_empty());
+    }
+
+    #[test]
+    fn folders_keep_provider_ids_and_outbox_scoped_to_each_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_string_lossy().into_owned();
+        super::super::database::open_courly_database(path.clone()).unwrap();
+        let conn = rusqlite::Connection::open(dir.path().join(db::db::DB_FILE_NAME)).unwrap();
+        conn.execute_batch("INSERT INTO accounts(id,email) VALUES ('a','a@example.org'),('b','b@example.org');
+            INSERT INTO folders(account_id,id,name,parent_id) VALUES
+            ('a','root','Work',NULL),('a','leaf','Invoices','root'),('b','leaf','Invoices',NULL),
+            ('a','queue','Boîte d’envoi',NULL),('b','queue','Other',NULL),('a','DRAFT','Drafts',NULL);
+            INSERT INTO threads(account_id,id,subject,is_snoozed,is_starred) VALUES ('a','same','First',1,0),('b','same','Second',0,1);
+            INSERT INTO thread_folders(account_id,thread_id,folder_id) VALUES
+            ('a','same','leaf'),('b','same','leaf'),('a','same','queue'),('b','same','queue'),('a','same','DRAFT');").unwrap();
+        assert_eq!(list_accounts(path.clone()).unwrap().len(), 2);
+        let folders = account_folders(path.clone()).unwrap();
+        assert_eq!(folders.len(), 4);
+        assert!(
+            folders
+                .iter()
+                .any(|folder| folder.parent_id.as_deref() == Some("root") && folder.unread == 1)
+        );
+        for (account, subject) in [("a", "First"), ("b", "Second")] {
+            let hits =
+                account_folder_threads(path.clone(), account.into(), "leaf".into(), 10).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].subject, subject);
+        }
+        for (folder, subject) in [
+            (MailFolder::Outbox, "First"),
+            (MailFolder::Drafts, "First"),
+            (MailFolder::Snoozed, "First"),
+            (MailFolder::Starred, "Second"),
+        ] {
+            let hits = folder_threads(path.clone(), None, folder, 10).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].subject, subject);
+        }
+        assert!(
+            folder_threads(path.clone(), Some("b".into()), MailFolder::Outbox, 10)
+                .unwrap()
+                .is_empty()
+        );
+        conn.execute("UPDATE folders SET right_read=0 WHERE account_id='a'", [])
+            .unwrap();
+        assert!(account_folder_threads(path.clone(), "a".into(), "leaf".into(), 10).is_err());
+        assert!(
+            folder_threads(path.clone(), None, MailFolder::Outbox, 10)
+                .unwrap()
+                .is_empty()
+        );
+        unread_counts(path).unwrap();
     }
 
     #[test]
