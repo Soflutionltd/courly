@@ -2,6 +2,8 @@ import { createServer } from 'node:http';
 import { createHash, randomUUID, timingSafeEqual, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { graphRenewal } from './graph.mjs';
+import { prepare, scheduler } from './monitor.mjs';
 import { credentials } from './apns.mjs';
 
 const minute = 60000;
@@ -41,6 +43,12 @@ function registry(directory, now, cipher) {
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error('Invalid registry');
     for (const [id, device] of Object.entries(saved)) {
       device.token = cipher.open(device.token);
+      if (device.sealed) {
+        const saved = JSON.parse(cipher.open(device.sealed));
+        if (saved.id !== id) throw new Error('Invalid monitor binding');
+        device.monitors = saved.monitors;
+        delete device.sealed;
+      }
       if (!Array.isArray(device.subscriptions) || !device.subscriptions.every(hex)) throw new Error('Invalid subscriptions');
       if (!hex(id) || !valid(device) || !Number.isSafeInteger(device.expires)) throw new Error('Invalid device state');
       devices.set(id, device);
@@ -52,7 +60,11 @@ function registry(directory, now, cipher) {
     else next.delete(id);
     for (const [key, entry] of next) if (entry.expires <= now()) next.delete(key);
     const temporary = path + '.' + randomUUID();
-    writeFileSync(temporary, JSON.stringify(Object.fromEntries(Array.from(next, ([key, value]) => [key, { ...value, token: cipher.seal(value.token) }]))), { mode: 0o600, flag: 'wx', flush: true });
+    writeFileSync(temporary, JSON.stringify(Object.fromEntries(Array.from(next, ([key, value]) => {
+      const { monitors, ...record } = value;
+      if (monitors) record.sealed = cipher.seal(JSON.stringify({ id: key, monitors }));
+      return [key, { ...record, token: cipher.seal(value.token) }];
+    }))), { mode: 0o600, flag: 'wx', flush: true });
     renameSync(temporary, path);
     devices.clear();
     for (const [key, entry] of next) devices.set(key, entry);
@@ -98,12 +110,17 @@ async function body(request, max) {
 // Graph expands me to users/{id} and may omit the subscribed inbox folder.
 const message = /^\/?(me|users\/[^/?#]+)\/(?:mailFolders\('inbox'\)\/)?messages(?:\/([^/?#]+))?$/i;
 
-export function relay(directory, send, now, buildHash, cipher) {
+export function relay(directory, send, now, buildHash, cipher, services = {}) {
   if (!hex(buildHash)) throw new Error('Missing private build fingerprint');
   const { devices, update, prune } = registry(directory, now, cipher);
   const register = limit(120, now), events = limit(1200, now), pushes = limit(600, now);
   const quotas = new Map(), seen = new Map(), pending = new Map();
   const cooldowns = new Map();
+
+  const tick = scheduler({ devices, update, now, send, renew: graphRenewal(now), ...services });
+  const start = () => tick().catch(() => console.error('Monitor update failed'));
+  const checks = setInterval(start, 10000).unref();
+  if (devices.size) void start();
 
   async function notify(event) {
     if (event?.changeType !== 'created' || !hex(event.clientState) || typeof event.resource !== 'string') return;
@@ -113,8 +130,9 @@ export function relay(directory, send, now, buildHash, cipher) {
     const id = digest(event.clientState);
     const device = devices.get(id);
     if (!device?.enabled || device.expires <= now()) return;
-    if (typeof event.subscriptionId !== 'string' || !device.subscriptions.includes(digest(event.subscriptionId))) return;
-    const key = digest(JSON.stringify([id, match[1].toLowerCase(), item]));
+    if (typeof event.subscriptionId !== 'string' || (!device.subscriptions.includes(digest(event.subscriptionId)) &&
+        !device.monitors?.some(row => row.subscription === event.subscriptionId))) return;
+    const key = digest(JSON.stringify([id, event.subscriptionId, match[1].toLowerCase(), item]));
     if (seen.get(key) > now()) return;
     if (pending.has(key)) return pending.get(key);
     const blockedUntil = cooldowns.get(id) ?? 0;
@@ -159,8 +177,14 @@ export function relay(directory, send, now, buildHash, cipher) {
       const build = request.headers['x-courly-build'];
       if (!hex(build) || !timingSafeEqual(Buffer.from(digest(build)), Buffer.from(buildHash))) return reply(403);
     }
-    const payload = await body(request, registration ? 2048 : 262144);
+    const extended = request.headers['x-courly-registration'] === '2';
+    const payload = await body(request, registration && !extended ? 2048 : 262144);
     if (registration) {
+      if (hex(payload?.unsubscribe)) {
+        const id = digest(payload.unsubscribe);
+        if (devices.has(id)) update(id);
+        return reply(204);
+      }
       if (!valid(payload) || !hex(payload.secret)) return reply(400, 'Invalid device');
       const id = digest(payload.secret);
       if (!Array.isArray(payload.subscriptions) || payload.subscriptions.length > 100 ||
@@ -169,6 +193,26 @@ export function relay(directory, send, now, buildHash, cipher) {
       if (!devices.has(id) && devices.size) return reply(409);
       const subscriptions = payload.subscriptions.map(digest);
       const { token, sound, enabled } = payload;
+      const previous = devices.get(id);
+      if (payload.accounts !== undefined) {
+        let monitors;
+        try {
+          monitors = prepare(payload.accounts, previous?.monitors, now());
+          for (const { account } of monitors) {
+            if (account.kind === 'graph' && account.state !== payload.secret) return reply(400);
+          }
+        } catch { return reply(400, 'Invalid accounts'); }
+        const active = enabled && (monitors.length || subscriptions.length);
+        update(id, active ? { token, sound, enabled, subscriptions, monitors,
+          expires: now() + (monitors.length ? 30 * 86400000 : lifetime) } : null);
+        const count = monitors.filter(row => row.success && !row.failures).length;
+        response.setHeader('X-Courly-Active', String(count + subscriptions.length));
+        response.setHeader('X-Courly-Pending', String(monitors.filter(row => !row.success && !row.failures).length));
+        reply(204);
+        void start();
+        return;
+      }
+      if (previous?.monitors?.length && enabled) return reply(409);
       update(id, enabled ? { token, sound, enabled, subscriptions, expires: now() + lifetime } : null);
       return reply(204);
     }
@@ -193,7 +237,7 @@ export function relay(directory, send, now, buildHash, cipher) {
     for (const [id, until] of cooldowns) if (until <= now()) cooldowns.delete(id);
     try { prune(); } catch { console.error('Device expiry cleanup failed'); }
   }, minute).unref();
-  server.once('close', () => clearInterval(timer));
+  server.once('close', () => { clearInterval(timer); clearInterval(checks); });
   return server;
 }
 
