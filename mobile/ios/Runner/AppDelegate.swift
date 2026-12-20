@@ -7,6 +7,9 @@ import NaturalLanguage
 import Security
 import Translation
 import UIKit
+import PhotosUI
+import VisionKit
+import UniformTypeIdentifiers
 import UserNotifications
 
 @main
@@ -36,6 +39,7 @@ import UserNotifications
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    AttachmentPicker.register(with: engineBridge.applicationRegistrar.messenger())
     EmailPicker.register(with: engineBridge.applicationRegistrar.messenger())
     MailChime.register(with: engineBridge.applicationRegistrar.messenger(), push: push)
     MailTranslator.register(with: engineBridge.applicationRegistrar.messenger())
@@ -61,6 +65,15 @@ private final class EmailPicker: NSObject, CNContactPickerDelegate, UIAdaptivePr
               result(granted || handler.authorized)
             }
           }
+        }
+      case "thumbnail":
+        guard let email = call.arguments as? String, handler.authorized else { result(nil); return }
+        handler.queue.async {
+          let matches = try? CNContactStore().unifiedContacts(
+            matching: CNContact.predicateForContacts(matchingEmailAddress: email),
+            keysToFetch: [CNContactThumbnailImageDataKey as CNKeyDescriptor])
+          let photo = matches?.first?.thumbnailImageData
+          DispatchQueue.main.async { result(photo.map { FlutterStandardTypedData(bytes: $0) }) }
         }
       case "suggestEmails":
         guard let query = call.arguments as? String, !query.isEmpty else {
@@ -549,5 +562,157 @@ private final class NoPushRedirect: NSObject, URLSessionTaskDelegate {
                   newRequest request: URLRequest,
                   completionHandler: @escaping (URLRequest?) -> Void) {
     completionHandler(nil)
+  }
+}
+
+private final class AttachmentPicker: NSObject, UIDocumentPickerDelegate, PHPickerViewControllerDelegate,
+    UIImagePickerControllerDelegate, UINavigationControllerDelegate, VNDocumentCameraViewControllerDelegate,
+    UIAdaptivePresentationControllerDelegate {
+  private var pending: FlutterResult?
+  private var remaining = 0
+
+  static func register(with messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "courly/attachments", binaryMessenger: messenger)
+    let handler = AttachmentPicker()
+    channel.setMethodCallHandler { call, reply in
+      guard let budget = call.arguments as? Int, budget > 0 else {
+        reply(FlutterError(code: "size", message: nil, details: nil))
+        return
+      }
+      handler.open(call.method, budget: budget, reply: reply)
+    }
+  }
+
+  private func open(_ action: String, budget: Int, reply: @escaping FlutterResult) {
+    guard pending == nil, let presenter = UIApplication.shared.connectedScenes
+      .compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive })?
+      .windows.first(where: { $0.isKeyWindow })?.rootViewController,
+      presenter.presentedViewController == nil else {
+      reply(FlutterError(code: "busy", message: nil, details: nil))
+      return
+    }
+    let controller: UIViewController
+    switch action {
+    case "file":
+      let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: false)
+      picker.delegate = self
+      controller = picker
+    case "photo":
+      var config = PHPickerConfiguration()
+      config.filter = .images
+      let picker = PHPickerViewController(configuration: config)
+      picker.delegate = self
+      controller = picker
+    case "camera" where UIImagePickerController.isSourceTypeAvailable(.camera):
+      let picker = UIImagePickerController()
+      picker.sourceType = .camera
+      picker.delegate = self
+      controller = picker
+    case "scan" where VNDocumentCameraViewController.isSupported:
+      let scanner = VNDocumentCameraViewController()
+      scanner.delegate = self
+      controller = scanner
+    default:
+      reply(FlutterError(code: "unavailable", message: nil, details: nil))
+      return
+    }
+    remaining = min(budget, 20 * 1024 * 1024)
+    pending = reply
+    controller.presentationController?.delegate = self
+    presenter.present(controller, animated: true)
+  }
+
+  private func finish(_ value: Any?) {
+    let reply = pending
+    pending = nil
+    reply?(value)
+  }
+
+  private func fail(_ code: String = "read") {
+    finish(FlutterError(code: code, message: nil, details: nil))
+  }
+
+  private func deliver(_ bytes: Data?, name: String, type: UTType) {
+    guard let bytes else { fail(); return }
+    guard bytes.count <= remaining else { fail("size"); return }
+    let safe = name.components(separatedBy: CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\\""))).joined(separator: "_")
+    finish(["filename": safe, "mime": type.preferredMIMEType ?? "application/octet-stream",
+            "bytes": FlutterStandardTypedData(bytes: bytes)])
+  }
+
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { finish(nil) }
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(nil) }
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    guard let url = urls.first else { finish(nil); return }
+    let limit = remaining
+    DispatchQueue.global(qos: .userInitiated).async {
+      let scoped = url.startAccessingSecurityScopedResource()
+      defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+      var content: Data?
+      NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: nil) { file in
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return }
+        defer { try? handle.close() }
+        do {
+          var buffer = Data()
+          while buffer.count <= limit {
+            guard let part = try handle.read(upToCount: min(262144, limit + 1 - buffer.count)),
+                  !part.isEmpty else { break }
+            buffer.append(part)
+          }
+          content = buffer
+        } catch { content = nil }
+      }
+      let bytes = content
+      DispatchQueue.main.async {
+        self.deliver(bytes, name: url.lastPathComponent, type: UTType(filenameExtension: url.pathExtension) ?? .data)
+      }
+    }
+  }
+
+  func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    picker.dismiss(animated: true)
+    guard let provider = results.first?.itemProvider else { finish(nil); return }
+    guard let type = provider.registeredTypeIdentifiers.compactMap({ UTType($0) }).first(where: { $0.conforms(to: .image) }) else { fail(); return }
+    let name = "Photo." + (type.preferredFilenameExtension ?? "img")
+    provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { bytes, _ in
+      DispatchQueue.main.async { self.deliver(bytes, name: name, type: type) }
+    }
+  }
+
+  func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+    picker.dismiss(animated: true)
+    finish(nil)
+  }
+
+  func imagePickerController(_ picker: UIImagePickerController,
+                             didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+    picker.dismiss(animated: true)
+    let photo = info[.originalImage] as? UIImage
+    deliver(photo?.jpegData(compressionQuality: 0.88), name: "Photo.jpg", type: .jpeg)
+  }
+
+  func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
+    controller.dismiss(animated: true)
+    finish(nil)
+  }
+
+  func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) {
+    controller.dismiss(animated: true)
+    fail()
+  }
+
+  func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
+    controller.dismiss(animated: true)
+    let pdf = UIGraphicsPDFRenderer(bounds: .zero).pdfData { context in
+      for index in 0..<scan.pageCount {
+        autoreleasepool {
+          let image = scan.imageOfPage(at: index)
+          let bounds = CGRect(origin: .zero, size: image.size)
+          context.beginPage(withBounds: bounds, pageInfo: [:])
+          image.draw(in: bounds)
+        }
+      }
+    }
+    deliver(pdf, name: "Scan.pdf", type: .pdf)
   }
 }

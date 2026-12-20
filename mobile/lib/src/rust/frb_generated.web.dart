@@ -118,6 +118,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FolderUnread> dco_decode_list_folder_unread(dynamic raw);
 
   @protected
+  List<LocalAttachment> dco_decode_list_local_attachment(dynamic raw);
+
+  @protected
   List<MailboxContact> dco_decode_list_mailbox_contact(dynamic raw);
 
   @protected
@@ -128,6 +131,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ThreadSummary> dco_decode_list_thread_summary(dynamic raw);
+
+  @protected
+  LocalAttachment dco_decode_local_attachment(dynamic raw);
 
   @protected
   MailFolder dco_decode_mail_folder(dynamic raw);
@@ -158,6 +164,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReplySource? dco_decode_opt_box_autoadd_reply_source(dynamic raw);
+
+  @protected
+  List<LocalAttachment>? dco_decode_opt_list_local_attachment(dynamic raw);
 
   @protected
   OutgoingMail dco_decode_outgoing_mail(dynamic raw);
@@ -291,6 +300,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<LocalAttachment> sse_decode_list_local_attachment(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MailboxContact> sse_decode_list_mailbox_contact(
     SseDeserializer deserializer,
   );
@@ -305,6 +319,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ThreadSummary> sse_decode_list_thread_summary(
     SseDeserializer deserializer,
   );
+
+  @protected
+  LocalAttachment sse_decode_local_attachment(SseDeserializer deserializer);
 
   @protected
   MailFolder sse_decode_mail_folder(SseDeserializer deserializer);
@@ -341,6 +358,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ReplySource? sse_decode_opt_box_autoadd_reply_source(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<LocalAttachment>? sse_decode_opt_list_local_attachment(
     SseDeserializer deserializer,
   );
 
@@ -507,6 +529,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_local_attachment(
+    List<LocalAttachment> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_mailbox_contact(
     List<MailboxContact> self,
     SseSerializer serializer,
@@ -527,6 +555,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_thread_summary(
     List<ThreadSummary> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_local_attachment(
+    LocalAttachment self,
     SseSerializer serializer,
   );
 
@@ -578,6 +612,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_reply_source(
     ReplySource? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_local_attachment(
+    List<LocalAttachment>? self,
     SseSerializer serializer,
   );
 

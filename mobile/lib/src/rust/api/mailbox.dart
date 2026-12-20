@@ -189,6 +189,7 @@ class ThreadSummary {
 
   /// The latest sender's name, else their address.
   final String sender;
+  final String? senderAddress;
 
   /// When the latest message arrived, in milliseconds since the epoch.
   final PlatformInt64? dateMs;
@@ -203,6 +204,7 @@ class ThreadSummary {
     required this.subject,
     required this.snippet,
     required this.sender,
+    this.senderAddress,
     this.dateMs,
     required this.isRead,
     required this.hasAttachments,
@@ -217,6 +219,7 @@ class ThreadSummary {
       subject.hashCode ^
       snippet.hashCode ^
       sender.hashCode ^
+      senderAddress.hashCode ^
       dateMs.hashCode ^
       isRead.hashCode ^
       hasAttachments.hashCode ^
@@ -233,6 +236,7 @@ class ThreadSummary {
           subject == other.subject &&
           snippet == other.snippet &&
           sender == other.sender &&
+          senderAddress == other.senderAddress &&
           dateMs == other.dateMs &&
           isRead == other.isRead &&
           hasAttachments == other.hasAttachments &&

@@ -1,1 +1,3 @@
-"NSContactsUsageDescription" = "Courly utilise les noms et adresses e-mail de vos contacts pour suggérer des destinataires pendant la saisie. La recherche se fait sur cet appareil.";
+"NSContactsUsageDescription" = "Courly utilise les contacts de cet appareil pour suggérer des destinataires et afficher la photo des expéditeurs.";
+
+"NSCameraUsageDescription" = "Courly utilise l’appareil photo pour joindre des photos et numériser des documents dans votre message.";

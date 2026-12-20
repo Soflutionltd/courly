@@ -11,8 +11,10 @@
 		<string>en</string>
 		<string>fr</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Courly uses the camera to attach photos and scan documents into your message.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>Courly uses contact names and email addresses to suggest recipients as you type. Suggestions are matched on this device.</string>
+	<string>Courly uses your contacts on this device to suggest recipients and show sender photos.</string>
 	<key>CFBundleDisplayName</key>
 	<string>Courly</string>
 	<key>ITSAppUsesNonExemptEncryption</key>

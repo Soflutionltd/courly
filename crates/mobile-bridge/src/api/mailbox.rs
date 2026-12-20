@@ -135,6 +135,7 @@ pub struct ThreadSummary {
     pub snippet: String,
     /// The latest sender's name, else their address.
     pub sender: String,
+    pub sender_address: Option<String>,
     /// When the latest message arrived, in milliseconds since the epoch.
     pub date_ms: Option<i64>,
     pub is_read: bool,
@@ -268,7 +269,7 @@ pub fn search_mail(
                 CASE WHEN m.rowid IS NULL THEN t.snippet ELSE m.snippet END,
                 COALESCE(m.date, t.last_message_at), t.is_read, t.has_attachments, t.is_pinned,
                 CASE WHEN m.from_address LIKE ?2 ESCAPE '!' THEN m.from_address
-                     ELSE COALESCE(NULLIF(m.from_name, ''), m.from_address) END, m.id
+                     ELSE COALESCE(NULLIF(m.from_name, ''), m.from_address) END, m.id, m.from_address
              FROM threads t
              LEFT JOIN messages m ON m.rowid = (
                 SELECT candidate.rowid FROM messages candidate
@@ -294,6 +295,7 @@ pub fn search_mail(
             |row| {
                 Ok(ThreadSummary {
                     matched_message_id: row.get(9)?,
+                    sender_address: row.get(10)?,
                     id: row.get(0)?,
                     account_id: row.get(1)?,
                     subject: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
@@ -382,6 +384,7 @@ fn indexed_search(
                 )
                 .map_err(|e| e.to_string())?;
             let address = address.or(hit.from_address).unwrap_or_default();
+            let sender_address = Some(address.clone());
             let sender = if holds_match(&address, &words) {
                 address
             } else {
@@ -410,6 +413,7 @@ fn indexed_search(
                 id: hit.thread_id,
                 account_id: hit.account_id,
                 matched_message_id: hit.match_message_id,
+                sender_address,
                 sender,
                 subject,
                 snippet,
@@ -474,6 +478,7 @@ fn summaries(threads: Vec<DbThread>) -> Vec<ThreadSummary> {
     threads
         .into_iter()
         .map(|thread| ThreadSummary {
+            sender_address: thread.from_address.clone(),
             sender: thread
                 .from_name
                 .filter(|name| !name.trim().is_empty())

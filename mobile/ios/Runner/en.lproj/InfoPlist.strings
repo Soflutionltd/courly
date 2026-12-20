@@ -1,1 +1,3 @@
-"NSContactsUsageDescription" = "Courly uses contact names and email addresses to suggest recipients as you type. Suggestions are matched on this device.";
+"NSContactsUsageDescription" = "Courly uses your contacts on this device to suggest recipients and show sender photos.";
+
+"NSCameraUsageDescription" = "Courly uses the camera to attach photos and scan documents into your message.";

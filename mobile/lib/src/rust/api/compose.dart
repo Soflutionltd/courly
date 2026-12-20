@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account_email`, `append_signature`, `build_quote`, `escape`, `load_original`, `quote_date`, `reply_recipients`, `reply_subject`, `signature_enabled`, `stage_inline_images`, `strip_one_mark`
+// These functions are ignored because they are not marked as `pub`: `account_email`, `append_signature`, `build_quote`, `escape`, `load_original`, `quote_date`, `reply_recipients`, `reply_subject`, `signature_enabled`, `stage_file`, `stage_inline_images`, `strip_one_mark`, `validate_files`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Original`, `Quote`
 
 /// Fill a compose screen: empty for a new message, addressed and quoted for
@@ -75,6 +75,30 @@ class ComposeDraft {
 /// What the compose screen is writing.
 enum ComposeMode { new_, reply, replyAll }
 
+class LocalAttachment {
+  final String filename;
+  final String mime;
+  final Uint8List bytes;
+
+  const LocalAttachment({
+    required this.filename,
+    required this.mime,
+    required this.bytes,
+  });
+
+  @override
+  int get hashCode => filename.hashCode ^ mime.hashCode ^ bytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LocalAttachment &&
+          runtimeType == other.runtimeType &&
+          filename == other.filename &&
+          mime == other.mime &&
+          bytes == other.bytes;
+}
+
 /// A mail ready to leave.
 class OutgoingMail {
   final ComposeMode mode;
@@ -84,6 +108,7 @@ class OutgoingMail {
   final List<String> bcc;
   final String subject;
   final String bodyText;
+  final List<LocalAttachment>? files;
 
   /// Set for a reply.
   final ReplySource? replySource;
@@ -96,6 +121,7 @@ class OutgoingMail {
     required this.bcc,
     required this.subject,
     required this.bodyText,
+    this.files,
     this.replySource,
   });
 
@@ -108,6 +134,7 @@ class OutgoingMail {
       bcc.hashCode ^
       subject.hashCode ^
       bodyText.hashCode ^
+      files.hashCode ^
       replySource.hashCode;
 
   @override
@@ -122,6 +149,7 @@ class OutgoingMail {
           bcc == other.bcc &&
           subject == other.subject &&
           bodyText == other.bodyText &&
+          files == other.files &&
           replySource == other.replySource;
 }
 

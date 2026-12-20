@@ -53,6 +53,12 @@ pub struct ComposeDraft {
     pub quote_preview_html: String,
 }
 
+pub struct LocalAttachment {
+    pub filename: String,
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
 /// A mail ready to leave.
 pub struct OutgoingMail {
     pub mode: ComposeMode,
@@ -62,6 +68,7 @@ pub struct OutgoingMail {
     pub bcc: Vec<String>,
     pub subject: String,
     pub body_text: String,
+    pub files: Option<Vec<LocalAttachment>>,
     /// Set for a reply.
     pub reply_source: Option<ReplySource>,
 }
@@ -597,7 +604,13 @@ pub fn send_mail(data_dir: String, mail: OutgoingMail) -> Result<(), String> {
         }
     };
 
-    let attachments = stage_inline_images(dir, send_id, &images)?;
+    let files = mail.files.unwrap_or_default();
+    validate_files(&files)?;
+    let mut attachments = stage_inline_images(dir, send_id, &images)?;
+    for file in files {
+        let index = attachments.len();
+        attachments.push(stage_file(dir, send_id, index, file)?);
+    }
     let request = SendWireRequest {
         send_id,
         from_account_id: mail.account_id,
@@ -628,6 +641,52 @@ pub fn send_mail(data_dir: String, mail: OutgoingMail) -> Result<(), String> {
         return Err("the engine refused the mail".to_owned());
     }
     Ok(())
+}
+
+fn validate_files(files: &[LocalAttachment]) -> Result<(), String> {
+    let mut remaining = 20 * 1024 * 1024usize;
+    for file in files {
+        remaining = remaining
+            .checked_sub(file.bytes.len())
+            .ok_or("attachments too large")?;
+        if file.filename.trim().is_empty()
+            || file.filename.contains(['/', '\\', '"'])
+            || file.filename.chars().any(char::is_control)
+            || !file.mime.split_once('/').is_some_and(|(kind, subtype)| {
+                [kind, subtype].iter().all(|part| {
+                    !part.is_empty()
+                        && part
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || b".+-_".contains(&byte))
+                })
+            })
+        {
+            return Err("invalid attachment metadata".into());
+        }
+    }
+    Ok(())
+}
+
+fn stage_file(
+    dir: &Path,
+    send_id: PlanId,
+    index: usize,
+    file: LocalAttachment,
+) -> Result<SendWireAttachment, String> {
+    let staging = dir.join("staging").join(send_id.to_string());
+    std::fs::create_dir_all(&staging).map_err(|error| error.to_string())?;
+    let relative_path = format!("{index}.bin");
+    std::fs::write(staging.join(&relative_path), &file.bytes).map_err(|error| error.to_string())?;
+    Ok(SendWireAttachment {
+        source: SendAttachmentSource::StagingFile {
+            relative_path,
+            content_hash: *rtsk::blob_hash::BlobHash::hash(&file.bytes).as_bytes(),
+        },
+        size: file.bytes.len() as u64,
+        mime: file.mime,
+        filename: file.filename,
+        content_id: None,
+    })
 }
 
 /// Write each quoted inline image where the engine takes attachments from,
@@ -668,6 +727,35 @@ fn stage_inline_images(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn documents_are_separate_from_signature_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = PlanId::new_v7();
+        let mut files = [LocalAttachment {
+            filename: "Notes.pdf".into(),
+            mime: "application/pdf".into(),
+            bytes: b"%PDF-1.7".to_vec(),
+        }];
+        validate_files(&files).unwrap();
+        files[0].filename = "x\r\nBcc: other".into();
+        assert!(validate_files(&files).is_err());
+        files[0].filename = "Notes.pdf".into();
+        let [file] = files;
+        let attachment = stage_file(dir.path(), id, 1, file).unwrap();
+        assert!(attachment.content_id.is_none());
+        assert_eq!(attachment.filename, "Notes.pdf");
+        assert_eq!(
+            std::fs::read(
+                dir.path()
+                    .join("staging")
+                    .join(id.to_string())
+                    .join("1.bin")
+            )
+            .unwrap(),
+            b"%PDF-1.7"
+        );
+    }
 
     fn message(from: &str, to: &str, cc: Option<&str>) -> ThreadDetailMessage {
         ThreadDetailMessage {

@@ -1451,6 +1451,20 @@ impl SseDecode for Vec<crate::api::mailbox::FolderUnread> {
     }
 }
 
+impl SseDecode for Vec<crate::api::compose::LocalAttachment> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::compose::LocalAttachment>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::contacts::MailboxContact> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1500,6 +1514,20 @@ impl SseDecode for Vec<crate::api::mailbox::ThreadSummary> {
             ));
         }
         return ans_;
+    }
+}
+
+impl SseDecode for crate::api::compose::LocalAttachment {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_filename = <String>::sse_decode(deserializer);
+        let mut var_mime = <String>::sse_decode(deserializer);
+        let mut var_bytes = <Vec<u8>>::sse_decode(deserializer);
+        return crate::api::compose::LocalAttachment {
+            filename: var_filename,
+            mime: var_mime,
+            bytes: var_bytes,
+        };
     }
 }
 
@@ -1643,6 +1671,19 @@ impl SseDecode for Option<crate::api::compose::ReplySource> {
     }
 }
 
+impl SseDecode for Option<Vec<crate::api::compose::LocalAttachment>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<Vec<crate::api::compose::LocalAttachment>>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for crate::api::compose::OutgoingMail {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1653,6 +1694,8 @@ impl SseDecode for crate::api::compose::OutgoingMail {
         let mut var_bcc = <Vec<String>>::sse_decode(deserializer);
         let mut var_subject = <String>::sse_decode(deserializer);
         let mut var_bodyText = <String>::sse_decode(deserializer);
+        let mut var_files =
+            <Option<Vec<crate::api::compose::LocalAttachment>>>::sse_decode(deserializer);
         let mut var_replySource =
             <Option<crate::api::compose::ReplySource>>::sse_decode(deserializer);
         return crate::api::compose::OutgoingMail {
@@ -1663,6 +1706,7 @@ impl SseDecode for crate::api::compose::OutgoingMail {
             bcc: var_bcc,
             subject: var_subject,
             body_text: var_bodyText,
+            files: var_files,
             reply_source: var_replySource,
         };
     }
@@ -1715,6 +1759,7 @@ impl SseDecode for crate::api::mailbox::ThreadSummary {
         let mut var_subject = <String>::sse_decode(deserializer);
         let mut var_snippet = <String>::sse_decode(deserializer);
         let mut var_sender = <String>::sse_decode(deserializer);
+        let mut var_senderAddress = <Option<String>>::sse_decode(deserializer);
         let mut var_dateMs = <Option<i64>>::sse_decode(deserializer);
         let mut var_isRead = <bool>::sse_decode(deserializer);
         let mut var_hasAttachments = <bool>::sse_decode(deserializer);
@@ -1726,6 +1771,7 @@ impl SseDecode for crate::api::mailbox::ThreadSummary {
             subject: var_subject,
             snippet: var_snippet,
             sender: var_sender,
+            sender_address: var_senderAddress,
             date_ms: var_dateMs,
             is_read: var_isRead,
             has_attachments: var_hasAttachments,
@@ -2187,6 +2233,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::accounts::ImapServers>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::compose::LocalAttachment {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.filename.into_into_dart().into_dart(),
+            self.mime.into_into_dart().into_dart(),
+            self.bytes.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::compose::LocalAttachment
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::compose::LocalAttachment>
+    for crate::api::compose::LocalAttachment
+{
+    fn into_into_dart(self) -> crate::api::compose::LocalAttachment {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::mailbox::MailFolder {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -2296,6 +2364,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::compose::OutgoingMail {
             self.bcc.into_into_dart().into_dart(),
             self.subject.into_into_dart().into_dart(),
             self.body_text.into_into_dart().into_dart(),
+            self.files.into_into_dart().into_dart(),
             self.reply_source.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -2367,6 +2436,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::mailbox::ThreadSummary {
             self.subject.into_into_dart().into_dart(),
             self.snippet.into_into_dart().into_dart(),
             self.sender.into_into_dart().into_dart(),
+            self.sender_address.into_into_dart().into_dart(),
             self.date_ms.into_into_dart().into_dart(),
             self.is_read.into_into_dart().into_dart(),
             self.has_attachments.into_into_dart().into_dart(),
@@ -2634,6 +2704,16 @@ impl SseEncode for Vec<crate::api::mailbox::FolderUnread> {
     }
 }
 
+impl SseEncode for Vec<crate::api::compose::LocalAttachment> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::compose::LocalAttachment>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::contacts::MailboxContact> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2671,6 +2751,15 @@ impl SseEncode for Vec<crate::api::mailbox::ThreadSummary> {
         for item in self {
             <crate::api::mailbox::ThreadSummary>::sse_encode(item, serializer);
         }
+    }
+}
+
+impl SseEncode for crate::api::compose::LocalAttachment {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.filename, serializer);
+        <String>::sse_encode(self.mime, serializer);
+        <Vec<u8>>::sse_encode(self.bytes, serializer);
     }
 }
 
@@ -2789,6 +2878,16 @@ impl SseEncode for Option<crate::api::compose::ReplySource> {
     }
 }
 
+impl SseEncode for Option<Vec<crate::api::compose::LocalAttachment>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Vec<crate::api::compose::LocalAttachment>>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for crate::api::compose::OutgoingMail {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2799,6 +2898,7 @@ impl SseEncode for crate::api::compose::OutgoingMail {
         <Vec<String>>::sse_encode(self.bcc, serializer);
         <String>::sse_encode(self.subject, serializer);
         <String>::sse_encode(self.body_text, serializer);
+        <Option<Vec<crate::api::compose::LocalAttachment>>>::sse_encode(self.files, serializer);
         <Option<crate::api::compose::ReplySource>>::sse_encode(self.reply_source, serializer);
     }
 }
@@ -2847,6 +2947,7 @@ impl SseEncode for crate::api::mailbox::ThreadSummary {
         <String>::sse_encode(self.subject, serializer);
         <String>::sse_encode(self.snippet, serializer);
         <String>::sse_encode(self.sender, serializer);
+        <Option<String>>::sse_encode(self.sender_address, serializer);
         <Option<i64>>::sse_encode(self.date_ms, serializer);
         <bool>::sse_encode(self.is_read, serializer);
         <bool>::sse_encode(self.has_attachments, serializer);

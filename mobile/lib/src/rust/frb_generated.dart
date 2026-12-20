@@ -1560,6 +1560,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<LocalAttachment> dco_decode_list_local_attachment(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_local_attachment).toList();
+  }
+
+  @protected
   List<MailboxContact> dco_decode_list_mailbox_contact(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_mailbox_contact).toList();
@@ -1581,6 +1587,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<ThreadSummary> dco_decode_list_thread_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_thread_summary).toList();
+  }
+
+  @protected
+  LocalAttachment dco_decode_local_attachment(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return LocalAttachment(
+      filename: dco_decode_String(arr[0]),
+      mime: dco_decode_String(arr[1]),
+      bytes: dco_decode_list_prim_u_8_strict(arr[2]),
+    );
   }
 
   @protected
@@ -1669,11 +1688,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<LocalAttachment>? dco_decode_opt_list_local_attachment(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_list_local_attachment(raw);
+  }
+
+  @protected
   OutgoingMail dco_decode_outgoing_mail(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return OutgoingMail(
       mode: dco_decode_compose_mode(arr[0]),
       accountId: dco_decode_String(arr[1]),
@@ -1682,7 +1707,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       bcc: dco_decode_list_String(arr[4]),
       subject: dco_decode_String(arr[5]),
       bodyText: dco_decode_String(arr[6]),
-      replySource: dco_decode_opt_box_autoadd_reply_source(arr[7]),
+      files: dco_decode_opt_list_local_attachment(arr[7]),
+      replySource: dco_decode_opt_box_autoadd_reply_source(arr[8]),
     );
   }
 
@@ -1720,8 +1746,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ThreadSummary dco_decode_thread_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return ThreadSummary(
       matchedMessageId: dco_decode_opt_String(arr[0]),
       id: dco_decode_String(arr[1]),
@@ -1729,10 +1755,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       subject: dco_decode_String(arr[3]),
       snippet: dco_decode_String(arr[4]),
       sender: dco_decode_String(arr[5]),
-      dateMs: dco_decode_opt_box_autoadd_i_64(arr[6]),
-      isRead: dco_decode_bool(arr[7]),
-      hasAttachments: dco_decode_bool(arr[8]),
-      isPinned: dco_decode_bool(arr[9]),
+      senderAddress: dco_decode_opt_String(arr[6]),
+      dateMs: dco_decode_opt_box_autoadd_i_64(arr[7]),
+      isRead: dco_decode_bool(arr[8]),
+      hasAttachments: dco_decode_bool(arr[9]),
+      isPinned: dco_decode_bool(arr[10]),
     );
   }
 
@@ -2105,6 +2132,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<LocalAttachment> sse_decode_list_local_attachment(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <LocalAttachment>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_local_attachment(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<MailboxContact> sse_decode_list_mailbox_contact(
     SseDeserializer deserializer,
   ) {
@@ -2149,6 +2190,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ans_.add(sse_decode_thread_summary(deserializer));
     }
     return ans_;
+  }
+
+  @protected
+  LocalAttachment sse_decode_local_attachment(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_filename = sse_decode_String(deserializer);
+    var var_mime = sse_decode_String(deserializer);
+    var var_bytes = sse_decode_list_prim_u_8_strict(deserializer);
+    return LocalAttachment(
+      filename: var_filename,
+      mime: var_mime,
+      bytes: var_bytes,
+    );
   }
 
   @protected
@@ -2277,6 +2331,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<LocalAttachment>? sse_decode_opt_list_local_attachment(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_list_local_attachment(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   OutgoingMail sse_decode_outgoing_mail(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_mode = sse_decode_compose_mode(deserializer);
@@ -2286,6 +2353,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_bcc = sse_decode_list_String(deserializer);
     var var_subject = sse_decode_String(deserializer);
     var var_bodyText = sse_decode_String(deserializer);
+    var var_files = sse_decode_opt_list_local_attachment(deserializer);
     var var_replySource = sse_decode_opt_box_autoadd_reply_source(deserializer);
     return OutgoingMail(
       mode: var_mode,
@@ -2295,6 +2363,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       bcc: var_bcc,
       subject: var_subject,
       bodyText: var_bodyText,
+      files: var_files,
       replySource: var_replySource,
     );
   }
@@ -2338,6 +2407,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_subject = sse_decode_String(deserializer);
     var var_snippet = sse_decode_String(deserializer);
     var var_sender = sse_decode_String(deserializer);
+    var var_senderAddress = sse_decode_opt_String(deserializer);
     var var_dateMs = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_isRead = sse_decode_bool(deserializer);
     var var_hasAttachments = sse_decode_bool(deserializer);
@@ -2349,6 +2419,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       subject: var_subject,
       snippet: var_snippet,
       sender: var_sender,
+      senderAddress: var_senderAddress,
       dateMs: var_dateMs,
       isRead: var_isRead,
       hasAttachments: var_hasAttachments,
@@ -2664,6 +2735,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_local_attachment(
+    List<LocalAttachment> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_local_attachment(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_mailbox_contact(
     List<MailboxContact> self,
     SseSerializer serializer,
@@ -2707,6 +2790,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     for (final item in self) {
       sse_encode_thread_summary(item, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_local_attachment(
+    LocalAttachment self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.filename, serializer);
+    sse_encode_String(self.mime, serializer);
+    sse_encode_list_prim_u_8_strict(self.bytes, serializer);
   }
 
   @protected
@@ -2825,6 +2919,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_list_local_attachment(
+    List<LocalAttachment>? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_list_local_attachment(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_outgoing_mail(OutgoingMail self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_compose_mode(self.mode, serializer);
@@ -2834,6 +2941,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_String(self.bcc, serializer);
     sse_encode_String(self.subject, serializer);
     sse_encode_String(self.bodyText, serializer);
+    sse_encode_opt_list_local_attachment(self.files, serializer);
     sse_encode_opt_box_autoadd_reply_source(self.replySource, serializer);
   }
 
@@ -2868,6 +2976,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.subject, serializer);
     sse_encode_String(self.snippet, serializer);
     sse_encode_String(self.sender, serializer);
+    sse_encode_opt_String(self.senderAddress, serializer);
     sse_encode_opt_box_autoadd_i_64(self.dateMs, serializer);
     sse_encode_bool(self.isRead, serializer);
     sse_encode_bool(self.hasAttachments, serializer);
