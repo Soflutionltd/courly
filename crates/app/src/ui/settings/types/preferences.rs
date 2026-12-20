@@ -162,6 +162,8 @@ pub struct PreferencesState {
     pub sync_status_bar: bool,
     pub auto_update: bool,
     pub keep_running: bool,
+    #[cfg(target_os = "macos")]
+    pub show_menu_bar_icon: bool,
     pub block_remote_images: bool,
     pub phishing_detection: bool,
     pub phishing_sensitivity: String,

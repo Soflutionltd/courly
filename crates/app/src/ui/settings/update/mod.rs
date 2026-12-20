@@ -1131,6 +1131,13 @@ impl Settings {
                     prefs.auto_update = v;
                 }
             }
+            #[cfg(target_os = "macos")]
+            SettingsMessage::ToggleMenuBarIcon(visible) => {
+                self.show_menu_bar_icon = visible;
+                if let Some(prefs) = &mut self.editing_preferences {
+                    prefs.show_menu_bar_icon = visible;
+                }
+            }
             SettingsMessage::ToggleKeepRunning(v) => {
                 self.keep_running = v;
                 if let Some(ref mut prefs) = self.editing_preferences {

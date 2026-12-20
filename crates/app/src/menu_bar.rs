@@ -108,6 +108,31 @@ type ProfileRow = (usize, String);
 const REOPEN: &str = "courly-status-reopen";
 const WRITE: &str = "courly-status-compose";
 
+const SHOW_ICON: &str = "CourlyShowMenuBarIcon";
+
+/// The native menu is installed before the service returns its preferences.
+/// Load this Mac-only choice early so a hidden icon never flashes at startup.
+pub(crate) fn show_icon() -> bool {
+    use objc2_foundation::{NSString, NSUserDefaults};
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let key = NSString::from_str(SHOW_ICON);
+    defaults.objectForKey(&key).is_none() || defaults.boolForKey(&key)
+}
+
+pub(crate) fn save_show_icon(visible: bool) {
+    use objc2_foundation::{NSString, NSUserDefaults};
+    NSUserDefaults::standardUserDefaults().setBool_forKey(visible, &NSString::from_str(SHOW_ICON));
+}
+
+fn sync_status_item<T>(item: &mut Option<T>, visible: bool, create: impl FnOnce() -> Option<T>) {
+    if !visible {
+        // Dropping MailStatus removes the native item and its unread counter.
+        *item = None;
+    } else if item.is_none() {
+        *item = create();
+    }
+}
+
 struct MailStatus {
     item: objc2::rc::Retained<objc2_app_kit::NSStatusItem>,
     _menu: Menu,
@@ -877,7 +902,7 @@ impl ReadyApp {
         let (menu, entries) = build(&profiles);
         menu.init_for_nsapp();
         self.menu_bar = Some(MenuBar {
-            status: MailStatus::new(),
+            status: None,
             _menu: menu,
             entries,
             profiles,
@@ -904,6 +929,13 @@ impl ReadyApp {
 
     /// Bring every item's enabled, checked and label state up to date.
     pub(crate) fn refresh_menu_bar(&mut self) {
+        if let Some(bar) = &mut self.menu_bar {
+            sync_status_item(
+                &mut bar.status,
+                self.settings.show_menu_bar_icon,
+                MailStatus::new,
+            );
+        }
         let Some(bar) = &self.menu_bar else {
             return;
         };
@@ -1201,6 +1233,20 @@ fn folder_command(action: MenuAction, folder: SelectedFolder) -> Option<FolderCo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_item_follows_visibility_without_recreating_it_on_every_refresh() {
+        let mut item = None;
+        sync_status_item(&mut item, false, || panic!("hidden at startup"));
+        assert!(item.is_none());
+        sync_status_item(&mut item, true, || Some(1));
+        sync_status_item(&mut item, true, || panic!("already visible"));
+        assert_eq!(item, Some(1));
+        sync_status_item(&mut item, false, || panic!("hiding"));
+        assert!(item.is_none());
+        sync_status_item(&mut item, true, || Some(2));
+        assert_eq!(item, Some(2));
+    }
 
     #[test]
     fn every_shortcut_parses() {

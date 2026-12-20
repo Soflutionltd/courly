@@ -475,6 +475,8 @@ pub struct Settings {
     pub sync_status_bar: bool,
     pub auto_update: bool,
     pub keep_running: bool,
+    #[cfg(target_os = "macos")]
+    pub show_menu_bar_icon: bool,
     /// Outcome of the last "Check for updates" press, shown in its row.
     pub update_check_note: Option<String>,
     pub block_remote_images: bool,
@@ -812,6 +814,11 @@ impl Settings {
     /// Called on explicit save or when closing with intent to keep changes.
     pub fn commit_preferences(&mut self) {
         if let Some(prefs) = self.editing_preferences.take() {
+            // This per-Mac choice alone must not trigger a service settings write.
+            #[cfg(target_os = "macos")]
+            if let Some(stored) = &mut self.persisted_preferences {
+                stored.show_menu_bar_icon = prefs.show_menu_bar_icon;
+            }
             self.committed_preferences = prefs.clone();
             self.apply_preferences(&prefs);
         }
@@ -891,6 +898,8 @@ impl Settings {
             sync_status_bar: self.sync_status_bar,
             auto_update: self.auto_update,
             keep_running: self.keep_running,
+            #[cfg(target_os = "macos")]
+            show_menu_bar_icon: self.show_menu_bar_icon,
             block_remote_images: self.block_remote_images,
             phishing_detection: self.phishing_detection,
             phishing_sensitivity: self.phishing_sensitivity.clone(),
@@ -934,6 +943,10 @@ impl Settings {
         self.sync_status_bar = prefs.sync_status_bar;
         self.auto_update = prefs.auto_update;
         self.keep_running = prefs.keep_running;
+        #[cfg(target_os = "macos")]
+        {
+            self.show_menu_bar_icon = prefs.show_menu_bar_icon;
+        }
         self.block_remote_images = prefs.block_remote_images;
         crate::ui::mail_body::set_remote_content_allowed(!prefs.block_remote_images);
         self.phishing_detection = prefs.phishing_detection;
@@ -974,6 +987,8 @@ impl Settings {
 
 impl Default for Settings {
     fn default() -> Self {
+        #[cfg(target_os = "macos")]
+        let show_menu_bar_icon = crate::menu_bar::show_icon();
         let initial_preferences = PreferencesState {
             selected_theme: None,
             theme: "Light".into(),
@@ -985,6 +1000,8 @@ impl Default for Settings {
             sync_status_bar: true,
             auto_update: false,
             keep_running: true,
+            #[cfg(target_os = "macos")]
+            show_menu_bar_icon,
             block_remote_images: false,
             phishing_detection: true,
             phishing_sensitivity: "Default".into(),
@@ -1038,6 +1055,8 @@ impl Default for Settings {
             sync_status_bar: true,
             auto_update: false,
             keep_running: true,
+            #[cfg(target_os = "macos")]
+            show_menu_bar_icon,
             update_check_note: None,
             block_remote_images: false,
             phishing_detection: true,
@@ -1340,6 +1359,32 @@ mod tests {
                 email_zoom_factor(expected)
             );
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn previewing_menu_bar_icon_is_reversible_and_independent_of_mail_delivery() {
+        use crate::component::Component;
+        let mut settings = Settings::default();
+        let initial = settings.show_menu_bar_icon;
+        let running = settings.keep_running;
+        let notifications = settings.notifications_enabled;
+        settings.begin_editing();
+        let _ = settings.update(SettingsMessage::ToggleMenuBarIcon(!initial));
+        assert_eq!(settings.show_menu_bar_icon, !initial);
+        assert_eq!(
+            settings
+                .editing_preferences
+                .as_ref()
+                .expect("editing")
+                .show_menu_bar_icon,
+            !initial
+        );
+        assert_eq!(settings.committed_preferences.show_menu_bar_icon, initial);
+        assert_eq!(settings.keep_running, running);
+        assert_eq!(settings.notifications_enabled, notifications);
+        settings.discard_preferences();
+        assert_eq!(settings.show_menu_bar_icon, initial);
     }
 
     #[test]

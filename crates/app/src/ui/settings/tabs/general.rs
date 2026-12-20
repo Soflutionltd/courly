@@ -79,6 +79,13 @@ pub(super) fn appearance_section(state: &Settings) -> iced::Element<'_, Settings
                 SettingsMessage::ScaleDragged,
                 Some(SettingsMessage::ScaleReleased),
             ),
+            #[cfg(target_os = "macos")]
+            toggle_row(
+                tr(t!("settings.general.show_menu_bar_icon")),
+                t!("settings.general.show_menu_bar_icon_description"),
+                state.show_menu_bar_icon,
+                SettingsMessage::ToggleMenuBarIcon,
+            ),
         ],
     )
 }

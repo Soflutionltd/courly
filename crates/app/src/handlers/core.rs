@@ -1428,7 +1428,14 @@ impl ReadyApp {
                 | SettingsMessage::SignaturePage(ui::settings::SignatureCommand::Account(_))
         );
         let extension_change = matches!(msg, SettingsMessage::Extension(_));
+        #[cfg(target_os = "macos")]
+        let previous_icon = self.settings.show_menu_bar_icon;
         let (task, event) = self.settings.update(msg);
+        // Cmd+Q can bypass panel close. Persist both toggles and cancellation here.
+        #[cfg(target_os = "macos")]
+        if self.settings.show_menu_bar_icon != previous_icon {
+            crate::menu_bar::save_show_icon(self.settings.show_menu_bar_icon);
+        }
         if extension_change {
             return self.commit_extensions(self.settings.extensions.clone());
         }

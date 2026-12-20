@@ -1052,6 +1052,13 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 62 => state.settings.set_theme("Dark".into()),
                 63 => {
                     state.settings.active_tab = crate::ui::settings::Tab::Appearance;
+                    #[cfg(target_os = "macos")]
+                    {
+                        state.settings.begin_editing();
+                        let _ = state.settings.update(
+                            crate::ui::settings::SettingsMessage::ToggleMenuBarIcon(true),
+                        );
+                    }
                     state.settings.open_select = Some(crate::ui::settings::SelectField::Theme);
                 }
                 64 => {
@@ -1061,6 +1068,13 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                             .update(crate::ui::settings::SettingsMessage::ThemeChanged(
                                 "Light".into(),
                             ));
+                    #[cfg(target_os = "macos")]
+                    {
+                        let _ = state.settings.update(
+                            crate::ui::settings::SettingsMessage::ToggleMenuBarIcon(false),
+                        );
+                        assert!(!state.settings.show_menu_bar_icon);
+                    }
                     assert_eq!(state.settings.theme, "Light");
                     assert!(state.settings.open_select.is_none());
                 }

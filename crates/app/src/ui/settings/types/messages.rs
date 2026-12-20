@@ -42,6 +42,8 @@ pub enum SettingsMessage {
     ToggleSyncStatusBar(bool),
     ToggleAutoUpdate(bool),
     ToggleKeepRunning(bool),
+    #[cfg(target_os = "macos")]
+    ToggleMenuBarIcon(bool),
     ToggleBlockRemoteImages(bool),
     TogglePhishingDetection(bool),
     PhishingSensitivityChanged(String),
