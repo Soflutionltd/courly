@@ -178,7 +178,7 @@ fn build_quote(
         .join("\n");
     Ok(Quote {
         html: format!(
-            "<hr style=\"display:inline-block;width:98%\" tabindex=\"-1\">\
+            "<hr style=\"display:block;width:100%;height:0;border:0;border-top:1px solid #b8c2ce;margin:16px 0\" tabindex=\"-1\">\
              <div id=\"divRplyFwdMsg\" dir=\"ltr\">\
              <font face=\"Calibri, sans-serif\" style=\"font-size:11pt\" color=\"#000000\">\
              {header_html}</font><div>&nbsp;</div></div><div>{body_html}</div>"
@@ -705,6 +705,9 @@ mod tests {
         ]);
         let quote =
             build_quote(&message("boss@x.com", "me@x.com", None), &images, 60).expect("quote");
+        assert_eq!(quote.html.matches("<hr").count(), 1);
+        assert!(quote.html.starts_with("<hr "));
+        assert!(quote.text.starts_with("________________________________\n"));
         assert!(quote.html.contains("<b>De :</b> Sender &lt;boss@x.com&gt;"));
         assert!(
             quote

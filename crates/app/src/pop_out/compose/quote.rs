@@ -155,7 +155,7 @@ impl HtmlBlock {
             .collect::<Vec<_>>()
             .join("<br>");
         let html = format!(
-            "<hr style=\"display:inline-block;width:98%\" tabindex=\"-1\">\
+            "<hr style=\"display:block;width:100%;height:0;border:0;border-top:1px solid #b8c2ce;margin:16px 0\" tabindex=\"-1\">\
              <div id=\"divRplyFwdMsg\" dir=\"ltr\">\
              <font face=\"Calibri, sans-serif\" style=\"font-size:11pt\" color=\"#000000\">\
              {header_html}</font><div>&nbsp;</div></div>\

@@ -469,7 +469,18 @@ class _MessageCardState extends State<_MessageCard> {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: open
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(
+                    alpha: theme.brightness == Brightness.dark ? 0.26 : 0.09,
+                  ),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ]
+            : const [],
         border: Border.all(color: theme.colorScheme.outline, width: 0.6),
       ),
       child: Column(
