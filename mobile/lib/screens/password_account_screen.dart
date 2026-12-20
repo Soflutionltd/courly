@@ -1,4 +1,5 @@
 import 'package:courly_mobile/src/rust/api/accounts.dart';
+import 'package:courly_mobile/widgets/account_field.dart';
 import 'package:courly_mobile/widgets/glass.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -107,7 +108,12 @@ class _PasswordAccountScreenState extends State<PasswordAccountScreen> {
       mode: LaunchMode.externalApplication,
     );
     if (!opened && mounted) {
-      setState(() => _error = 'La page Google n\'a pas pu s\'ouvrir : $url');
+      final fr = usesFrenchAccountLabels(context);
+      setState(
+        () => _error = fr
+            ? 'La page Google n\'a pas pu s\'ouvrir : $url'
+            : 'Could not open the Google page: $url',
+      );
     }
   }
 
@@ -130,31 +136,44 @@ class _PasswordAccountScreenState extends State<PasswordAccountScreen> {
         return;
       }
       setState(() => _error = _failureText(outcome));
-    } catch (error) {
+    } catch (_) {
       if (!mounted) return;
-      setState(() => _error = 'Le compte n\'a pas pu être ajouté : $error');
+      final fr = usesFrenchAccountLabels(context);
+      setState(
+        () => _error = fr
+            ? 'Le compte n\'a pas pu être ajouté.'
+            : 'Could not add the account.',
+      );
     } finally {
       if (mounted) setState(() => _isWorking = false);
     }
   }
 
   String _failureText(AddPasswordResult outcome) {
-    final detail = outcome.detail.isEmpty ? '' : '\n${outcome.detail}';
+    final fr = usesFrenchAccountLabels(context);
     return switch (outcome.failure) {
       AddFailure.wrongPassword =>
         _isGmail
-            ? 'Google a refusé ce mot de passe. Utilisez un mot de passe '
-                  'd\'application, pas celui de votre compte Google.$detail'
-            : 'Le serveur a refusé l\'adresse ou le mot de passe.$detail',
+            ? fr
+                  ? 'Google a refusé ce mot de passe. Utilisez un mot de passe d\'application, pas celui de votre compte Google.'
+                  : 'Google rejected this password. Use an app password instead of your Google account password.'
+            : fr
+            ? 'Le serveur a refusé l\'adresse ou le mot de passe.'
+            : 'The server rejected the email address or password.',
       AddFailure.unreachable =>
-        'Le serveur ne répond pas. Vérifiez les réglages du serveur ou '
-            'votre connexion.$detail',
-      AddFailure.other || null => 'Le compte n\'a pas pu être ajouté.$detail',
+        fr
+            ? 'Le serveur ne répond pas. Vérifiez les réglages du serveur ou votre connexion.'
+            : 'The server is not responding. Check your server settings or connection.',
+      AddFailure.other || null =>
+        fr
+            ? 'Le compte n\'a pas pu être ajouté.'
+            : 'Could not add the account.',
     };
   }
 
   @override
   Widget build(BuildContext context) {
+    final fr = usesFrenchAccountLabels(context);
     final theme = Theme.of(context);
     final isManual = widget.discovered.method == SignInMethod.manual;
     return GlassPage(
@@ -162,7 +181,7 @@ class _PasswordAccountScreenState extends State<PasswordAccountScreen> {
       leading: GlassIconButton(
         symbol: 'chevron.left',
         icon: LucideIcons.chevronLeft,
-        label: 'Retour',
+        label: fr ? 'Retour' : 'Back',
         onPressed: () => Navigator.of(context).maybePop(),
       ),
       body: SafeArea(
@@ -177,23 +196,26 @@ class _PasswordAccountScreenState extends State<PasswordAccountScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Mot de passe d\'application Google',
+                        fr
+                            ? 'Mot de passe d\'application Google'
+                            : 'Google app password',
                         style: theme.textTheme.titleMedium,
                       ),
                       const SizedBox(height: 8),
-                      const Text(
-                        'Gmail demande un mot de passe d\'application, et non '
-                        'celui de votre compte. La validation en deux étapes '
-                        'doit être activée sur votre compte Google. Créez-en '
-                        'un, puis collez-le ci-dessous.',
+                      Text(
+                        fr
+                            ? 'Gmail demande un mot de passe d\'application, et non celui de votre compte. La validation en deux étapes doit être activée sur votre compte Google. Créez-en un, puis collez-le ci-dessous.'
+                            : 'Gmail requires an app password instead of your account password. Enable two-step verification on your Google account, then create an app password and paste it below.',
                       ),
                       const SizedBox(height: 12),
                       OutlinedButton.icon(
                         key: const Key('open-app-passwords'),
                         onPressed: _openAppPasswords,
                         icon: const Icon(LucideIcons.externalLink, size: 18),
-                        label: const Text(
-                          'Créer un mot de passe d\'application',
+                        label: Text(
+                          fr
+                              ? 'Créer un mot de passe d\'application'
+                              : 'Create an app password',
                         ),
                       ),
                     ],
@@ -211,12 +233,23 @@ class _PasswordAccountScreenState extends State<PasswordAccountScreen> {
               autocorrect: false,
               enableSuggestions: false,
               autofillHints: const [AutofillHints.password],
-              decoration: InputDecoration(
+              decoration: accountFieldDecoration(
+                context,
                 labelText: _isGmail
-                    ? 'Mot de passe d\'application'
-                    : 'Mot de passe',
+                    ? fr
+                          ? 'Mot de passe d\'application'
+                          : 'App password'
+                    : fr
+                    ? 'Mot de passe'
+                    : 'Password',
                 suffixIcon: IconButton(
-                  tooltip: _isPasswordHidden ? 'Afficher' : 'Masquer',
+                  tooltip: _isPasswordHidden
+                      ? fr
+                            ? 'Afficher'
+                            : 'Show'
+                      : fr
+                      ? 'Masquer'
+                      : 'Hide',
                   icon: Icon(
                     _isPasswordHidden ? LucideIcons.eye : LucideIcons.eyeOff,
                   ),
@@ -229,16 +262,17 @@ class _PasswordAccountScreenState extends State<PasswordAccountScreen> {
             ExpansionTile(
               initiallyExpanded: isManual,
               tilePadding: EdgeInsets.zero,
-              title: const Text('Réglages du serveur'),
+              title: Text(fr ? 'Réglages du serveur' : 'Server settings'),
               subtitle: isManual
-                  ? const Text(
-                      'Courly n\'a pas trouvé ce serveur : '
-                      'saisissez ses réglages.',
+                  ? Text(
+                      fr
+                          ? 'Courly n\'a pas trouvé ce serveur : saisissez ses réglages.'
+                          : 'Courly could not find this server. Enter its settings manually.',
                     )
                   : null,
               children: [
                 _ServerFields(
-                  label: 'Réception (IMAP)',
+                  label: fr ? 'Réception (IMAP)' : 'Incoming (IMAP)',
                   host: _imapHost,
                   port: _imapPort,
                   security: _imapSecurity,
@@ -248,7 +282,7 @@ class _PasswordAccountScreenState extends State<PasswordAccountScreen> {
                 ),
                 const SizedBox(height: 16),
                 _ServerFields(
-                  label: 'Envoi (SMTP)',
+                  label: fr ? 'Envoi (SMTP)' : 'Outgoing (SMTP)',
                   host: _smtpHost,
                   port: _smtpPort,
                   security: _smtpSecurity,
@@ -261,7 +295,10 @@ class _PasswordAccountScreenState extends State<PasswordAccountScreen> {
                   controller: _username,
                   enabled: !_isWorking,
                   autocorrect: false,
-                  decoration: const InputDecoration(labelText: 'Identifiant'),
+                  decoration: accountFieldDecoration(
+                    context,
+                    labelText: fr ? 'Identifiant' : 'Username',
+                  ),
                 ),
                 const SizedBox(height: 8),
               ],
@@ -283,7 +320,7 @@ class _PasswordAccountScreenState extends State<PasswordAccountScreen> {
                       dimension: 20,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Text('Ajouter un compte'),
+                  : Text(fr ? 'Ajouter un compte' : 'Add account'),
             ),
           ],
         ),
@@ -319,6 +356,7 @@ class _ServerFields extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final fr = usesFrenchAccountLabels(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -329,7 +367,10 @@ class _ServerFields extends StatelessWidget {
           enabled: enabled,
           autocorrect: false,
           keyboardType: TextInputType.url,
-          decoration: const InputDecoration(labelText: 'Serveur'),
+          decoration: accountFieldDecoration(
+            context,
+            labelText: fr ? 'Serveur' : 'Server',
+          ),
         ),
         const SizedBox(height: 8),
         Row(
@@ -340,14 +381,17 @@ class _ServerFields extends StatelessWidget {
                 controller: port,
                 enabled: enabled,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Port'),
+                decoration: accountFieldDecoration(context, labelText: 'Port'),
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: DropdownButtonFormField<String>(
                 initialValue: security,
-                decoration: const InputDecoration(labelText: 'Sécurité'),
+                decoration: accountFieldDecoration(
+                  context,
+                  labelText: fr ? 'Sécurité' : 'Security',
+                ),
                 items: [
                   for (final value in securities)
                     DropdownMenuItem(

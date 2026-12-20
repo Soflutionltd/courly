@@ -1,6 +1,7 @@
 import 'package:courly_mobile/screens/password_account_screen.dart';
 import 'package:courly_mobile/src/rust/api/accounts.dart';
 import 'package:courly_mobile/src/rust/api/microsoft.dart';
+import 'package:courly_mobile/widgets/account_field.dart';
 import 'package:courly_mobile/widgets/glass.dart';
 import 'package:cupertino_ui/cupertino_ui.dart'
     show
@@ -16,6 +17,7 @@ import 'package:material_ui/material_ui.dart';
 /// account, or cancel.
 /// Resolves to `true` once an account was added, so the caller reloads.
 Future<bool?> showAddAccountSheet(BuildContext context) async {
+  final fr = usesFrenchAccountLabels(context);
   final wantsMail = await showCupertinoModalPopup<bool>(
     context: context,
     builder: (sheetContext) => CupertinoActionSheet(
@@ -24,13 +26,15 @@ Future<bool?> showAddAccountSheet(BuildContext context) async {
         CupertinoActionSheetAction(
           key: const Key('sheet-add-mail'),
           onPressed: () => Navigator.of(sheetContext).pop(true),
-          child: const Text('Ajouter un compte de courrier'),
+          child: Text(
+            fr ? 'Ajouter un compte de courrier' : 'Add a mail account',
+          ),
         ),
       ],
       cancelButton: CupertinoActionSheetAction(
         key: const Key('sheet-cancel'),
         onPressed: () => Navigator.of(sheetContext).pop(false),
-        child: const Text('Annuler'),
+        child: Text(fr ? 'Annuler' : 'Cancel'),
       ),
     ),
   );
@@ -117,9 +121,14 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
           );
           if (added == true && mounted) Navigator.of(context).pop(true);
       }
-    } catch (error) {
+    } catch (_) {
       if (!mounted) return;
-      setState(() => _error = 'Impossible de vérifier cette adresse : $error');
+      final fr = usesFrenchAccountLabels(context);
+      setState(
+        () => _error = fr
+            ? 'Impossible de vérifier cette adresse.'
+            : 'Could not verify this address.',
+      );
     } finally {
       if (mounted) setState(() => _isWorking = false);
     }
@@ -145,14 +154,15 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final fr = usesFrenchAccountLabels(context);
     final theme = Theme.of(context);
     return GlassPage(
-      title: 'Ajouter un compte',
+      title: fr ? 'Ajouter un compte' : 'Add account',
       leading: GlassIconButton(
         key: const Key('close-add-account'),
         symbol: 'xmark',
         icon: LucideIcons.x,
-        label: 'Fermer',
+        label: fr ? 'Fermer' : 'Close',
         onPressed: () => Navigator.of(context).pop(false),
       ),
       body: SafeArea(
@@ -160,7 +170,9 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
           padding: const EdgeInsets.all(24),
           children: [
             Text(
-              'Entrez votre adresse de courrier professionnelle ou personnelle.',
+              fr
+                  ? 'Entrez votre adresse de courrier professionnelle ou personnelle.'
+                  : 'Enter your work or personal email address.',
               style: theme.textTheme.bodyLarge,
             ),
             const SizedBox(height: 24),
@@ -173,8 +185,9 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
               keyboardType: TextInputType.emailAddress,
               textInputAction: TextInputAction.go,
               autofillHints: const [AutofillHints.email],
-              decoration: const InputDecoration(
-                labelText: 'Adresse de courrier',
+              decoration: accountFieldDecoration(
+                context,
+                labelText: fr ? 'Adresse de courrier' : 'Email address',
               ),
               onSubmitted: (_) {
                 if (_looksLikeAddress && !_isWorking) _continue();
@@ -205,7 +218,7 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
                       dimension: 20,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Text('Ajouter un compte'),
+                  : Text(fr ? 'Ajouter un compte' : 'Add account'),
             ),
           ],
         ),
