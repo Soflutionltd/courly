@@ -236,12 +236,20 @@ pub fn search_mail(
     if term.is_empty() {
         return Ok(Vec::new());
     }
-    let pattern = format!(
-        "%{}%",
-        term.replace('!', "!!")
-            .replace('%', "!%")
-            .replace('_', "!_")
-    );
+    // Short prefixes and incomplete email addresses must not match quoted
+    // addresses, signatures or attachment extensions buried in previews.
+    let address = term.contains('@');
+    let short = term.chars().count() <= 2;
+    let escaped = term
+        .replace('!', "!!")
+        .replace('%', "!%")
+        .replace('_', "!_");
+    let pattern = if short || address {
+        format!("{escaped}%")
+    } else {
+        format!("%{escaped}%")
+    };
+    let word = format!("% {escaped}%");
     let mut statement = conn
         .prepare(
             "SELECT t.id, t.account_id,
@@ -254,33 +262,39 @@ pub fn search_mail(
              LEFT JOIN messages m ON m.rowid = (
                 SELECT candidate.rowid FROM messages candidate
                 WHERE candidate.account_id=t.account_id AND candidate.thread_id=t.id
-                  AND (candidate.from_name LIKE ?2 ESCAPE '!'
-                    OR candidate.from_address LIKE ?2 ESCAPE '!'
-                    OR candidate.subject LIKE ?2 ESCAPE '!'
-                    OR candidate.snippet LIKE ?2 ESCAPE '!'
-                    OR t.subject LIKE ?2 ESCAPE '!' AND candidate.subject IS NULL)
+                  AND (candidate.from_address LIKE ?2 ESCAPE '!'
+                    OR (NOT ?4 AND (candidate.from_name LIKE ?2 ESCAPE '!'
+                        OR COALESCE(candidate.subject,t.subject) LIKE ?2 ESCAPE '!'
+                        OR (?5 AND (candidate.from_name LIKE ?6 ESCAPE '!'
+                            OR COALESCE(candidate.subject,t.subject) LIKE ?6 ESCAPE '!'))
+                        OR (NOT ?5 AND candidate.snippet LIKE ?2 ESCAPE '!'))))
                 ORDER BY candidate.date DESC LIMIT 1
              )
              WHERE (?1 IS NULL OR t.account_id=?1) AND t.namespace_kind IS NULL AND t.is_chat_thread=0
-               AND (m.rowid IS NOT NULL OR t.subject LIKE ?2 ESCAPE '!' OR t.snippet LIKE ?2 ESCAPE '!')
+               AND (m.rowid IS NOT NULL OR (NOT ?4 AND NOT ?5
+                   AND (t.subject LIKE ?2 ESCAPE '!' OR t.snippet LIKE ?2 ESCAPE '!')
+                   AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.account_id=t.account_id AND x.thread_id=t.id)))
              ORDER BY COALESCE(m.date, t.last_message_at) DESC, t.account_id, t.id LIMIT ?3",
         )
         .map_err(|error| error.to_string())?;
     let rows = statement
-        .query_map(rusqlite::params![account_id, pattern, limit], |row| {
-            Ok(ThreadSummary {
-                matched_message_id: row.get(9)?,
-                id: row.get(0)?,
-                account_id: row.get(1)?,
-                subject: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                snippet: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                date_ms: row.get(4)?,
-                is_read: row.get(5)?,
-                has_attachments: row.get(6)?,
-                is_pinned: row.get(7)?,
-                sender: row.get::<_, Option<String>>(8)?.unwrap_or_default(),
-            })
-        })
+        .query_map(
+            rusqlite::params![account_id, pattern, limit, address, short, word],
+            |row| {
+                Ok(ThreadSummary {
+                    matched_message_id: row.get(9)?,
+                    id: row.get(0)?,
+                    account_id: row.get(1)?,
+                    subject: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    snippet: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    date_ms: row.get(4)?,
+                    is_read: row.get(5)?,
+                    has_attachments: row.get(6)?,
+                    is_pinned: row.get(7)?,
+                    sender: row.get::<_, Option<String>>(8)?.unwrap_or_default(),
+                })
+            },
+        )
         .map_err(|error| error.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())
@@ -386,6 +400,18 @@ mod tests {
             "INSERT INTO messages VALUES ('a','same','Jean','jp@pine.example',0,'Earlier','Older','a0');",
         )
         .expect("older message");
+        conn.execute_batch(
+            "INSERT INTO threads VALUES ('forward','a','Forward','jp@pine.example',10,0,0,0,NULL,0);
+             INSERT INTO messages VALUES ('a','forward','Cam','cam@example.org',10,'Forward','Photo.jpg quoted jp@pine.example','f1'),
+                                         ('a','same','Cam','cam@example.org',11,'Forward','Photo.jpg quoted jp@pine.example','f2');"
+        ).expect("forwarded addresses");
+        for prefix in ["JP", "jp@pi"] {
+            let hits = search(None, prefix);
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].matched_message_id.as_deref(), Some("a0"));
+        }
+        assert_eq!(search(None, "quoted").len(), 2);
+        assert!(search(None, "jp@missing").is_empty());
         let matches = search(None, "JP@pi");
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].sender, "jp@pine.example");
