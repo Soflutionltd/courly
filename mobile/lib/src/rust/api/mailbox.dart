@@ -20,6 +20,19 @@ Future<List<AccountSummary>> listAccounts({required String dataDir}) =>
 Future<List<FolderUnread>> unreadCounts({required String dataDir}) =>
     RustLib.instance.api.crateApiMailboxUnreadCounts(dataDir: dataDir);
 
+/// Search all locally synchronized conversations, independently of inbox pagination.
+Future<List<ThreadSummary>> searchMail({
+  required String dataDir,
+  String? accountId,
+  required String query,
+  required int limit,
+}) => RustLib.instance.api.crateApiMailboxSearchMail(
+  dataDir: dataDir,
+  accountId: accountId,
+  query: query,
+  limit: limit,
+);
+
 /// The newest conversations of a folder: of one account, or of every
 /// account when `account_id` is `None`. The inbox lists pinned ones first.
 Future<List<ThreadSummary>> folderThreads({

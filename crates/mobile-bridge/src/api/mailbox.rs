@@ -143,6 +143,58 @@ pub fn unread_counts(data_dir: String) -> Result<Vec<FolderUnread>, String> {
     Ok(counts)
 }
 
+/// Search all locally synchronized conversations, independently of inbox pagination.
+pub fn search_mail(
+    data_dir: String,
+    account_id: Option<String>,
+    query: String,
+    limit: u32,
+) -> Result<Vec<ThreadSummary>, String> {
+    let conn = open(&data_dir)?;
+    let term = query.trim();
+    if term.is_empty() {
+        return Ok(Vec::new());
+    }
+    let pattern = format!(
+        "%{}%",
+        term.replace('!', "!!")
+            .replace('%', "!%")
+            .replace('_', "!_")
+    );
+    let mut statement = conn
+        .prepare(
+            "SELECT t.id, t.account_id, t.subject, t.snippet, t.last_message_at,
+                t.is_read, t.has_attachments, t.is_pinned,
+                (SELECT COALESCE(NULLIF(m.from_name, ''), m.from_address) FROM messages m
+                 WHERE m.account_id=t.account_id AND m.thread_id=t.id ORDER BY m.date DESC LIMIT 1)
+         FROM threads t
+         WHERE (?1 IS NULL OR t.account_id=?1) AND t.namespace_kind IS NULL AND t.is_chat_thread=0
+           AND (t.subject LIKE ?2 ESCAPE '!' OR t.snippet LIKE ?2 ESCAPE '!' OR EXISTS (
+             SELECT 1 FROM messages m WHERE m.account_id=t.account_id AND m.thread_id=t.id
+               AND (m.from_name LIKE ?2 ESCAPE '!' OR m.from_address LIKE ?2 ESCAPE '!'
+                    OR m.subject LIKE ?2 ESCAPE '!' OR m.snippet LIKE ?2 ESCAPE '!')))
+         ORDER BY t.last_message_at DESC, t.account_id, t.id LIMIT ?3",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map(rusqlite::params![account_id, pattern, limit], |row| {
+            Ok(ThreadSummary {
+                id: row.get(0)?,
+                account_id: row.get(1)?,
+                subject: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                snippet: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                date_ms: row.get(4)?,
+                is_read: row.get(5)?,
+                has_attachments: row.get(6)?,
+                is_pinned: row.get(7)?,
+                sender: row.get::<_, Option<String>>(8)?.unwrap_or_default(),
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
 /// The newest conversations of a folder: of one account, or of every
 /// account when `account_id` is `None`. The inbox lists pinned ones first.
 pub fn folder_threads(
@@ -188,6 +240,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn search_scopes_shared_thread_ids_and_matches_literal_wildcards() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().to_string_lossy().into_owned();
+        let conn = rusqlite::Connection::open(dir.path().join(db::db::DB_FILE_NAME)).expect("open");
+        conn.execute_batch(
+            "CREATE TABLE threads(id, account_id, subject, snippet, last_message_at, is_read,
+                has_attachments, is_pinned, namespace_kind, is_chat_thread);
+             CREATE TABLE messages(account_id, thread_id, from_name, from_address, date, subject, snippet);
+             INSERT INTO threads VALUES ('same','a','Budget',NULL,2,0,0,0,NULL,0),
+                                        ('same','b','Budget',NULL,1,1,0,0,NULL,0);
+             INSERT INTO messages VALUES ('a','same',NULL,'alice@example.com',2,NULL,'100%_!'),
+                                         ('b','same',NULL,'bob@example.com',1,NULL,'10000!');"
+        ).expect("fixture");
+        let search = |account: Option<&str>, term: &str| {
+            search_mail(path.clone(), account.map(str::to_owned), term.into(), 100).expect("search")
+        };
+        assert_eq!(search(None, "budget").len(), 2);
+        assert_eq!(search(Some("a"), "budget")[0].sender, "alice@example.com");
+        assert!(search(Some("b"), "alice").is_empty());
+        assert_eq!(search(None, "100%_!").len(), 1);
+        assert!(search(None, "  ").is_empty());
+    }
+
+    #[test]
     fn a_fresh_device_has_no_account_no_mail_and_no_count() {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().to_string_lossy().into_owned();
@@ -197,6 +273,11 @@ mod tests {
             let threads = folder_threads(path.clone(), None, folder, 50).expect("threads");
             assert!(threads.is_empty(), "{folder:?}");
         }
+        assert!(
+            search_mail(path.clone(), None, "100%_!".into(), 50)
+                .expect("search")
+                .is_empty()
+        );
         assert!(unread_counts(path).expect("counts").is_empty());
     }
 }
