@@ -130,7 +130,7 @@ fn outbox_folders(
     scope: &AccountScope,
 ) -> Result<Vec<(String, String)>, String> {
     let (scope_clause, scope_params) = account_scope_clause(scope, 1);
-    let sql = format!("SELECT t.account_id, t.id, t.name FROM folders t WHERE {scope_clause}");
+    let sql = format!("SELECT t.account_id, t.id, t.name FROM folders t WHERE {scope_clause} AND COALESCE(t.right_read,1)=1");
     let param_refs: Vec<&dyn rusqlite::types::ToSql> =
         scope_params.iter().map(AsRef::as_ref).collect();
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
