@@ -383,15 +383,8 @@ impl ReadyApp {
                 (rtsk::oauth::MICROSOFT_DEFAULT_CLIENT_ID.to_string(), None)
             }
             service_api::CloudStorageProvider::GoogleDrive => {
-                let mut cid = google_client_id.trim().to_string();
-                if cid.is_empty()
-                    && let Some(env_id) = option_env!("COURLY_GOOGLE_CLIENT_ID")
-                        .map(str::to_string)
-                        .or_else(|| std::env::var("COURLY_GOOGLE_CLIENT_ID").ok())
-                        .filter(|s| !s.trim().is_empty())
-                {
-                    cid = env_id.trim().to_string();
-                }
+                let (mut cid, configured_secret) =
+                    crate::ui::add_account::configured_google_client(Some(google_client_id));
                 if cid.is_empty() {
                     let db_cid = self
                         .db
@@ -418,12 +411,7 @@ impl ReadyApp {
                 }
                 let secret = Some(google_client_secret.trim().to_string())
                     .filter(|s| !s.is_empty())
-                    .or_else(|| {
-                        option_env!("COURLY_GOOGLE_CLIENT_SECRET")
-                            .map(str::to_string)
-                            .or_else(|| std::env::var("COURLY_GOOGLE_CLIENT_SECRET").ok())
-                            .filter(|s| !s.trim().is_empty())
-                    });
+                    .or(configured_secret);
                 (cid, secret)
             }
         };

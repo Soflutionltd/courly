@@ -38,17 +38,7 @@ impl AddAccountWizard {
     ) -> Task<AddAccountMessage> {
         let provider_id = oauth_provider.unwrap_or("").to_string();
         let (client_id, desktop_secret) = if provider_id == "google" {
-            let configured_id = option_env!("COURLY_GOOGLE_CLIENT_ID")
-                .map(str::to_owned)
-                .or_else(|| std::env::var("COURLY_GOOGLE_CLIENT_ID").ok());
-            let configured_secret = option_env!("COURLY_GOOGLE_CLIENT_SECRET")
-                .map(str::to_owned)
-                .or_else(|| std::env::var("COURLY_GOOGLE_CLIENT_SECRET").ok());
-            google_desktop_client(
-                oauth_client_id,
-                configured_id.as_deref(),
-                configured_secret.as_deref(),
-            )
+            configured_google_client(oauth_client_id)
         } else {
             let id = oauth_client_id
                 .filter(|id| !id.is_empty())
@@ -674,6 +664,20 @@ pub(super) async fn resolve_or_register_client(
     rtsk::discovery::dyn_registration::register(endpoint, &request).await
 }
 
+pub(crate) fn configured_google_client(saved_id: Option<&str>) -> (String, Option<String>) {
+    let configured_id = option_env!("COURLY_GOOGLE_CLIENT_ID")
+        .map(str::to_owned)
+        .or_else(|| std::env::var("COURLY_GOOGLE_CLIENT_ID").ok());
+    let configured_secret = option_env!("COURLY_GOOGLE_CLIENT_SECRET")
+        .map(str::to_owned)
+        .or_else(|| std::env::var("COURLY_GOOGLE_CLIENT_SECRET").ok());
+    google_desktop_client(
+        saved_id,
+        configured_id.as_deref(),
+        configured_secret.as_deref(),
+    )
+}
+
 fn google_desktop_client(
     saved_id: Option<&str>,
     configured_id: Option<&str>,
@@ -858,7 +862,7 @@ mod tests {
     fn google_desktop_credentials_are_bound_to_the_configured_client() {
         let configured = Some("desktop");
         let secret = Some("fixture");
-        for saved in [None, Some("desktop")] {
+        for saved in [None, Some("desktop"), Some("  "), Some(" desktop ")] {
             let (id, value) = google_desktop_client(saved, configured, secret);
             assert_eq!(id, "desktop");
             assert_eq!(value.as_deref(), secret);
@@ -867,6 +871,11 @@ mod tests {
         assert_eq!(id, "custom");
         assert!(value.is_none());
         assert!(google_desktop_client(None, None, secret).1.is_none());
+        assert!(
+            google_desktop_client(Some("custom"), None, secret)
+                .1
+                .is_none()
+        );
     }
 
     #[test]
