@@ -7,6 +7,8 @@
 		Forward,
 		ImageOff,
 		Mail,
+		Pin,
+		PinOff,
 		Reply,
 		ReplyAll,
 		Trash2,
@@ -34,6 +36,8 @@
 		onback,
 		onerror,
 		onanswer,
+		pinned,
+		onpin,
 		onarchive,
 		ondelete,
 		onunread,
@@ -47,6 +51,8 @@
 		onback: () => void;
 		onerror: (error: unknown) => void;
 		onanswer: (kind: AnswerKind, original: GraphMessageDetail) => void;
+		pinned: boolean;
+		onpin: (() => void) | undefined;
 		onarchive: () => void;
 		ondelete: () => void;
 		onunread: () => void;
@@ -59,8 +65,9 @@
 	let detail = $state<GraphMessageDetail | undefined>();
 	let allowImages = $state(false);
 
+	const messageId = $derived(message?.id);
 	$effect(() => {
-		const id = message?.id;
+		const id = messageId;
 		detail = undefined;
 		allowImages = false;
 		if (!id) return;
@@ -137,7 +144,7 @@
 		<p class="m-auto text-secondary text-ink-3">{t.noSelection}</p>
 	{:else}
 		<div
-			class="flex h-11 shrink-0 items-center gap-1 border-b border-rule px-2 md:px-4"
+			class="flex h-11 shrink-0 items-center overflow-x-auto gap-1 border-b border-rule px-2 md:px-4"
 			role="toolbar"
 			aria-label={t.messageActions}
 		>
@@ -153,6 +160,7 @@
 			{@render tool(ReplyAll, t.replyAll, detail ? () => answer('replyAll') : undefined)}
 			{@render tool(Forward, t.forward, detail ? () => answer('forward') : undefined)}
 			<span class="mx-1 h-5 w-px shrink-0 bg-rule" aria-hidden="true"></span>
+			{@render tool(pinned ? PinOff : Pin, pinned ? t.unpin : t.pin, onpin)}
 			{@render tool(Archive, t.archive, onarchive)}
 			{@render tool(Trash2, t.delete, ondelete)}
 			{@render tool(Mail, t.markUnread, onunread)}

@@ -1,11 +1,13 @@
 <script lang="ts">
-	import { Flag, Paperclip } from '@lucide/svelte';
+	import { Flag, Paperclip, Pin } from '@lucide/svelte';
 	import { initials, listDate } from '#lib/format.ts';
+	import { pinKey } from '#lib/pins.ts';
 	import { t } from '#lib/i18n.ts';
 	import type { StoredMessage } from '#lib/store.ts';
 
 	let {
 		messages,
+		pinnedKeys,
 		selectedId,
 		title,
 		unread,
@@ -14,6 +16,7 @@
 		onselect
 	}: {
 		messages: StoredMessage[];
+		pinnedKeys: Set<string>;
 		selectedId: string | undefined;
 		title: string;
 		/** Unread messages of what is listed; the count shows when above zero. */
@@ -69,6 +72,9 @@
 								>
 									{message.fromName || message.fromAddress}
 								</span>
+								{#if pinnedKeys.has(pinKey(message))}
+									<Pin class="size-3.5 shrink-0 self-center text-primary" aria-label={t.pinned} />
+								{/if}
 								{#if message.hasAttachments}
 									<Paperclip class="size-3 shrink-0 self-center text-ink-3" aria-label={t.hasAttachment} />
 								{/if}
