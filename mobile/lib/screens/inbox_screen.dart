@@ -14,6 +14,7 @@ import 'package:courly_mobile/screens/thread_screen.dart';
 import 'package:courly_mobile/src/rust/api/mailbox.dart';
 import 'package:courly_mobile/theme.dart';
 import 'package:courly_mobile/widgets/glass.dart';
+import 'package:courly_mobile/widgets/search_highlight.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -248,7 +249,10 @@ class _InboxScreenState extends State<InboxScreen> {
     if (added == true) _reload();
   }
 
-  Future<void> _openThread(ThreadSummary thread) async {
+  Future<void> _openThread(
+    ThreadSummary thread, [
+    List<String> terms = const [],
+  ]) async {
     _resetAlerts();
     final outcome = await Navigator.of(context).push<ThreadOutcome>(
       MaterialPageRoute(
@@ -257,6 +261,7 @@ class _InboxScreenState extends State<InboxScreen> {
           accountId: thread.accountId,
           threadId: thread.id,
           matchedMessageId: thread.matchedMessageId,
+          searchTerms: terms,
           markRead: !thread.isRead,
           canFile: _canFile,
         ),
@@ -608,6 +613,7 @@ class _InboxScreenState extends State<InboxScreen> {
         ),
       ];
     }
+    final terms = searchTerms(_query.text);
     return [
       SliverPadding(
         padding: const EdgeInsets.only(bottom: 96),
@@ -642,7 +648,8 @@ class _InboxScreenState extends State<InboxScreen> {
               onDismissed: (_) => _trashRow(thread),
               child: _ThreadRow(
                 thread: thread,
-                onTap: () => _openThread(thread),
+                terms: terms,
+                onTap: () => _openThread(thread, terms),
               ),
             );
           },
@@ -767,7 +774,13 @@ class _NoAccount extends StatelessWidget {
 
 /// Compact sender, subject and preview. Unread mail has a blue dot and bold sender.
 class _ThreadRow extends StatelessWidget {
-  const _ThreadRow({required this.thread, required this.onTap});
+  const _ThreadRow({
+    required this.thread,
+    required this.terms,
+    required this.onTap,
+  });
+
+  final List<String> terms;
 
   final ThreadSummary thread;
   final VoidCallback onTap;
@@ -824,8 +837,9 @@ class _ThreadRow extends StatelessWidget {
                         Row(
                           children: [
                             Expanded(
-                              child: Text(
+                              child: SearchHighlight(
                                 sender,
+                                terms: terms,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.titleMedium?.copyWith(
@@ -876,10 +890,11 @@ class _ThreadRow extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 2),
-                        Text(
+                        SearchHighlight(
                           thread.subject.isEmpty
                               ? '(sans objet)'
                               : thread.subject,
+                          terms: terms,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodyMedium?.copyWith(
@@ -889,8 +904,9 @@ class _ThreadRow extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 2),
-                        Text(
+                        SearchHighlight(
                           thread.snippet,
+                          terms: terms,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodyMedium?.copyWith(

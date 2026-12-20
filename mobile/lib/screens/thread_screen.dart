@@ -4,6 +4,7 @@ import 'package:courly_mobile/src/rust/api/compose.dart';
 import 'package:courly_mobile/src/rust/api/thread.dart';
 import 'package:courly_mobile/translator.dart';
 import 'package:courly_mobile/widgets/glass.dart';
+import 'package:courly_mobile/widgets/search_highlight.dart';
 import 'package:courly_mobile/widgets/sender_avatar.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,6 +24,7 @@ class ThreadScreen extends StatefulWidget {
     required this.accountId,
     required this.threadId,
     this.matchedMessageId,
+    this.searchTerms = const [],
     required this.markRead,
     required this.canFile,
   });
@@ -31,6 +33,7 @@ class ThreadScreen extends StatefulWidget {
   final String accountId;
   final String threadId;
   final String? matchedMessageId;
+  final List<String> searchTerms;
 
   /// Whether opening the conversation should mark it read.
   final bool markRead;
@@ -232,8 +235,9 @@ class _ThreadScreenState extends State<ThreadScreen> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-          child: Text(
+          child: SearchHighlight(
             thread.subject.isEmpty ? '(sans objet)' : thread.subject,
+            terms: widget.searchTerms,
             style: theme.textTheme.titleLarge,
           ),
         ),
@@ -243,6 +247,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
           _MessageCard(
             key: ValueKey('${message.id}-$_loadRemoteImages'),
             message: message,
+            terms: widget.searchTerms,
             open: message.id == targetId || _opened.contains(message.id),
             onToggle: message.id == targetId
                 ? null
@@ -296,11 +301,13 @@ class _MessageCard extends StatefulWidget {
   const _MessageCard({
     super.key,
     required this.message,
+    required this.terms,
     required this.open,
     required this.onToggle,
   });
 
   final MessageView message;
+  final List<String> terms;
   final bool open;
   final VoidCallback? onToggle;
 
@@ -444,10 +451,11 @@ class _MessageCardState extends State<_MessageCard> {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(
+                        child: SearchHighlight(
                           message.sender.isEmpty
                               ? '(sans expéditeur)'
                               : message.sender,
+                          terms: widget.terms,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.titleSmall,
@@ -459,12 +467,13 @@ class _MessageCardState extends State<_MessageCard> {
                       ),
                     ],
                   ),
-                  Text(
+                  SearchHighlight(
                     open
                         ? (message.recipients.isEmpty
                               ? ''
                               : 'À : ${message.recipients.join(', ')}')
                         : message.preview,
+                    terms: widget.terms,
                     maxLines: open ? 2 : 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall,
@@ -506,6 +515,7 @@ class _MessageCardState extends State<_MessageCard> {
             _MailBody(
               key: ValueKey(translated != null),
               html: translated ?? message.html,
+              terms: widget.terms,
             ),
         ],
       ),
@@ -524,7 +534,9 @@ class _MessageCardState extends State<_MessageCard> {
 /// conversation scrolls as one page. Scripts in the mail never run; links
 /// open outside the app.
 class _MailBody extends StatefulWidget {
-  const _MailBody({super.key, required this.html});
+  const _MailBody({super.key, required this.html, required this.terms});
+
+  final List<String> terms;
 
   final String html;
 
@@ -559,7 +571,7 @@ class _MailBodyState extends State<_MailBody> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onNavigationRequest: _onNavigation,
-          onPageFinished: (_) => _measure(),
+          onPageFinished: (_) => _prepareBody(),
         ),
       )
       ..loadHtmlString(widget.html);
@@ -572,6 +584,18 @@ class _MailBodyState extends State<_MailBody> {
     }
     await launchUrl(uri, mode: LaunchMode.externalApplication);
     return NavigationDecision.prevent;
+  }
+
+  Future<void> _prepareBody() async {
+    if (widget.terms.isNotEmpty) {
+      try {
+        await _controller.runJavaScript(highlightMailScript(widget.terms));
+      } finally {
+        if (mounted) await _measure();
+      }
+    } else {
+      await _measure();
+    }
   }
 
   Future<void> _measure() async {

@@ -215,6 +215,12 @@ mod tests {
         );
 
         engine_ping().expect("the running engine answers a ping");
+        assert!(
+            rtsk::search::active_search_index_dir(dir.path())
+                .join("meta.json")
+                .is_file(),
+            "mobile engine provides the desktop index before the first search"
+        );
         let conn = rusqlite::Connection::open(dir.path().join(db::db::DB_FILE_NAME)).expect("db");
         conn.execute("INSERT INTO accounts (id,email,provider,oauth_provider) VALUES ('first','first@example.test','graph','microsoft_graph')", []).expect("account");
         let denied =

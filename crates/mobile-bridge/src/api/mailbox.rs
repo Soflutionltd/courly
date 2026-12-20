@@ -236,6 +236,17 @@ pub fn search_mail(
     if term.is_empty() {
         return Ok(Vec::new());
     }
+    // The service opens its index before boot.ready. Standalone database
+    // readers (including imported, unindexed archives) have no service.
+    let directory = Path::new(&data_dir);
+    let index_dir = rtsk::search::active_search_index_dir(directory);
+    if index_dir
+        .join("meta.json")
+        .try_exists()
+        .map_err(|e| e.to_string())?
+    {
+        return indexed_search(&conn, directory, index_dir, account_id, term, limit);
+    }
     // Short prefixes and incomplete email addresses must not match quoted
     // addresses, signatures or attachment extensions buried in previews.
     let address = term.contains('@');
@@ -298,6 +309,117 @@ pub fn search_mail(
         .map_err(|error| error.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())
+}
+
+fn indexed_search(
+    conn: &rusqlite::Connection,
+    directory: &Path,
+    index_dir: std::path::PathBuf,
+    account_id: Option<String>,
+    term: &str,
+    limit: u32,
+) -> Result<Vec<ThreadSummary>, String> {
+    use rtsk::search::{MatchKind, SearchReadState};
+    use rtsk::search_match::{excerpt_at_match, free_text_words, holds_match};
+    use rtsk::search_pipeline::{SearchResults, search};
+    use std::sync::{Arc, Mutex};
+
+    // Keep the live reader between keystrokes, replacing it after an index swap.
+    type Reader = (std::path::PathBuf, Arc<SearchReadState>);
+    static READER: Mutex<Option<Reader>> = Mutex::new(None);
+    let index = {
+        let mut cached = READER.lock().map_err(|_| "search reader unavailable")?;
+        match cached.as_ref() {
+            Some((path, reader)) if path == &index_dir => Arc::clone(reader),
+            _ => {
+                let reader = Arc::new(SearchReadState::init(directory)?);
+                *cached = Some((index_dir, Arc::clone(&reader)));
+                reader
+            }
+        }
+    };
+    let bodies = rtsk::body_store::BodyStoreReadState::init(directory)?;
+    let scope = account_id
+        .clone()
+        .map_or(AccountScope::All, AccountScope::Single);
+    let hits = match search(
+        term,
+        Some(&index),
+        &ReadConn::from_raw(conn),
+        &scope,
+        None,
+        Some(&bodies),
+    )? {
+        SearchResults::FullIndex(hits) | SearchResults::Degraded(hits) => hits,
+    };
+    let words = free_text_words(term);
+    let mut details = conn
+        .prepare(
+            "SELECT t.is_pinned, m.from_name, m.from_address, m.subject, m.snippet, m.to_addresses
+         FROM threads t LEFT JOIN messages m
+         ON m.account_id=t.account_id AND m.thread_id=t.id AND m.id=?3
+         WHERE t.account_id=?1 AND t.id=?2",
+        )
+        .map_err(|e| e.to_string())?;
+    hits.into_iter()
+        .filter(|hit| account_id.as_ref().is_none_or(|id| id == &hit.account_id))
+        .take(limit as usize)
+        .map(|hit| {
+            let (pinned, name, address, subject, preview, recipients) = details
+                .query_row(
+                    rusqlite::params![hit.account_id, hit.thread_id, hit.match_message_id],
+                    |row| {
+                        let field = |i: usize| row.get::<_, Option<String>>(i);
+                        Ok((
+                            row.get::<_, bool>(0)?,
+                            field(1)?,
+                            field(2)?,
+                            field(3)?,
+                            field(4)?,
+                            field(5)?,
+                        ))
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+            let address = address.or(hit.from_address).unwrap_or_default();
+            let sender = if holds_match(&address, &words) {
+                address
+            } else {
+                name.or(hit.from_name)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(address)
+            };
+            let subject = subject.or(hit.subject).unwrap_or_default();
+            let snippet = match hit.match_kind {
+                Some(MatchKind::Attachment {
+                    filename, snippet, ..
+                }) => format!("{filename} · {snippet}"),
+                _ => [
+                    hit.snippet.as_deref(),
+                    preview.as_deref(),
+                    recipients.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .find_map(|s| excerpt_at_match(s, &words))
+                .or_else(|| preview.clone())
+                .or_else(|| hit.snippet.clone())
+                .unwrap_or_default(),
+            };
+            Ok(ThreadSummary {
+                id: hit.thread_id,
+                account_id: hit.account_id,
+                matched_message_id: hit.match_message_id,
+                sender,
+                subject,
+                snippet,
+                date_ms: hit.date,
+                is_read: hit.is_read,
+                has_attachments: hit.has_attachments,
+                is_pinned: pinned,
+            })
+        })
+        .collect()
 }
 
 /// The newest conversations of a folder: of one account, or of every
@@ -373,6 +495,59 @@ fn summaries(threads: Vec<DbThread>) -> Vec<ThreadSummary> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_uses_the_desktop_index_and_opens_the_matching_message() {
+        use rtsk::search::{Fields, SearchDocument, build_search_doc, open_or_create_search_index};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_string_lossy().into_owned();
+        super::super::database::open_courly_database(path.clone()).unwrap();
+        let conn = rusqlite::Connection::open(dir.path().join(db::db::DB_FILE_NAME)).unwrap();
+        conn.execute_batch("INSERT INTO accounts(id,email) VALUES ('a','a@example.org'),('b','b@example.org');
+            INSERT INTO threads(account_id,id,subject,is_pinned,last_message_at) VALUES ('a','one','Latest',1,200),('a','two','Contest',0,300);
+            INSERT INTO messages(account_id,id,thread_id,subject,from_address,date) VALUES
+            ('a','first','one','Test plan','jp@example.org',100),('a','second','two','Contest','other@example.org',300);").unwrap();
+        let (index, schema) = open_or_create_search_index(dir.path()).unwrap();
+        let fields = Fields::from_schema(&schema);
+        let mut writer = index.writer_with_num_threads(1, 20000000).unwrap();
+        for (id, thread, subject, sender) in [
+            ("first", "one", "Test plan", "jp@example.org"),
+            ("second", "two", "Contest", "other@example.org"),
+        ] {
+            let doc = SearchDocument {
+                account_id: "a".into(),
+                message_id: id.into(),
+                thread_id: thread.into(),
+                subject: Some(subject.into()),
+                from_address: Some(sender.into()),
+                from_name: None,
+                to_addresses: None,
+                body_text: None,
+                snippet: None,
+                date: 100,
+                is_read: false,
+                is_starred: false,
+                has_attachment: false,
+                attachments: vec![],
+            };
+            writer
+                .add_document(build_search_doc(&fields, &doc))
+                .unwrap();
+        }
+        writer.commit().unwrap();
+        for term in ["test", "JP", "jp@ex"] {
+            let hits = search_mail(path.clone(), None, term.into(), 100).unwrap();
+            assert_eq!(hits.len(), 1, "{term}");
+            assert_eq!(hits[0].matched_message_id.as_deref(), Some("first"));
+            assert_eq!(hits[0].subject, "Test plan");
+            assert!(hits[0].is_pinned);
+            assert!(
+                search_mail(path.clone(), Some("b".into()), term.into(), 100)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
 
     #[test]
     fn search_scopes_shared_thread_ids_and_matches_literal_wildcards() {

@@ -750,6 +750,26 @@ impl SearchReadState {
             let words = qp
                 .parse_query(text)
                 .map_err(|e| format!("parse free text: {e}"))?;
+            // The sender address is one raw term. An unfinished address
+            // must not be split into unrelated words in different fields.
+            let words: Box<dyn Query> = if text.chars().count() >= 2
+                && text
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || "@._+-".contains(c))
+                && text.starts_with(char::is_alphanumeric)
+            {
+                let address = Box::new(PhrasePrefixQuery::new(vec![Term::from_field_text(
+                    self.fields.from_address,
+                    &text.to_lowercase(),
+                )]));
+                if text.contains('@') {
+                    address
+                } else {
+                    Box::new(BooleanQuery::union(vec![words, address]))
+                }
+            } else {
+                words
+            };
             let mut free_text: Vec<(Occur, Box<dyn Query>)> = vec![(Occur::Must, words)];
             for (field, bonus) in [
                 (self.fields.from_name, SENDER_NAME_BONUS),
