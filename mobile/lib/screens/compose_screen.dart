@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:courly_mobile/src/rust/api/contacts.dart';
 import 'package:courly_mobile/screens/compose_contacts.dart';
 import 'package:courly_mobile/src/rust/api/mailbox.dart';
 import 'package:courly_mobile/src/rust/api/compose.dart';
@@ -47,30 +50,74 @@ class _ComposeScreenState extends State<ComposeScreen> {
     try {
       final accounts = await listAccounts(dataDir: widget.dataDir);
       if (!mounted || _sending) return;
+      var filter = '';
       final selected = await showModalBottomSheet<AccountSummary>(
+        isScrollControlled: true,
+        useSafeArea: true,
         context: context,
-        builder: (context) => SafeArea(
-          child: ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.all(12),
-            children: [
-              ListTile(
-                title: Text(
-                  _text('Send from', 'Envoyer depuis'),
-                  style: Theme.of(context).textTheme.titleMedium,
+        builder: (context) => StatefulBuilder(
+          builder: (context, update) {
+            final visible = accounts
+                .where(
+                  (account) =>
+                      account.canSend &&
+                      (account.email.toLowerCase().contains(filter) ||
+                          account.name.toLowerCase().contains(filter)),
+                )
+                .toList();
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.only(
+                  bottom: MediaQuery.viewInsetsOf(context).bottom,
+                ),
+                child: ListView(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.all(12),
+                  children: [
+                    ListTile(
+                      title: Text(
+                        _text('Send from', 'Envoyer depuis'),
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    TextField(
+                      key: const Key('sender-filter'),
+                      keyboardType: TextInputType.emailAddress,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      onChanged: (value) =>
+                          update(() => filter = value.trim().toLowerCase()),
+                      decoration: InputDecoration(
+                        hintText: _text(
+                          'Name or email',
+                          'Nom ou adresse e-mail',
+                        ),
+                        prefixIcon: const Icon(LucideIcons.search),
+                        filled: true,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                    if (visible.isEmpty)
+                      ListTile(
+                        title: Text(_text('No results', 'Aucun résultat')),
+                      ),
+                    for (final account in visible)
+                      ListTile(
+                        title: Text(account.email),
+                        selected: account.id == activeId,
+                        trailing: account.id == activeId
+                            ? const Icon(LucideIcons.check)
+                            : null,
+                        onTap: () => Navigator.pop(context, account),
+                      ),
+                  ],
                 ),
               ),
-              for (final account in accounts.where((item) => item.canSend))
-                ListTile(
-                  title: Text(account.email),
-                  selected: account.id == activeId,
-                  trailing: account.id == activeId
-                      ? const Icon(LucideIcons.check)
-                      : null,
-                  onTap: () => Navigator.pop(context, account),
-                ),
-            ],
-          ),
+            );
+          },
         ),
       );
       if (mounted && selected != null && !_sending) {
@@ -122,34 +169,41 @@ class _ComposeScreenState extends State<ComposeScreen> {
 
   Widget _recipient(String label, String key, TextEditingController field) {
     final primary = field == _to;
-    return _Line(
-      label: label,
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (primary && !_showCopies)
-            TextButton(
-              key: const Key('show-copies'),
-              onPressed: () => setState(() => _showCopies = true),
-              child: Text(_text('Cc/Bcc', 'Cc/Cci')),
+    return _AddressSuggestions(
+      controller: field,
+      accountId: _sender?.id ?? _draft!.accountId,
+      directory: widget.dataDir,
+      otherFields: [_to, _cc, _bcc].where((item) => item != field),
+      french: _fr,
+      child: _Line(
+        label: label,
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (primary && !_showCopies)
+              TextButton(
+                key: const Key('show-copies'),
+                onPressed: () => setState(() => _showCopies = true),
+                child: Text(_text('Cc/Bcc', 'Cc/Cci')),
+              ),
+            IconButton(
+              key: Key('$key-contacts'),
+              tooltip: _text(
+                'Add contact to $label',
+                'Ajouter un contact dans $label',
+              ),
+              icon: const Icon(LucideIcons.circleUserRound, size: 23),
+              color: Theme.of(context).colorScheme.primary,
+              onPressed: _sending ? null : () => _pick(field),
             ),
-          IconButton(
-            key: Key('$key-contacts'),
-            tooltip: _text(
-              'Add contact to $label',
-              'Ajouter un contact dans $label',
-            ),
-            icon: const Icon(LucideIcons.circleUserRound, size: 23),
-            color: Theme.of(context).colorScheme.primary,
-            onPressed: _sending ? null : () => _pick(field),
-          ),
-        ],
-      ),
-      child: _Field(
-        fieldKey: Key('$key-field'),
-        controller: field,
-        keyboardType: TextInputType.emailAddress,
-        autofocus: primary && widget.mode == ComposeMode.new_,
+          ],
+        ),
+        child: _Field(
+          fieldKey: Key('$key-field'),
+          controller: field,
+          keyboardType: TextInputType.emailAddress,
+          autofocus: primary && widget.mode == ComposeMode.new_,
+        ),
       ),
     );
   }
@@ -570,3 +624,165 @@ const _bareField = InputDecoration(
   focusedBorder: InputBorder.none,
   disabledBorder: InputBorder.none,
 );
+
+class _AddressSuggestions extends StatefulWidget {
+  const _AddressSuggestions({
+    required this.controller,
+    required this.directory,
+    required this.accountId,
+    required this.otherFields,
+    required this.french,
+    required this.child,
+  });
+  final TextEditingController controller;
+  final Iterable<TextEditingController> otherFields;
+  final String directory;
+  final String accountId;
+  final bool french;
+  final Widget child;
+
+  @override
+  State<_AddressSuggestions> createState() => _AddressSuggestionsState();
+}
+
+class _AddressSuggestionsState extends State<_AddressSuggestions> {
+  Timer? _timer;
+  bool _focused = false;
+  bool _failed = false;
+  int _revision = 0;
+  List<MailboxContact> _options = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    widget.controller.removeListener(_changed);
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(_AddressSuggestions oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.accountId != oldWidget.accountId) _changed();
+  }
+
+  // Only replace the address under the caret. Preserve later recipients.
+  TextRange? get _token {
+    final value = widget.controller.value;
+    if (!value.selection.isValid ||
+        !value.selection.isCollapsed ||
+        !value.composing.isCollapsed) {
+      return null;
+    }
+    final caret = value.selection.extentOffset;
+    for (final match in RegExp(r'[^,;\s]+').allMatches(value.text)) {
+      if (match.start < caret && caret <= match.end) {
+        return TextRange(start: match.start, end: match.end);
+      }
+    }
+    return null;
+  }
+
+  void _changed() {
+    _timer?.cancel();
+    final revision = ++_revision;
+    if (_options.isNotEmpty || _failed) {
+      setState(() {
+        _options = const [];
+        _failed = false;
+      });
+    }
+    final range = _token;
+    if (!_focused || range == null) return;
+    final text = widget.controller.text;
+    final query = range.textInside(text);
+    final used =
+        [
+              range.textBefore(text),
+              range.textAfter(text),
+              for (final field in widget.otherFields) field.text,
+            ]
+            .expand(_ComposeScreenState._addresses)
+            .map((item) => item.toLowerCase())
+            .toSet();
+    _timer = Timer(const Duration(milliseconds: 125), () async {
+      try {
+        final contacts = await recipientSuggestions(
+          accountId: widget.accountId,
+          dataDir: widget.directory,
+          query: query,
+        );
+        if (!mounted || revision != _revision) return;
+        setState(
+          () => _options = contacts
+              .where(
+                (item) =>
+                    _ComposeScreenState._address.hasMatch(item.email) &&
+                    item.email.toLowerCase() != query.toLowerCase() &&
+                    used.add(item.email.toLowerCase()),
+              )
+              .take(5)
+              .toList(),
+        );
+      } catch (_) {
+        if (mounted && revision == _revision) setState(() => _failed = true);
+      }
+    });
+  }
+
+  void _select(MailboxContact contact) {
+    final range = _token;
+    if (range == null) return;
+    final text = widget.controller.text;
+    final replacement = range.end == text.length
+        ? '${contact.email}, '
+        : contact.email;
+    widget.controller.value = TextEditingValue(
+      text: text.replaceRange(range.start, range.end, replacement),
+      selection: TextSelection.collapsed(
+        offset: range.start + replacement.length,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TextFieldTapRegion(
+      child: Focus(
+        canRequestFocus: false,
+        onFocusChange: (focused) {
+          _focused = focused;
+          _changed();
+        },
+        child: Column(
+          children: [
+            widget.child,
+            if (_failed)
+              Text(
+                widget.french
+                    ? 'Suggestions indisponibles'
+                    : 'Suggestions unavailable',
+              ),
+            for (final item in _options)
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                dense: true,
+                title: Text(
+                  item.name.isEmpty ? item.email : item.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: item.name.isEmpty ? null : Text(item.email),
+                onTap: () => _select(item),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

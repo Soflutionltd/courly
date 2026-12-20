@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 579853860;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -50224097;
 
 // Section: executor
 
@@ -541,6 +541,45 @@ fn wire__crate__api__database__open_courly_database_impl(
             move |context| {
                 transform_result_sse::<_, String>((move || {
                     let output_ok = crate::api::database::open_courly_database(api_data_dir)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__contacts__recipient_suggestions_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "recipient_suggestions",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_account_id = <String>::sse_decode(&mut deserializer);
+            let api_data_dir = <String>::sse_decode(&mut deserializer);
+            let api_query = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::contacts::recipient_suggestions(
+                        api_account_id,
+                        api_data_dir,
+                        api_query,
+                    )?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -1548,26 +1587,32 @@ fn pde_ffi_dispatcher_primary_impl(
         14 => {
             wire__crate__api__database__open_courly_database_impl(port, ptr, rust_vec_len, data_len)
         }
-        15 => wire__crate__api__actions__restore_thread_to_inbox_impl(
+        15 => wire__crate__api__contacts__recipient_suggestions_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        16 => wire__crate__api__mailbox__search_mail_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__compose__send_mail_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__actions__set_thread_pinned_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__engine__start_engine_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__thread__thread_detail_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__translate__translatable_segments_impl(
+        16 => wire__crate__api__actions__restore_thread_to_inbox_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        22 => wire__crate__api__actions__trash_thread_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__mailbox__unread_counts_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__translate__with_translated_text_impl(
+        17 => wire__crate__api__mailbox__search_mail_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__compose__send_mail_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__actions__set_thread_pinned_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__engine__start_engine_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__thread__thread_detail_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__translate__translatable_segments_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        23 => wire__crate__api__actions__trash_thread_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__mailbox__unread_counts_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__translate__with_translated_text_impl(
             port,
             ptr,
             rust_vec_len,

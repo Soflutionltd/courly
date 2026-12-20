@@ -14,6 +14,24 @@ class _Composer extends Fake implements RustLibApi {
   final queries = <String>[];
 
   @override
+  Future<List<MailboxContact>> crateApiContactsRecipientSuggestions({
+    required String accountId,
+    required String dataDir,
+    required String query,
+  }) async {
+    if (query == 'j') {
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+    }
+    return switch (query) {
+      'j' => const [MailboxContact(name: 'Jules', email: 'jules@example.org')],
+      'jp@ex' => const [
+        MailboxContact(name: 'Jean Petit', email: 'jp@example.org'),
+      ],
+      _ => [],
+    };
+  }
+
+  @override
   Future<List<MailboxContact>> crateApiContactsMailboxContacts({
     required String dataDir,
     required String accountId,
@@ -69,6 +87,46 @@ class _Composer extends Fake implements RustLibApi {
 
 void main() {
   testWidgets(
+    'typing completes only the active address and discards stale results',
+    (tester) async {
+      RustLib.initMock(api: _Composer());
+      addTearDown(RustLib.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CourlyTheme.light(),
+          home: const ComposeScreen(
+            dataDir: 'fake',
+            mode: ComposeMode.new_,
+            accountId: 'a',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('show-copies')));
+      await tester.pumpAndSettle();
+      for (final key in ['to', 'cc', 'bcc']) {
+        final field = find.byKey(Key('$key-field'));
+        await tester.enterText(field, 'cam@example.net, j');
+        await tester.pump(const Duration(milliseconds: 160));
+        await tester.enterText(field, 'cam@example.net, jp@ex');
+        await tester.pump(const Duration(milliseconds: 160));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('Jules'), findsNothing);
+        expect(find.text('Jean Petit'), findsOneWidget);
+        await tester.ensureVisible(find.text('jp@example.org'));
+        await tester.tap(find.text('jp@example.org'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<TextField>(field).controller!.text,
+          'cam@example.net, jp@example.org, ',
+        );
+        expect(find.text('Jean Petit'), findsNothing);
+        await tester.enterText(field, '');
+      }
+    },
+  );
+
+  testWidgets(
     'a different sender keeps the draft and adds only the selected contact',
     (tester) async {
       final composer = _Composer();
@@ -105,6 +163,12 @@ void main() {
       await tester.enterText(find.byKey(const Key('body-field')), 'Tomorrow?');
       await tester.tap(find.byKey(const Key('change-sender')));
       await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('sender-filter')),
+        'contact@example.n',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('contact@example.org'), findsOneWidget);
       await tester.tap(find.text('contact@example.net'));
       await tester.pumpAndSettle();
       expect(find.text('contact@example.org'), findsNothing);

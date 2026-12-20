@@ -19,6 +19,17 @@ Future<List<MailboxContact>> mailboxContacts({
   query: query,
 );
 
+/// Use the desktop address index without sending keystrokes to a provider.
+Future<List<MailboxContact>> recipientSuggestions({
+  required String accountId,
+  required String dataDir,
+  required String query,
+}) => RustLib.instance.api.crateApiContactsRecipientSuggestions(
+  accountId: accountId,
+  dataDir: dataDir,
+  query: query,
+);
+
 class MailboxContact {
   final String name;
   final String email;
