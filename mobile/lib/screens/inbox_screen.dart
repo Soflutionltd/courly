@@ -685,7 +685,7 @@ class _InboxScreenState extends State<InboxScreen> {
                                     border: InputBorder.none,
                                     hintText: _labels.search,
                                     suffixIcon: _query.text.isEmpty
-                                        ? null
+                                        ? const SizedBox.shrink()
                                         : IconButton(
                                             icon: const Icon(LucideIcons.x),
                                             tooltip: _labels.clear,

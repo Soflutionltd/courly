@@ -434,8 +434,14 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    final searchCenter = tester.getCenter(find.byType(TextField)).dy;
+    expect(tester.getCenter(find.text('Search')).dy, closeTo(searchCenter, 1));
     await tester.enterText(find.byType(TextField), 'budget');
     await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      tester.getCenter(find.byType(EditableText)).dy,
+      closeTo(searchCenter, 1),
+    );
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pump();
     expect(mailbox.searches, [('a', 'budget')]);
