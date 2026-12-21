@@ -456,7 +456,7 @@ fn approval_row(approval: &AgentApprovalRow, deciding: Option<i64>) -> RowBuilde
                 text(item.as_str())
                     .size(TEXT_SM)
                     .style(theme::TextClass::Tertiary.style())
-                    .wrapping(text::Wrapping::None),
+                    .wrapping(text::Wrapping::WordOrGlyph),
             );
         }
         let decide = |approve| {

@@ -1096,7 +1096,25 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 65..=67 => {
                     use crate::ui::settings::{SettingsMessage, Tab};
                     let tab = match state.step {
-                        65 => Tab::Assistants,
+                        65 => {
+                            state.settings.agents.ack.approvals.push(
+                                service_api::AgentApprovalRow {
+                                    id: 2,
+                                    created_at: jiff::Timestamp::now().as_millisecond(),
+                                    client: "Assistant".into(),
+                                    tool: "move_messages".into(),
+                                    account_email: Some("team@example.com".into()),
+                                    count: Some(1),
+                                    target: None,
+                                    items: vec!["LongSubject".repeat(18)],
+                                    variant: Some("archive".into()),
+                                    status: service_api::ApprovalStatus::Pending,
+                                    decided_at: None,
+                                    error: None,
+                                },
+                            );
+                            Tab::Assistants
+                        }
                         66 => Tab::AssistantLog,
                         _ => {
                             state.settings.agents.ack.log.clear();
