@@ -3478,6 +3478,7 @@ mod tests {
         own.body_html = Some(html.clone());
         let mut pending = OutgoingBody::from((html, String::new()));
         pane.load_thread_detail(AppThreadDetail {
+            card_states: Default::default(),
             thread_id: own.thread_id.clone(),
             account_id: own.account_id.clone(),
             subject: None,
