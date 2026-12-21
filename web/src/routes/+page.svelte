@@ -22,7 +22,8 @@
 		type TokenSource
 	} from '#lib/graph.ts';
 	import { t } from '#lib/i18n.ts';
-	import { folderWithPins, pinKey, readPins, writePin } from '#lib/pins.ts';
+	import { folderWithPins, pinKey, readPins } from '#lib/pins.ts';
+	import { queueChange, flushChanges } from '#lib/pending-changes.ts';
 	import { composeStart, type ComposeStart } from '#lib/recipients.ts';
 	import { openMailDatabase, type StoredFolder, type StoredMessage } from '#lib/store.ts';
 	import { mergeMessage, sortFolders, syncFolderMessages, syncFolders } from '#lib/sync.ts';
@@ -172,6 +173,7 @@
 			if (pollingPins || savingPin || document.visibilityState === 'hidden') return;
 			pollingPins = true;
 			try {
+				await flushChanges(db,pinToken(owner),owner.mailboxId).catch(() => showError(new Error(t.changePending)));
 				await refreshPins(owner);
 			} catch (error) {
 				if (account?.id === owner.id) {
@@ -202,7 +204,7 @@
 		pinOwner = undefined;
 		pinRevision++;
 		try {
-			await writePin(pinToken(owner), message, target);
+			await queueChange(db, pinToken(owner), message, target);
 		} catch (error) {
 			showError(error);
 		} finally {
@@ -213,6 +215,21 @@
 			} finally {
 				savingPin = false;
 			}
+		}
+	}
+
+	async function changeCategory(message: StoredMessage, name: string, applied: boolean) {
+		const owner = account;
+		if (!owner || owner.mailboxId !== message.accountId) throw new Error(t.pinAccountChanged);
+		await queueChange(db,pinToken(owner),message,applied,name);
+		if (owner.id !== account?.id) return;
+		await refreshMessages([message.folderId]);
+		if (searchResults) {
+			searchResults = searchResults.map(row => {
+				if (row.accountId !== message.accountId || (row.id !== message.id && (!message.conversationId || row.conversationId !== message.conversationId))) return row;
+				const others = (row.categories ?? []).filter(category => category !== name);
+				return {...row,categories: applied ? [...others,name] : others};
+			});
 		}
 	}
 
@@ -483,8 +500,9 @@
 					<ReadingPane
 						message={selectedMessage}
 						pinned={selectedMessage ? pinnedKeys.has(pinKey(selectedMessage)) : false}
+						oncategories={changeCategory}
 						onpin={savingPin || pinOwner !== account.mailboxId ? undefined : togglePin}
-						{token}
+						token={pinToken(account)}
 						ownAddresses={[account.username]}
 						onback={() => (selectedMessageId = undefined)}
 						onerror={showError}

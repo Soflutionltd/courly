@@ -15,6 +15,8 @@
 		TriangleAlert
 	} from '@lucide/svelte';
 	import type { Component } from 'svelte';
+	import ConversationCards from './conversation-cards.svelte';
+	import { categoryColors } from '#lib/conversation-state.ts';
 	import { fullDate, initials } from '#lib/format.ts';
 	import {
 		authenticationResults,
@@ -38,6 +40,7 @@
 		onanswer,
 		pinned,
 		onpin,
+		oncategories,
 		onarchive,
 		ondelete,
 		onunread,
@@ -52,6 +55,7 @@
 		onerror: (error: unknown) => void;
 		onanswer: (kind: AnswerKind, original: GraphMessageDetail) => void;
 		pinned: boolean;
+		oncategories: (message: StoredMessage, name: string, applied: boolean) => Promise<void>;
 		onpin: (() => void) | undefined;
 		onarchive: () => void;
 		ondelete: () => void;
@@ -64,6 +68,33 @@
 
 	let detail = $state<GraphMessageDetail | undefined>();
 	let allowImages = $state(false);
+	let colors = $state<Awaited<ReturnType<typeof categoryColors>>>(new Map());
+	const categories = $derived(message?.categories ?? detail?.categories ?? []);
+	$effect(() => {
+		const id = messageId;
+		colors = new Map();
+		if (!id) return;
+		let current = true;
+		categoryColors(token).then(palette => {
+			if (current) colors = palette;
+		}, (error: unknown) => {
+			if (current) onerror(new Error(t.categoryError, {cause:error}));
+		});
+		return () => { current = false; };
+	});
+
+	let updating = $state(false);
+	async function toggleCategory(name: string) {
+		if (!message || updating) return;
+		updating = true;
+		try {
+			await oncategories(message, name, !categories.includes(name));
+		} catch (error) {
+			onerror(new Error(t.categoryError, {cause:error}));
+		} finally {
+			updating = false;
+		}
+	}
 
 	const messageId = $derived(message?.id);
 	$effect(() => {
@@ -85,7 +116,8 @@
 		};
 	});
 
-	const body = $derived(detail?.body ?? { contentType: 'text' as const, content: '' });
+	let historyFor = $state<string | null>(null);
+	const body = $derived((historyFor === message?.id ? detail?.uniqueBody : undefined) ?? detail?.body ?? { contentType: 'text' as const, content: '' });
 	// A tracking pixel is never shown, so it does not count as a blocked image.
 	const blocked = $derived(
 		!allowImages && body.contentType === 'html' && hasRemoteImages(withoutTrackingPixels(body.content).html)
@@ -170,6 +202,25 @@
 		</div>
 		<header class="shrink-0 border-b border-rule px-6 py-4">
 			<h1 class="text-heading font-semibold">{message.subject || t.noSubject}</h1>
+			{#if colors.size}
+				<details class="mt-1 text-label">
+					<summary class="cursor-pointer text-ink-2">{t.categories}</summary>
+					<div class="flex max-h-32 flex-wrap gap-2 overflow-auto py-2">
+						{#each [...colors.keys()] as name (name)}
+							<button type="button" class="rounded-full border border-rule px-2 py-1" aria-pressed={categories.includes(name)} disabled={updating} onclick={() => toggleCategory(name)}>
+								{categories.includes(name) ? '✓ ' : ''}{name}
+							</button>
+						{/each}
+					</div>
+				</details>
+			{/if}
+			{#if categories.length}
+				<ul aria-label={t.categories} class="mt-2 flex flex-wrap gap-1">
+					{#each categories as category (category)}
+						<li class="rounded-full bg-surface-2 px-2 py-0.5 text-label" style:background-color={colors.get(category)?.background} style:color={colors.get(category)?.foreground}>{category}</li>
+					{/each}
+				</ul>
+			{/if}
 			<div class="mt-3 flex items-start gap-3">
 				<span
 					class="flex size-9 shrink-0 items-center justify-center rounded-full bg-surface-2 text-label font-semibold text-ink-2"
@@ -216,12 +267,19 @@
 			</div>
 		{/if}
 		{#if detail}
+			<div class="min-h-0 flex-1 overflow-y-auto">
 			<iframe
 				title={message.subject || t.noSubject}
-				class="min-h-0 w-full flex-1 bg-white"
+				class="block h-full min-h-64 w-full bg-white"
 				sandbox="allow-popups allow-popups-to-escape-sandbox"
 				{srcdoc}
 			></iframe>
+			{#if message.conversationId}
+				{#key JSON.stringify([message.accountId, message.id])}
+					<ConversationCards onhistory={(id: string | null) => { historyFor = id; }} {token} conversation={message.conversationId} current={message.id} {onerror} />
+				{/key}
+			{/if}
+			</div>
 		{:else}
 			<p class="px-6 py-8 text-secondary text-ink-3">{t.loadingMessage}</p>
 		{/if}

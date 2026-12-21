@@ -74,6 +74,7 @@ export function mergeMessage(
 		isRead: item.isRead ?? existing?.isRead ?? false,
 		hasAttachments: item.hasAttachments ?? existing?.hasAttachments ?? false,
 		flagged: item.flag?.flagStatus !== undefined ? item.flag.flagStatus === 'flagged' : (existing?.flagged ?? false),
+		categories: item.categories ?? existing?.categories,
 		conversationId: item.conversationId ?? existing?.conversationId ?? ''
 	};
 }
@@ -109,13 +110,21 @@ export async function syncFolderMessages(
 ): Promise<void> {
 	const key = syncKey(accountId, folderId);
 	const since = new Date(now.getTime() - FIRST_SYNC_DAYS * DAY_MS);
-	let link = (await db.sync.get(key))?.deltaLink;
+	const saved = await db.sync.get(key);
+	let link = saved?.deltaLink;
+	let upgrade = !!link && !saved?.categories;
 	try {
 		for (;;) {
 			const page = await messageDeltaPage(token, folderId, link, since);
 			await applyDeltaItems(db, page.messages, accountId, folderId);
 			if (page.deltaLink) {
-				await db.sync.put({ key, deltaLink: page.deltaLink });
+				// Drain the old cursor before requesting a fresh projection including categories.
+				if (upgrade) {
+					upgrade = false;
+					link = undefined;
+					continue;
+				}
+				await db.sync.put({ key, deltaLink: page.deltaLink, categories: true });
 				return;
 			}
 			if (!page.next) throw new Error('Microsoft Graph ended a delta without a delta link');

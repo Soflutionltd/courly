@@ -1,4 +1,9 @@
 const fr = {
+	cardReadError: 'Impossible de charger ce message.',
+	cardSyncError: 'Impossible de synchroniser les cartes de cette conversation.',
+	categories: 'Catégories',
+	changePending: 'Certaines modifications sont en attente de synchronisation.',
+	categoryError: 'Certaines catégories de la conversation n’ont pas pu être mises à jour.',
 	signInTitle: 'Votre courrier, partout',
 	signInBody:
 		'Connectez votre compte Microsoft. Vos mails restent chez Microsoft : Courly les affiche et en garde une copie dans ce navigateur. Courly conserve, chiffrée, la clé qui vous évite de vous reconnecter chaque jour, jamais vos mails.',
@@ -76,6 +81,11 @@ const fr = {
 type Messages = typeof fr;
 
 const en: Messages = {
+	cardReadError: 'Could not load this message.',
+	cardSyncError: 'Could not sync conversation cards.',
+	categories: 'Categories',
+	changePending: 'Some changes are awaiting synchronization.',
+	categoryError: 'Could not update all conversation categories.',
 	signInTitle: 'Your mail, anywhere',
 	signInBody:
 		'Connect your Microsoft account. Your mail stays at Microsoft: Courly shows it and keeps a copy in this browser. Courly keeps, encrypted, the key that saves you from signing in every day, never your mail.',
