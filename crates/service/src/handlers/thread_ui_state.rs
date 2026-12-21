@@ -1,12 +1,4 @@
-//! `thread_ui_state.set` request handler (Phase 6a).
-//!
-//! Thin wrapper around `db::queries_extra::set_attachments_collapsed`.
-//! Today's only field is `attachments_collapsed`; if the wire param's
-//! `attachments_collapsed` is `Some(value)`, the handler upserts to
-//! that value. `None` is reserved for partial-update extensibility
-//! when more thread-scoped fields land here later (Phase 6c calendar
-//! event mutations could land first; today's implementation just
-//! returns success on a no-op `None`).
+//! Per-account attachment and conversation card preferences.
 
 use std::sync::Arc;
 
@@ -20,6 +12,23 @@ pub(crate) async fn handle_set(
     params: ThreadUiStateSetParams,
 ) -> Result<Value, ServiceError> {
     let write_db = boot_state.write_db_state()?;
+    if let Some((id, open)) = params.card {
+        use service_api::thread_ui_state::{CardStates, card_store};
+        let account = params.account_id.clone();
+        let thread = params.thread_id.clone();
+        write_db.with_write(move |conn| {
+            let header: Option<String> = conn.query_row(
+                "SELECT message_id_header FROM messages WHERE account_id=?1 AND thread_id=?2 AND id=?3",
+                [&account,&thread,&id], |row| row.get(0),
+            ).map_err(|error| error.to_string())?;
+            let key = card_store(&account);
+            let raw = db::db::queries::get_setting(&conn.as_read(),&key)?;
+            let mut cards = CardStates::parse(raw.as_deref())?;
+            let now = u64::try_from(jiff::Timestamp::now().as_millisecond()).map_err(|error| error.to_string())?;
+            cards.set(&id,header.as_deref(),open,now);
+            db::db::queries::set_setting(conn,&key,&serde_json::to_string(&cards).map_err(|error|error.to_string())?)
+        }).await.map_err(ServiceError::Internal)?;
+    }
     if let Some(collapsed) = params.attachments_collapsed {
         write_db
             .with_write(move |conn| {

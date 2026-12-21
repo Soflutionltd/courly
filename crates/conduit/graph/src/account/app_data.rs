@@ -194,7 +194,12 @@ async fn index(account: &GraphAccount) -> Result<BTreeMap<String, String>, Graph
         return Ok(BTreeMap::new());
     };
     let mut versions = BTreeMap::new();
+    let mut cards = Vec::new();
     for doc in read_documents(account, &folder, &[], false).await? {
+        if doc.subject == CARDS {
+            cards.push(doc);
+            continue;
+        }
         if !doc.subject.is_empty() {
             versions.entry(doc.subject).or_insert_with(|| {
                 format!(
@@ -203,6 +208,9 @@ async fn index(account: &GraphAccount) -> Result<BTreeMap<String, String>, Graph
                 )
             });
         }
+    }
+    if let Some(revision) = snapshot(CARDS, &cards) {
+        versions.insert(CARDS.to_string(), revision);
     }
     Ok(versions)
 }
@@ -276,11 +284,71 @@ fn decode(document: &Document) -> Result<String, GraphError> {
     })
 }
 
+const CARDS: &str = "conversation-cards-v1";
+
+// Concurrent first writes can leave two independent documents. Both revisions
+// matter, even if Exchange returns the same modification time for each.
+fn snapshot(key: &str, documents: &[Document]) -> Option<String> {
+    let count = if key == CARDS { documents.len() } else { 1 };
+    let versions: Vec<_> = documents
+        .iter()
+        .take(count)
+        .map(|doc| {
+            format!(
+                "{}:{}:{}",
+                doc.id, doc.change_key, doc.last_modified_date_time
+            )
+        })
+        .collect();
+    (!versions.is_empty()).then(|| versions.join("|"))
+}
+
+fn merged_cards(documents: &[Document]) -> Result<String, GraphError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Cards {
+        entries: std::collections::BTreeMap<String, (u64, bool)>,
+    }
+    let mut entries = std::collections::BTreeMap::new();
+    for doc in documents {
+        let cards: Cards = serde_json::from_str(&decode(doc)?)
+            .map_err(|_| malformed("Invalid conversation cards".into()))?;
+        if cards.entries.len() > 8192 {
+            return Err(malformed("Too many conversation cards".into()));
+        }
+        for (key, choice) in cards.entries {
+            if key.len() != 64
+                || !key.bytes().all(|byte| byte.is_ascii_hexdigit())
+                || choice.0 > 253402300799999
+            {
+                return Err(malformed("Invalid conversation card".into()));
+            }
+            let previous = entries.entry(key).or_insert(choice);
+            *previous = (*previous).max(choice);
+        }
+    }
+    if entries.len() > 8192 {
+        let mut order: Vec<_> = entries
+            .iter()
+            .map(|(key, (time, _))| (*time, key.clone()))
+            .collect();
+        order.sort_unstable();
+        for (_, key) in order.into_iter().take(entries.len() - 8192) {
+            entries.remove(&key);
+        }
+    }
+    Ok(json!({ "entries": entries }).to_string())
+}
+
 async fn get(account: &GraphAccount, key: &str) -> Result<Option<String>, GraphError> {
     let Some(folder) = find_folder(account).await? else {
         return Ok(None);
     };
-    match documents(account, &folder, key, true).await?.first() {
+    let copies = documents(account, &folder, key, true).await?;
+    if key == CARDS && copies.len() > 1 {
+        return merged_cards(&copies).map(Some);
+    }
+    match copies.first() {
         Some(document) => decode(document).map(Some),
         None => Ok(None),
     }
@@ -323,20 +391,16 @@ async fn set(
         (None, None) => return Ok(()),
         (None, Some(_)) => create_folder(account).await?,
     };
-    let mut existing = documents(account, &folder, key, false).await?.into_iter();
+    let copies = documents(account, &folder, key, false).await?;
     let prefix = account.client.api_path_prefix();
-    let kept = existing.next();
     if let Condition::Revision(expected) = &condition {
-        let observed = kept.as_ref().map(|doc| {
-            format!(
-                "{}:{}:{}",
-                doc.id, doc.change_key, doc.last_modified_date_time
-            )
-        });
+        let observed = snapshot(key, &copies);
         if observed.as_deref() != *expected {
             return Err(malformed("Mailbox document changed during sync".to_owned()));
         }
     }
+    let mut existing = copies.into_iter();
+    let kept = existing.next();
     match (value, kept) {
         (Some(value), Some(document)) => {
             let path = format!(
@@ -369,6 +433,11 @@ async fn set(
         }
         (None, Some(document)) => delete_document(account, &document.id).await?,
         (None, None) => {}
+    }
+    // A concurrent client may still write to the other copy. Keep it
+    // readable instead of deleting a revision we have not seen.
+    if key == CARDS && value.is_some() {
+        return Ok(());
     }
     // Copies a concurrent first write left behind.
     for duplicate in existing {
@@ -534,6 +603,25 @@ mod tests {
                 .query()
                 .is_some_and(|query| query.contains("includeHiddenFolders=true"))
         );
+    }
+
+    #[tokio::test]
+    async fn first_card_edits_on_separate_devices_are_merged() {
+        let left = "a".repeat(64);
+        let right = "b".repeat(64);
+        let first = json!({"entries":{&left:[1,true],&right:[2,true]}});
+        let second = json!({"entries":{&left:[3,false]}});
+        let (account, _) = scripted(vec![
+            ok(folders_with_store()),
+            ok(json!({ "value": [
+                document("old", CARDS, "2026-11-01T10:00:00Z", &first.to_string()),
+                document("new", CARDS, "2026-11-02T10:00:00Z", &second.to_string())
+            ]})),
+        ]);
+        let merged = app_data_get(account, CARDS.into()).await.unwrap().unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&merged).unwrap();
+        assert_eq!(parsed["entries"][&left], json!([3, false]));
+        assert_eq!(parsed["entries"][&right], json!([2, true]));
     }
 
     #[tokio::test]

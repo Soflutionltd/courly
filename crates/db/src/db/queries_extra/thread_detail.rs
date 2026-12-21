@@ -561,7 +561,7 @@ fn truncate_summary(text: &str) -> String {
 
 // ── Label groups with resolved colors ───────────────────────
 
-fn query_thread_labels(
+pub fn query_thread_labels(
     conn: &ReadConn<'_>,
     account_id: &str,
     thread_id: &str,

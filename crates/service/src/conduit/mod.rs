@@ -12,6 +12,7 @@ pub mod error_map;
 pub mod factory;
 pub mod gmail_signatures;
 pub(crate) mod import;
+mod mailbox_cards;
 pub(crate) mod mailbox_signatures;
 pub(crate) mod mailbox_sync;
 pub mod push_ingress;
