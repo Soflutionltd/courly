@@ -1,4 +1,9 @@
 const fr = {
+	authorizationError: "Autorisation Microsoft indisponible.",
+	allAccounts: 'Tous les comptes',
+	directoryError: 'Impossible de synchroniser certaines boîtes. Nouvelle tentative automatique.',
+	mailboxInfo: 'Cet appareil pourra synchroniser vos boîtes Microsoft actuelles et futures. Courly conserve leurs autorisations chiffrées. Saisissez uniquement un code affiché sur votre propre appareil.',
+
 	deviceTitle: 'Autoriser cet appareil ?',
 	deviceInfo: 'Les préférences de vos boîtes seront synchronisées avec votre compte Courly.',
 	deviceCode: 'Code affiché par Courly sur cet appareil',
@@ -88,6 +93,11 @@ const fr = {
 type Messages = typeof fr;
 
 const en: Messages = {
+	authorizationError: "Microsoft authorization unavailable.",
+	allAccounts: 'All accounts',
+	directoryError: 'Some mailboxes could not sync. Retrying automatically.',
+	mailboxInfo: 'This device can sync your current and future Microsoft mailboxes. Courly stores encrypted permissions. Only enter a code shown on your own device.',
+
 	deviceTitle: 'Authorize this device?',
 	deviceInfo: 'Your mailbox preferences will sync with your Courly account.',
 	deviceCode: 'Code shown by Courly on this device',

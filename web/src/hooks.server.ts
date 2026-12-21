@@ -24,7 +24,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	try {
 		if (deviceRequest) {
 			return await devices(event.request,pool,new URL(BETTER_AUTH_URL!).origin,async () =>
-				(await auth.api.getSession({headers:event.request.headers}))?.user);
+				(await auth.api.getSession({headers:event.request.headers}))?.user,BETTER_AUTH_SECRET);
 		}
 		return await svelteKitHandler({ event, resolve, auth, building });
 	} finally {

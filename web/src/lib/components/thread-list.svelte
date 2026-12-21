@@ -6,6 +6,7 @@
 	import type { StoredMessage } from '#lib/store.ts';
 
 	let {
+		labels,
 		messages,
 		pinnedKeys,
 		selectedId,
@@ -15,6 +16,7 @@
 		emptyText,
 		onselect
 	}: {
+		labels?: ReadonlyMap<string,string>;
 		messages: StoredMessage[];
 		pinnedKeys: Set<string>;
 		selectedId: string | undefined;
@@ -86,7 +88,7 @@
 							<span class={['truncate', message.isRead ? 'text-ink' : 'font-semibold text-primary']}>
 								{message.subject || t.noSubject}
 							</span>
-							<span class="truncate text-secondary text-ink-3">{message.preview}</span>
+							<span class="truncate text-secondary text-ink-3">{labels ? (labels.get(message.accountId) ?? '') + ' · ' : ''}{message.preview}</span>
 						</span>
 					</button>
 				</li>

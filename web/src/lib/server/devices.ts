@@ -1,3 +1,4 @@
+import { mailboxes } from './mailboxes';
 import type { Pool } from 'pg';
 import { createHash } from 'node:crypto';
 
@@ -18,11 +19,14 @@ export function validChoices(value: unknown, now: number): value is Entries {
 		Number.isSafeInteger(choice[0]) && choice[0] > 0 && choice[0] <= now + 300000 && typeof choice[1] === 'boolean');
 }
 
-export async function devices(request: Request, pool: Pool, origin: string, session: () => Promise<{id:string;email:string} | undefined>) {
+export async function devices(request: Request, pool: Pool, origin: string, session: () => Promise<{id:string;email:string} | undefined>, secret = '') {
 	if (request.method !== 'POST' || request.headers.get('content-type')?.split(';')[0] !== 'application/json') return answer(400);
 	const action = new URL(request.url).pathname;
-	const browser = action === '/api/courly/authorize' || action === '/api/courly/revoke';
-	if (!browser && action !== '/api/courly/sync') return answer(404);
+	const route = action.slice('/api/courly/'.length);
+	const webMail = ['mailboxes','access'].includes(route);
+	const deviceMail = ['owner','verified-directory','publish','restore'].includes(route);
+	const browser = webMail || action === '/api/courly/authorize' || action === '/api/courly/revoke';
+	if (!browser && !deviceMail && action !== '/api/courly/sync') return answer(404);
 	if (browser && request.headers.get('origin') !== origin) return answer(403);
 	const now = Date.now();
 	const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
@@ -31,7 +35,7 @@ export async function devices(request: Request, pool: Pool, origin: string, sess
 		on conflict ("key") do update set "count"=case when "rateLimit"."lastRequest"<$2::bigint-60000 then 1 else "rateLimit"."count"+1 end,
 		"lastRequest"=case when "rateLimit"."lastRequest"<$2::bigint-60000 then $2 else "rateLimit"."lastRequest" end returning "count"`,[rateKey,now]);
 	if (rate.rows[0].count > 100) return answer(429);
-	const max = browser ? 512 : 1048576;
+	const max = browser ? 512 : deviceMail ? 65536 : 1048576;
 	const length = Number(request.headers.get('content-length'));
 	if (length > max) return answer(413);
 	const reader = request.body?.getReader();
@@ -52,6 +56,7 @@ export async function devices(request: Request, pool: Pool, origin: string, sess
 	if (browser) {
 		const user = await session();
 		if (!user) return answer(401);
+		if (webMail) return mailboxes(pool,secret,route,payload,user);
 		if (payload.identity !== user.email) return answer(409);
 		const owner = user.id;
 		const {device,platform} = payload;
@@ -62,14 +67,15 @@ export async function devices(request: Request, pool: Pool, origin: string, sess
 		}
 		if (payload.checksum !== createHash('sha256').update(device).digest('hex').slice(0,16)) return answer(400);
 		if (typeof platform !== 'string' || !platforms.includes(platform)) return answer(400);
-		const grant = await pool.query(`insert into courly_devices(owner_id,device_hash,platform) values($1,$2,$3)
-			on conflict(device_hash) do update set authorized_at=now()
-			where courly_devices.owner_id=excluded.owner_id and courly_devices.revoked_at is null returning platform`,[owner,device,platform]);
+		const grant = await pool.query(`insert into courly_devices(owner_id,device_hash,platform,mailbox_consent_at) values($1,$2,$3,case when $4 then now() else null end)
+			on conflict(device_hash) do update set authorized_at=now(),mailbox_consent_at=excluded.mailbox_consent_at
+			where courly_devices.owner_id=excluded.owner_id and courly_devices.revoked_at is null returning platform`,[owner,device,platform,payload.mailboxes === true]);
 		return answer(grant.rowCount ? 200 : 409);
 	}
 	const bearer = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get('authorization') ?? '');
 	if (!bearer) return answer(401);
 	const device = createHash('sha256').update(bearer[1]).digest('hex');
+	if (deviceMail) return mailboxes(pool,secret,route,payload,undefined,device);
 	const {mailbox,kind,entries} = payload;
 	if (typeof mailbox !== 'string' || !digest.test(mailbox) || (kind !== 'pin' && kind !== 'card') || !validChoices(entries,now)) return answer(400);
 	const client = await pool.connect();

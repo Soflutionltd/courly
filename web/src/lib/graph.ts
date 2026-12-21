@@ -32,10 +32,11 @@ export async function graphFetch(
 	init: RequestInit = {}
 ): Promise<Response> {
 	const url = pathOrUrl.startsWith('https://') ? pathOrUrl : `${GRAPH_ROOT}${pathOrUrl}`;
+	if (new URL(url).origin !== "https://graph.microsoft.com") throw new GraphError(400, "InvalidGraphLink", "Microsoft Graph");
 	for (let attempt = 0; ; attempt++) {
 		const headers = new Headers(init.headers);
 		headers.set('Authorization', `Bearer ${await token()}`);
-		const response = await fetch(url, { ...init, headers });
+		const response = await fetch(url, { ...init, headers, redirect: "error" });
 		if (response.ok) return response;
 
 		const throttled = response.status === 429 || response.status === 503 || response.status === 504;
