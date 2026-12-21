@@ -226,6 +226,72 @@ pub fn unread_counts(data_dir: String) -> Result<Vec<FolderUnread>, String> {
     Ok(counts)
 }
 
+/// Only identities that actually sent mail in the selected scope.
+pub fn sender_suggestions(
+    data_dir: String,
+    account_id: Option<String>,
+    query: String,
+) -> Result<Vec<String>, String> {
+    let prefix = query.trim().to_ascii_lowercase();
+    if prefix.is_empty() || prefix.len() > 320 || prefix.contains(char::is_whitespace) {
+        return Ok(Vec::new());
+    }
+    let conn = open(&data_dir)?;
+    let mut statement = conn
+        .prepare(
+            "SELECT lower(trim(m.from_address)) AS address FROM messages m
+         JOIN threads t ON t.account_id=m.account_id AND t.id=m.thread_id
+         WHERE (?1 IS NULL OR m.account_id=?1) AND t.namespace_kind IS NULL AND t.is_chat_thread=0
+           AND instr(lower(trim(m.from_address)),?2)=1 AND instr(m.from_address,'@')>1
+         GROUP BY lower(trim(m.from_address)) ORDER BY max(m.date) DESC, address LIMIT 5",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map(rusqlite::params![account_id, prefix], |row| {
+            row.get::<_, String>(0)
+        })
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+pub fn mail_from_sender(
+    data_dir: String,
+    account_id: Option<String>,
+    sender: String,
+    limit: u32,
+) -> Result<Vec<ThreadSummary>, String> {
+    let conn = open(&data_dir)?;
+    let mut statement = conn.prepare(
+        "SELECT t.id,t.account_id,coalesce(m.subject,t.subject,''),coalesce(m.snippet,''),m.date,
+           t.is_read,t.has_attachments,t.is_pinned,m.from_address,m.id
+         FROM messages m JOIN threads t ON t.account_id=m.account_id AND t.id=m.thread_id
+         WHERE (?1 IS NULL OR m.account_id=?1) AND t.namespace_kind IS NULL AND t.is_chat_thread=0
+           AND trim(m.from_address)=?2 COLLATE NOCASE
+         ORDER BY m.date DESC,m.account_id,m.id LIMIT ?3"
+    ).map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map(rusqlite::params![account_id, sender.trim(), limit], |row| {
+            Ok(ThreadSummary {
+                id: row.get(0)?,
+                account_id: row.get(1)?,
+                subject: row.get(2)?,
+                snippet: row.get(3)?,
+                date_ms: row.get(4)?,
+                is_read: row.get(5)?,
+                has_attachments: row.get(6)?,
+                is_pinned: row.get(7)?,
+                sender: row.get(8)?,
+                matched_message_id: row.get(9)?,
+                sender_address: row.get(8)?,
+                is_replied: false,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
 /// Search all locally synchronized conversations, independently of inbox pagination.
 pub fn search_mail(
     data_dir: String,
@@ -597,6 +663,26 @@ mod tests {
         let search = |account: Option<&str>, term: &str| {
             search_mail(path.clone(), account.map(str::to_owned), term.into(), 100).expect("search")
         };
+        assert_eq!(
+            sender_suggestions(path.clone(), None, "AL".into()).unwrap(),
+            ["alice@example.com"]
+        );
+        assert!(
+            sender_suggestions(path.clone(), Some("b".into()), "al".into())
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            mail_from_sender(path.clone(), None, "Alice@example.com".into(), 100).unwrap()[0]
+                .matched_message_id
+                .as_deref(),
+            Some("a1")
+        );
+        assert!(
+            mail_from_sender(path.clone(), None, "alice@example.co".into(), 100)
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(search(None, "budget").len(), 2);
         assert_eq!(search(Some("a"), "budget")[0].sender, "alice@example.com");
         assert!(search(Some("b"), "alice").is_empty());

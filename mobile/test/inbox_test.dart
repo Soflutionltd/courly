@@ -91,6 +91,23 @@ class _Mailbox extends Fake implements RustLibApi {
   }
 
   @override
+  Future<List<String>> crateApiMailboxSenderSuggestions({
+    required String dataDir,
+    String? accountId,
+    required String query,
+  }) async => query == 'cam' ? ['cam@example.org'] : [];
+
+  @override
+  Future<List<ThreadSummary>> crateApiMailboxMailFromSender({
+    required String dataDir,
+    String? accountId,
+    required String sender,
+    required int limit,
+  }) async => sender == 'cam@example.org' && accountId == 'b'
+      ? [message('Exact sender')]
+      : [];
+
+  @override
   Future<List<ThreadSummary>> crateApiMailboxSearchMail({
     required String dataDir,
     String? accountId,
@@ -448,6 +465,13 @@ void main() {
     expect(mailbox.searches.last, ('b', 'jp@pi.invalid'));
     expect(find.text('Current'), findsNothing);
     expect(find.text('No results'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'cam');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('cam@example.org'));
+    await tester.pumpAndSettle();
+    expect(find.text('Exact sender'), findsOneWidget);
+    expect(find.text('Current'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

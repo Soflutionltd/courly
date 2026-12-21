@@ -85,6 +85,26 @@ class _InboxScreenState extends State<InboxScreen> {
   late MailFolder _folder = widget.folder;
   MailLabels get _labels =>
       MailLabels(View.of(context).platformDispatcher.locale.languageCode);
+  List<String> _senders = const [];
+  String? _exactSender;
+
+  void _chooseSender(String email) {
+    _typing?.cancel();
+    _query.value = TextEditingValue(
+      text: email,
+      selection: TextSelection.collapsed(offset: email.length),
+    );
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _exactSender = email;
+      _senders = const [];
+      _threads = const [];
+      _loaded = false;
+      _limit = 100;
+    });
+    unawaited(_reload());
+  }
+
   bool get _searching => _query.text.trim().isNotEmpty;
   AccountFolder? _custom;
   bool get _canFile => !_searching && _custom == null && _folder.canFile;
@@ -97,7 +117,11 @@ class _InboxScreenState extends State<InboxScreen> {
   }) {
     _resetAlerts();
     _typing?.cancel();
-    if (!keepQuery) _query.clear();
+    if (!keepQuery) {
+      _query.clear();
+      _exactSender = null;
+    }
+    _senders = const [];
     setState(() {
       _accountId = accountId;
       _folder = folder;
@@ -181,6 +205,8 @@ class _InboxScreenState extends State<InboxScreen> {
   }
 
   void _search(String value) {
+    _exactSender = null;
+    _senders = const [];
     _resetAlerts();
     _typing?.cancel();
     _revision++;
@@ -273,7 +299,24 @@ class _InboxScreenState extends State<InboxScreen> {
       unawaited(
         MailPush.instance.refresh(widget.dataDir, accounts.map((a) => a.id)),
       );
-      final threads = _searching
+      final sender = _exactSender;
+      final senders = _searching && sender == null
+          ? await senderSuggestions(
+              dataDir: widget.dataDir,
+              accountId: _accountId,
+              query: _query.text,
+            )
+          : const <String>[];
+      if (!mounted || revision != _revision) return;
+      setState(() => _senders = senders);
+      final threads = sender != null
+          ? await mailFromSender(
+              dataDir: widget.dataDir,
+              accountId: _accountId,
+              sender: sender,
+              limit: _limit,
+            )
+          : _searching
           ? await searchMail(
               dataDir: widget.dataDir,
               accountId: _accountId,
@@ -618,6 +661,8 @@ class _InboxScreenState extends State<InboxScreen> {
                               Expanded(
                                 child: TextField(
                                   controller: _query,
+                                  textAlignVertical: TextAlignVertical.center,
+                                  maxLines: 1,
                                   onChanged: _search,
                                   autocorrect: false,
                                   enableSuggestions: false,
@@ -628,6 +673,9 @@ class _InboxScreenState extends State<InboxScreen> {
                                   textInputAction: TextInputAction.search,
                                   decoration: InputDecoration(
                                     isDense: true,
+                                    constraints: const BoxConstraints.tightFor(
+                                      height: 48,
+                                    ),
                                     contentPadding: EdgeInsets.zero,
                                     filled: false,
                                     focusedBorder: InputBorder.none,
@@ -651,6 +699,17 @@ class _InboxScreenState extends State<InboxScreen> {
                           ),
                         ),
                       ],
+                      for (final email in _senders)
+                        ListTile(
+                          dense: true,
+                          leading: const Icon(LucideIcons.user, size: 18),
+                          title: Text(
+                            email,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onTap: () => _chooseSender(email),
+                        ),
                       if (_loadError != null && _threads.isNotEmpty)
                         TextButton(
                           onPressed: _reload,
@@ -822,7 +881,11 @@ class _InboxScreenState extends State<InboxScreen> {
               alignment: Alignment.centerRight,
             );
             return Dismissible(
-              key: ValueKey('thread-${thread.accountId}-${thread.id}'),
+              key: ValueKey(
+                _exactSender == null
+                    ? 'thread-${thread.accountId}-${thread.id}'
+                    : 'sender-${thread.accountId}-${thread.matchedMessageId}',
+              ),
               direction: _canFile && mailPreferences.swipeEnabled
                   ? DismissDirection.horizontal
                   : DismissDirection.none,

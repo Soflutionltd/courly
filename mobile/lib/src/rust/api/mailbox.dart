@@ -23,6 +23,29 @@ Future<List<AccountSummary>> listAccounts({required String dataDir}) =>
 Future<List<FolderUnread>> unreadCounts({required String dataDir}) =>
     RustLib.instance.api.crateApiMailboxUnreadCounts(dataDir: dataDir);
 
+/// Only identities that actually sent mail in the selected scope.
+Future<List<String>> senderSuggestions({
+  required String dataDir,
+  String? accountId,
+  required String query,
+}) => RustLib.instance.api.crateApiMailboxSenderSuggestions(
+  dataDir: dataDir,
+  accountId: accountId,
+  query: query,
+);
+
+Future<List<ThreadSummary>> mailFromSender({
+  required String dataDir,
+  String? accountId,
+  required String sender,
+  required int limit,
+}) => RustLib.instance.api.crateApiMailboxMailFromSender(
+  dataDir: dataDir,
+  accountId: accountId,
+  sender: sender,
+  limit: limit,
+);
+
 /// Search all locally synchronized conversations, independently of inbox pagination.
 Future<List<ThreadSummary>> searchMail({
   required String dataDir,
