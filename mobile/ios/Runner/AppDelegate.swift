@@ -8,6 +8,7 @@ import Security
 import Translation
 import UIKit
 import PhotosUI
+import QuickLook
 import VisionKit
 import UniformTypeIdentifiers
 import UserNotifications
@@ -39,6 +40,7 @@ import UserNotifications
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    AttachmentViewer.register(with: engineBridge.applicationRegistrar.messenger())
     AttachmentPicker.register(with: engineBridge.applicationRegistrar.messenger())
     EmailPicker.register(with: engineBridge.applicationRegistrar.messenger())
     MailChime.register(with: engineBridge.applicationRegistrar.messenger(), push: push)
@@ -567,6 +569,150 @@ private final class NoPushRedirect: NSObject, URLSessionTaskDelegate {
                   completionHandler: @escaping (URLRequest?) -> Void) {
     completionHandler(nil)
   }
+}
+
+private final class AttachmentDocument: NSObject, QLPreviewControllerDataSource {
+  let file: URL
+
+  init(_ file: URL) { self.file = file }
+
+  func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+  func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+    file as NSURL
+  }
+}
+
+private final class AttachmentViewer: NSObject, QLPreviewControllerDelegate,
+    UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+  private var document: AttachmentDocument?
+  private var pending: FlutterResult?
+
+  static func register(with messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "courly/attachmentViewer", binaryMessenger: messenger)
+    let viewer = AttachmentViewer()
+    channel.setMethodCallHandler { call, reply in
+      viewer.present(call, reply: reply)
+    }
+  }
+
+  private func present(_ call: FlutterMethodCall, reply: @escaping FlutterResult) {
+    guard let args = call.arguments as? [String: String], let path = args["path"],
+          path.range(of: #"^attachment_fetch_tmp/[a-f0-9]{64}-[a-f0-9-]{36}\z"#,
+                     options: .regularExpression) != nil,
+          let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+      reply(FlutterError(code: "invalid", message: nil, details: nil))
+      return
+    }
+    let source = support.appendingPathComponent(path)
+    // The engine creates a unique extraction per request. Consume it even on cancellation.
+    defer {
+      if FileManager.default.fileExists(atPath: source.path) {
+        try? FileManager.default.removeItem(at: source)
+      }
+    }
+    if call.method == "discard" {
+      reply(nil)
+      return
+    }
+    guard ["preview", "share", "save"].contains(call.method),
+          let name = args["filename"], let mime = args["mime"] else {
+      reply(FlutterError(code: "invalid", message: nil, details: nil))
+      return
+    }
+    guard pending == nil, let presenter = UIApplication.shared.connectedScenes
+      .compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive })?
+      .windows.first(where: { $0.isKeyWindow })?.rootViewController,
+      presenter.presentedViewController == nil else {
+      reply(FlutterError(code: "busy", message: nil, details: nil))
+      return
+    }
+    let file: URL
+    do {
+      file = try Self.prepare(source: source, name: name, mime: mime)
+    } catch {
+      reply(FlutterError(code: "file", message: nil, details: nil))
+      return
+    }
+    pending = reply
+    document = AttachmentDocument(file)
+    let controller: UIViewController
+    if call.method == "preview", QLPreviewController.canPreview(file as NSURL) {
+      let preview = QLPreviewController()
+      preview.dataSource = document
+      preview.delegate = self
+      controller = preview
+    } else if call.method == "save" {
+      let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+      picker.delegate = self
+      controller = picker
+    } else {
+      // Unsupported formats can still be saved or opened in another app.
+      let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+      sheet.completionWithItemsHandler = { [weak self] _, _, _, error in
+        self?.finish(error: error)
+      }
+      if let popover = sheet.popoverPresentationController {
+        popover.sourceView = presenter.view
+        popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY,
+                                    width: 1, height: 1)
+        popover.permittedArrowDirections = []
+      }
+      controller = sheet
+    }
+    presenter.present(controller, animated: true)
+    if !(controller is UIActivityViewController) {
+      controller.presentationController?.delegate = self
+    }
+  }
+
+  private static func prepare(source: URL, name: String, mime: String) throws -> URL {
+    let manager = FileManager.default
+    let attributes = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+    guard attributes.isRegularFile == true, attributes.isSymbolicLink != true else {
+      throw CocoaError(.fileReadInvalidFileName)
+    }
+    // Never use a sender-supplied path. Keep a distinct directory even for identical names.
+    let unsafe = CharacterSet(charactersIn: "/\\:").union(.controlCharacters)
+    var filename = name.components(separatedBy: unsafe).joined(separator: "_")
+      .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+    let defaultName = Bundle.main.preferredLocalizations.first == "fr" ? "Pièce jointe" : "Attachment"
+    if filename.isEmpty { filename = defaultName }
+    if (filename as NSString).pathExtension.isEmpty,
+       let suffix = UTType(mimeType: mime)?.preferredFilenameExtension {
+      filename += "." + suffix
+    }
+    if filename.utf8.count > 240 {
+      let suffix = (filename as NSString).pathExtension
+      filename = defaultName + (suffix.isEmpty || suffix.utf8.count > 32 ? "" : "." + suffix)
+    }
+    let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+    let file = folder.appendingPathComponent(filename)
+    do {
+      try manager.moveItem(at: source, to: file)
+      return file
+    } catch {
+      try? manager.removeItem(at: folder)
+      throw error
+    }
+  }
+
+  private func finish(error: Error? = nil) {
+    guard let reply = pending, let file = document?.file else { return }
+    pending = nil
+    document = nil
+    try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    if error != nil {
+      reply(FlutterError(code: "share", message: nil, details: nil))
+    } else {
+      reply(nil)
+    }
+  }
+
+  func previewControllerDidDismiss(_ controller: QLPreviewController) { finish() }
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { finish() }
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish() }
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { finish() }
 }
 
 private final class AttachmentPicker: NSObject, UIDocumentPickerDelegate, PHPickerViewControllerDelegate,

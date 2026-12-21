@@ -1,5 +1,6 @@
 import 'package:courly_mobile/src/rust/api/thread.dart';
 import 'package:courly_mobile/translator.dart';
+import 'package:courly_mobile/widgets/attachment_row.dart';
 import 'package:courly_mobile/widgets/search_highlight.dart';
 import 'package:courly_mobile/widgets/sender_avatar.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -53,6 +54,7 @@ class MessageCardFrame extends StatelessWidget {
 class MessageCard extends StatefulWidget {
   const MessageCard({
     super.key,
+    required this.accountId,
     required this.message,
     required this.attachments,
     required this.terms,
@@ -61,6 +63,7 @@ class MessageCard extends StatefulWidget {
     this.showChevron = false,
   });
 
+  final String accountId;
   final MessageView message;
   final List<AttachmentView> attachments;
   final List<String> terms;
@@ -295,7 +298,12 @@ class _MessageCardState extends State<MessageCard> {
         children: [
           Semantics(expanded: onToggle == null ? null : open, child: header),
           if (open)
-            for (final file in widget.attachments) _attachment(file, theme),
+            for (final file in widget.attachments)
+              AttachmentRow(
+                key: ValueKey(file.id),
+                accountId: widget.accountId,
+                file: file,
+              ),
           if (open)
             // A new key gives the other document its own web view.
             _MailBody(
@@ -306,46 +314,6 @@ class _MessageCardState extends State<MessageCard> {
         ],
       ),
     );
-  }
-
-  Widget _attachment(AttachmentView file, ThemeData theme) {
-    final bytes = file.size?.toInt();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-      child: Row(
-        children: [
-          Icon(
-            LucideIcons.file,
-            size: 16,
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              file.filename.isEmpty
-                  ? _text('(unnamed)', '(sans nom)')
-                  : file.filename,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodyMedium,
-            ),
-          ),
-          if (bytes != null) ...[
-            const SizedBox(width: 8),
-            Text(_size(bytes), style: theme.textTheme.bodySmall),
-          ],
-        ],
-      ),
-    );
-  }
-
-  String _size(int bytes) {
-    if (bytes < 1024) return '$bytes ${_text('B', 'o')}';
-    if (bytes < 1024 * 1024) {
-      return '${(bytes / 1024).round()} ${_text('KB', 'Ko')}';
-    }
-    final megabytes = (bytes / (1024 * 1024)).toStringAsFixed(1);
-    return _text('$megabytes MB', "${megabytes.replaceFirst('.', ',')} Mo");
   }
 
   static String _when(int dateMs) {

@@ -765,6 +765,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
           ),
           for (final message in widget.history.reversed)
             MessageCard(
+              accountId: widget.replySource!.accountId,
               key: ValueKey(message.id),
               message: message,
               attachments: widget.historyAttachments[message.id] ?? const [],

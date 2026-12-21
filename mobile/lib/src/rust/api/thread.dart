@@ -9,6 +9,18 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `content_security_policy`, `display_names`, `embed_inline_images`, `html_document`, `image_mime_type`, `open_read_only`, `plain_text_body`, `remote_images_blocked_by_setting`
 
+/// Fetch through the same account-scoped cache and provider as the desktop.
+/// Only the relative name of the temporary file crosses the bridge.
+Future<String> fetchAttachment({
+  required String accountId,
+  required String messageId,
+  required String attachmentId,
+}) => RustLib.instance.api.crateApiThreadFetchAttachment(
+  accountId: accountId,
+  messageId: messageId,
+  attachmentId: attachmentId,
+);
+
 /// Open one conversation for reading. `load_remote_images` overrides the
 /// blocking setting for this conversation only.
 Future<ThreadView> threadDetail({

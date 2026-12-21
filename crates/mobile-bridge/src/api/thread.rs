@@ -54,6 +54,24 @@ pub struct AttachmentView {
     pub size: Option<i64>,
 }
 
+/// Fetch through the same account-scoped cache and provider as the desktop.
+/// Only the relative name of the temporary file crosses the bridge.
+pub fn fetch_attachment(
+    account_id: String,
+    message_id: String,
+    attachment_id: String,
+) -> Result<String, String> {
+    let ack: service_api::AttachmentFetchAck =
+        super::engine::call(RequestParams::AttachmentFetch {
+            params: service_api::AttachmentFetchParams {
+                account_id,
+                message_id,
+                attachment_id,
+            },
+        })?;
+    Ok(ack.relative_path)
+}
+
 /// Content Security Policy of every message document: no script, no frame,
 /// no form, and network images only when the reader allows them.
 fn content_security_policy(allow_remote: bool) -> &'static str {

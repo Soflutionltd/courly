@@ -249,6 +249,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
           _RemoteImagesNotice(onShow: _showRemoteImages),
         for (final message in thread.messages.reversed)
           MessageCard(
+            accountId: widget.accountId,
             key: ValueKey('${message.id}-$_loadRemoteImages'),
             message: message,
             attachments: _filesByMessage[message.id] ?? const [],
