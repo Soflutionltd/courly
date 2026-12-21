@@ -60,6 +60,7 @@ export async function devices(request: Request, pool: Pool, origin: string, sess
 			await pool.query('update courly_devices set revoked_at=now() where owner_id=$1 and device_hash=$2',[owner,device]);
 			return answer(200);
 		}
+		if (payload.checksum !== createHash('sha256').update(device).digest('hex').slice(0,16)) return answer(400);
 		if (typeof platform !== 'string' || !platforms.includes(platform)) return answer(400);
 		const grant = await pool.query(`insert into courly_devices(owner_id,device_hash,platform) values($1,$2,$3)
 			on conflict(device_hash) do update set authorized_at=now()

@@ -106,7 +106,7 @@
 		return () => clearTimeout(timer);
 	});
 
-	let pairing = $state<{ platform: string; prefix: string; expires: number }>();
+	let pairing = $state<{ platform: string; prefix: string; checksum: string; expires: number }>();
 	let proof = $state('');
 	let approving = $state(false);
 	const pairingKey = 'courly-pair';
@@ -124,7 +124,7 @@
 			const response = await fetch('/api/courly/authorize', {
 				method: 'POST', redirect: 'error',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ device: pairing.prefix + proof.toLowerCase(), platform: pairing.platform, identity: account.username })
+				body: JSON.stringify({ checksum: pairing.checksum, device: pairing.prefix + proof.toLowerCase(), platform: pairing.platform, identity: account.username })
 			});
 			if (!response.ok) throw new Error(t.deviceError);
 			notice = t.deviceDone;
@@ -142,8 +142,8 @@
 			history.replaceState(history.state, '', location.pathname + location.search);
 			sessionStorage.setItem(pairingKey, fragment + '/' + String(Date.now() + 300000));
 		}
-		const match = /^#pair\/(Mac|iPhone|iPad|Android|Windows|Linux)\/([0-9a-f]{58})\/(\d{13})$/.exec(sessionStorage.getItem(pairingKey) ?? '');
-		if (match && Number(match[3]) > Date.now()) pairing = { platform:match[1], prefix:match[2], expires:Number(match[3]) };
+		const match = /^#pair\/(Mac|iPhone|iPad|Android|Windows|Linux)\/([0-9a-f]{58})([0-9a-f]{16})\/(\d{13})$/.exec(sessionStorage.getItem(pairingKey) ?? '');
+		if (match && Number(match[4]) > Date.now()) pairing = { platform:match[1], prefix:match[2], checksum:match[3], expires:Number(match[4]) };
 		else sessionStorage.removeItem(pairingKey);
 		startAuth().then(
 			(signedIn) => {

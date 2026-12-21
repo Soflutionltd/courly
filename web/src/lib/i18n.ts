@@ -1,11 +1,11 @@
 const fr = {
 	deviceTitle: 'Autoriser cet appareil ?',
-	deviceInfo: 'Les préférences de tes boîtes seront synchronisées avec ton compte Courly.',
+	deviceInfo: 'Les préférences de vos boîtes seront synchronisées avec votre compte Courly.',
 	deviceCode: 'Code affiché par Courly sur cet appareil',
 	deviceApprove: 'Autoriser cet appareil',
 	deviceCancel: 'Annuler',
 	deviceDone: 'Appareil autorisé.',
-	deviceError: 'Autorisation impossible. Recommence depuis Courly.',
+	deviceError: 'Autorisation impossible. Recommencez depuis Courly.',
 	cardReadError: 'Impossible de charger ce message.',
 	cardSyncError: 'Impossible de synchroniser les cartes de cette conversation.',
 	categories: 'Catégories',
