@@ -26,7 +26,6 @@ iced = { path = "../../../sluggrs/repos/iced", default-features = false, feature
     "wgpu", "tokio", "advanced", "canvas", "web-colors", "standard-density-text", "wayland", "image", "svg",
 ] }
 dirs = "7"
-system-fonts = { path = "../system-fonts" }
 cmdk = { path = "../cmdk" }
 rtsk = { path = "../core" }
 types = { path = "../types" }
@@ -88,6 +87,9 @@ dev-dependencies = {}
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+system-fonts = { path = "../system-fonts" }
 
 # Dragging an attachment out of a mail into Finder, Explorer or another app,
 # see `attachment_drag`. The `drag` crate starts the native drag on Windows.
