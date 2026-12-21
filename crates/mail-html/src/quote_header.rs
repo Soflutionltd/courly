@@ -136,12 +136,13 @@ fn labelled_block(document: &BaseDocument, children: &[NodeId], wrappers: usize)
     let mut lines = vec![String::new()];
     // For each line, the last child that put text on it.
     let mut last_child: Vec<usize> = vec![0];
+    let mut rules = Vec::new();
     // For each line, the first child that put text on it.
     let mut first_child: Vec<usize> = vec![usize::MAX];
     for (index, &child) in children.iter().enumerate() {
         let open = lines.len() - 1;
         let open_text = lines[open].trim().len();
-        collect_lines(document, child, &mut lines);
+        collect_lines(document, child, &mut lines, &mut rules);
         last_child.resize(lines.len(), 0);
         first_child.resize(lines.len(), usize::MAX);
         for line in open..lines.len() {
@@ -181,8 +182,14 @@ fn labelled_block(document: &BaseDocument, children: &[NodeId], wrappers: usize)
     if !known(&lines[first]) {
         return None;
     }
+    // A rule after the sender ends the metadata. Keep reading the body
+    // for the shared-wrapper check even if it starts with another label.
+    let boundary = rules
+        .into_iter()
+        .find(|&at| at > first)
+        .unwrap_or(lines.len());
     let mut last = first;
-    for (index, line) in lines.iter().enumerate().skip(first + 1) {
+    for (index, line) in lines.iter().enumerate().take(boundary).skip(first + 1) {
         if !shown(line) {
             continue;
         }
@@ -213,11 +220,16 @@ fn labelled_block(document: &BaseDocument, children: &[NodeId], wrappers: usize)
 /// The text under a node, one string per line as a reader sees them.
 fn lines_of(document: &BaseDocument, id: NodeId) -> Vec<String> {
     let mut lines = vec![String::new()];
-    collect_lines(document, id, &mut lines);
+    collect_lines(document, id, &mut lines, &mut Vec::new());
     lines
 }
 
-fn collect_lines(document: &BaseDocument, id: NodeId, lines: &mut Vec<String>) {
+fn collect_lines(
+    document: &BaseDocument,
+    id: NodeId,
+    lines: &mut Vec<String>,
+    rules: &mut Vec<usize>,
+) {
     let Some(node) = document.get_node(id) else {
         return;
     };
@@ -225,6 +237,11 @@ fn collect_lines(document: &BaseDocument, id: NodeId, lines: &mut Vec<String>) {
         if let Some(line) = lines.last_mut() {
             line.push_str(&node.text_content());
         }
+        return;
+    }
+    if node.data.is_element_with_tag_name(&local_name!("hr")) {
+        rules.push(lines.len());
+        lines.push(String::new());
         return;
     }
     if node.data.is_element_with_tag_name(&local_name!("br")) {
@@ -243,7 +260,7 @@ fn collect_lines(document: &BaseDocument, id: NodeId, lines: &mut Vec<String>) {
         lines.push(String::new());
     }
     for &child in &node.children {
-        collect_lines(document, child, lines);
+        collect_lines(document, child, lines, rules);
     }
     if block {
         lines.push(String::new());
