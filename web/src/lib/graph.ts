@@ -72,6 +72,8 @@ export type GraphFolder = {
 export type GraphRecipient = { emailAddress?: { name?: string; address?: string } };
 
 export type GraphMessage = {
+	categories?: string[];
+	isDraft?: boolean;
 	id: string;
 	subject?: string | null;
 	from?: GraphRecipient | null;
@@ -85,6 +87,8 @@ export type GraphMessage = {
 };
 
 export type GraphMessageDetail = {
+	categories?: string[];
+	uniqueBody?: { contentType: 'html' | 'text'; content: string };
 	id: string;
 	subject?: string | null;
 	from?: GraphRecipient | null;
@@ -182,7 +186,7 @@ export async function wellKnownFolderIds(token: TokenSource): Promise<Map<string
 }
 
 export const MESSAGE_FIELDS =
-	'subject,from,receivedDateTime,isRead,bodyPreview,hasAttachments,flag,conversationId';
+	'subject,from,receivedDateTime,isRead,bodyPreview,hasAttachments,flag,conversationId,categories';
 
 export type DeltaPage = { messages: GraphMessage[]; next?: string; deltaLink?: string };
 
@@ -209,7 +213,7 @@ export async function messageDeltaPage(
 export async function messageDetail(token: TokenSource, id: string): Promise<GraphMessageDetail> {
 	return graphJson(
 		token,
-		`/me/messages/${encodeURIComponent(id)}?$select=subject,from,toRecipients,ccRecipients,receivedDateTime,body,internetMessageHeaders`,
+		`/me/messages/${encodeURIComponent(id)}?$select=subject,from,toRecipients,ccRecipients,receivedDateTime,body,uniqueBody,categories,internetMessageHeaders`,
 		{ headers: { Prefer: 'outlook.body-content-type="html"' } }
 	);
 }

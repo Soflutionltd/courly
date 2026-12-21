@@ -109,3 +109,16 @@ describe('syncFolderMessages', () => {
 		expect(typeof restartUrl === 'string' ? restartUrl : '').toContain('/messages/delta?');
 	});
 });
+
+it('upgrades an old cursor once to include category membership', async () => {
+	const db = openMailDatabase(`test-${crypto.randomUUID()}`);
+	await db.sync.put({key:`${ACCOUNT}:${FOLDER}`,deltaLink:'https://graph.microsoft.com/v1.0/old'});
+	const fetcher = vi.fn<typeof fetch>()
+		.mockResolvedValueOnce(graphPage([], {delta:'https://graph.microsoft.com/v1.0/legacy'}))
+		.mockResolvedValueOnce(graphPage([{id:'m',categories:['Project']}], {delta:'https://graph.microsoft.com/v1.0/new'}));
+	vi.stubGlobal('fetch',fetcher);
+	await syncFolderMessages(db,token,ACCOUNT,FOLDER);
+	expect(fetcher.mock.calls[1][0]).toContain('categories');
+	expect((await db.messages.get('m'))?.categories).toEqual(['Project']);
+	expect((await db.sync.toArray())[0]?.categories).toBe(true);
+});

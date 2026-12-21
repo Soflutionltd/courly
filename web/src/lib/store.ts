@@ -13,6 +13,7 @@ export type StoredFolder = {
 };
 
 export type StoredMessage = {
+	categories?: string[];
 	id: string;
 	accountId: string;
 	folderId: string;
@@ -27,12 +28,17 @@ export type StoredMessage = {
 	conversationId: string;
 };
 
-export type StoredSync = { key: string; deltaLink: string };
+export type StoredSync = { key: string; deltaLink: string; categories?: boolean };
+
+export type PendingChange = Pick<StoredMessage,'accountId' | 'id' | 'conversationId'> & {
+	key: string; revision: string; category?: string; enabled: boolean;
+};
 
 export type MailDatabase = Dexie & {
 	folders: EntityTable<StoredFolder, 'id'>;
 	messages: EntityTable<StoredMessage, 'id'>;
 	sync: EntityTable<StoredSync, 'key'>;
+	changes: EntityTable<PendingChange, 'key'>;
 };
 
 export function openMailDatabase(name = 'courly'): MailDatabase {
@@ -42,6 +48,7 @@ export function openMailDatabase(name = 'courly'): MailDatabase {
 		messages: 'id, accountId, [folderId+receivedAt]',
 		sync: 'key'
 	});
+	db.version(2).stores({ changes: 'key, accountId' });
 	return db;
 }
 
