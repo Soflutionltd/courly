@@ -3161,28 +3161,40 @@ fn message_attachments<'a>(
     pane: &'a ReadingPane,
     message_id: &str,
 ) -> Option<Element<'a, ReadingPaneMessage>> {
+    attachment_strip(
+        pane.attachments()
+            .filter(|attachment| attachment.message_id == message_id),
+        pane.attachment_menu.as_deref(),
+        |id| widgets::AttachmentChipActions {
+            on_preview: ReadingPaneMessage::PreviewAttachment(id.clone()),
+            on_open: ReadingPaneMessage::OpenAttachment(id.clone()),
+            on_save: ReadingPaneMessage::SaveAttachment(id.clone()),
+            on_toggle_menu: ReadingPaneMessage::ToggleAttachmentMenu(id.clone()),
+            on_close_menu: ReadingPaneMessage::CloseAttachmentMenu,
+            drag: widgets::AttachmentDragActions {
+                on_drag: ReadingPaneMessage::DragAttachment(id.clone()),
+                on_release: ReadingPaneMessage::ReleaseAttachmentDrag,
+            },
+        },
+        || ReadingPaneMessage::SaveAllAttachments(message_id.to_owned()),
+    )
+}
+
+/// Keep chip gestures, menus and the save-all affordance identical in every reader.
+pub(crate) fn attachment_strip<'a, M: Clone + 'a>(
+    files: impl Iterator<Item = &'a ThreadAttachment>,
+    menu: Option<&str>,
+    actions: impl Fn(&String) -> widgets::AttachmentChipActions<M>,
+    save_all: impl FnOnce() -> M,
+) -> Option<Element<'a, M>> {
     let mut chips = row![].spacing(SPACE_XS).align_y(Alignment::Center);
     let mut count = 0_usize;
-    for attachment in pane
-        .attachments()
-        .filter(|attachment| attachment.message_id == message_id)
-    {
+    for attachment in files {
         count += 1;
-        let id = &attachment.id;
         chips = chips.push(widgets::attachment_chip(
             attachment,
-            pane.attachment_menu.as_deref() == Some(id.as_str()),
-            widgets::AttachmentChipActions {
-                on_preview: ReadingPaneMessage::PreviewAttachment(id.clone()),
-                on_open: ReadingPaneMessage::OpenAttachment(id.clone()),
-                on_save: ReadingPaneMessage::SaveAttachment(id.clone()),
-                on_toggle_menu: ReadingPaneMessage::ToggleAttachmentMenu(id.clone()),
-                on_close_menu: ReadingPaneMessage::CloseAttachmentMenu,
-                drag: widgets::AttachmentDragActions {
-                    on_drag: ReadingPaneMessage::DragAttachment(id.clone()),
-                    on_release: ReadingPaneMessage::ReleaseAttachmentDrag,
-                },
-            },
+            menu == Some(attachment.id.as_str()),
+            actions(&attachment.id),
         ));
     }
     if count == 0 {
@@ -3214,9 +3226,7 @@ fn message_attachments<'a>(
         .spacing(SPACE_XXS)
         .align_y(Alignment::Center),
     )
-    .on_press(ReadingPaneMessage::SaveAllAttachments(
-        message_id.to_owned(),
-    ))
+    .on_press(save_all())
     .padding(PAD_ICON_BTN)
     .style(theme::ButtonClass::Ghost.style());
     Some(

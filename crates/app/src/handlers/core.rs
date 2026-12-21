@@ -480,7 +480,7 @@ impl ReadyApp {
                 position,
                 action,
             } => self.handle_quote_action(message_index, position, action),
-            ReadingPaneEvent::LookUpQuotes(quotes) => self.look_up_quote_attachments(quotes),
+            ReadingPaneEvent::LookUpQuotes(quotes) => self.look_up_quote_attachments(quotes, None),
             ReadingPaneEvent::EditContact { email } => {
                 // Open the contact editor in settings for this email.
                 // Find or create the contact, then open settings with editor.
@@ -1098,6 +1098,10 @@ impl ReadyApp {
     pub(crate) fn look_up_quote_attachments(
         &self,
         quotes: Vec<ui::reading_pane::QuoteLookUp>,
+        reader: Option<(
+            iced::window::Id,
+            rtsk::generation::GenerationToken<rtsk::generation::PopOut>,
+        )>,
     ) -> Task<Message> {
         Task::batch(quotes.into_iter().map(|look_up| {
             let db = Arc::clone(&self.db);
@@ -1106,8 +1110,20 @@ impl ReadyApp {
                     let found = find_quote_attachments(&db, &look_up).await;
                     (look_up, found)
                 },
-                |(look_up, found)| match found {
+                move |(look_up, found)| match found {
                     Ok(Some((message_id, attachments))) => {
+                        if let Some((id, generation)) = reader {
+                            return Message::PopOut(
+                                id,
+                                pop_out::PopOutMessage::MessageView(
+                                    pop_out::message_view::MessageViewMessage::QuoteFiles(
+                                        generation,
+                                        look_up.position,
+                                        attachments,
+                                    ),
+                                ),
+                            );
+                        }
                         Message::ReadingPane(ReadingPaneMessage::QuoteOriginalFound {
                             quoting_id: look_up.quoting_id,
                             position: look_up.position,

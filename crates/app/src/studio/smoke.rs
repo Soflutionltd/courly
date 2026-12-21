@@ -463,6 +463,24 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
             let _ = handle_message_view_update(state.draft_ids[2], &mut state.reader, message);
             assert_eq!(state.reader.html_body.quote_count(), 2);
             assert!(state.reader.open_quotes.is_empty());
+            use crate::handlers::pop_out::message_view::quote_file_lookups;
+            let reader = &mut state.reader;
+            let lookups = quote_file_lookups(reader);
+            assert!(lookups.iter().any(|lookup| lookup.position == 0));
+            assert!(quote_file_lookups(reader).is_empty());
+            let file = mail_sample().1.thread_attachments.remove(0);
+            let original = crate::db::ThreadAttachment {
+                id: "original-pdf".into(),
+                message_id: "m2".into(),
+                filename: Some("Original.pdf".into()),
+                ..file.clone()
+            };
+            for event in [
+                MessageViewMessage::QuoteFiles(reader.generation, 0, vec![original]),
+                MessageViewMessage::AttachmentsLoaded(reader.generation, Ok(vec![file])),
+            ] {
+                let _ = handle_message_view_update(state.draft_ids[2], reader, event);
+            }
             Task::done(Tick::CaptureTab)
         }
         // Resize events also produce Ready ticks. Only the completed
