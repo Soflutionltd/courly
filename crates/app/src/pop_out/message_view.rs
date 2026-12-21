@@ -62,6 +62,7 @@ pub enum MessageViewMessage {
     LoadRemoteContent,
     /// The HTML body was laid out at a new width.
     HtmlBodyResized(f32),
+    ToggleQuote(usize),
     /// A background HTML render finished.
     HtmlBodyRendered {
         inputs: crate::ui::mail_body::RenderInputs,
@@ -148,6 +149,7 @@ pub struct MessageViewState {
     pub context_menu_open: bool,
     /// Render state of the HTML body.
     pub html_body: crate::ui::mail_body::HtmlBodyState,
+    pub(crate) open_quotes: std::collections::HashSet<usize>,
     pub error_banner: Option<String>,
 
     // ── Action context ──
@@ -202,6 +204,7 @@ impl MessageViewState {
             rendering_mode: default_rendering_mode,
 
             context_menu_open: false,
+            open_quotes: Default::default(),
             html_body: crate::ui::mail_body::HtmlBodyState::with_original(
                 default_rendering_mode == RenderingMode::OriginalHtml,
             ),
@@ -252,6 +255,7 @@ impl MessageViewState {
             rendering_mode: default_rendering_mode,
 
             context_menu_open: false,
+            open_quotes: Default::default(),
             html_body: crate::ui::mail_body::HtmlBodyState::with_original(
                 default_rendering_mode == RenderingMode::OriginalHtml,
             ),
@@ -297,6 +301,7 @@ impl MessageViewState {
             rendering_mode: default_rendering_mode,
 
             context_menu_open: false,
+            open_quotes: Default::default(),
             html_body: crate::ui::mail_body::HtmlBodyState::with_original(
                 default_rendering_mode == RenderingMode::OriginalHtml,
             ),
@@ -724,13 +729,13 @@ fn message_view_body<'a>(
     window_id: iced::window::Id,
     state: &'a MessageViewState,
 ) -> Element<'a, Message> {
+    let view_msg = move |msg| Message::PopOut(window_id, PopOutMessage::MessageView(msg));
+    let mut quotes = Vec::new();
     let body_content: Element<'_, Message> = match state.rendering_mode {
         RenderingMode::PlainText => plain_text_body(window_id, state),
         RenderingMode::SimpleHtml | RenderingMode::OriginalHtml => {
             if state.body_html.is_some() {
-                let view_msg =
-                    move |msg| Message::PopOut(window_id, PopOutMessage::MessageView(msg));
-                crate::ui::mail_body::view_with_link_menu(
+                let cards = crate::ui::mail_body::view_with_link_menu(
                     Some(&state.html_body),
                     state.body_text.as_deref(),
                     &[],
@@ -738,8 +743,9 @@ fn message_view_body<'a>(
                     move |action| view_msg(MessageViewMessage::BodyLink(action)),
                     move |action| view_msg(MessageViewMessage::BodySelect(action)),
                     view_msg(MessageViewMessage::LoadRemoteContent),
-                )
-                .stacked()
+                );
+                quotes = cards.quoted;
+                cards.message
             } else {
                 plain_text_body(window_id, state)
             }
@@ -767,21 +773,54 @@ fn message_view_body<'a>(
         theme::ContainerClass::EmailBody
     };
 
-    // Inner scrollable wraps just the text so the body card itself can fill
-    // the leftover window height while overflowing text scrolls in place.
-    let scrollable_text = scrollable(body_content)
-        .direction(iced::widget::scrollable::Direction::Vertical(
-            iced::widget::scrollable::Scrollbar::hidden(),
-        ))
-        .spacing(SCROLLBAR_SPACING)
-        .width(Length::Fill)
-        .height(Length::Fill);
-
-    let body_inset = container(scrollable_text)
-        .padding(PAD_CONTENT)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(body_class.style());
+    // Keep the width sensor on the lead message. The entire conversation
+    // scrolls together, with the window header and attachments kept outside.
+    let scroll = |content: Element<'a, Message>| {
+        scrollable(content)
+            .direction(iced::widget::scrollable::Direction::Vertical(
+                iced::widget::scrollable::Scrollbar::hidden(),
+            ))
+            .spacing(SCROLLBAR_SPACING)
+            .width(Length::Fill)
+            .height(Length::Fill)
+    };
+    let body_inset: Element<'a, Message> = if quotes.is_empty() {
+        container(scroll(body_content))
+            .padding(PAD_CONTENT)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(body_class.style())
+            .into()
+    } else {
+        let mut cards = column![
+            container(body_content)
+                .padding(PAD_CONTENT)
+                .width(Length::Fill)
+                .style(body_class.style())
+        ]
+        .spacing(CONVERSATION_GAP);
+        for (position, quote) in quotes.into_iter().enumerate() {
+            let sender = quote.header.map(widgets::QuotedSender::from_header);
+            cards = cards.push(widgets::foldable_quote(
+                sender,
+                None,
+                quote,
+                body_class,
+                (
+                    state.open_quotes.contains(&position),
+                    view_msg(MessageViewMessage::ToggleQuote(position)),
+                    None,
+                ),
+                &|address| {
+                    view_msg(MessageViewMessage::BodyLink(
+                        crate::ui::mail_body::LinkAction::Compose(address),
+                    ))
+                },
+                || (None, None),
+            ));
+        }
+        scroll(cards.into()).into()
+    };
 
     // Outer wrapper hugs the window edges more tightly than the header
     // (12px vs the header's 24px), matching the compose pop-out so the

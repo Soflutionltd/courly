@@ -7,7 +7,7 @@ use crate::pop_out::message_view::{MessageViewMessage, MessageViewState, Renderi
 use crate::pop_out::{PopOutMessage, PopOutWindow};
 use crate::{Message, ReadyApp};
 
-pub(super) fn handle_message_view_update(
+pub(crate) fn handle_message_view_update(
     window_id: iced::window::Id,
     state: &mut MessageViewState,
     msg: MessageViewMessage,
@@ -27,6 +27,7 @@ pub(super) fn handle_message_view_update(
                 )
             });
             state.code_copied = Default::default();
+            state.open_quotes.clear();
             state.body_text = body_text;
             state.body_html = body_html;
             state.html_body =
@@ -74,6 +75,12 @@ pub(super) fn handle_message_view_update(
         MessageViewMessage::LoadRemoteContent => {
             let start = state.html_body.allow_remote();
             start_html_render(window_id, state, start)
+        }
+        MessageViewMessage::ToggleQuote(position) => {
+            if !state.open_quotes.remove(&position) {
+                state.open_quotes.insert(position);
+            }
+            Task::none()
         }
         MessageViewMessage::HtmlBodyResized(width) => {
             let start = state.html_body.set_width(width);
