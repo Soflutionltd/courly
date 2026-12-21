@@ -43,6 +43,20 @@ pub async fn pin(
                     168,
                 )?;
             }
+            if !graph {
+                use service_api::thread_ui_state::{CardStates, card_store};
+                let key = format!("pins.{}",card_store(&aid));
+                let raw = db::db::queries::get_setting(&tx.as_read(),&key)?;
+                let mut pins = CardStates::parse(raw.as_deref())?;
+                let now = u64::try_from(jiff::Timestamp::now().as_millisecond()).map_err(|e|e.to_string())?;
+                let mut statement = tx.prepare("SELECT id,message_id_header FROM messages WHERE account_id=?1 AND thread_id=?2").map_err(|e|e.to_string())?;
+                let messages = statement.query_map([&aid,&tid],|row|Ok((row.get::<_,String>(0)?,row.get::<_,Option<String>>(1)?))).map_err(|e|e.to_string())?;
+                for message in messages {
+                    let (id,header) = message.map_err(|e|e.to_string())?;
+                    pins.set(&id,header.as_deref(),pinned,now);
+                }
+                db::db::queries::set_setting(&tx,&key,&serde_json::to_string(&pins).map_err(|e|e.to_string())?)?;
+            }
             tx.commit()
                 .map_err(|e| format!("commit pin transaction: {e}"))
         })

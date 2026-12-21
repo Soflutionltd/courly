@@ -44,3 +44,24 @@ pub(crate) async fn handle_set(
     }
     serde_json::to_value(ThreadUiStateSetAck).map_err(|e| ServiceError::Internal(e.to_string()))
 }
+
+/// Only the digest leaves the service. Reopening the dialog keeps the same device.
+pub(crate) async fn device(boot: &Arc<BootSharedState>) -> Result<Value, ServiceError> {
+    use sha2::{Digest, Sha256};
+    let key = boot.encryption_key().ok_or_else(|| ServiceError::Internal("Device unavailable".into()))?;
+    boot.write_db_state()?.with_write(move |conn| {
+        let name = "courly.device.v1";
+        let bearer = if let Some(raw) = db::db::queries::get_setting(&conn.as_read(),name)? {
+            common::crypto::decrypt_value(&key,&raw)?
+        } else {
+            let mut random = [0u8;32];
+            getrandom::fill(&mut random).map_err(|error| error.to_string())?;
+            let bearer = Sha256::digest(random).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+            db::db::queries::set_setting(conn,name,&common::crypto::encrypt_value(&key,&bearer)?)?;
+            bearer
+        };
+        let digest = Sha256::digest(bearer.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let checksum = Sha256::digest(digest.as_bytes()).iter().take(8).map(|byte| format!("{byte:02x}")).collect::<String>();
+        Ok(Value::String(format!("{}{}{}", &digest[..58], checksum, &digest[58..])))
+    }).await.map_err(ServiceError::Internal)
+}

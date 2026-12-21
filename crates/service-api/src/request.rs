@@ -1380,6 +1380,7 @@ pub enum RequestParams {
     CalendarSetVisibility {
         params: CalendarSetVisibilityParams,
     },
+    CourlyDevice,
     /// Phase 6a: per-thread UI state writes (`thread_ui_state` table,
     /// keyed on `(account_id, thread_id)`). Today's only field is
     /// `attachments_collapsed`; the IPC carries the full row so future
@@ -2046,6 +2047,7 @@ impl RequestParams {
             Self::CalendarStartAccountSync { .. } => "calendar.start_account_sync",
             Self::CalendarCancelAccountSync { .. } => "calendar.cancel_account_sync",
             Self::CalendarSetVisibility { .. } => "calendar.set_visibility",
+            Self::CourlyDevice => "courly.device",
             Self::ThreadUiStateSet { .. } => "thread_ui_state.set",
             Self::SettingsSet { .. } => "settings.set",
             Self::SignatureCreate { .. } => "signature.create",
@@ -2238,7 +2240,7 @@ impl RequestParams {
             Self::CalendarSetVisibility { .. } => {
                 RequestTimeoutKind::Finite(Duration::from_secs(5))
             }
-            Self::ThreadUiStateSet { .. } => RequestTimeoutKind::Finite(Duration::from_secs(5)),
+            Self::CourlyDevice | Self::ThreadUiStateSet { .. } => RequestTimeoutKind::Finite(Duration::from_secs(5)),
             Self::SettingsSet { .. } => RequestTimeoutKind::Finite(Duration::from_secs(5)),
             Self::SignatureCreate { .. }
             | Self::SignatureUpdate { .. }
@@ -2483,6 +2485,7 @@ impl RequestParams {
             | Self::SyncFocusFolder { .. }
             | Self::CalendarStartAccountSync { .. }
             | Self::CalendarSetVisibility { .. }
+            | Self::CourlyDevice
             | Self::ThreadUiStateSet { .. }
             | Self::SettingsSet { .. }
             | Self::McpSetEnabled { .. }
@@ -2632,6 +2635,7 @@ impl RequestParams {
                 serde_json::json!({ "params": params })
             }
             Self::CalendarSetVisibility { params } => serde_json::json!({ "params": params }),
+            Self::CourlyDevice => Value::Null,
             Self::ThreadUiStateSet { params } => serde_json::json!({ "params": params }),
             Self::SettingsSet { params } => serde_json::json!({ "params": params }),
             Self::SignatureCreate { params } => serde_json::json!({ "params": params }),
@@ -3037,6 +3041,10 @@ impl RequestParams {
                 let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
                     .map_err(|e| format!("calendar.set_visibility params: {e}"))?;
                 Ok(Self::CalendarSetVisibility { params: p.params })
+            }
+            "courly.device" => {
+                expect_no_params(method, params)?;
+                Ok(Self::CourlyDevice)
             }
             "thread_ui_state.set" => {
                 #[derive(Deserialize)]
