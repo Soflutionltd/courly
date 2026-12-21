@@ -14,7 +14,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 /// What became of a conversation the reader left from its screen.
 enum ThreadOutcome { archived, deleted }
 
-/// One conversation, opened from the inbox: its messages oldest first, the
+/// One conversation, opened from the inbox: its messages newest first, the
 /// latest one open and the earlier ones folded to a line, as in Outlook.
 /// Archiving or deleting it pops the screen with the [ThreadOutcome].
 class ThreadScreen extends StatefulWidget {
@@ -243,7 +243,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
         ),
         if (thread.remoteImagesBlocked)
           _RemoteImagesNotice(onShow: _showRemoteImages),
-        for (final message in thread.messages)
+        for (final message in thread.messages.reversed)
           _MessageCard(
             key: ValueKey('${message.id}-$_loadRemoteImages'),
             message: message,

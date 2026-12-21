@@ -15,6 +15,7 @@ pub mod signature_strip;
 pub mod state;
 pub mod test_endpoint;
 pub mod text;
+pub mod thread_history;
 pub mod time;
 pub mod token;
 pub mod tracking_pixels;

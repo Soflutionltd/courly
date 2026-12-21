@@ -133,7 +133,7 @@ class MessageView {
 class ThreadView {
   final String subject;
 
-  /// Oldest first, the order a phone reads a conversation in.
+  /// Chronological order. The reader displays the latest message first.
   final List<MessageView> messages;
   final List<AttachmentView> attachments;
 

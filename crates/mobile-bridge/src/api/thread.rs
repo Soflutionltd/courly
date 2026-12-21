@@ -20,7 +20,7 @@ use service_api::{MarkChatReadAck, RequestParams};
 /// One conversation as the reading screen shows it.
 pub struct ThreadView {
     pub subject: String,
-    /// Oldest first, the order a phone reads a conversation in.
+    /// Chronological order. The reader displays the latest message first.
     pub messages: Vec<MessageView>,
     pub attachments: Vec<AttachmentView>,
     /// True when at least one remote image or style was held back, so the
@@ -116,8 +116,10 @@ pub fn thread_detail(
     };
 
     let mut remote_images_blocked = false;
-    let mut messages: Vec<MessageView> = detail
-        .messages
+    let mut history = common::thread_history::ThreadHistory::default();
+    let mut ordered = detail.messages;
+    ordered.sort_by_key(|message| message.date);
+    let messages: Vec<MessageView> = ordered
         .into_iter()
         .map(|message| {
             let body = match message
@@ -126,6 +128,7 @@ pub fn thread_detail(
                 .filter(|h| !h.trim().is_empty())
             {
                 Some(html) => {
+                    let html = history.visible(html, true);
                     let safe = sanitize_html_body_with_image_policy(html, policy);
                     if !allow_remote
                         && safe
@@ -138,7 +141,9 @@ pub fn thread_detail(
                     }
                     embed_inline_images(&safe, &inline_images)
                 }
-                None => plain_text_body(message.body_text.as_deref().unwrap_or_default()),
+                None => plain_text_body(
+                    history.visible(message.body_text.as_deref().unwrap_or_default(), false),
+                ),
             };
             let mut recipients = display_names(message.to_addresses.as_deref());
             recipients.extend(display_names(message.cc_addresses.as_deref()));
@@ -159,7 +164,6 @@ pub fn thread_detail(
             }
         })
         .collect();
-    messages.sort_by_key(|message| message.date_ms);
 
     Ok(ThreadView {
         subject: detail.subject.unwrap_or_default(),
