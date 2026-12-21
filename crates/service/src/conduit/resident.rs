@@ -437,6 +437,9 @@ impl ResidentEngine {
             resident_aux_loop(aux_inner, aux_cancel, aux_account, provider).await;
         });
         *slot.aux_task.lock().await = Some(aux);
+        if provider != ConduitProviderKind::Graph {
+            tokio::spawn(private_preferences::run(Arc::clone(&self.inner),slot.cancel.clone(),account_id.to_owned(),Arc::clone(&slot.mutation_signal)));
+        }
         tokio::spawn(mailbox_changed_loop(
             Arc::clone(&self.inner),
             slot.cancel.clone(),
@@ -2239,3 +2242,6 @@ mod tests {
         assert_eq!(backoff.interval(base), base);
     }
 }
+
+#[path = "private_preferences.rs"]
+mod private_preferences;

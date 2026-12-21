@@ -72,6 +72,10 @@ impl CardStates {
         Ok(state)
     }
 
+    pub fn latest(&self, id: &str, header: Option<&str>) -> Option<(u64,bool)> {
+        self.entries.get(&card_key(id,header)).copied()
+    }
+
     pub fn get(&self, id: &str, header: Option<&str>) -> Option<bool> {
         self.entries
             .get(&card_key(id, header))

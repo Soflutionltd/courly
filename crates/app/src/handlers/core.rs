@@ -1500,6 +1500,14 @@ impl ReadyApp {
                 .reading_pane
                 .set_reading_zoom(zoom)
                 .map(Message::ReadingPane),
+            SettingsEvent::LinkCourly => {
+                let Some(client) = self.service_client.as_ref().cloned() else {
+                    return Task::done(Message::Settings(SettingsMessage::PairingReady(None)));
+                };
+                Task::perform(async move {
+                    client.request::<String>(service_api::RequestParams::CourlyDevice).await.ok()
+                }, |value| Message::Settings(SettingsMessage::PairingReady(value)))
+            }
             SettingsEvent::OpenAddAccountWizard => self.handle_open_add_account_wizard(),
             SettingsEvent::RestoreHiddenAddress(address) => self.restore_address(&address),
             SettingsEvent::CheckForUpdates => {

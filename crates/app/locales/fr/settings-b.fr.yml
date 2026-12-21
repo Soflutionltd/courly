@@ -568,3 +568,9 @@ settings.accounts.graph_contacts: "Autoriser la lecture et la modification des c
 settings.accounts.graph_directory: "Autoriser la consultation de l’annuaire de l’organisation"
 settings.accounts.graph_files: "Autoriser la lecture et la modification des fichiers OneDrive"
 settings.accounts.graph_preferences: "Autoriser la lecture et la modification des réglages de la boîte"
+
+settings.accounts.courly: "Compte Courly"
+settings.accounts.courly_info: "Les préférences de vos boîtes seront synchronisées avec votre compte Courly."
+settings.accounts.courly_allow: "Autoriser ce Mac"
+settings.accounts.courly_code: "Code à saisir dans Courly Web"
+settings.accounts.courly_error: "Connexion indisponible. Réessayez."

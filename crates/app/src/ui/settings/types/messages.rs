@@ -167,6 +167,8 @@ pub enum SettingsMessage {
     /// User declined to discard, dismissing the confirm dialog.
     CancelDiscardEditorChanges,
     // Accounts tab
+    LinkCourly,
+    PairingReady(Option<String>),
     AddAccountFromSettings,
     AccountCardClicked(String),
     AccountGripPress(usize),
@@ -369,6 +371,7 @@ pub enum SettingsEvent {
     DateDisplayChanged(DateDisplay),
     /// The reading zoom changed; re-render open HTML bodies.
     EmailZoomChanged(f32),
+    LinkCourly,
     OpenAddAccountWizard,
     /// Request the App to suggest this address again while typing.
     RestoreHiddenAddress(String),

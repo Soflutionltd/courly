@@ -534,6 +534,7 @@ pub struct Settings {
     /// Show the brand logo of known senders.
     pub sender_logos: bool,
     /// Warn when the domain name of an account is about to expire.
+    pub pairing_code: Option<String>,
     pub domain_expiry_alerts: bool,
     pub auto_translate: bool,
     /// Keep the searches one ran and offer them in the empty search field.
@@ -1027,6 +1028,7 @@ impl Default for Settings {
             vip_senders: Vec::new(),
         };
         Self {
+            pairing_code: None,
             extension_save_failed: false,
             marketplace: Default::default(),
             extensions: Default::default(),
