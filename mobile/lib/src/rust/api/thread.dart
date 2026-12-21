@@ -79,6 +79,9 @@ Future<ConversationPreferences> conversationPreferences({
   threadId: threadId,
 );
 
+Future<String> courlyDevice() =>
+    RustLib.instance.api.crateApiThreadCourlyDevice();
+
 /// One attachment of the conversation (inline images excluded).
 class AttachmentView {
   final String id;

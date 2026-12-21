@@ -46,3 +46,7 @@ tempfile = "3"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+security-framework = "3.7"
+sha2 = "0.11"

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:courly_mobile/mail_chime.dart';
+import 'package:courly_mobile/mail_preferences.dart';
 import 'package:courly_mobile/src/rust/api/push.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +25,7 @@ class MailPush extends ChangeNotifier {
   static const _delegateMicrosoft = bool.fromEnvironment(
     'COURLY_DELEGATE_MICROSOFT',
   );
+  static bool get previewSupported => supported && _delegateMicrosoft;
   bool _again = false;
 
   Future<void> refresh(
@@ -48,6 +50,10 @@ class MailPush extends ChangeNotifier {
     state = PushState.connecting;
     notifyListeners();
     try {
+      await configurePreviews(
+        dataDir: directory,
+        enabled: previewSupported && mailPreferences.lockScreenPreview,
+      );
       final total = await pushAccountCount(dataDir: directory);
       if (total == 0) {
         await _channel.invokeMethod<void>('stopPush');
@@ -87,6 +93,7 @@ class MailPush extends ChangeNotifier {
           sound: sound,
           subscriptions: subscriptions,
           delegateMicrosoft: _delegateMicrosoft,
+          preview: previewSupported && mailPreferences.lockScreenPreview,
         );
         covered = active;
         if (pending == 0 || _again || _accounts != accounts || attempt == 5) {

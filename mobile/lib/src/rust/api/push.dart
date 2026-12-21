@@ -35,6 +35,7 @@ Future<(int, int)> registerMonitors({
   required bool sound,
   required List<String> subscriptions,
   required bool delegateMicrosoft,
+  required bool preview,
 }) => RustLib.instance.api.crateApiPushRegisterMonitors(
   dataDir: dataDir,
   clientState: clientState,
@@ -43,4 +44,14 @@ Future<(int, int)> registerMonitors({
   sound: sound,
   subscriptions: subscriptions,
   delegateMicrosoft: delegateMicrosoft,
+  preview: preview,
+);
+
+/// Only the iOS notification extension shares these credentials. No tokens cross Dart.
+Future<void> configurePreviews({
+  required String dataDir,
+  required bool enabled,
+}) => RustLib.instance.api.crateApiPushConfigurePreviews(
+  dataDir: dataDir,
+  enabled: enabled,
 );

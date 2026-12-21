@@ -13,6 +13,9 @@ class MailPreferences extends ChangeNotifier {
       ThemeMode.values.byName(_values['themeMode'] ?? 'system');
   int get previewLines => _values['previewLines'] ?? 2;
   bool get blockRemoteImages => _values['blockRemoteImages'] ?? false;
+  bool get lockScreenPreview =>
+      _values['lockScreenPreview'] ??
+      const bool.fromEnvironment('COURLY_PERSONAL_PREVIEW');
   bool get hideNotificationDetails =>
       _values['hideNotificationDetails'] ?? true;
   bool get swipeEnabled => _values['swipeEnabled'] ?? true;
@@ -34,6 +37,7 @@ class MailPreferences extends ChangeNotifier {
         (values['previewLines'] ?? 2) is! int ||
         [
           'blockRemoteImages',
+          'lockScreenPreview',
           'hideNotificationDetails',
           'swipeEnabled',
           'signatureEnabled',
@@ -52,6 +56,7 @@ class MailPreferences extends ChangeNotifier {
     ThemeMode? themeMode,
     int? previewLines,
     bool? blockRemoteImages,
+    bool? lockScreenPreview,
     bool? hideNotificationDetails,
     bool? swipeEnabled,
     bool? signatureEnabled,
@@ -67,6 +72,7 @@ class MailPreferences extends ChangeNotifier {
       'themeMode': (themeMode ?? this.themeMode).name,
       'previewLines': previewLines ?? this.previewLines,
       'blockRemoteImages': blockRemoteImages ?? this.blockRemoteImages,
+      'lockScreenPreview': lockScreenPreview ?? this.lockScreenPreview,
       'hideNotificationDetails':
           hideNotificationDetails ?? this.hideNotificationDetails,
       'swipeEnabled': swipeEnabled ?? this.swipeEnabled,

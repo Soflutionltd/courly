@@ -480,3 +480,7 @@ pub fn conversation_preferences(
     }
     Ok(ConversationPreferences { labels, opened })
 }
+
+pub fn courly_device() -> Result<String, String> {
+    super::engine::call(RequestParams::CourlyDevice)
+}

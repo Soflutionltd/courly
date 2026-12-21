@@ -1,3 +1,8 @@
+import 'package:courly_mobile/src/rust/api/thread.dart' show courlyDevice;
+import 'package:courly_mobile/src/rust/api/push.dart' show configurePreviews;
+
+import 'dart:io';
+
 import 'package:courly_mobile/mail_push.dart';
 import 'package:courly_mobile/mail_labels.dart';
 import 'package:courly_mobile/mail_chime.dart';
@@ -56,6 +61,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(_labels.soundError)));
       }
+    }
+  }
+
+  Future<void> _pair(bool fr) async {
+    final digest = await courlyDevice();
+    if (!mounted || !RegExp(r'^[a-f0-9]{80}$').hasMatch(digest)) return;
+    final platform = Platform.isAndroid
+        ? 'Android'
+        : (MediaQuery.sizeOf(context).shortestSide >= 600 ? 'iPad' : 'iPhone');
+    final code = digest.substring(74).toUpperCase();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(fr ? 'Autoriser cet appareil ?' : 'Authorize this device?'),
+        content: Text(
+          fr
+              ? 'Les préférences de vos boîtes seront synchronisées avec votre compte Courly.\n\nCode à saisir dans Courly Web : $code'
+              : 'Your mailbox preferences will sync with your Courly account.\n\nEnter this code in Courly Web: $code',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(fr ? 'Annuler' : 'Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(
+              fr ? 'Autoriser cet appareil' : 'Authorize this device',
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true &&
+        !await launchUrl(
+          Uri.parse(
+            'https://courly-web.antoinep-templates.workers.dev/#pair/$platform/${digest.substring(0, 74)}',
+          ),
+          mode: LaunchMode.externalApplication,
+        )) {
+      throw StateError('courly_link');
     }
   }
 
@@ -294,6 +340,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       );
     }
+    if (widget.directory != null && matches('Courly account compte')) {
+      group(fr ? 'Compte Courly' : 'Courly account', [
+        ListTile(
+          leading: const Icon(Icons.devices),
+          title: Text(fr ? 'Autoriser cet appareil' : 'Authorize this device'),
+          onTap: _saving ? null : () => _save(() => _pair(fr)),
+        ),
+      ]);
+    }
     group(mail, [
       if (matches('$mail $appearance ${modes.values.join(' ')}'))
         choice(
@@ -335,6 +390,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ]);
 
     group('Notifications', [
+      if (MailPush.previewSupported &&
+          widget.directory != null &&
+          matches(
+            fr
+                ? 'Notifications écran verrouillé aperçu message'
+                : 'Notifications Lock Screen preview message',
+          ))
+        choice<bool>(
+          fr ? 'Écran verrouillé' : 'Lock Screen',
+          prefs.lockScreenPreview,
+          {
+            false: fr ? 'Nouveau message' : 'New message',
+            true: fr
+                ? 'Extrait du message (Microsoft)'
+                : 'Message preview (Microsoft)',
+          },
+          (value) async {
+            final directory = widget.directory!;
+            await configurePreviews(dataDir: directory, enabled: value);
+            try {
+              await prefs.update(
+                directory: directory,
+                lockScreenPreview: value,
+              );
+            } catch (_) {
+              await configurePreviews(
+                dataDir: directory,
+                enabled: prefs.lockScreenPreview,
+              );
+              rethrow;
+            }
+            _refreshPush();
+          },
+        ),
       if (matches(
         fr
             ? 'Notifications masquer expéditeur adresse confidentialité'
@@ -348,8 +437,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             hideNotificationDetails: value,
           ),
           subtitle: fr
-              ? 'Dans Courly. Sur l’écran verrouillé, les alertes restent toujours discrètes.'
-              : 'In Courly. Lock Screen alerts always stay private.',
+              ? 'Dans les alertes quand Courly est ouvert.'
+              : 'For alerts while Courly is open.',
         ),
       if (MailPush.supported &&
           matches(

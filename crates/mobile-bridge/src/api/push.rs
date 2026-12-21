@@ -150,6 +150,7 @@ pub fn register_monitors(
     sound: bool,
     subscriptions: Vec<String>,
     delegate_microsoft: bool,
+    preview: bool,
 ) -> Result<(u32, u32), String> {
     if !valid_state(&client_state)
         || !valid_state(&profile)
@@ -198,7 +199,7 @@ pub fn register_monitors(
             .map_err(|_| "push_network")?;
         let response = client.post(format!("https://relay.soflution.com/courly-notify/devices?coverage={counts}"))
             .header("X-Courly-Build",profile).header("X-Courly-Registration","2")
-            .json(&json!({"secret":client_state,"token":device_token,"sound":sound,
+            .json(&json!({"secret":client_state,"token":device_token,"sound":sound,"preview":preview,
                 "enabled":!monitors.is_empty() || !subscriptions.is_empty(),"accounts":monitors,"subscriptions":subscriptions}))
             .send().await.map_err(|_|"push_network")?;
         if response.status() != StatusCode::NO_CONTENT {
@@ -550,4 +551,46 @@ mod tests {
             assert!(page_url(link).is_err());
         }
     }
+}
+
+/// Only the iOS notification extension shares these credentials. No tokens cross Dart.
+pub fn configure_previews(data_dir: String, enabled: bool) -> Result<(), String> {
+    engine::check_data_dir(&data_dir).map_err(|_| "push_invalid_directory")?;
+    #[cfg(target_os = "ios")]
+    {
+        use security_framework::access_control::{ProtectionMode, SecAccessControl};
+        use security_framework::passwords::{PasswordOptions,delete_generic_password_options,set_generic_password_options};
+        use sha2::{Sha256, Digest};
+        let options = || {
+            let mut item = PasswordOptions::new_generic_password("courly.lock.preview","graph");
+            item.set_access_group("TB8CC687M3.com.soflution.courly.preview");
+            item
+        };
+        let mut entries = serde_json::Map::new();
+        if enabled {
+            let dir = Path::new(&data_dir);
+            let conn = Connection::open_with_flags(dir.join(db::db::DB_FILE_NAME),OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|_|"push_database")?;
+            let key = crypto_key::load_encryption_key(dir).map_err(|_|"push_credentials")?;
+            for row in monitored_accounts(&conn,key.expose(),"",true)? {
+                if row["kind"] != "graph" {continue}
+                let id = row["id"].as_str().ok_or("push_credentials")?;
+                let hash = Sha256::digest(id.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+                entries.insert(hash,json!({"refresh":row["refresh"],"client":row["client"]}));
+            }
+        }
+        match delete_generic_password_options(options()) {
+            Ok(()) => (),
+            Err(error) if error.code()== -25300 => (),
+            Err(_) => return Err("push_keychain".into()),
+        }
+        if !entries.is_empty() {
+            let mut item=options();
+            item.set_access_control(SecAccessControl::create_with_protection(Some(ProtectionMode::AccessibleAfterFirstUnlockThisDeviceOnly),0).map_err(|_|"push_keychain")?);
+            let bytes=serde_json::to_vec(&entries).map_err(|_|"push_credentials")?;
+            set_generic_password_options(&bytes,item).map_err(|_|"push_keychain")?;
+        }
+    }
+    #[cfg(not(target_os = "ios"))]
+    if enabled {return Err("push_unsupported".into())}
+    Ok(())
 }
