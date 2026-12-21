@@ -1202,12 +1202,15 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     });
                 }
                 70 => {
+                    crate::ui::mail_body::set_reader_addresses(std::iter::once(
+                        "alex@example.org".into(),
+                    ));
                     let html = r#"<p>Current answer</p>
                         <p><b>De :</b> Alex [mailto:alex@example.org]<br>
                         <b>Envoyé :</b> jeudi 3 décembre 2026 à 12:35<br>
                         <b>Pour :</b> team@example.org<br>
                         <b>Objet :</b> Review</p><hr>
-                        <p>Earlier message</p>
+                        <p style="font-family:Avenir Next;font-size:14px">Thank you for confirming the meeting on Thursday.</p>
                         <div class="gmail_quote"><div class="gmail_attr">On Dec 2, 2026 at 11:15 Sam &lt;sam@example.org&gt; wrote:</div>
                         <blockquote class="gmail_quote">First message</blockquote></div>"#;
                     let reader = &mut state.reader;

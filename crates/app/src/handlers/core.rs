@@ -2551,6 +2551,9 @@ impl ReadyApp {
 
     pub(crate) fn handle_accounts_loaded(&mut self, accounts: Vec<db::Account>) -> Task<Message> {
         let first_load = self.sidebar.accounts.is_empty();
+        crate::ui::mail_body::set_reader_addresses(
+            accounts.iter().map(|account| account.email.clone()),
+        );
         self.sidebar.accounts = accounts;
         self.reading_pane.own_domains = rtsk::phishing::own_domains(
             self.sidebar

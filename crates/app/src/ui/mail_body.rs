@@ -1,7 +1,7 @@
 //! HTML email bodies rendered off the UI thread by the `mail-html` engine
 //! and shown as image tiles with clickable link areas and selectable text.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -341,6 +341,7 @@ pub struct HtmlBodyState {
 }
 
 thread_local! {
+    static READER_ADDRESSES: RefCell<Arc<[String]>> = RefCell::new(Arc::default());
     static READING_ZOOM: Cell<f32> = Cell::new(
         email_zoom_factor(DEFAULT_EMAIL_ZOOM).expect("valid default reading zoom"),
     );
@@ -352,6 +353,10 @@ thread_local! {
 /// "block remote images" preference.
 pub fn set_remote_content_allowed(allowed: bool) {
     REMOTE_CONTENT_ALLOWED.with(|cell| cell.set(allowed));
+}
+
+pub(crate) fn set_reader_addresses(addresses: impl Iterator<Item = String>) {
+    READER_ADDRESSES.set(addresses.collect());
 }
 
 /// Zoom applied to HTML bodies, set from the user's preference.
@@ -646,11 +651,12 @@ impl HtmlBodyState {
                 .map(|(_, page)| Arc::clone(page))
         };
         let pictures = self.pictures.clone();
+        let addresses = READER_ADDRESSES.with_borrow(Arc::clone);
         async move {
             if cached.is_some() {
                 return cached;
             }
-            render_with_pictures(html, inputs, images, pictures).await
+            render_with_pictures(html, inputs, images, pictures, addresses).await
         }
     }
 
@@ -775,12 +781,14 @@ pub fn inline_image_bytes(handles: &HashMap<String, image::Handle>) -> HashMap<S
 }
 
 /// Render one body on a blocking worker. `None` when the engine failed.
-pub async fn render(
+pub fn render(
     html: String,
     inputs: RenderInputs,
     inline_images: HashMap<String, Bytes>,
-) -> Option<Arc<RenderedBody>> {
-    render_with_pictures(html, inputs, inline_images, Pictures::default()).await
+) -> impl Future<Output = Option<Arc<RenderedBody>>> + Send {
+    // Capture on the UI thread, before the preview moves to a worker.
+    let addresses = READER_ADDRESSES.with_borrow(Arc::clone);
+    render_with_pictures(html, inputs, inline_images, Pictures::default(), addresses)
 }
 
 async fn render_with_pictures(
@@ -788,6 +796,7 @@ async fn render_with_pictures(
     inputs: RenderInputs,
     inline_images: HashMap<String, Bytes>,
     pictures: Pictures,
+    addresses: Arc<[String]>,
 ) -> Option<Arc<RenderedBody>> {
     let remote = inputs.allow_remote.then(|| {
         remote_fetcher(
@@ -797,15 +806,18 @@ async fn render_with_pictures(
         )
     });
     let result = tokio::task::spawn_blocking(move || {
-        let mail = mail_html::render(RenderRequest {
-            html,
-            width: inputs.width,
-            zoom: inputs.zoom,
-            inline_images,
-            remote,
-            appearance: inputs.appearance,
-            quote_only: inputs.quote_only,
-        });
+        let mail = mail_html::render_for_reader(
+            RenderRequest {
+                html,
+                width: inputs.width,
+                zoom: inputs.zoom,
+                inline_images,
+                remote,
+                appearance: inputs.appearance,
+                quote_only: inputs.quote_only,
+            },
+            &addresses,
+        );
         let mut body = RenderedBody::from_mail(mail);
         body.fit_to_width(inputs.width);
         Arc::new(body)
