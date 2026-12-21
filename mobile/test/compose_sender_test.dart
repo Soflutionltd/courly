@@ -199,6 +199,7 @@ void main() {
       );
       expect(find.byType(WebViewWidget), findsNothing);
       final body = find.byKey(const Key('body-field'));
+      expect(tester.widget<TextField>(body).minLines, 2);
       expect(
         tester.getTopLeft(cards.first).dy,
         greaterThan(tester.getBottomLeft(body).dy),

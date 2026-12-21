@@ -871,16 +871,19 @@ class _ComposeScreenState extends State<ComposeScreen> {
     );
   }
 
+  bool get _hasSignature => _signature?.html.isNotEmpty ?? false;
+
   List<Widget> _editor() => [
     Padding(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+      // Keep visual breathing room out of the transmitted message.
+      padding: EdgeInsets.fromLTRB(20, 14, 20, _hasSignature ? 32 : 16),
       child: TextField(
         key: const Key('body-field'),
         controller: _body,
         autofocus:
             widget.mode != ComposeMode.new_ &&
             widget.mode != ComposeMode.forward,
-        minLines: 2,
+        minLines: _hasSignature ? 5 : 2,
         maxLines: null,
         keyboardType: TextInputType.multiline,
         textCapitalization: TextCapitalization.sentences,
