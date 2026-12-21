@@ -1,10 +1,10 @@
-use iced::widget::{button, column, container, mouse_area, row, scrollable, stack, text};
+use iced::widget::{button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length, Padding};
 use rust_i18n::t;
 use std::borrow::Cow;
 
 use crate::Message;
-use crate::db::{self, ThreadMessage};
+use crate::db::{ThreadAttachment, ThreadMessage};
 use crate::font;
 use crate::icon;
 use crate::pop_out::session::MessageViewSessionEntry;
@@ -13,8 +13,6 @@ use crate::ui::theme;
 use crate::ui::widgets;
 
 use super::PopOutMessage;
-
-pub use db::MessageViewAttachment;
 
 // ── Rendering mode ─────────────────────────────────────
 
@@ -40,7 +38,7 @@ pub enum MessageViewMessage {
     /// Attachments loaded for this message.
     AttachmentsLoaded(
         rtsk::generation::GenerationToken<rtsk::generation::PopOut>,
-        Result<Vec<MessageViewAttachment>, String>,
+        Result<Vec<ThreadAttachment>, String>,
     ),
     /// User changed the rendering mode toggle.
     SetRenderingMode(RenderingMode),
@@ -77,22 +75,20 @@ pub enum MessageViewMessage {
     CopyFeedback(crate::ui::widgets::FeedbackChange),
     /// The text selection in the HTML body.
     BodySelect(crate::ui::mail_selection::SelectAction),
-    /// User clicked Open on an attachment card. The string is the
-    /// attachment id. Stubbed: opens with the system default handler.
+    PreviewAttachment(String),
     OpenAttachment(String),
-    /// User clicked Save on an attachment card. The string is the
-    /// attachment id. Stubbed: saves with file picker.
     SaveAttachment(String),
-    /// User clicked Save All in the attachments panel header. Stubbed:
-    /// saves every attachment with a folder picker.
-    SaveAllAttachments,
-    /// The attachment card with this id is being dragged out of the window.
+    /// Only files belonging to the message identified by this card.
+    SaveAllAttachments(String),
     DragAttachment(String),
-    /// The button that started an attachment drag came up.
     ReleaseAttachmentDrag,
-    /// Cursor entered or exited an attachment card. `Some(id)` on enter,
-    /// `None` on exit.
-    HoverAttachment(Option<String>),
+    ToggleAttachmentMenu(String),
+    CloseAttachmentMenu,
+    QuoteFiles(
+        rtsk::generation::GenerationToken<rtsk::generation::PopOut>,
+        usize,
+        Vec<ThreadAttachment>,
+    ),
     /// No-op (placeholder for unimplemented actions).
     Noop,
 }
@@ -139,10 +135,10 @@ pub struct MessageViewState {
     pub inline_images_evicted: bool,
 
     // ── Attachments ──
-    pub attachments: Vec<MessageViewAttachment>,
-    /// Attachment id currently under the cursor, if any. Drives the
-    /// hover-overlay (Save / Open buttons) on the compact attachment cards.
-    pub hovered_attachment_id: Option<String>,
+    pub attachments: Vec<ThreadAttachment>,
+    pub(crate) attachment_menu: Option<String>,
+    /// An empty entry also records that lookup has started for this quote.
+    pub(crate) quote_files: std::collections::HashMap<usize, Vec<ThreadAttachment>>,
 
     // ── Window-local state ──
     pub rendering_mode: RenderingMode,
@@ -200,7 +196,8 @@ impl MessageViewState {
             inline_images: std::collections::HashMap::new(),
             inline_images_evicted: false,
             attachments: Vec::new(),
-            hovered_attachment_id: None,
+            attachment_menu: None,
+            quote_files: Default::default(),
             rendering_mode: default_rendering_mode,
 
             context_menu_open: false,
@@ -251,7 +248,8 @@ impl MessageViewState {
             inline_images: std::collections::HashMap::new(),
             inline_images_evicted: false,
             attachments: Vec::new(),
-            hovered_attachment_id: None,
+            attachment_menu: None,
+            quote_files: Default::default(),
             rendering_mode: default_rendering_mode,
 
             context_menu_open: false,
@@ -297,7 +295,8 @@ impl MessageViewState {
             inline_images: std::collections::HashMap::new(),
             inline_images_evicted: false,
             attachments: Vec::new(),
-            hovered_attachment_id: None,
+            attachment_menu: None,
+            quote_files: Default::default(),
             rendering_mode: default_rendering_mode,
 
             context_menu_open: false,
@@ -335,10 +334,7 @@ pub fn view_message_window<'a>(
     let header = message_view_header(window_id, state, accounts);
     let body = message_view_body(window_id, state);
 
-    // Header stays pinned at the top (non-scrolling). The body card takes
-    // the leftover vertical space and scrolls its own content; attachments
-    // (when present) pin to the bottom below it. Rendering-mode picker
-    // lives inside the header's overflow context menu.
+    // The pinned header leaves the rest of the window to the message cards.
     let mut content = column![header]
         .spacing(SPACE_0)
         .width(Length::Fill)
@@ -371,14 +367,6 @@ pub fn view_message_window<'a>(
     }
 
     content = content.push(body);
-
-    if !state.attachments.is_empty() {
-        content = content.push(message_view_attachments(
-            window_id,
-            &state.attachments,
-            state.hovered_attachment_id.as_deref(),
-        ));
-    }
 
     container(content)
         .width(Length::Fill)
@@ -725,6 +713,35 @@ fn plain_text_body<'a>(
     container(body).width(Length::Fill).into()
 }
 
+pub(crate) fn message_view_attachments<'a>(
+    window_id: iced::window::Id,
+    state: &MessageViewState,
+    attachments: &'a [ThreadAttachment],
+) -> Option<Element<'a, Message>> {
+    let view_msg = move |msg| Message::PopOut(window_id, PopOutMessage::MessageView(msg));
+    let first = attachments.first()?;
+    crate::ui::reading_pane::attachment_strip(
+        attachments.iter(),
+        state.attachment_menu.as_deref(),
+        |id| widgets::AttachmentChipActions {
+            on_preview: view_msg(MessageViewMessage::PreviewAttachment(id.clone())),
+            on_open: view_msg(MessageViewMessage::OpenAttachment(id.clone())),
+            on_save: view_msg(MessageViewMessage::SaveAttachment(id.clone())),
+            on_toggle_menu: view_msg(MessageViewMessage::ToggleAttachmentMenu(id.clone())),
+            on_close_menu: view_msg(MessageViewMessage::CloseAttachmentMenu),
+            drag: widgets::AttachmentDragActions {
+                on_drag: view_msg(MessageViewMessage::DragAttachment(id.clone())),
+                on_release: view_msg(MessageViewMessage::ReleaseAttachmentDrag),
+            },
+        },
+        || {
+            view_msg(MessageViewMessage::SaveAllAttachments(
+                first.message_id.clone(),
+            ))
+        },
+    )
+}
+
 fn message_view_body<'a>(
     window_id: iced::window::Id,
     state: &'a MessageViewState,
@@ -773,8 +790,12 @@ fn message_view_body<'a>(
         theme::ContainerClass::EmailBody
     };
 
-    // Keep the width sensor on the lead message. The entire conversation
-    // scrolls together, with the window header and attachments kept outside.
+    // Scroll each message's files with its own card.
+    let files = |rows| message_view_attachments(window_id, state, rows);
+    let body_content = column![files(&state.attachments), body_content]
+        .spacing(SPACE_XS)
+        .width(Length::Fill)
+        .into();
     let scroll = |content: Element<'a, Message>| {
         scrollable(content)
             .direction(iced::widget::scrollable::Direction::Vertical(
@@ -803,7 +824,10 @@ fn message_view_body<'a>(
             let sender = quote.header.map(widgets::QuotedSender::from_header);
             cards = cards.push(widgets::foldable_quote(
                 sender,
-                None,
+                state
+                    .quote_files
+                    .get(&position)
+                    .and_then(|rows| files(rows)),
                 quote,
                 body_class,
                 (
@@ -856,233 +880,6 @@ fn error_banner_view<'a>(error: &'a str) -> Element<'a, Message> {
     .into()
 }
 
-// ── Attachments ────────────────────────────────────────
-
-fn message_view_attachments<'a>(
-    window_id: iced::window::Id,
-    attachments: &'a [MessageViewAttachment],
-    hovered_id: Option<&str>,
-) -> Element<'a, Message> {
-    // ── Panel header: "Attachments (N)" left + Save All right ──
-    let title = text(t!("compose.attachments_count", count = attachments.len()))
-        .size(TEXT_MD)
-        .font(font::text_semibold())
-        .style(text::base);
-
-    let save_all_btn = action_button(
-        icon::download(),
-        t!("compose.save_all"),
-        Message::PopOut(
-            window_id,
-            PopOutMessage::MessageView(MessageViewMessage::SaveAllAttachments),
-        ),
-    );
-
-    let header_row = row![
-        container(title)
-            .width(Length::Fill)
-            .align_y(Alignment::Center),
-        save_all_btn,
-    ]
-    .spacing(SPACE_XS)
-    .align_y(Alignment::Center);
-
-    // ── Wrapping row of compact cards ──
-    let mut cards = row![].spacing(SPACE_XS);
-    for att in attachments {
-        let is_hovered = hovered_id == Some(att.id.as_str());
-        cards = cards.push(compact_attachment_card(window_id, att, is_hovered));
-    }
-    let wrapping_cards = cards.wrap().vertical_spacing(SPACE_XS);
-
-    let scroll_area = scrollable(container(wrapping_cards).padding(Padding {
-        top: 0.0,
-        right: SCROLLBAR_SPACING,
-        bottom: 0.0,
-        left: 0.0,
-    }))
-    .spacing(SCROLLBAR_SPACING)
-    .width(Length::Fill)
-    .height(Length::Shrink);
-
-    let panel_inner = column![header_row, scroll_area].spacing(SPACE_XS);
-
-    let panel_padding = Padding {
-        top: SPACE_XXS,
-        right: SPACE_SM,
-        bottom: PAD_CONTENT.bottom,
-        left: SPACE_SM,
-    };
-
-    container(panel_inner)
-        .padding(panel_padding)
-        .width(Length::Fill)
-        .height(Length::Fit.max(
-            POPOUT_ATTACHMENT_PANEL_INNER_HEIGHT
-                + panel_padding.top
-                + panel_padding.bottom
-                + 36.0
-                + SPACE_XS,
-        ))
-        .into()
-}
-
-/// Compact attachment pill: `[icon] filename size` at rest. On hover, a
-/// semi-transparent overlay (left half = Save, right half = Open) covers
-/// the pill. Width is content-driven so cards size to their filename.
-fn compact_attachment_card<'a>(
-    window_id: iced::window::Id,
-    att: &'a MessageViewAttachment,
-    is_hovered: bool,
-) -> Element<'a, Message> {
-    let filename = att.filename.as_deref().map_or_else(
-        || t!("compose.unnamed_attachment"),
-        widgets::display_filename,
-    );
-    let file_ico = file_type_icon(att.mime_type.as_deref());
-    let size_str = format_file_size(att.size);
-
-    // ── At-rest pill content ──
-    let pill_row = row![
-        container(file_ico.size(ICON_MD).style(text::secondary)).align_y(Alignment::Center),
-        container(text(filename).size(TEXT_MD).style(text::base)).align_y(Alignment::Center),
-        container(
-            text(size_str)
-                .size(TEXT_SM)
-                .style(theme::TextClass::Tertiary.style()),
-        )
-        .align_y(Alignment::Center),
-    ]
-    .spacing(SPACE_XS)
-    .align_y(Alignment::Center);
-
-    let pill: Element<'a, Message> = container(pill_row)
-        .padding(Padding {
-            top: 0.0,
-            right: SPACE_SM,
-            bottom: 0.0,
-            left: SPACE_SM,
-        })
-        .height(Length::Fixed(POPOUT_ATTACHMENT_CARD_HEIGHT))
-        .align_y(Alignment::Center)
-        .style(theme::ContainerClass::AttachmentCard.style())
-        .into();
-
-    let id_for_enter = att.id.clone();
-
-    let inner: Element<'a, Message> = if is_hovered {
-        let save_btn = button(
-            container(
-                row![
-                    icon::download().size(ICON_MD).style(text::base),
-                    text(t!("compose.save")).size(TEXT_SM).style(text::base),
-                ]
-                .spacing(SPACE_XS)
-                .align_y(Alignment::Center),
-            )
-            .center(Length::Fill),
-        )
-        .on_press(Message::PopOut(
-            window_id,
-            PopOutMessage::MessageView(MessageViewMessage::SaveAttachment(att.id.clone())),
-        ))
-        .style(|theme, status| attachment_overlay_button_style(theme, status, true))
-        .width(Length::Fill)
-        .height(Length::Fill);
-
-        let open_btn = button(
-            container(
-                row![
-                    icon::external_link().size(ICON_MD).style(text::base),
-                    text(t!("compose.open")).size(TEXT_SM).style(text::base),
-                ]
-                .spacing(SPACE_XS)
-                .align_y(Alignment::Center),
-            )
-            .center(Length::Fill),
-        )
-        .on_press(Message::PopOut(
-            window_id,
-            PopOutMessage::MessageView(MessageViewMessage::OpenAttachment(att.id.clone())),
-        ))
-        .style(|theme, status| attachment_overlay_button_style(theme, status, false))
-        .width(Length::Fill)
-        .height(Length::Fill);
-
-        let overlay = container(row![save_btn, open_btn].spacing(0.0).height(Length::Fill))
-            .width(Length::Fill)
-            .height(Length::Fill);
-
-        stack![pill, overlay].into()
-    } else {
-        pill
-    };
-
-    let inner = crate::ui::widgets::drag_source::drag_source(
-        inner,
-        Message::PopOut(
-            window_id,
-            PopOutMessage::MessageView(MessageViewMessage::DragAttachment(att.id.clone())),
-        ),
-        Message::PopOut(
-            window_id,
-            PopOutMessage::MessageView(MessageViewMessage::ReleaseAttachmentDrag),
-        ),
-    );
-
-    mouse_area(inner)
-        .on_enter(Message::PopOut(
-            window_id,
-            PopOutMessage::MessageView(MessageViewMessage::HoverAttachment(Some(id_for_enter))),
-        ))
-        .on_exit(Message::PopOut(
-            window_id,
-            PopOutMessage::MessageView(MessageViewMessage::HoverAttachment(None)),
-        ))
-        .into()
-}
-
-/// Opaque button style for the hover-overlay action buttons on compact
-/// attachment cards. The two buttons share the pill's rounded corners:
-/// the left button rounds its left side, the right button rounds its
-/// right side. The shared inner edge is square so the two buttons meet
-/// flush.
-fn attachment_overlay_button_style(
-    theme: &iced::Theme,
-    status: button::Status,
-    is_left: bool,
-) -> button::Style {
-    let palette = theme.palette();
-    // Resting bg uses the strong-contrast hover color one palette step
-    // brighter than the panel base. On direct hover the bg shifts another
-    // step so the half being clicked stands out.
-    let bg = match status {
-        button::Status::Hovered | button::Status::Pressed => palette.background.strong.color,
-        _ => palette.background.weak.color,
-    };
-    let radius = if is_left {
-        iced::border::Radius::default()
-            .top_left(RADIUS_MD)
-            .bottom_left(RADIUS_MD)
-    } else {
-        iced::border::Radius::default()
-            .top_right(RADIUS_MD)
-            .bottom_right(RADIUS_MD)
-    };
-    button::Style {
-        background: Some(iced::Background::Color(bg)),
-        text_color: palette.background.base.text,
-        border: iced::Border {
-            radius,
-            ..iced::Border::default()
-        },
-        shadow: iced::Shadow::default(),
-        ..button::Style::default()
-    }
-}
-
-// ── Helpers ────────────────────────────────────────────
-
 fn format_date(timestamp: Option<i64>) -> String {
     timestamp
         .and_then(|ts| jiff::Timestamp::from_millisecond(ts).ok())
@@ -1101,40 +898,4 @@ fn format_date(timestamp: Option<i64>) -> String {
             .into_owned()
         })
         .unwrap_or_default()
-}
-
-fn file_type_icon<'a>(mime_type: Option<&str>) -> iced::widget::Text<'a> {
-    match mime_type.unwrap_or("") {
-        t if t.starts_with("image/") => icon::image(),
-        t if t.contains("pdf") => icon::file_text(),
-        t if t.contains("spreadsheet") || t.contains("excel") => icon::file_spreadsheet(),
-        _ => icon::file(),
-    }
-}
-
-#[allow(dead_code)] // helper kept for upcoming attachment list redesign
-fn mime_to_type_label(mime: Option<&str>) -> &'static str {
-    match mime.unwrap_or("") {
-        t if t.starts_with("image/") => "Image",
-        t if t.contains("pdf") => "PDF",
-        t if t.contains("spreadsheet") || t.contains("excel") => "Excel",
-        t if t.contains("word") || t.contains("document") => "Word",
-        t if t.contains("zip") || t.contains("archive") => "Archive",
-        _ => "File",
-    }
-}
-
-fn format_file_size(size: Option<i64>) -> String {
-    match size {
-        None => "\u{2014}".to_string(),
-        Some(b) if b < 1024 => t!("compose.size_bytes", size = b).into_owned(),
-        Some(b) if b < 1024 * 1024 => {
-            let size = format!("{:.0}", b as f64 / 1024.0);
-            t!("compose.size_kb", size = size).into_owned()
-        }
-        Some(b) => {
-            let size = format!("{:.1}", b as f64 / (1024.0 * 1024.0));
-            t!("compose.size_mb", size = size).into_owned()
-        }
-    }
 }

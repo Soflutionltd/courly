@@ -283,28 +283,6 @@ impl Db {
         })
         .await
     }
-
-    /// Load attachments for a single message (used by pop-out windows).
-    pub async fn load_message_attachments(
-        &self,
-        account_id: String,
-        message_id: String,
-    ) -> Result<Vec<super::types::MessageViewAttachment>, String> {
-        self.with_read(move |conn| {
-            let core_atts =
-                message_queries::get_message_attachments(conn, &account_id, &message_id)?;
-            Ok(core_atts
-                .into_iter()
-                .map(|a| super::types::MessageViewAttachment {
-                    id: a.id,
-                    filename: a.filename,
-                    mime_type: a.mime_type,
-                    size: a.size,
-                })
-                .collect())
-        })
-        .await
-    }
 }
 
 /// Initialize the body store for loading message bodies.
