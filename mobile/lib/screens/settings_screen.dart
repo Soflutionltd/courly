@@ -335,6 +335,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ]);
 
     group('Notifications', [
+      if (matches(
+        fr
+            ? 'Notifications masquer expéditeur adresse confidentialité'
+            : 'Notifications hide sender address privacy',
+      ))
+        toggle(
+          fr ? 'Masquer l’expéditeur' : 'Hide sender',
+          prefs.hideNotificationDetails,
+          (value) => prefs.update(
+            directory: widget.directory,
+            hideNotificationDetails: value,
+          ),
+          subtitle: fr
+              ? 'Dans Courly. Sur l’écran verrouillé, les alertes restent toujours discrètes.'
+              : 'In Courly. Lock Screen alerts always stay private.',
+        ),
       if (MailPush.supported &&
           matches(
             fr

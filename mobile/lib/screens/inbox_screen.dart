@@ -266,7 +266,9 @@ class _InboxScreenState extends State<InboxScreen> {
       final alert = ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            thread.sender.isEmpty ? _labels.newMail : thread.sender,
+            mailPreferences.hideNotificationDetails || thread.sender.isEmpty
+                ? _labels.newMail
+                : thread.sender,
           ),
           action: SnackBarAction(
             label: _labels.open,

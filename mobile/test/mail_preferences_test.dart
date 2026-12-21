@@ -19,8 +19,10 @@ void main() {
       await prefs.init(directory.path);
       expect(prefs.blockRemoteImages, isFalse);
       expect(prefs.signatureEnabled, isTrue);
+      expect(prefs.hideNotificationDetails, isTrue);
       expect(prefs.previewLines, 2);
       await prefs.update(
+        hideNotificationDetails: false,
         themeMode: ThemeMode.dark,
         previewLines: 0,
         blockRemoteImages: true,
@@ -43,6 +45,7 @@ void main() {
       expect(restored.swipeEnabled, isFalse);
       expect(restored.appleContacts, isFalse);
       expect(restored.microsoftContacts, isFalse);
+      expect(restored.hideNotificationDetails, isFalse);
       await expectLater(restored.update(previewLines: 4), throwsRangeError);
     },
   );

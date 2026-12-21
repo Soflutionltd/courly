@@ -13,6 +13,8 @@ class MailPreferences extends ChangeNotifier {
       ThemeMode.values.byName(_values['themeMode'] ?? 'system');
   int get previewLines => _values['previewLines'] ?? 2;
   bool get blockRemoteImages => _values['blockRemoteImages'] ?? false;
+  bool get hideNotificationDetails =>
+      _values['hideNotificationDetails'] ?? true;
   bool get swipeEnabled => _values['swipeEnabled'] ?? true;
   bool get signatureEnabled => _values['signatureEnabled'] ?? true;
   bool get appleContacts => _values['appleContacts'] ?? true;
@@ -32,6 +34,7 @@ class MailPreferences extends ChangeNotifier {
         (values['previewLines'] ?? 2) is! int ||
         [
           'blockRemoteImages',
+          'hideNotificationDetails',
           'swipeEnabled',
           'signatureEnabled',
           'appleContacts',
@@ -49,6 +52,7 @@ class MailPreferences extends ChangeNotifier {
     ThemeMode? themeMode,
     int? previewLines,
     bool? blockRemoteImages,
+    bool? hideNotificationDetails,
     bool? swipeEnabled,
     bool? signatureEnabled,
     bool? appleContacts,
@@ -63,6 +67,8 @@ class MailPreferences extends ChangeNotifier {
       'themeMode': (themeMode ?? this.themeMode).name,
       'previewLines': previewLines ?? this.previewLines,
       'blockRemoteImages': blockRemoteImages ?? this.blockRemoteImages,
+      'hideNotificationDetails':
+          hideNotificationDetails ?? this.hideNotificationDetails,
       'swipeEnabled': swipeEnabled ?? this.swipeEnabled,
       'signatureEnabled': signatureEnabled ?? this.signatureEnabled,
       'appleContacts': appleContacts ?? this.appleContacts,
