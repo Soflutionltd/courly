@@ -1867,6 +1867,18 @@ mod tests {
     }
 
     #[test]
+    fn a_recipient_label_after_a_rule_belongs_to_the_body() {
+        let mail = render_html(
+            r#"<p>Current answer</p><div>
+               <p>De : Alex<br>Envoyé : jeudi<br>Pour : team@example.org<br>Objet : Review</p>
+               <hr><p>Pour : validation</p><p>Second paragraph</p></div>"#,
+        );
+        assert_quote_cards(&mail, "Current answer", &["Pour : validation"]);
+        let header = mail.quote_headers[0].as_ref().expect("French header");
+        assert_eq!(header.to.as_deref(), Some("team@example.org"));
+    }
+
+    #[test]
     fn a_desktop_outlook_quote_runs_from_its_header_to_the_end() {
         let mail = render_html(
             r#"<body style="margin:0"><div class="WordSection1"><p>The reply</p>
