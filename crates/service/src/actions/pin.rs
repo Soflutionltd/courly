@@ -73,7 +73,7 @@ pub(crate) async fn replay(
     if account.provider != ConduitProviderKind::Graph {
         return Err(ActionError::invalid_state("unsupported pin provider"));
     }
-    let ids = super::dispatch_target::resolve_thread_messages(
+    let mut ids = super::dispatch_target::resolve_thread_messages(
         ctx,
         account_id,
         thread_id,
@@ -83,5 +83,27 @@ pub(crate) async fn replay(
     if ids.is_empty() {
         return Err(ActionError::invalid_state("no provider messages for pin"));
     }
+    // A folder's local cache may omit older copies in Sent or Archives.
+    let thread = conduit_types::ThreadId(thread_id.to_owned());
+    let remote = account
+        .engine
+        .thread_hydrate(
+            &conduit_types::AccountId(account_id.to_owned()),
+            thread.clone(),
+        )
+        .await
+        .map_err(super::dispatch_target::engine_error_to_action_error)?;
+    let members: Vec<_> = remote
+        .messages
+        .into_iter()
+        .filter(|message| message.thread_id.as_ref() == Some(&thread))
+        .map(|message| message.id)
+        .collect();
+    if !members.iter().any(|id| ids.contains(id)) {
+        return Err(ActionError::invalid_state("pin conversation changed"));
+    }
+    ids = members;
+    ids.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    ids.dedup();
     super::dispatch_target::dispatch_pin(&account, account_id, ids, pinned).await
 }

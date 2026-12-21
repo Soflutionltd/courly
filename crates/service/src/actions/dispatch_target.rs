@@ -572,7 +572,7 @@ async fn dispatch_flags(
     let vendor =
         IdempotencyVendor::fresh(conduit_sync::mutation::idempotency::default_salt_factory());
     let op = flag_op(flag, to);
-    action_account
+    let counters = action_account
         .engine
         .bulk_set_flags(
             account,
@@ -582,8 +582,15 @@ async fn dispatch_flags(
             protocol_for_provider(action_account.provider),
         )
         .await
-        .map(|_| ())
-        .map_err(engine_error_to_action_error)
+        .map_err(engine_error_to_action_error)?;
+    if flag == "$pinned"
+        && (counters.pending_retry > 0
+            || counters.failed_terminal > 0
+            || counters.blocked_by_engine > 0)
+    {
+        return Err(ActionError::invalid_state("incomplete conversation pin"));
+    }
+    Ok(())
 }
 
 /// Outlook's pin rides the flag PATCH as conduit Graph's `$pinned` flag,
