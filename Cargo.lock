@@ -2197,8 +2197,6 @@ dependencies = [
  "hotpath 0.27.0",
  "jiff 0.2.46",
  "log",
- "lol_html",
- "mail-parser",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2206,7 +2204,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "types",
- "uuid",
 ]
 
 [[package]]
