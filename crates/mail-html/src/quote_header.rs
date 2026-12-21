@@ -341,12 +341,20 @@ fn end_of_time(text: &str) -> Option<usize> {
 }
 
 /// The name and the address of "Ann Example <ann@example.com>", either of
-/// which may be missing. Outlook also writes "Ann Example [mailto:ann@x]".
+/// which may be missing. Some replies use "[mailto:ann@x]" or "[ann@x]".
 fn person(value: &str) -> (Option<String>, Option<String>) {
     let bracket = value
         .find('<')
         .map(|open| (open, 1, '>'))
-        .or_else(|| value.find("[mailto:").map(|open| (open, 8, ']')));
+        .or_else(|| value.find("[mailto:").map(|open| (open, 8, ']')))
+        .or_else(|| {
+            let (name, address) = value.trim_end().strip_suffix(']')?.rsplit_once('[')?;
+            let (local, domain) = address.trim().split_once('@')?;
+            (!local.is_empty()
+                && !domain.is_empty()
+                && !address.trim().contains(char::is_whitespace))
+            .then_some((name.len(), 1, ']'))
+        });
     let Some((open, skip, closing)) = bracket else {
         let value = value.trim().to_owned();
         return if value.contains('@') && !value.contains(' ') {
@@ -451,6 +459,17 @@ mod tests {
         .expect("a header");
         assert_eq!(header.address.as_deref(), Some("ann@example.com"));
         assert_eq!(header.date.as_deref(), Some("Monday"));
+    }
+
+    #[test]
+    fn a_bracketed_sender_can_be_matched_to_the_original_sent_message() {
+        let header = labelled(&lines(
+            "From: Ann Example [ann@example.com]\nSent: 12/21/2026 10:11 AM",
+        ))
+        .expect("a header");
+        assert_eq!(header.name.as_deref(), Some("Ann Example"));
+        assert_eq!(header.address.as_deref(), Some("ann@example.com"));
+        assert_eq!(person("Ann [Team]"), (Some("Ann [Team]".into()), None));
     }
 
     #[test]
