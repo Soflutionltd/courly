@@ -120,6 +120,70 @@ class _Composer extends Fake implements RustLibApi {
 }
 
 void main() {
+  testWidgets(
+    'iOS shows both address books together, deduplicates addresses and survives a provider error',
+    (tester) async {
+      final composer = _Composer();
+      RustLib.initMock(api: composer);
+      addTearDown(RustLib.dispose);
+      const channel = MethodChannel('courly/contacts');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'listEmails');
+        if (call.arguments == 'offline') {
+          return [
+            {'name': 'Offline', 'email': 'offline@example.org'},
+          ];
+        }
+        if (call.arguments == 'sam') {
+          throw PlatformException(code: 'contacts_denied');
+        }
+        return [
+          {'name': 'New device', 'email': 'device@example.org'},
+          {'name': 'New shared', 'email': ' new.shared@example.org '},
+          {'name': 'Phone only', 'email': ''},
+        ];
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CourlyTheme.light(),
+          home: const ComposeScreen(
+            dataDir: 'fake',
+            mode: ComposeMode.new_,
+            accountId: 'a',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('to-contacts')));
+      await tester.pumpAndSettle();
+      expect(find.text('New device'), findsOneWidget);
+      expect(find.text('Phone only'), findsNothing);
+      final field = find.widgetWithText(TextField, 'Name or email');
+      Future<void> search(String term) async {
+        await tester.enterText(field, term);
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+      }
+
+      await search('new');
+      expect(find.text('New shared'), findsOneWidget);
+      expect(find.text('New work'), findsOneWidget);
+      expect(find.text('New device'), findsOneWidget);
+      await search('offline');
+      expect(find.text('offline@example.org'), findsOneWidget);
+      await search('sam');
+      expect(find.text('sam@example.org'), findsOneWidget);
+      await tester.tap(find.text('sam@example.org'));
+      await tester.pumpAndSettle();
+      expect(find.text('sam@example.org'), findsOneWidget);
+      expect(composer.mail, isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
   for (final mode in [ComposeMode.reply, ComposeMode.replyAll]) {
     testWidgets('$mode collapses history below the reply body', (tester) async {
       final composer = _Composer();

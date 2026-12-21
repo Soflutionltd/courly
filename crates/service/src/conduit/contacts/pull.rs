@@ -342,6 +342,10 @@ fn graph_addresses(cards: Vec<ContactCard>) -> Vec<(String, String)> {
 }
 
 fn matching_addresses(addresses: &[(String, String)], query: &str) -> Vec<(String, String)> {
+    // The directory needs all rows. The phone caps its typeahead separately.
+    if query.trim().is_empty() {
+        return addresses.to_vec();
+    }
     let query = query.trim().to_lowercase();
     let mut ranked = addresses
         .iter()
@@ -362,11 +366,7 @@ fn matching_addresses(addresses: &[(String, String)], query: &str) -> Vec<(Strin
         })
         .collect::<Vec<_>>();
     ranked.sort_by_key(|(rank, _)| *rank);
-    ranked
-        .into_iter()
-        .take(50)
-        .map(|(_, pair)| pair.clone())
-        .collect()
+    ranked.into_iter().map(|(_, pair)| pair.clone()).collect()
 }
 
 async fn collect_contact_pages(
@@ -442,6 +442,8 @@ mod tests {
     fn mailbox_contacts_search_personal_graph_addresses_only() {
         let mut crowded = vec![("Other".to_string(), "otherjp@example.org".to_string()); 55];
         crowded.push(("Jean-Pierre".to_string(), "jp@example.org".to_string()));
+        assert_eq!(matching_addresses(&crowded, "").len(), crowded.len());
+        assert_eq!(matching_addresses(&crowded, "jp").len(), crowded.len());
         assert_eq!(matching_addresses(&crowded, "jp")[0].1, "jp@example.org");
         use conduit_types::{ContactEmail, ContactId, ContactProvenance};
         let card = ContactCard {

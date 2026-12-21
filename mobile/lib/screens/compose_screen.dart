@@ -1307,6 +1307,7 @@ class _AddressSuggestionsState extends State<_AddressSuggestions> {
           if (!mounted || revision != _revision) return;
           final batch = <MailboxContact>[];
           for (final item in contacts) {
+            if (batch.length == 50) break;
             final email = item.email.toLowerCase();
             if (email == prefix ||
                 used.contains(email) ||

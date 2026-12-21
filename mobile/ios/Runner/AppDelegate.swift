@@ -1,6 +1,5 @@
 import AudioToolbox
 import Contacts
-import ContactsUI
 import CryptoKit
 import Flutter
 import NaturalLanguage
@@ -48,16 +47,19 @@ import UserNotifications
   }
 }
 
-private final class EmailPicker: NSObject, CNContactPickerDelegate, UIAdaptivePresentationControllerDelegate {
-  private var pending: FlutterResult?
+private final class EmailPicker: NSObject {
 
   static func register(with messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: "courly/contacts", binaryMessenger: messenger)
     let handler = EmailPicker()
     channel.setMethodCallHandler { call, result in
       switch call.method {
-      case "pickEmail":
-        handler.present(result)
+      case "listEmails":
+        guard handler.authorized else {
+          result(FlutterError(code: "contacts_denied", message: nil, details: nil))
+          return
+        }
+        handler.suggest(call.arguments as? String ?? "", result, directory: true)
       case "requestContactAccess":
         guard CNContactStore.authorizationStatus(for: .contacts) == .notDetermined else {
           result(handler.authorized)
@@ -109,7 +111,7 @@ private final class EmailPicker: NSObject, CNContactPickerDelegate, UIAdaptivePr
     queue.async { self.index = nil }
   }
 
-  private func suggest(_ query: String, _ result: @escaping FlutterResult) {
+  private func suggest(_ query: String, _ result: @escaping FlutterResult, directory: Bool = false) {
     guard authorized else {
       clearIndex()
       if CNContactStore.authorizationStatus(for: .contacts) == .notDetermined {
@@ -138,13 +140,17 @@ private final class EmailPicker: NSObject, CNContactPickerDelegate, UIAdaptivePr
           }
           self.index = entries
         }
-        let matches = (self.index ?? []).lazy.filter {
+        let entries = self.index ?? []
+        let matches = entries.lazy.filter {
+          if directory {
+            return query.isEmpty || $0.name.localizedStandardContains(query) || $0.email.localizedStandardContains(query)
+          }
           let options: String.CompareOptions = [.anchored, .caseInsensitive, .diacriticInsensitive]
           return $0.email.range(of: query, options: options) != nil ||
             $0.name.components(separatedBy: CharacterSet.alphanumerics.inverted).contains {
               $0.range(of: query, options: options) != nil
             }
-        }.prefix(50).map { ["name": $0.name, "email": $0.email] }
+        }.prefix(directory ? entries.count : 50).map { ["name": $0.name, "email": $0.email] }
         let rows = Array(matches)
         DispatchQueue.main.async {
           if self.authorized { result(rows) } else { result([]) }
@@ -153,57 +159,6 @@ private final class EmailPicker: NSObject, CNContactPickerDelegate, UIAdaptivePr
         DispatchQueue.main.async { result(FlutterError(code: "unavailable", message: nil, details: nil)) }
       }
     }
-  }
-
-  private func present(_ result: @escaping FlutterResult) {
-    guard pending == nil else {
-      result(FlutterError(code: "busy", message: nil, details: nil))
-      return
-    }
-    guard let presenter = UIApplication.shared.connectedScenes
-      .compactMap({ $0 as? UIWindowScene })
-      .first(where: { $0.activationState == .foregroundActive })?
-      .windows.first(where: { $0.isKeyWindow })?.rootViewController,
-      presenter.presentedViewController == nil
-    else {
-      result(FlutterError(code: "unavailable", message: nil, details: nil))
-      return
-    }
-
-    let picker = CNContactPickerViewController()
-    picker.delegate = self
-    picker.displayedPropertyKeys = [CNContactEmailAddressesKey]
-    picker.predicateForEnablingContact = NSPredicate(format: "emailAddresses.@count > 0")
-    picker.predicateForSelectionOfContact = NSPredicate(value: false)
-    picker.predicateForSelectionOfProperty = NSPredicate(format: "key == %@", CNContactEmailAddressesKey)
-    pending = result
-    picker.presentationController?.delegate = self
-    presenter.present(picker, animated: true)
-  }
-
-  func contactPicker(_ picker: CNContactPickerViewController, didSelect property: CNContactProperty) {
-    guard property.key == CNContactEmailAddressesKey,
-      let email = (property.value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-      !email.isEmpty
-    else {
-      finish(FlutterError(code: "invalid_email", message: nil, details: nil))
-      return
-    }
-    finish(email)
-  }
-
-  func contactPickerDidCancel(_ picker: CNContactPickerViewController) {
-    finish(nil)
-  }
-
-  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-    finish(nil)
-  }
-
-  private func finish(_ value: Any?) {
-    let result = pending
-    pending = nil
-    result?(value)
   }
 }
 
