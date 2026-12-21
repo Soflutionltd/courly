@@ -264,7 +264,13 @@ pub fn mail_from_sender(
     let conn = open(&data_dir)?;
     let mut statement = conn.prepare(
         "SELECT t.id,t.account_id,coalesce(m.subject,t.subject,''),coalesce(m.snippet,''),m.date,
-           t.is_read,t.has_attachments,t.is_pinned,m.from_address,m.id
+           t.is_read,t.has_attachments,t.is_pinned,m.from_address,m.id, m.is_replied OR EXISTS(
+                SELECT 1 FROM messages r JOIN message_folders f
+                ON f.account_id=r.account_id AND f.message_id=r.id AND f.folder_id='SENT'
+                WHERE r.account_id=m.account_id AND r.thread_id=m.thread_id
+                AND r.date>=m.date AND r.id<>m.id
+                AND trim(r.in_reply_to_header,' <>')=nullif(trim(m.message_id_header,' <>'),'')
+            )
          FROM messages m JOIN threads t ON t.account_id=m.account_id AND t.id=m.thread_id
          WHERE (?1 IS NULL OR m.account_id=?1) AND t.namespace_kind IS NULL AND t.is_chat_thread=0
            AND trim(m.from_address)=?2 COLLATE NOCASE
@@ -284,7 +290,7 @@ pub fn mail_from_sender(
                 sender: row.get(8)?,
                 matched_message_id: row.get(9)?,
                 sender_address: row.get(8)?,
-                is_replied: false,
+                is_replied: row.get(10)?,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -657,8 +663,12 @@ mod tests {
              CREATE TABLE messages(account_id, thread_id, from_name, from_address, date, subject, snippet, id);
              INSERT INTO threads VALUES ('same','a','Budget',NULL,2,0,0,0,NULL,0),
                                         ('same','b','Budget',NULL,1,1,0,0,NULL,0);
-             INSERT INTO messages VALUES ('a','same',NULL,'alice@example.com',2,NULL,'100%_!','a1'),
-                                         ('b','same',NULL,'bob@example.com',1,NULL,'10000!','b1');"
+             INSERT INTO messages(account_id,thread_id,from_name,from_address,date,subject,snippet,id) VALUES ('a','same',NULL,'alice@example.com',2,NULL,'100%_!','a1'),
+                                         ('b','same',NULL,'bob@example.com',1,NULL,'10000!','b1');
+             CREATE TABLE message_folders(account_id,message_id,folder_id);
+             ALTER TABLE messages ADD COLUMN is_replied INTEGER DEFAULT 0;
+             ALTER TABLE messages ADD COLUMN in_reply_to_header TEXT;
+             ALTER TABLE messages ADD COLUMN message_id_header TEXT;"
         ).expect("fixture");
         let search = |account: Option<&str>, term: &str| {
             search_mail(path.clone(), account.map(str::to_owned), term.into(), 100).expect("search")
@@ -689,12 +699,12 @@ mod tests {
         assert_eq!(search(None, "100%_!").len(), 1);
         assert!(search(None, "  ").is_empty());
         conn.execute_batch(
-            "INSERT INTO messages VALUES ('a','same','Jean','jp@pine.example',0,'Earlier','Older','a0');",
+            "INSERT INTO messages(account_id,thread_id,from_name,from_address,date,subject,snippet,id) VALUES ('a','same','Jean','jp@pine.example',0,'Earlier','Older','a0');",
         )
         .expect("older message");
         conn.execute_batch(
             "INSERT INTO threads VALUES ('forward','a','Forward','jp@pine.example',10,0,0,0,NULL,0);
-             INSERT INTO messages VALUES ('a','forward','Cam','cam@example.org',10,'Document JPG','Photo.jpg quoted jp@pine.example','f1'),
+             INSERT INTO messages(account_id,thread_id,from_name,from_address,date,subject,snippet,id) VALUES ('a','forward','Cam','cam@example.org',10,'Document JPG','Photo.jpg quoted jp@pine.example','f1'),
                                          ('a','same','Cam','cam@example.org',11,'Forward','Photo.jpg quoted jp@pine.example','f2');"
         ).expect("forwarded addresses");
         for prefix in ["JP", "jp@pi"] {
@@ -791,6 +801,9 @@ mod tests {
             assert_eq!(inbox.len(), 1);
             assert_eq!(inbox[0].matched_message_id.as_deref(), Some("two"));
             assert!(inbox[0].is_replied);
+            let matches = mail_from_sender(path.clone(), account.clone(), "peer@example.org".into(), 10).unwrap();
+            assert!(matches[0].is_replied);
+            assert!(!matches[1].is_replied);
             assert_eq!(inbox[0].snippet, "Received");
             assert_eq!(inbox[0].date_ms, Some(2));
             let sent = folder_threads(path.clone(), account, MailFolder::Sent, 10).unwrap();
