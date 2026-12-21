@@ -10,8 +10,12 @@ const BASE: &str = "https://courly-web.antoinep-templates.workers.dev/api/courly
 const DEVICE: &str = "courly.device.mailboxes.v2";
 
 #[derive(Deserialize)]
-struct Directory {
+struct Owner {
     owner: String,
+}
+
+#[derive(Deserialize)]
+struct Directory {
     mailboxes: Vec<Mailbox>,
 }
 
@@ -61,7 +65,7 @@ async fn exchange(boot: &BootSharedState, http: &reqwest::Client) -> Result<bool
     let key = boot.encryption_key().ok_or("key")?;
     let device = decrypt_value(&key, &raw)?;
     let post = |path: &str| http.post(format!("{BASE}{path}")).bearer_auth(&device);
-    let response = post("directory")
+    let response = post("owner")
         .json(&json!({}))
         .send()
         .await
@@ -69,23 +73,13 @@ async fn exchange(boot: &BootSharedState, http: &reqwest::Client) -> Result<bool
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
         return Ok(false);
     }
-    let directory: Directory = response
+    let identity: Owner = response
         .error_for_status()
         .map_err(|_| "grant")?
         .json()
         .await
         .map_err(|_| "directory")?;
-    // Preserve the previous preferences grant until the web consent actually succeeds.
-    let previous = db
-        .with_read(|conn| get_setting(conn, "courly.device.v1"))
-        .await?;
-    if previous.as_deref() != Some(raw.as_str()) {
-        boot.write_db_state()
-            .map_err(|_| "writer")?
-            .with_write(move |conn| set_setting(conn, "courly.device.v1", &raw))
-            .await?;
-    }
-    let primary = directory.owner.to_lowercase();
+    let primary = identity.owner.to_lowercase();
     let client = rtsk::oauth::default_microsoft_client_id();
     let (accounts, proof)=db.with_read(move |conn|{
         let mut stmt=conn.prepare("SELECT email,access_token,refresh_token FROM accounts WHERE provider='graph' AND oauth_provider='microsoft_graph' AND is_active=1 AND is_deleting=0 AND oauth_client_id=?1 AND coalesce(oauth_client_secret,'')=''").map_err(|_|"accounts".to_string())?;
@@ -105,6 +99,27 @@ async fn exchange(boot: &BootSharedState, http: &reqwest::Client) -> Result<bool
     let Some(proof) = proof else {
         return Err("primary account required".into());
     };
+    // A pairing code alone never authorizes switching the preferences owner.
+    let directory: Directory = post("verified-directory")
+        .json(&json!({"proof":proof}))
+        .send()
+        .await
+        .map_err(|_| "network")?
+        .error_for_status()
+        .map_err(|_| "identity")?
+        .json()
+        .await
+        .map_err(|_| "directory")?;
+    // Preserve the previous preferences grant until the web consent actually succeeds.
+    let previous = db
+        .with_read(|conn| get_setting(conn, "courly.device.v1"))
+        .await?;
+    if previous.as_deref() != Some(raw.as_str()) {
+        boot.write_db_state()
+            .map_err(|_| "writer")?
+            .with_write(move |conn| set_setting(conn, "courly.device.v1", &raw))
+            .await?;
+    }
     let writer = boot.write_db_state().map_err(|_| "writer")?;
     let mut pending = false;
     for (email, encrypted) in accounts {
