@@ -19,6 +19,20 @@ static HTML_BOUNDARY: LazyLock<Regex> = LazyLock::new(|| {
 static TEXT_BOUNDARY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?im)^(?:_{5,}\s*|----+\s*(?:original message|message d['’]origine)\s*----+\s*)?(?:(?:from|de)\s*:|on .+ wrote\s*:|le .+ a écrit\s*:|(?:>[^\r\n]*(?:\r?\n|$))+)").expect("plain history markers")
 });
+// Outlook may wrap an already matched Gmail quote in a separate header.
+static OUTLOOK_HEADER_ONLY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?ix)^
+        (?:<hr\b[^>]*>\s*)?(?:<div\b[^>]*>\s*)?(?:<font\b[^>]*>\s*)?
+        <(?:b|strong)\b[^>]*>\s*(?:de|from)\s*:\s*</(?:b|strong)>(?:[^<]|</?(?:a|span|font)\b[^>]*>)*
+        <br\b[^>]*>\s*<(?:b|strong)>\s*(?:envoyé|sent)\s*:\s*</(?:b|strong)>(?:[^<]|</?(?:a|span|font)\b[^>]*>)*
+        <br\b[^>]*>\s*<(?:b|strong)>\s*(?:à|to)\s*:\s*</(?:b|strong)>(?:[^<]|</?(?:a|span|font)\b[^>]*>)*
+        <br\b[^>]*>\s*<(?:b|strong)>\s*(?:objet|subject)\s*:\s*</(?:b|strong)>[^<]*
+        (?:\s|&nbsp;|</?(?:font|div|br|span|p)\b[^>]*>)*$
+    ",
+    )
+    .expect("isolated Outlook attribution")
+});
 static TRAILING_RULE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<hr\b[^>]*>\s*$").expect("history divider"));
 
@@ -99,7 +113,16 @@ impl ThreadHistory {
                     })
                 });
                 // A plain attribution may precede a separate run of quoted lines.
-                if !(matched || !html && end < body.len() && attribution(&candidate)) {
+                let orphan = end < body.len()
+                    && if html {
+                        let fragment = &body[start..end];
+                        candidate.len() <= 1500
+                            && !IMAGE.is_match(fragment)
+                            && OUTLOOK_HEADER_ONLY.is_match(fragment)
+                    } else {
+                        attribution(&candidate)
+                    };
+                if !matched && !orphan {
                     break;
                 }
                 end = start;
@@ -149,6 +172,27 @@ mod tests {
         ] {
             assert_eq!(history.visible(message, true), message);
         }
+    }
+
+    #[test]
+    fn nested_forward_does_not_leave_an_outlook_header() {
+        let mut history = ThreadHistory::default();
+        let original = r#"<div class="gmail_quote">Forwarded message<br>Quarterly report</div>"#;
+        history.visible(original, true);
+        let reply = r#"<p>Thanks</p><hr><div>Signature</div>"#;
+        let header = r#"<hr><div id="divRplyFwdMsg"><font><b>De :</b> A<br><b>Envoyé :</b> lundi<br><b>À :</b> B<br><b>Objet :</b> Fwd: Report</font><div>&nbsp;</div></div>"#;
+        let message = format!("{reply}{header}{original}");
+        assert_eq!(history.visible(&message, true), reply);
+        let extra = format!("{reply}{header}<p>New information</p>");
+        assert_eq!(history.visible(&format!("{extra}{original}"), true), extra);
+        let custom = header.replace("lundi", "lundi<br>Keep this line");
+        let custom_reply = format!("{reply}{custom}");
+        assert_eq!(
+            history.visible(&format!("{custom_reply}{original}"), true),
+            custom_reply
+        );
+        let unseen = format!("{reply}{header}<div class='gmail_quote'>Unseen report</div>");
+        assert_eq!(history.visible(&unseen, true), unseen);
     }
 
     #[test]
