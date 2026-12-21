@@ -7,7 +7,7 @@ use crate::pop_out::message_view::{MessageViewMessage, MessageViewState, Renderi
 use crate::pop_out::{PopOutMessage, PopOutWindow};
 use crate::{Message, ReadyApp};
 
-pub(super) fn handle_message_view_update(
+pub(crate) fn handle_message_view_update(
     window_id: iced::window::Id,
     state: &mut MessageViewState,
     msg: MessageViewMessage,
@@ -27,11 +27,16 @@ pub(super) fn handle_message_view_update(
                 )
             });
             state.code_copied = Default::default();
+            state.open_quotes.clear();
+            state.quote_files.clear();
+            state.attachment_menu = None;
             state.body_text = body_text;
             state.body_html = body_html;
-            state.html_body = crate::ui::mail_body::HtmlBodyState::with_original(
-                state.rendering_mode == RenderingMode::OriginalHtml,
-            );
+            state.html_body =
+                crate::ui::mail_body::HtmlBodyState::for_message(state.is_own_message);
+            state
+                .html_body
+                .set_original(state.rendering_mode == RenderingMode::OriginalHtml);
             Task::none()
         }
         MessageViewMessage::BodyLoaded(_, Err(e)) => {
@@ -72,6 +77,12 @@ pub(super) fn handle_message_view_update(
         MessageViewMessage::LoadRemoteContent => {
             let start = state.html_body.allow_remote();
             start_html_render(window_id, state, start)
+        }
+        MessageViewMessage::ToggleQuote(position) => {
+            if !state.open_quotes.remove(&position) {
+                state.open_quotes.insert(position);
+            }
+            Task::none()
         }
         MessageViewMessage::HtmlBodyResized(width) => {
             let start = state.html_body.set_width(width);
@@ -138,29 +149,29 @@ pub(super) fn handle_message_view_update(
             .html_body
             .select(action)
             .map_or_else(Task::none, |text| iced::clipboard::write(text).discard()),
-        MessageViewMessage::HoverAttachment(id) => {
-            state.hovered_attachment_id = id;
+        MessageViewMessage::QuoteFiles(generation, position, files) => {
+            if state.is_current_generation(generation)
+                && let Some(slot) = state.quote_files.get_mut(&position)
+            {
+                *slot = files;
+            }
             Task::none()
         }
-        // Attachments roadmap Phase 5: OpenAttachment / SaveAttachment
-        // / SaveAllAttachments are intercepted by
-        // `dispatcher.rs::handle_pop_out_message` so they can reach
-        // the App-level shared handler. If they arrive here it's a
-        // routing regression - log and drop.
-        MessageViewMessage::OpenAttachment(att_id)
-        | MessageViewMessage::SaveAttachment(att_id)
-        | MessageViewMessage::DragAttachment(att_id) => {
-            log::warn!(
-                "MessageViewMessage::{{Open,Save,Drag}}Attachment({att_id}) reached \
-                 message_view.rs - dispatcher routing regression",
-            );
+        MessageViewMessage::ToggleAttachmentMenu(id) => {
+            state.attachment_menu = (state.attachment_menu.as_ref() != Some(&id)).then_some(id);
             Task::none()
         }
-        MessageViewMessage::SaveAllAttachments | MessageViewMessage::ReleaseAttachmentDrag => {
-            log::warn!(
-                "MessageViewMessage::{{SaveAllAttachments,ReleaseAttachmentDrag}} reached \
-                 message_view.rs - dispatcher routing regression",
-            );
+        MessageViewMessage::CloseAttachmentMenu => {
+            state.attachment_menu = None;
+            Task::none()
+        }
+        MessageViewMessage::PreviewAttachment(_)
+        | MessageViewMessage::OpenAttachment(_)
+        | MessageViewMessage::SaveAttachment(_)
+        | MessageViewMessage::DragAttachment(_)
+        | MessageViewMessage::SaveAllAttachments(_)
+        | MessageViewMessage::ReleaseAttachmentDrag => {
+            log::warn!("Reader attachment action missed the window dispatcher");
             Task::none()
         }
         MessageViewMessage::SaveAsFinished(result) => {
@@ -178,6 +189,37 @@ pub(super) fn handle_message_view_update(
         | MessageViewMessage::SaveAs
         | MessageViewMessage::Noop => Task::none(),
     }
+}
+
+/// A resize may render the same headers again. Search the local mailbox
+/// only once per quote, even when its original carries no files.
+pub(crate) fn quote_file_lookups(
+    state: &mut MessageViewState,
+) -> Vec<crate::ui::reading_pane::QuoteLookUp> {
+    use crate::ui::reading_pane::{QuoteLookUp, QuotedOriginal};
+    let mut lookups = Vec::new();
+    for position in 0..state.html_body.quote_count() {
+        let Some(header) = state.html_body.quote_header(position) else {
+            continue;
+        };
+        if state.quote_files.contains_key(&position) || header.date.is_none() {
+            continue;
+        }
+        state.quote_files.insert(position, Vec::new());
+        lookups.push(QuoteLookUp {
+            quoting_id: state.message_id.clone(),
+            position,
+            quote: QuotedOriginal {
+                name: header.name.clone(),
+                address: header.address.clone(),
+                date: header.date.clone(),
+                account_id: state.account_id.clone(),
+                quoted_at: state.date,
+                ..Default::default()
+            },
+        });
+    }
+    lookups
 }
 
 /// Re-render the HTML body on a new page appearance.
@@ -207,7 +249,9 @@ pub(crate) fn start_html_render(
     };
     let inline_images = crate::ui::mail_body::inline_image_bytes(&state.inline_images);
     Task::perform(
-        state.html_body.render_for_width(html, inputs, inline_images),
+        state
+            .html_body
+            .render_for_width(html, inputs, inline_images),
         move |body| {
             Message::PopOut(
                 window_id,
@@ -314,7 +358,10 @@ impl ReadyApp {
                 },
             ),
             Task::perform(
-                async move { db2.load_message_attachments(account_id2, message_id2).await },
+                async move {
+                    db2.load_message_visible_attachments(account_id2, message_id2)
+                        .await
+                },
                 move |result| {
                     Message::PopOut(
                         window_id,

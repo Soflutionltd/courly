@@ -127,16 +127,21 @@ pub fn outgoing_html(
     // What the writer wrote reads in the mail's font and size wherever its
     // text sets none, as the editor showed it; the quoted history keeps
     // the fonts it came with.
-    let mut html = format!(
-        "<div style=\"font-family:{};font-size:{}px\">{html}</div>",
-        font.family.css(),
-        font.size,
-    );
+    let mut html = with_mail_font(&html, font);
     if let Some(quote) = quote {
         html.push_str("<br>");
         html.push_str(quote);
     }
     html
+}
+
+/// Use the same inherited type in a standalone signature preview and sent mail.
+pub fn with_mail_font(html: &str, font: MailFont) -> String {
+    format!(
+        "<div style=\"font-family:{};font-size:{}pt\">{html}</div>",
+        font.family.css(),
+        font.size,
+    )
 }
 
 /// The content id a `cid:` source names, `None` for any other source.
@@ -351,20 +356,36 @@ pub fn mail_paragraphs(html: &str) -> String {
     let lower = html.to_ascii_lowercase();
     let mut out = String::with_capacity(html.len() + 64);
     let mut cursor = 0;
-    while let Some(tag) = lower[cursor..].find("<p").map(|i| cursor + i) {
-        let is_paragraph = lower[tag + 2..]
-            .chars()
+    for (tag, _) in lower.match_indices('<') {
+        if tag < cursor {
+            continue;
+        }
+        let name = lower[tag + 1..]
+            .split([' ', '\t', '\r', '\n', '>'])
             .next()
-            .is_some_and(|c| c.is_whitespace() || c == '>');
+            .unwrap_or_default();
+        let heading = match name {
+            "p" => None,
+            "h1" => Some(crate::HeadingLevel::H1),
+            "h2" => Some(crate::HeadingLevel::H2),
+            "h3" => Some(crate::HeadingLevel::H3),
+            _ => continue,
+        };
         let Some(tag_end) = lower[tag..].find('>').map(|i| tag + i) else {
             break;
         };
         out.push_str(&html[cursor..tag_end]);
         cursor = tag_end;
-        if !is_paragraph {
-            continue;
-        }
-        if !lower[tag..tag_end].contains("margin:") {
+        // Set heading defaults only on delivery. Drafts must keep automatic
+        // sizes automatic when the writer changes a heading back to body text.
+        let opening = &lower[tag..tag_end];
+        let declaration = match heading {
+            Some(_) if opening.contains("font-size:") || opening.contains("font:") => continue,
+            Some(level) => format!("font-size:{}pt", level.points()),
+            None if !opening.contains("margin:") => NO_MARGIN.to_owned(),
+            None => String::new(),
+        };
+        if !declaration.is_empty() {
             let style = ["style=\"", "style='"]
                 .iter()
                 .find_map(|open| lower[tag..tag_end].find(open).map(|i| tag + i + open.len()));
@@ -372,18 +393,18 @@ pub fn mail_paragraphs(html: &str) -> String {
                 Some(value_start) => {
                     // Put back what was pushed past the start of the value.
                     out.truncate(out.len() - (tag_end - value_start));
-                    out.push_str(NO_MARGIN);
+                    out.push_str(&declaration);
                     out.push(';');
                     out.push_str(&html[value_start..tag_end]);
                 }
                 None => {
                     out.push_str(" style=\"");
-                    out.push_str(NO_MARGIN);
+                    out.push_str(&declaration);
                     out.push('"');
                 }
             }
         }
-        if lower[tag_end..].starts_with("></p>") {
+        if heading.is_none() && lower[tag_end..].starts_with("></p>") {
             out.push_str("><br>");
             cursor = tag_end + 1;
         }
@@ -852,6 +873,17 @@ mod tests {
     }
 
     #[test]
+    fn sent_headings_match_the_editor_and_keep_explicit_sizes() {
+        let html = r#"<h1>Title</h1><h2 style="text-align:right">Subtitle</h2><h3>Section</h3><h1 style="font-size:12px">Custom</h1>"#;
+        let sent = mail_paragraphs(html);
+        assert_eq!(
+            sent,
+            r#"<h1 style="font-size:18pt">Title</h1><h2 style="font-size:16pt;text-align:right">Subtitle</h2><h3 style="font-size:14pt">Section</h3><h1 style="font-size:12px">Custom</h1>"#
+        );
+        assert_eq!(mail_paragraphs(&sent), sent);
+    }
+
+    #[test]
     fn paragraphs_are_sent_without_margins_and_empty_ones_keep_their_line() {
         let html = r#"<p>Bonjour,</p><p></p><p style="text-align:center">Merci.</p><pre>x</pre><p style="margin:0 0 4px">kept</p>"#;
         let sent = mail_paragraphs(html);
@@ -981,7 +1013,7 @@ mod tests {
         assert_eq!(
             sent,
             format!(
-                "<div style=\"font-family:{};font-size:13px\"><p style=\"margin:0\">Hi</p>\
+                "<div style=\"font-family:{};font-size:13pt\"><p style=\"margin:0\">Hi</p>\
                  {SIGNATURE_GAP}<div id=\"Signature\"><p>Ann</p></div></div><br><p>q</p>",
                 font.family.css()
             )

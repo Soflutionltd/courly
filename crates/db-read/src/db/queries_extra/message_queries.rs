@@ -132,6 +132,35 @@ pub fn quoted_message_candidates(
     .map_err(|e| e.to_string())
 }
 
+/// Resolve an attachment owner using the actual parent in this mailbox,
+/// including for windows restored without a cached message date. A name
+/// alone is only meaningful in the same thread. An address can also match
+/// an original filed in a separate thread. Never guess between two matches.
+pub fn quoted_attachment_owner(
+    conn: &ReadConn<'_>,
+    account_id: &str,
+    parent_id: &str,
+    address: Option<&str>,
+    name: Option<&str>,
+    minute: i64,
+) -> Result<Option<String>, String> {
+    let address = address.map(str::trim).filter(|value| !value.is_empty());
+    let name = name.map(str::trim).filter(|value| !value.is_empty());
+    conn.query_row(
+        "SELECT CASE WHEN COUNT(*) = 1 THEN MIN(original.id) END
+         FROM messages parent JOIN messages original ON original.account_id = parent.account_id
+         WHERE parent.account_id = ?1 AND parent.id = ?2
+           AND original.date >= ?3 AND original.date < ?3 + 60000
+           AND original.date < parent.date
+           AND (original.from_address = ?4 COLLATE NOCASE
+                OR (?4 IS NULL AND original.thread_id = parent.thread_id
+                    AND original.from_name = ?5 COLLATE NOCASE))",
+        params![account_id, parent_id, minute, address, name],
+        |row| row.get(0),
+    )
+    .map_err(|error| error.to_string())
+}
+
 /// One message of a conversation, as a row unfolded under that conversation
 /// in the mail list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -248,6 +277,35 @@ mod tests {
         )
         .expect("fill the mailbox");
         conn
+    }
+
+    #[test]
+    fn quoted_files_require_one_older_sender_in_the_right_account_and_minute() {
+        let conn = mailbox();
+        let find = |minute, address| {
+            super::quoted_attachment_owner(
+                &ReadConn::from_raw(&conn),
+                "work",
+                "later",
+                address,
+                Some("Agent Smith"),
+                minute,
+            )
+            .expect("read quote")
+        };
+        let sender = Some("agent@example.com");
+        assert_eq!(find(10 * DAY, sender).as_deref(), Some("inbox"));
+        assert_eq!(find(20 * DAY, sender).as_deref(), Some("trash"));
+        assert_eq!(find(20 * DAY, None), None);
+        assert_eq!(find(30 * DAY, sender), None);
+        assert_eq!(find(90 * DAY, sender), None);
+        conn.execute_batch(
+            "INSERT INTO messages VALUES
+            ('second', 'work', 't4', 'agent@example.com', 'Agent Smith', 10 * 86400000 + 23000);",
+        )
+        .expect("another message");
+        assert_eq!(find(10 * DAY, sender), None);
+        assert_eq!(find(10 * DAY, None).as_deref(), Some("second"));
     }
 
     #[test]

@@ -169,7 +169,10 @@ fn card_choices_converge_across_local_ids_and_preserve_explicit_closes() {
     assert_eq!(right.get("d", Some("one")), Some(false));
     assert_eq!(right.get("d", Some("<two>")), Some(true));
     assert_ne!(card_store("a"), card_store("b"));
-    let encoded = serde_json::to_string(&left).unwrap();
+    let encoded = serde_json::to_string(&left).expect("serialize merged card states");
     assert!(!encoded.contains("<one>"));
-    assert_eq!(CardStates::parse(Some(&encoded)).unwrap(), left);
+    assert_eq!(
+        CardStates::parse(Some(&encoded)).expect("parse merged card states"),
+        left
+    );
 }

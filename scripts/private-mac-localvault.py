@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage a private Apple Silicon app and provision its login Keychain from LocalVault."""
+"""Stage the same native Google OAuth client as the public Mac app."""
 import hashlib
 import json
 import os
@@ -10,6 +10,9 @@ import socket
 import subprocess as sp
 import sys
 import tempfile
+
+sys.dont_write_bytecode = True
+import google_mac
 
 APP = Path("/Applications/Courly.app")
 BINARY = Path("Contents/MacOS/courly")
@@ -71,45 +74,52 @@ def verify_client(client, installed):
 
 def build(credentials, folder):
     installed = (APP / BINARY).read_bytes()
-    project = credentials.get("project_id", "").lower()
-    client = credentials.get("client_id", "")
-    secret = credentials.get("client_secret", "")
-    require("courly" in project and "soflution" in project, "Unexpected project")
-    verify_client(client, installed)
-    require(isinstance(secret, str) and 20 <= len(secret) <= 256
-            and all(33 <= ord(char) <= 126 for char in secret), "Invalid credential")
-    # Cargo records compile-time environment values in dep-info. Only the public
-    # ID and the fingerprint used to verify provisioning may reach the compiler.
-    fingerprint = hashlib.sha256(secret.encode()).hexdigest()
-    env = dict(os.environ, COURLY_GOOGLE_CLIENT_ID=client, COURLY_GOOGLE_KEYCHAIN_SHA256=fingerprint)
-    env.pop("COURLY_GOOGLE_CLIENT_SECRET", None)
-    print("Validated LocalVault attachment. Building Courly.", flush=True)
+    env = dict(os.environ)
+    for name in ("COURLY_GOOGLE_CLIENT_ID", "COURLY_GOOGLE_CLIENT_SECRET", "COURLY_GOOGLE_KEYCHAIN_SHA256"):
+        env.pop(name, None)
+    # Optional recovery of already-issued desktop grants only. An ordinary
+    # installation, including the first one on a clean Mac, needs no vault.
+    if credentials is not None:
+        project = credentials.get("project_id", "").lower()
+        client = credentials.get("client_id", "")
+        secret = credentials.get("client_secret", "")
+        require("courly" in project and "soflution" in project, "Unexpected project")
+        verify_client(client, installed)
+        require(client != google_mac.client_id(), "Native clients cannot have a secret")
+        require(isinstance(secret, str) and 20 <= len(secret) <= 256
+                and all(33 <= ord(char) <= 126 for char in secret), "Invalid credential")
+        fingerprint = hashlib.sha256(secret.encode()).hexdigest()
+        env.update(COURLY_GOOGLE_CLIENT_ID=client, COURLY_GOOGLE_KEYCHAIN_SHA256=fingerprint)
+    print("Building Courly with native Google OAuth.", flush=True)
     log = folder / "build.log"
     with log.open("xb") as output:
         sp.run(["cargo", "+1.99.0", "build", "--release", "--offline", "--locked",
                 "-p", "runner", "--target", TARGET], env=env, stdout=output, stderr=sp.STDOUT, check=True)
     require(b"warning:" not in log.read_bytes(), "Build warnings, staging stopped")
     executable = Path("target") / TARGET / "release/courly"
-    raw = executable.read_bytes()
-    require(fingerprint.encode() in raw and client.encode() in raw, "Keychain configuration missing")
-    require(secret.encode() not in raw, "Unexpected credential in compiler output")
+    if credentials is not None:
+        raw = executable.read_bytes()
+        require(fingerprint.encode() in raw and client.encode() in raw, "Keychain configuration missing")
+        require(secret.encode() not in raw, "Unexpected credential in compiler output")
     stage = folder / APP.name
     (stage / BINARY).parent.mkdir(parents=True)
     for entry in ("Contents/Info.plist", "Contents/Resources"):
         sp.run(["/usr/bin/ditto", APP / entry, stage / entry], check=True)
     (stage / "Contents/Resources/NOTICE").write_bytes(Path("NOTICE").read_bytes())
     sp.run(["/usr/bin/ditto", executable, stage / BINARY], check=True)
+    google_mac.configure(stage)
     sp.run(["/usr/bin/codesign", "--force", "--options", "runtime", "--timestamp",
             "--entitlements", "assets/macos/Courly.entitlements", "--sign",
             f"Developer ID Application: Soflution ltd ({TEAM})", stage], check=True)
     verify_app(stage)
     signed = (stage / BINARY).read_bytes()
-    require(fingerprint.encode() in signed and client.encode() in signed, "Signed app configuration missing")
-    for path in stage.rglob("*"):
-        if path.is_file():
-            require(secret.encode() not in path.read_bytes(), "Unexpected credential in signed app")
-    sp.run([stage / BINARY, "--provision-google-keychain"], input=secret.encode(), timeout=90, check=True)
-    sp.run([stage / BINARY, "--verify-google-keychain"], stdin=sp.DEVNULL, timeout=45, check=True)
+    if credentials is not None:
+        require(fingerprint.encode() in signed and client.encode() in signed, "Signed app configuration missing")
+        for path in stage.rglob("*"):
+            if path.is_file():
+                require(secret.encode() not in path.read_bytes(), "Unexpected credential in signed app")
+        sp.run([stage / BINARY, "--provision-google-keychain"], input=secret.encode(), timeout=90, check=True)
+        sp.run([stage / BINARY, "--verify-google-keychain"], stdin=sp.DEVNULL, timeout=45, check=True)
     for name, content in [("before", installed), ("new", signed)]:
         (folder / (name + ".sha256")).write_text(hashlib.sha256(content).hexdigest() + "\n")
     print("Signature and Google Mail configuration verified.", flush=True)
@@ -126,4 +136,5 @@ if __name__ == "__main__":
     folder = Path("target") / ("mac-" + revision)
     folder.mkdir(mode=0o700, exist_ok=True)
     require(not (folder / APP.name).exists() and not (folder / "build.log").exists(), "Stage already exists")
-    build(receive(), folder)
+    require(sys.argv[1:] in ([], ["--restore-legacy-client"]), "Unexpected build arguments")
+    build(receive() if sys.argv[1:] else None, folder)

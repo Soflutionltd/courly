@@ -224,6 +224,9 @@ enum Tick {
     Settled,
     Frame(window::Screenshot),
     Reader(ReadingPaneMessage),
+    TabRendered(crate::pop_out::message_view::MessageViewMessage),
+    CaptureTab,
+    TabFrame(window::Screenshot),
     Probe(window::Screenshot),
     Timeout,
 }
@@ -442,11 +445,53 @@ const SCREENS: &[&str] = &[
     "dark-tabs",
     "black-appearance",
     "white-appearance",
+    "assistant-log-button",
+    "assistant-log-narrow",
+    "assistant-log-empty",
+    "font-compose",
+    "font-sent",
+    "tab-quotes-folded",
+    "tab-quotes-expanded",
 ];
 
 fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
+    use crate::handlers::pop_out::message_view::handle_message_view_update;
+    use crate::pop_out::message_view::{MessageViewMessage, RenderingMode};
     let id = state.id;
     match event {
+        Tick::TabRendered(message) => {
+            let _ = handle_message_view_update(state.draft_ids[2], &mut state.reader, message);
+            assert_eq!(state.reader.html_body.quote_count(), 2);
+            assert!(state.reader.open_quotes.is_empty());
+            use crate::handlers::pop_out::message_view::quote_file_lookups;
+            let reader = &mut state.reader;
+            let lookups = quote_file_lookups(reader);
+            assert!(lookups.iter().any(|lookup| lookup.position == 0));
+            assert!(quote_file_lookups(reader).is_empty());
+            let file = mail_sample().1.thread_attachments.remove(0);
+            let original = crate::db::ThreadAttachment {
+                id: "original-pdf".into(),
+                message_id: "m2".into(),
+                filename: Some("Original.pdf".into()),
+                ..file.clone()
+            };
+            for event in [
+                MessageViewMessage::QuoteFiles(reader.generation, 0, vec![original]),
+                MessageViewMessage::AttachmentsLoaded(reader.generation, Ok(vec![file])),
+            ] {
+                let _ = handle_message_view_update(state.draft_ids[2], reader, event);
+            }
+            Task::done(Tick::CaptureTab)
+        }
+        // Resize events also produce Ready ticks. Only the completed
+        // render and the explicit toggle may advance these two captures.
+        Tick::CaptureTab => Task::perform(
+            async { tokio::time::sleep(std::time::Duration::from_millis(450)).await },
+            std::convert::identity,
+        )
+        .then(move |()| window::screenshot(id))
+        .map(Tick::TabFrame),
+        Tick::Ready | Tick::Settled | Tick::Frame(_) if state.step >= 71 => Task::none(),
         Tick::Reader(message) => {
             if let ReadingPaneMessage::HtmlBodyRendered { inputs, body, .. } = &message {
                 assert!(body.is_some());
@@ -509,7 +554,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
         .then(move |()| window::screenshot(id))
         .map(Tick::Frame),
         Tick::Timeout => panic!("Native editor timeout"),
-        Tick::Frame(frame) => {
+        Tick::Frame(frame) | Tick::TabFrame(frame) => {
             assert!(
                 frame
                     .rgba
@@ -1010,13 +1055,20 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                 }
                 56 => {
                     state.mail = mail_sample();
+                    let mut reply = crate::pop_out::compose::ComposeState::new(&[]);
+                    reply.body = rte::EditorState::from_html(
+                        "<p>Merci, je vous confirme le rendez-vous de <strong>jeudi</strong>.</p>",
+                    );
+                    reply.signature = crate::pop_out::compose::HtmlBlock::signature(
+                        "<p>Bien cordialement,</p><table><tr><td style='border-left:3px solid #347466;padding-left:12px'><strong>Alex Martin</strong><br>Studio Azur<br><a href='mailto:alex@example.com'>alex@example.com</a></td></tr></table>",
+                    );
                     state.mail.1.preview_reply(
                         "sample".into(),
                         "demo".into(),
                         "team".into(),
                         "thread-0".into(),
                         "alex@example.com".into(),
-                        "Merci, je vous confirme le rendez-vous de jeudi.",
+                        &reply,
                     );
                 }
                 57 => {
@@ -1033,13 +1085,18 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                             client: "Assistant".into(),
                             tool: "move_messages".into(),
                             account_id: Some("team".into()),
-                            summary: "action=archive".into(),
+                            summary: format!("action=archive thread_id={}", "Aa09".repeat(90)),
                             outcome: "ok".into(),
                             error: None,
                             duration_ms: 1,
                             can_undo: true,
                             undo_draft_id: None,
                         });
+                    let _ = state
+                        .settings
+                        .update(crate::ui::settings::SettingsMessage::SelectTab(
+                            crate::ui::settings::Tab::AssistantLog,
+                        ));
                 }
                 58 => {}
                 59 => {
@@ -1080,8 +1137,116 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     assert_eq!(state.settings.theme, "Light");
                     assert!(state.settings.open_select.is_none());
                 }
-                65 => {
-                    return window::close(id).chain(iced::exit());
+                65..=67 => {
+                    use crate::ui::settings::{SettingsMessage, Tab};
+                    let tab = match state.step {
+                        65 => {
+                            state.settings.agents.ack.approvals.push(
+                                service_api::AgentApprovalRow {
+                                    id: 2,
+                                    created_at: jiff::Timestamp::now().as_millisecond(),
+                                    client: "Assistant".into(),
+                                    tool: "move_messages".into(),
+                                    account_email: Some("team@example.com".into()),
+                                    count: Some(1),
+                                    target: None,
+                                    items: vec!["LongSubject".repeat(18)],
+                                    variant: Some("archive".into()),
+                                    status: service_api::ApprovalStatus::Pending,
+                                    decided_at: None,
+                                    error: None,
+                                },
+                            );
+                            Tab::Ai
+                        }
+                        66 => Tab::AssistantLog,
+                        _ => {
+                            state.settings.agents.ack.log.clear();
+                            Tab::AssistantLog
+                        }
+                    };
+                    let _ = state.settings.update(SettingsMessage::SelectTab(tab));
+                    assert_eq!(state.settings.active_tab, tab);
+                }
+                68 => {
+                    crate::ui::widgets::set_mail_font_defaults(rte::MailFont::from_settings(
+                        Some("Avenir Next"),
+                        Some("14"),
+                    ));
+                    state.composer =
+                        crate::pop_out::compose::ComposeState::new(&state.sidebar.accounts);
+                    state.composer.inline = true;
+                    state.composer.subject = "Project update".into();
+                    state.composer.body = rte::EditorState::from_html(
+                        "<p>Thank you for confirming the meeting on Thursday.</p>",
+                    );
+                }
+                69 => {
+                    state.mail = mail_sample();
+                    let mut sent = state.mail.1.thread_messages[0].clone();
+                    sent.is_own_message = true;
+                    let (html, plain) = state.composer.outgoing_body();
+                    assert!(html.contains("font-size:14pt"));
+                    sent.body_html = Some(html);
+                    sent.body_text = Some(plain);
+                    state.mail.1.load_thread_detail(crate::db::AppThreadDetail {
+                        card_states: Default::default(),
+                        thread_id: sent.thread_id.clone(),
+                        account_id: sent.account_id.clone(),
+                        subject: Some("Project update".into()),
+                        is_starred: false,
+                        messages: vec![sent],
+                        labels: vec![],
+                        attachments: vec![],
+                        inline_images: Default::default(),
+                    });
+                }
+                70 => {
+                    crate::ui::mail_body::set_reader_addresses(std::iter::once(
+                        "alex@example.org".into(),
+                    ));
+                    let html = r#"<p>Current answer</p>
+                        <p><b>De :</b> Alex [mailto:alex@example.org]<br>
+                        <b>Envoyé :</b> jeudi 3 décembre 2026 à 12:35<br>
+                        <b>Pour :</b> team@example.org<br>
+                        <b>Objet :</b> Review</p><hr>
+                        <p style="font-family:Avenir Next;font-size:14pt">Thank you for confirming the meeting on Thursday.</p>
+                        <div class="gmail_quote"><div class="gmail_attr">On Dec 2, 2026 at 11:15 Sam &lt;sam@example.org&gt; wrote:</div>
+                        <blockquote class="gmail_quote">First message</blockquote></div>"#;
+                    let reader = &mut state.reader;
+                    reader.rendering_mode = RenderingMode::SimpleHtml;
+                    let _ = handle_message_view_update(
+                        state.draft_ids[2],
+                        reader,
+                        MessageViewMessage::BodyLoaded(
+                            reader.generation,
+                            Ok((None, Some(html.into()))),
+                        ),
+                    );
+                    reader.html_body.set_width(1350.0);
+                    let inputs = reader.html_body.start().expect("tab width");
+                    state.step += 1;
+                    return Task::perform(
+                        crate::ui::mail_body::render(html.into(), inputs, Default::default()),
+                        move |body| {
+                            Tick::TabRendered(MessageViewMessage::HtmlBodyRendered { inputs, body })
+                        },
+                    );
+                }
+                71 | 72 => {
+                    let reader = &mut state.reader;
+                    let _ = handle_message_view_update(
+                        state.draft_ids[2],
+                        reader,
+                        MessageViewMessage::ToggleQuote(0),
+                    );
+                    assert!(!reader.open_quotes.contains(&1));
+                    assert_eq!(reader.open_quotes.contains(&0), state.step == 71);
+                    if state.step == 72 {
+                        return window::close(id).chain(iced::exit());
+                    }
+                    state.step += 1;
+                    return Task::done(Tick::CaptureTab);
                 }
                 18 => {
                     state
@@ -1126,6 +1291,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         false,
     );
     let extensions = state.step == 16;
+    let reading_tab = matches!(state.step, 17 | 71 | 72);
     let tabs = if state.step >= 14 {
         chrome::WorkspaceTabs {
             drafts: vec![
@@ -1133,8 +1299,8 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
                 (state.draft_ids[1], ""),
             ],
             readers: vec![(state.draft_ids[2], "Project update")],
-            reader: (state.step == 17).then_some(state.draft_ids[2]),
-            current: (state.step != 17).then_some(state.draft_ids[0]),
+            reader: reading_tab.then_some(state.draft_ids[2]),
+            current: (!reading_tab).then_some(state.draft_ids[0]),
             calendar: true,
             library: true,
             menu: state.step == 15,
@@ -1162,7 +1328,12 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         .center(iced::Length::Fill)
         .into();
     }
-    if matches!(state.step, 20 | 58 | 62 | 64 | 65) {
+    if state.step == 67 {
+        return iced::widget::container(state.settings.view().map(|_| Tick::Ready))
+            .width(720)
+            .into();
+    }
+    if matches!(state.step, 20 | 58 | 62 | 64 | 65 | 66 | 68) {
         return state.settings.view().map(|_| Tick::Ready);
     }
     if matches!(state.step, 18 | 19) {
@@ -1196,7 +1367,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         )
         .map(|_| Tick::Ready)
     };
-    if matches!(state.step, 14..=17 | 29 | 46..=56) {
+    if reading_tab || matches!(state.step, 14..=16 | 29 | 46..=56 | 69) {
         let rail = chrome::rail(
             &state.sidebar,
             crate::app::AppMode::Mail,
@@ -1205,7 +1376,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
             extensions,
             true,
         );
-        let body = if state.step == 17 {
+        let body = if reading_tab {
             crate::pop_out::message_view::view_message_window(
                 state.draft_ids[2],
                 &state.reader,
@@ -1224,7 +1395,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
             )
         };
         let mut workspace = iced::widget::column![bar];
-        if !matches!(state.step, 16 | 17) {
+        if !extensions && !reading_tab {
             workspace = workspace
                 .push(draft_ribbon())
                 .push(crate::ui::widgets::divider());

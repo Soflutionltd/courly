@@ -440,6 +440,13 @@ impl Component for Settings {
             SettingsMessage::Backup(message) => {
                 return self.update_backup(message);
             }
+            SettingsMessage::SelectTab(Tab::AssistantLog) => {
+                self.handle_simple_message(message);
+                if self.active_tab == Tab::AssistantLog {
+                    self.agents.menu = None;
+                    return (Task::none(), self.update_agents(AgentsMsg::Refresh));
+                }
+            }
             SettingsMessage::SelectTab(Tab::Migration) => {
                 if self.active_sheet.is_some() && self.any_editor_dirty() {
                     self.pending_discard = Some(PendingDiscard::SwitchTab(Tab::Migration));
@@ -1879,4 +1886,27 @@ fn leaving_one_list_does_not_target_a_matching_id_in_another_account() {
     assert!(matches!(event,Some(SettingsEvent::LeaveList {account_id,..}) if account_id=="work"));
     assert_eq!(settings.subscriptions[0].status, UnsubscribeStatus::Ready);
     assert_eq!(settings.subscriptions[1].status, UnsubscribeStatus::Working);
+}
+
+#[test]
+fn opening_the_assistant_log_refreshes_it_and_preserves_account_details_on_return() {
+    let mut settings = Settings {
+        active_tab: Tab::Ai,
+        ..Settings::default()
+    };
+    settings.agents.expanded = Some("demo".into());
+    settings.agents.menu = Some(AgentMenu::Level("demo".into()));
+
+    let (_, event) = settings.update(SettingsMessage::SelectTab(Tab::AssistantLog));
+    assert_eq!(settings.active_tab, Tab::AssistantLog);
+    assert!(matches!(
+        event,
+        Some(SettingsEvent::AgentCall(service_api::AgentParams::Overview))
+    ));
+    assert!(settings.agents.menu.is_none());
+
+    let (_, event) = settings.update(SettingsMessage::SelectTab(Tab::Ai));
+    assert_eq!(settings.active_tab, Tab::Ai);
+    assert_eq!(settings.agents.expanded.as_deref(), Some("demo"));
+    assert!(event.is_none());
 }

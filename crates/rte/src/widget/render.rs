@@ -24,7 +24,7 @@ use iced::{Color, Font, Point, Rectangle, Size};
 
 /// Body text / paragraph font size (px), until the host sets another with
 /// [`set_body_font_size`].
-pub const FONT_SIZE_BODY: f32 = 13.0;
+pub const FONT_SIZE_BODY: f32 = crate::points_to_pixels(crate::MailFont::FALLBACK.size as f32);
 
 /// The size paragraphs are drawn at, as `f32` bits: the writer's default
 /// size, which the host app keeps in its settings.
@@ -41,11 +41,11 @@ pub fn set_body_font_size(size: f32) {
     BODY_FONT_SIZE_BITS.store(size.to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
 /// Heading H3 font size (px).
-pub const FONT_SIZE_H3: f32 = 14.0;
+pub const FONT_SIZE_H3: f32 = crate::points_to_pixels(HeadingLevel::H3.points() as f32);
 /// Heading H2 font size (px).
-pub const FONT_SIZE_H2: f32 = 16.0;
+pub const FONT_SIZE_H2: f32 = crate::points_to_pixels(HeadingLevel::H2.points() as f32);
 /// Heading H1 font size (px).
-pub const FONT_SIZE_H1: f32 = 18.0;
+pub const FONT_SIZE_H1: f32 = crate::points_to_pixels(HeadingLevel::H1.points() as f32);
 
 /// Default line-height multiplier (relative).
 pub const LINE_HEIGHT_MULTIPLIER: f32 = 1.4;
@@ -181,7 +181,10 @@ fn run_appearance(
         .font
         .map_or(base_font, |family| Font::new(family.name()));
     let font = font_for_style(family, run.style);
-    let mut size = run.format.size.map_or(block_font_size, f32::from);
+    let mut size = run
+        .format
+        .size
+        .map_or(block_font_size, crate::TextSize::css_pixels);
     if run
         .style
         .intersects(InlineStyle::SUPERSCRIPT | InlineStyle::SUBSCRIPT)
@@ -1570,11 +1573,28 @@ mod tests {
     }
 
     #[test]
+    fn editor_uses_the_fractional_css_size_that_is_sent() {
+        for points in [10, 11, 12, 14, 16, 18, 24] {
+            let format = crate::RunFormat::default().with(crate::FormatChange::Size(Some(points)));
+            let run = StyledRun::plain("Sample").with_format(format);
+            let (_, size, _) = run_appearance(
+                &run,
+                Font::DEFAULT,
+                FONT_SIZE_BODY,
+                Color::BLACK,
+                Color::BLACK,
+            );
+            assert!((size - f32::from(points) * 96.0 / 72.0).abs() < f32::EPSILON);
+            assert_eq!(format.size.expect("set").to_string(), format!("{points}pt"));
+        }
+    }
+
+    #[test]
     fn font_size_constants_match_spec() {
-        assert!((FONT_SIZE_BODY - 13.0).abs() < f32::EPSILON);
-        assert!((FONT_SIZE_H1 - 18.0).abs() < f32::EPSILON);
-        assert!((FONT_SIZE_H2 - 16.0).abs() < f32::EPSILON);
-        assert!((FONT_SIZE_H3 - 14.0).abs() < f32::EPSILON);
+        assert!((FONT_SIZE_BODY - 13.0 * 4.0 / 3.0).abs() < f32::EPSILON);
+        assert!((FONT_SIZE_H1 - 18.0 * 4.0 / 3.0).abs() < f32::EPSILON);
+        assert!((FONT_SIZE_H2 - 16.0 * 4.0 / 3.0).abs() < f32::EPSILON);
+        assert!((FONT_SIZE_H3 - 14.0 * 4.0 / 3.0).abs() < f32::EPSILON);
     }
 
     #[test]

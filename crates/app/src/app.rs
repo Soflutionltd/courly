@@ -1293,6 +1293,9 @@ impl App {
         let subscriptions = iced::Subscription::batch([
             subscriptions,
             iced::event::listen_url().map(|url| {
+                if rtsk::oauth::google_mac::handle_callback(&url) {
+                    return Message::Noop;
+                }
                 crate::mailto::Draft::parse(&url).map_or(Message::Noop, Message::Mailto)
             }),
         ]);

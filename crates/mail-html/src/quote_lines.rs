@@ -42,7 +42,7 @@ pub(crate) const FROM: [&str; 9] = [
 ];
 
 /// Labels of the lines that follow it in a header block.
-const FOLLOWING: [&str; 21] = [
+const FOLLOWING: [&str; 22] = [
     "date",
     "sent",
     "envoyé",
@@ -58,6 +58,7 @@ const FOLLOWING: [&str; 21] = [
     "an",
     "aan",
     "para",
+    "pour",
     "subject",
     "objet",
     "betreff",

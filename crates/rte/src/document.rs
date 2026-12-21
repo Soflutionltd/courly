@@ -222,13 +222,12 @@ impl FontFamily {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MailFont {
     pub family: FontFamily,
-    /// In CSS pixels.
+    /// In typographic points.
     pub size: u16,
 }
 
 impl MailFont {
-    /// Before the writer picks: Arial, which every reader has, so the mail
-    /// looks the same in every mailbox, at Gmail's "Normal" size.
+    /// Initial compose settings before the writer chooses a font.
     pub const FALLBACK: Self = Self {
         family: FontFamily::ARIAL,
         size: 13,
@@ -264,8 +263,65 @@ fn intern_font_name(name: &str) -> &'static str {
     leaked
 }
 
-/// The smallest and largest text size a run can carry, in CSS pixels.
+/// Supported range for the size picker and for each imported unit.
 pub const RUN_SIZE_RANGE: std::ops::RangeInclusive<u16> = 1..=400;
+
+/// Keep the unit on imported text. Rounding 14pt to 19px during a draft
+/// round trip would change both the layout and the size sent to the reader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TextSize {
+    PointHundredths(u16),
+    PixelHundredths(u16),
+}
+
+impl TextSize {
+    pub fn points(size: u16) -> Self {
+        Self::PointHundredths(clamp_run_size(size) * 100)
+    }
+
+    pub fn pixels(size: u16) -> Self {
+        Self::PixelHundredths(clamp_run_size(size) * 100)
+    }
+
+    pub fn css_pixels(self) -> f32 {
+        match self {
+            Self::PointHundredths(value) => points_to_pixels(f32::from(value) / 100.0),
+            Self::PixelHundredths(value) => f32::from(value) / 100.0,
+        }
+    }
+
+    /// Keep a pasted size exact; only the step buttons need whole points.
+    pub fn point_value(self) -> f32 {
+        match self {
+            Self::PointHundredths(value) => f32::from(value) / 100.0,
+            Self::PixelHundredths(value) => f32::from(value) * 3.0 / 400.0,
+        }
+    }
+
+    pub fn nearest_point(self) -> u16 {
+        match self {
+            Self::PointHundredths(value) => value.saturating_add(50) / 100,
+            // Four pixels are three points. Split whole groups first to avoid
+            // overflow, then round the remainder only after scaling it.
+            Self::PixelHundredths(value) => value / 400 * 3 + (value % 400 * 3 + 200) / 400,
+        }
+    }
+}
+
+impl std::fmt::Display for TextSize {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (value, unit) = match *self {
+            Self::PointHundredths(value) => (value, "pt"),
+            Self::PixelHundredths(value) => (value, "px"),
+        };
+        write!(out, "{}{unit}", f32::from(value) / 100.0)
+    }
+}
+
+/// CSS absolute units use 96 pixels and 72 typographic points per inch.
+pub const fn points_to_pixels(points: f32) -> f32 {
+    points * 4.0 / 3.0
+}
 
 /// Character formatting beyond the on/off [`InlineStyle`] flags. `None`
 /// means automatic: the editor's own color, font and block size, which is
@@ -276,8 +332,8 @@ pub struct RunFormat {
     /// Highlight drawn behind the text.
     pub background: Option<Rgb>,
     pub font: Option<FontFamily>,
-    /// Text size in CSS pixels.
-    pub size: Option<u16>,
+    /// Explicit size, including its original unit.
+    pub size: Option<TextSize>,
     /// The image this run stands for. Its text is then one
     /// [`INLINE_IMAGE_CHAR`], which holds the image's place in the line.
     pub image: Option<InlineImage>,
@@ -386,7 +442,7 @@ impl RunFormat {
             FormatChange::Color(color) => self.color = color,
             FormatChange::Background(background) => self.background = background,
             FormatChange::Font(font) => self.font = font,
-            FormatChange::Size(size) => self.size = size.map(clamp_run_size),
+            FormatChange::Size(size) => self.size = size.map(TextSize::points),
         }
         self
     }
@@ -403,6 +459,7 @@ pub enum FormatChange {
     Color(Option<Rgb>),
     Background(Option<Rgb>),
     Font(Option<FontFamily>),
+    /// An explicit toolbar choice in typographic points.
     Size(Option<u16>),
 }
 
@@ -534,6 +591,14 @@ pub enum HeadingLevel {
 }
 
 impl HeadingLevel {
+    pub const fn points(self) -> u16 {
+        match self {
+            Self::H1 => 18,
+            Self::H2 => 16,
+            Self::H3 => 14,
+        }
+    }
+
     /// Return the numeric level (1, 2, or 3).
     pub fn as_u8(self) -> u8 {
         match self {
@@ -1563,6 +1628,14 @@ mod tests {
         let doc = Document::new();
         assert_eq!(doc.block_count(), 1);
         assert_eq!(doc.block(0).map(Block::char_len), Some(0));
+    }
+
+    #[test]
+    fn size_steps_round_only_after_converting_to_points() {
+        assert_eq!(TextSize::PixelHundredths(1666).nearest_point(), 12);
+        assert_eq!(TextSize::PixelHundredths(1667).nearest_point(), 13);
+        assert_eq!(TextSize::pixels(400).nearest_point(), 300);
+        assert_eq!(TextSize::points(400).nearest_point(), 400);
     }
 
     #[test]

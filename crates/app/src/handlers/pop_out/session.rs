@@ -26,6 +26,7 @@ impl ReadyApp {
                         message_id: state.message_id.clone(),
                         thread_id: state.thread_id.clone(),
                         account_id: state.account_id.clone(),
+                        is_own_message: state.is_own_message,
                         width: state.width,
                         height: state.height,
                         x: state.x,

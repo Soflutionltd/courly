@@ -258,15 +258,6 @@ pub struct ThreadAttachment {
     pub date: Option<i64>,
 }
 
-/// Attachment data for a single message in a pop-out view.
-#[derive(Debug, Clone)]
-pub struct MessageViewAttachment {
-    pub id: String,
-    pub filename: Option<String>,
-    pub mime_type: Option<String>,
-    pub size: Option<i64>,
-}
-
 /// Calendar event data (subset of DbCalendarEvent for app-layer use).
 #[derive(Debug, Clone)]
 pub struct CalendarEvent {

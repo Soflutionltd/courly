@@ -35,7 +35,7 @@ const DATE: [&str; 8] = [
     "data",
     "verzonden",
 ];
-const TO: [&str; 5] = ["to", "à", "a", "an", "aan"];
+const TO: [&str; 6] = ["to", "à", "a", "an", "aan", "pour"];
 const CC: [&str; 1] = ["cc"];
 
 /// Words a mail client puts before the date of an attribution line.
@@ -136,12 +136,13 @@ fn labelled_block(document: &BaseDocument, children: &[NodeId], wrappers: usize)
     let mut lines = vec![String::new()];
     // For each line, the last child that put text on it.
     let mut last_child: Vec<usize> = vec![0];
+    let mut rules = Vec::new();
     // For each line, the first child that put text on it.
     let mut first_child: Vec<usize> = vec![usize::MAX];
     for (index, &child) in children.iter().enumerate() {
         let open = lines.len() - 1;
         let open_text = lines[open].trim().len();
-        collect_lines(document, child, &mut lines);
+        collect_lines(document, child, &mut lines, &mut rules);
         last_child.resize(lines.len(), 0);
         first_child.resize(lines.len(), usize::MAX);
         for line in open..lines.len() {
@@ -181,8 +182,14 @@ fn labelled_block(document: &BaseDocument, children: &[NodeId], wrappers: usize)
     if !known(&lines[first]) {
         return None;
     }
+    // A rule after the sender ends the metadata. Keep reading the body
+    // for the shared-wrapper check even if it starts with another label.
+    let boundary = rules
+        .into_iter()
+        .find(|&at| at > first)
+        .unwrap_or(lines.len());
     let mut last = first;
-    for (index, line) in lines.iter().enumerate().skip(first + 1) {
+    for (index, line) in lines.iter().enumerate().take(boundary).skip(first + 1) {
         if !shown(line) {
             continue;
         }
@@ -213,11 +220,16 @@ fn labelled_block(document: &BaseDocument, children: &[NodeId], wrappers: usize)
 /// The text under a node, one string per line as a reader sees them.
 fn lines_of(document: &BaseDocument, id: NodeId) -> Vec<String> {
     let mut lines = vec![String::new()];
-    collect_lines(document, id, &mut lines);
+    collect_lines(document, id, &mut lines, &mut Vec::new());
     lines
 }
 
-fn collect_lines(document: &BaseDocument, id: NodeId, lines: &mut Vec<String>) {
+fn collect_lines(
+    document: &BaseDocument,
+    id: NodeId,
+    lines: &mut Vec<String>,
+    rules: &mut Vec<usize>,
+) {
     let Some(node) = document.get_node(id) else {
         return;
     };
@@ -225,6 +237,11 @@ fn collect_lines(document: &BaseDocument, id: NodeId, lines: &mut Vec<String>) {
         if let Some(line) = lines.last_mut() {
             line.push_str(&node.text_content());
         }
+        return;
+    }
+    if node.data.is_element_with_tag_name(&local_name!("hr")) {
+        rules.push(lines.len());
+        lines.push(String::new());
         return;
     }
     if node.data.is_element_with_tag_name(&local_name!("br")) {
@@ -243,7 +260,7 @@ fn collect_lines(document: &BaseDocument, id: NodeId, lines: &mut Vec<String>) {
         lines.push(String::new());
     }
     for &child in &node.children {
-        collect_lines(document, child, lines);
+        collect_lines(document, child, lines, rules);
     }
     if block {
         lines.push(String::new());
@@ -341,12 +358,20 @@ fn end_of_time(text: &str) -> Option<usize> {
 }
 
 /// The name and the address of "Ann Example <ann@example.com>", either of
-/// which may be missing. Outlook also writes "Ann Example [mailto:ann@x]".
+/// which may be missing. Some replies use "[mailto:ann@x]" or "[ann@x]".
 fn person(value: &str) -> (Option<String>, Option<String>) {
     let bracket = value
         .find('<')
         .map(|open| (open, 1, '>'))
-        .or_else(|| value.find("[mailto:").map(|open| (open, 8, ']')));
+        .or_else(|| value.find("[mailto:").map(|open| (open, 8, ']')))
+        .or_else(|| {
+            let (name, address) = value.trim_end().strip_suffix(']')?.rsplit_once('[')?;
+            let (local, domain) = address.trim().split_once('@')?;
+            (!local.is_empty()
+                && !domain.is_empty()
+                && !address.trim().contains(char::is_whitespace))
+            .then_some((name.len(), 1, ']'))
+        });
     let Some((open, skip, closing)) = bracket else {
         let value = value.trim().to_owned();
         return if value.contains('@') && !value.contains(' ') {
@@ -451,6 +476,17 @@ mod tests {
         .expect("a header");
         assert_eq!(header.address.as_deref(), Some("ann@example.com"));
         assert_eq!(header.date.as_deref(), Some("Monday"));
+    }
+
+    #[test]
+    fn a_bracketed_sender_can_be_matched_to_the_original_sent_message() {
+        let header = labelled(&lines(
+            "From: Ann Example [ann@example.com]\nSent: 12/21/2026 10:11 AM",
+        ))
+        .expect("a header");
+        assert_eq!(header.name.as_deref(), Some("Ann Example"));
+        assert_eq!(header.address.as_deref(), Some("ann@example.com"));
+        assert_eq!(person("Ann [Team]"), (Some("Ann [Team]".into()), None));
     }
 
     #[test]

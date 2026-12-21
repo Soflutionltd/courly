@@ -34,7 +34,7 @@ pub use document::{
     Block, BlockAttrs, BlockKind, CellStep, DocPosition, DocSelection, DocSlice, Document,
     FontFamily, FormatChange, HeadingLevel, HtmlAttrs, InlineImage, InlineStyle, LINE_HEIGHT_RANGE,
     MAX_INDENT_LEVEL, RUN_SIZE_RANGE, Rgb, RunFormat, StyledRun, Table, TableCell, TableChange,
-    TableRow, TextAlignment, clamp_run_size,
+    TableRow, TextAlignment, TextSize, clamp_run_size, points_to_pixels,
 };
 pub use normalize::normalize;
 pub use operations::{EditOp, PosMap};

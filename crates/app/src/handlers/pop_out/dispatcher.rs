@@ -247,11 +247,23 @@ impl ReadyApp {
             return Task::none();
         }
         crate::ui::widgets::set_mail_font_defaults(defaults);
+        let previews = Task::batch(self.pop_out_windows.iter_mut().filter_map(|(&id, window)| {
+            let PopOutWindow::Compose(state) = window else {
+                return None;
+            };
+            state.signature.as_mut()?.preview.swap_content().then(|| {
+                start_compose_preview(
+                    id,
+                    state,
+                    crate::pop_out::compose::ComposePreview::Signature,
+                )
+            })
+        }));
         let Some(client) = self.service_client.as_ref().cloned() else {
             log::warn!("settings.set: no ServiceClient yet; mail font not persisted");
-            return Task::none();
+            return previews;
         };
-        Task::perform(
+        let save = Task::perform(
             async move { client.set_settings(vec![value]).await },
             |result| {
                 if let Err(e) = result {
@@ -259,7 +271,8 @@ impl ReadyApp {
                 }
                 Message::Noop
             },
-        )
+        );
+        Task::batch([previews, save])
     }
 
     /// Make `code` the language a click on Translate writes into, kept
@@ -342,46 +355,58 @@ impl ReadyApp {
                 PopOutMessage::MessageView(MessageViewMessage::Delete),
             ) => self
                 .dispatch_pop_out_action(window_id, crate::action_resolve::MailActionIntent::Trash),
-            // Attachments roadmap Phase 5: Open / Save / Save All
-            // wire through the App-level shared handler so the
-            // reading-pane and pop-out surfaces produce identical
-            // behaviour (last-folder cache, sanitization, OS open).
             (
                 PopOutWindow::MessageView(state),
-                PopOutMessage::MessageView(MessageViewMessage::OpenAttachment(att_id)),
+                PopOutMessage::MessageView(
+                    action @ (MessageViewMessage::PreviewAttachment(att_id)
+                    | MessageViewMessage::OpenAttachment(att_id)
+                    | MessageViewMessage::DragAttachment(att_id)),
+                ),
             ) => {
-                let Some(params) = build_open_params(state, att_id.as_str()) else {
+                state.attachment_menu = None;
+                let Some(item) = reader_file(state, att_id) else {
                     return Task::none();
                 };
-                self.handle_open_attachment(params)
+                let params = OpenAttachmentParams { item };
+                match action {
+                    MessageViewMessage::DragAttachment(_) => {
+                        // A tab's routing id has no native window handle.
+                        let host = reader_drag_window(
+                            window_id,
+                            self.main_window_id,
+                            self.side_panel.reading_tabs.contains(&window_id),
+                        );
+                        self.handle_drag_attachment(host, params)
+                    }
+                    MessageViewMessage::PreviewAttachment(_) => {
+                        self.handle_preview_attachment(params)
+                    }
+                    _ => self.handle_open_attachment(params),
+                }
             }
             (
                 PopOutWindow::MessageView(state),
                 PopOutMessage::MessageView(MessageViewMessage::SaveAttachment(att_id)),
             ) => {
-                let Some(params) = build_save_params(state, att_id.as_str()) else {
+                state.attachment_menu = None;
+                let Some(item) = reader_file(state, att_id) else {
                     return Task::none();
+                };
+                let params = SaveAttachmentParams {
+                    thread_id: state.thread_id.clone(),
+                    item,
                 };
                 self.handle_save_attachment(params)
             }
             (
                 PopOutWindow::MessageView(state),
-                PopOutMessage::MessageView(MessageViewMessage::SaveAllAttachments),
+                PopOutMessage::MessageView(MessageViewMessage::SaveAllAttachments(message_id)),
             ) => {
-                let params = build_save_all_params(state);
+                let params = build_save_all_params(state, message_id);
                 if params.items.is_empty() {
                     return Task::none();
                 }
                 self.handle_save_all_attachments(params)
-            }
-            (
-                PopOutWindow::MessageView(state),
-                PopOutMessage::MessageView(MessageViewMessage::DragAttachment(att_id)),
-            ) => {
-                let Some(params) = build_open_params(state, att_id.as_str()) else {
-                    return Task::none();
-                };
-                self.handle_drag_attachment(window_id, params)
             }
             (
                 PopOutWindow::MessageView(_),
@@ -404,7 +429,14 @@ impl ReadyApp {
                 let PopOutMessage::MessageView(msg) = pop_out_msg else {
                     return Task::none();
                 };
-                handle_message_view_update(window_id, state, msg)
+                let rendered = matches!(msg, MessageViewMessage::HtmlBodyRendered { .. });
+                let task = handle_message_view_update(window_id, state, msg);
+                if !rendered {
+                    return task;
+                }
+                let quotes = super::message_view::quote_file_lookups(state);
+                let reader = (window_id, state.generation);
+                Task::batch([task, self.look_up_quote_attachments(quotes, Some(reader))])
             }
             // Compose discard: close the window and delete what auto-save
             // kept of it. Nothing was saved without a sending account.
@@ -1055,8 +1087,15 @@ fn start_compose_preview(
     let Some(inputs) = block.preview.start() else {
         return Task::none();
     };
+    let html = match which {
+        ComposePreview::Signature => crate::signature_html::with_mail_font(
+            &block.html,
+            crate::ui::widgets::mail_font_defaults(),
+        ),
+        ComposePreview::Quote => block.html.clone(),
+    };
     Task::perform(
-        crate::ui::mail_body::render(block.html.clone(), inputs, Default::default()),
+        crate::ui::mail_body::render(html, inputs, Default::default()),
         move |body| {
             Message::PopOut(
                 window_id,
@@ -1136,58 +1175,163 @@ fn handle_compose_attach_files(window_id: iced::window::Id) -> Task<Message> {
     )
 }
 
-/// Attachments roadmap Phase 5: bridge from pop-out attachment id to
-/// `OpenAttachmentParams`. Returns `None` if the row isn't in the
-/// pop-out's loaded attachment list (defensive - the UI emits ids
-/// from that same list).
-fn build_open_params(
-    state: &MessageViewState,
-    attachment_id: &str,
-) -> Option<OpenAttachmentParams> {
-    let row = state.attachments.iter().find(|a| a.id == attachment_id)?;
-    Some(OpenAttachmentParams {
-        item: AttachmentRef {
-            account_id: state.account_id.clone(),
-            message_id: state.message_id.clone(),
-            attachment_id: row.id.clone(),
-            filename: row.filename.clone(),
-            mime_type: row.mime_type.clone(),
-        },
-    })
+fn reader_drag_window(
+    id: iced::window::Id,
+    main: iced::window::Id,
+    is_tab: bool,
+) -> iced::window::Id {
+    if is_tab { main } else { id }
 }
 
-fn build_save_params(
-    state: &MessageViewState,
-    attachment_id: &str,
-) -> Option<SaveAttachmentParams> {
-    let row = state.attachments.iter().find(|a| a.id == attachment_id)?;
-    Some(SaveAttachmentParams {
-        thread_id: state.thread_id.clone(),
-        item: AttachmentRef {
-            account_id: state.account_id.clone(),
-            message_id: state.message_id.clone(),
-            attachment_id: row.id.clone(),
-            filename: row.filename.clone(),
-            mime_type: row.mime_type.clone(),
-        },
-    })
-}
-
-fn build_save_all_params(state: &MessageViewState) -> SaveAllAttachmentsParams {
-    let items = state
+fn reader_files(state: &MessageViewState) -> impl Iterator<Item = &crate::db::ThreadAttachment> {
+    state
         .attachments
         .iter()
-        .map(|a| AttachmentRef {
-            account_id: state.account_id.clone(),
-            message_id: state.message_id.clone(),
-            attachment_id: a.id.clone(),
-            filename: a.filename.clone(),
-            mime_type: a.mime_type.clone(),
-        })
+        .chain(state.quote_files.values().flatten())
+}
+
+fn file_ref(state: &MessageViewState, row: &crate::db::ThreadAttachment) -> AttachmentRef {
+    AttachmentRef {
+        account_id: state.account_id.clone(),
+        message_id: row.message_id.clone(),
+        attachment_id: row.id.clone(),
+        filename: row.filename.clone(),
+        mime_type: row.mime_type.clone(),
+    }
+}
+
+fn reader_file(state: &MessageViewState, attachment_id: &str) -> Option<AttachmentRef> {
+    reader_files(state)
+        .find(|row| row.id == attachment_id)
+        .map(|row| file_ref(state, row))
+}
+
+fn build_save_all_params(state: &MessageViewState, message_id: &str) -> SaveAllAttachmentsParams {
+    let mut seen = std::collections::HashSet::new();
+    let items = reader_files(state)
+        .filter(|row| row.message_id == message_id && seen.insert(&row.id))
+        .map(|row| file_ref(state, row))
         .collect();
     SaveAllAttachmentsParams {
         thread_id: state.thread_id.clone(),
         subject: state.subject.clone(),
         items,
     }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn reader_pdf_drag_uses_the_host_window_and_the_files_own_message() {
+    use crate::db::ThreadAttachment;
+    use crate::pop_out::{
+        message_view::message_view_attachments, session::MessageViewSessionEntry,
+    };
+    use iced::advanced::{Layout, layout, mouse, renderer, shell, widget};
+    use iced::{Event, Point, Rectangle, Renderer, Size, window::Id};
+
+    let id = Id::unique();
+    let main = Id::unique();
+    let mut counter = rtsk::generation::GenerationCounter::new();
+    let mut reader = MessageViewState::from_session_entry(
+        &MessageViewSessionEntry {
+            account_id: "work".into(),
+            message_id: "reply".into(),
+            thread_id: "thread".into(),
+            is_own_message: false,
+            width: 900.,
+            height: 600.,
+            x: None,
+            y: None,
+        },
+        counter.next(),
+        RenderingMode::SimpleHtml,
+    );
+    let pdf = |message: &str, id: &str| ThreadAttachment {
+        id: id.into(),
+        message_id: message.into(),
+        filename: Some("Report.pdf".into()),
+        mime_type: Some("application/pdf".into()),
+        size: Some(34200),
+        from_name: None,
+        date: None,
+    };
+    reader.quote_files.insert(0, Vec::new());
+    let _ = handle_message_view_update(
+        id,
+        &mut reader,
+        MessageViewMessage::QuoteFiles(counter.next(), 0, vec![pdf("stale", "wrong")]),
+    );
+    assert!(reader.quote_files[&0].is_empty());
+    reader.attachments.push(pdf("reply", "current"));
+    reader
+        .quote_files
+        .insert(0, vec![pdf("original", "earlier")]);
+    let renderer =
+        <Renderer as renderer::Headless>::new(renderer::Settings::default(), Some("wgpu"))
+            .await
+            .expect("headless renderer");
+    for (files, message, file) in [
+        (&reader.attachments, "reply", "current"),
+        (&reader.quote_files[&0], "original", "earlier"),
+    ] {
+        let mut view = message_view_attachments(id, &reader, files).expect("PDF chip");
+        let mut tree = widget::Tree::empty();
+        tree.diff(view.as_widget_mut());
+        let bounds = Rectangle::with_size(Size::new(700., 80.));
+        view.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, bounds.size()),
+        );
+        let mut bus = shell::Bus::new();
+        let start = Point::new(24., 12.);
+        let end = Point::new(350., 38.);
+        for (event, position) in [
+            (mouse::Event::CursorMoved { position: start }, start),
+            (
+                mouse::Event::ButtonPressed {
+                    button: mouse::Button::Left,
+                    modifiers: Default::default(),
+                },
+                start,
+            ),
+            (mouse::Event::CursorMoved { position: end }, end),
+            (mouse::Event::ButtonReleased(mouse::Button::Left), end),
+        ] {
+            let layout = Layout::new(tree.size);
+            view.as_widget_mut().update(
+                &mut tree,
+                &Event::Mouse(event),
+                layout,
+                mouse::Cursor::Available(position),
+                &renderer,
+                &mut shell::Shell::new(&iced::window::Headless, shell::Waker::noop(), &mut bus),
+                &bounds,
+            );
+        }
+        let actions: Vec<_> = bus
+            .drain()
+            .filter_map(|(event, _)| match event {
+                Message::PopOut(target, PopOutMessage::MessageView(action)) if target == id => {
+                    Some(action)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(
+            matches!(actions.as_slice(), [MessageViewMessage::DragAttachment(key), MessageViewMessage::ReleaseAttachmentDrag] if key == file),
+            "{actions:?}"
+        );
+        let item = reader_file(&reader, file).expect("dragged PDF");
+        assert_eq!(item.account_id, "work");
+        assert_eq!(item.message_id, message);
+        let all = build_save_all_params(&reader, message);
+        assert_eq!(all.items.len(), 1);
+        assert_eq!(all.items[0].attachment_id, file);
+    }
+    reader.quote_files.insert(1, reader.quote_files[&0].clone());
+    assert_eq!(build_save_all_params(&reader, "original").items.len(), 1);
+    assert_eq!(reader_drag_window(id, main, true), main);
+    assert_eq!(reader_drag_window(id, main, false), id);
+    assert!(reader_file(&reader, "wrong").is_none());
 }

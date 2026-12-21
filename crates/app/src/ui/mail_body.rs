@@ -1,7 +1,7 @@
 //! HTML email bodies rendered off the UI thread by the `mail-html` engine
 //! and shown as image tiles with clickable link areas and selectable text.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -316,6 +316,7 @@ pub struct HtmlBodyState {
     alternate: Option<(RenderInputs, Arc<RenderedBody>)>,
     pictures: Pictures,
     zoom: f32,
+    is_own_message: bool,
     /// Ticket of the render in flight, if any.
     in_flight: Option<u64>,
     failed: bool,
@@ -340,6 +341,7 @@ pub struct HtmlBodyState {
 }
 
 thread_local! {
+    static READER_ADDRESSES: RefCell<Arc<[String]>> = RefCell::new(Arc::default());
     static READING_ZOOM: Cell<f32> = Cell::new(
         email_zoom_factor(DEFAULT_EMAIL_ZOOM).expect("valid default reading zoom"),
     );
@@ -351,6 +353,10 @@ thread_local! {
 /// "block remote images" preference.
 pub fn set_remote_content_allowed(allowed: bool) {
     REMOTE_CONTENT_ALLOWED.with(|cell| cell.set(allowed));
+}
+
+pub(crate) fn set_reader_addresses(addresses: impl Iterator<Item = String>) {
+    READER_ADDRESSES.set(addresses.collect());
 }
 
 /// Zoom applied to HTML bodies, set from the user's preference.
@@ -379,6 +385,7 @@ impl Default for HtmlBodyState {
             alternate: None,
             pictures: Pictures::default(),
             zoom: reading_zoom(),
+            is_own_message: false,
             in_flight: None,
             failed: false,
             allow_remote: REMOTE_CONTENT_ALLOWED.with(Cell::get),
@@ -395,6 +402,25 @@ impl Default for HtmlBodyState {
 }
 
 impl HtmlBodyState {
+    /// Keep a compact inbox from shrinking the writer's copy after delivery.
+    /// A larger reading zoom still applies for accessibility.
+    pub fn for_message(is_own_message: bool) -> Self {
+        let mut state = Self {
+            is_own_message,
+            ..Self::default()
+        };
+        state.set_zoom(reading_zoom());
+        state
+    }
+
+    /// HTML next to the editable text shares the editor's unscaled CSS pixels.
+    pub fn compose_preview() -> Self {
+        Self {
+            zoom: 1.0,
+            ..Self::default()
+        }
+    }
+
     pub fn show_link_menu(&mut self, href: String, at: Vector) {
         self.selection_menu = None;
         self.link_menu = Some((href, at));
@@ -459,6 +485,11 @@ impl HtmlBodyState {
 
     /// Change the reading zoom. Returns true when a new render should start.
     pub fn set_zoom(&mut self, zoom: f32) -> bool {
+        let zoom = if self.is_own_message {
+            zoom.max(1.0)
+        } else {
+            zoom
+        };
         if (self.zoom - zoom).abs() < f32::EPSILON {
             return false;
         }
@@ -620,11 +651,12 @@ impl HtmlBodyState {
                 .map(|(_, page)| Arc::clone(page))
         };
         let pictures = self.pictures.clone();
+        let addresses = READER_ADDRESSES.with_borrow(Arc::clone);
         async move {
             if cached.is_some() {
                 return cached;
             }
-            render_with_pictures(html, inputs, images, pictures).await
+            render_with_pictures(html, inputs, images, pictures, addresses).await
         }
     }
 
@@ -749,12 +781,14 @@ pub fn inline_image_bytes(handles: &HashMap<String, image::Handle>) -> HashMap<S
 }
 
 /// Render one body on a blocking worker. `None` when the engine failed.
-pub async fn render(
+pub fn render(
     html: String,
     inputs: RenderInputs,
     inline_images: HashMap<String, Bytes>,
-) -> Option<Arc<RenderedBody>> {
-    render_with_pictures(html, inputs, inline_images, Pictures::default()).await
+) -> impl Future<Output = Option<Arc<RenderedBody>>> + Send {
+    // Capture on the UI thread, before the preview moves to a worker.
+    let addresses = READER_ADDRESSES.with_borrow(Arc::clone);
+    render_with_pictures(html, inputs, inline_images, Pictures::default(), addresses)
 }
 
 async fn render_with_pictures(
@@ -762,6 +796,7 @@ async fn render_with_pictures(
     inputs: RenderInputs,
     inline_images: HashMap<String, Bytes>,
     pictures: Pictures,
+    addresses: Arc<[String]>,
 ) -> Option<Arc<RenderedBody>> {
     let remote = inputs.allow_remote.then(|| {
         remote_fetcher(
@@ -771,15 +806,18 @@ async fn render_with_pictures(
         )
     });
     let result = tokio::task::spawn_blocking(move || {
-        let mail = mail_html::render(RenderRequest {
-            html,
-            width: inputs.width,
-            zoom: inputs.zoom,
-            inline_images,
-            remote,
-            appearance: inputs.appearance,
-            quote_only: inputs.quote_only,
-        });
+        let mail = mail_html::render_for_reader(
+            RenderRequest {
+                html,
+                width: inputs.width,
+                zoom: inputs.zoom,
+                inline_images,
+                remote,
+                appearance: inputs.appearance,
+                quote_only: inputs.quote_only,
+            },
+            &addresses,
+        );
         let mut body = RenderedBody::from_mail(mail);
         body.fit_to_width(inputs.width);
         Arc::new(body)
@@ -894,7 +932,14 @@ pub fn view<'a, M: Clone + 'a>(
     on_link: impl Fn(String) -> M + 'a,
     on_show_remote: M,
 ) -> Element<'a, M> {
-    view_cards(state, fallback_text, on_width, on_link, on_show_remote).stacked()
+    view_cards(
+        state,
+        fallback_text,
+        Some(on_width),
+        on_link,
+        on_show_remote,
+    )
+    .stacked()
 }
 
 /// The same body as [`view`], as the cards it is made of: the message, then
@@ -902,14 +947,14 @@ pub fn view<'a, M: Clone + 'a>(
 pub fn view_cards<'a, M: Clone + 'a>(
     state: Option<&'a HtmlBodyState>,
     fallback_text: Option<&'a str>,
-    on_width: impl Fn(f32) -> M + 'a,
+    on_width: Option<impl Fn(f32) -> M + 'a>,
     on_link: impl Fn(String) -> M + 'a,
     on_show_remote: M,
 ) -> BodyCards<'a, M> {
     body_view(
         state,
         fallback_text,
-        Some(on_width),
+        on_width,
         &Links::OpenOnly(Rc::new(on_link)),
         on_show_remote,
     )

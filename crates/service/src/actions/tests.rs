@@ -662,7 +662,7 @@ async fn offline_graph_pin_keeps_the_latest_direction_until_confirmed() {
             "UPDATE accounts SET provider = 'graph' WHERE id = 'acc1'",
             [],
         )
-        .unwrap();
+        .expect("configure the test Graph account");
     });
     for pinned in [true, false] {
         assert!(
@@ -676,7 +676,7 @@ async fn offline_graph_pin_keeps_the_latest_direction_until_confirmed() {
                 "SELECT count(*), json_extract(params, '$.pinned'), retry_count FROM pending_operations
                  WHERE account_id='acc1' AND resource_id='t1' AND operation_type='pin' AND status='pending'",
                 [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
-            ).unwrap();
+            ).expect("read the queued pin operation");
             assert_eq!(state, (1, pinned, 1));
         });
     }

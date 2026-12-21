@@ -216,15 +216,19 @@ impl ReadyApp {
             .as_ref()
             .map(|held| held.send_id.clone())
         {
-            self.reading_pane.held_send = self.held_send_preview(&send_id);
+            let status = self.held_send_source(&send_id).map(|(_, waiting)| waiting);
+            if let Some(waiting) = status {
+                if let Some(held) = self.reading_pane.held_send.as_mut() {
+                    held.cancellable = waiting;
+                }
+            } else {
+                self.reading_pane.held_send = None;
+            }
         }
     }
 
-    /// The reading pane's view of the sent message `send_id`, while the app
-    /// still holds it: in its undo delay, or being sent.
-    fn held_send_preview(&self, send_id: &str) -> Option<crate::ui::reading_pane::HeldSendPreview> {
-        let (compose, cancellable) = self
-            .delayed_sends
+    fn held_send_source(&self, send_id: &str) -> Option<(&ComposeState, bool)> {
+        self.delayed_sends
             .iter()
             .find(|delayed| delayed.send_id.to_string() == send_id)
             .map(|delayed| (delayed.compose.as_ref(), true))
@@ -236,7 +240,12 @@ impl ReadyApp {
                         SendOrigin::Detached(compose) => Some((compose.as_ref(), false)),
                         SendOrigin::Window(_) | SendOrigin::Unsubscribe(_) => None,
                     })
-            })?;
+            })
+    }
+
+    /// The reading pane's view of a message still in its undo delay or being sent.
+    fn held_send_preview(&self, send_id: &str) -> Option<crate::ui::reading_pane::HeldSendPreview> {
+        let (compose, cancellable) = self.held_send_source(send_id)?;
         let to: Vec<&str> = compose
             .to
             .tokens
@@ -246,12 +255,11 @@ impl ReadyApp {
             .flat_map(crate::ui::token_input::Token::addresses)
             .map(String::as_str)
             .collect();
-        let (_, body) = compose.outgoing_body();
         Some(crate::ui::reading_pane::HeldSendPreview {
             send_id: send_id.to_owned(),
             subject: Some(compose.full_subject()).filter(|subject| !subject.is_empty()),
             to: Some(to.join(", ")).filter(|to| !to.is_empty()),
-            body,
+            body: compose.outgoing_body().into(),
             cancellable,
         })
     }
@@ -447,7 +455,7 @@ impl ReadyApp {
                 account,
                 thread,
                 sender.email.clone(),
-                &compose.body.document.flattened_text(),
+                &compose,
             );
         }
         let resumed = self.resume_send_clocks();

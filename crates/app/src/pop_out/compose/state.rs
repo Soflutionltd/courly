@@ -710,6 +710,15 @@ impl ComposeState {
     /// in the editor by an older draft loses its marker rule: the only rule
     /// the recipient sees is the one above the quoted original.
     pub fn outgoing_body(&self) -> (String, String) {
+        self.body_with_quote(self.quote.as_ref())
+    }
+
+    /// The original already has its own card below the reply in the conversation.
+    pub(crate) fn reply_preview(&self) -> (String, String) {
+        self.body_with_quote(None)
+    }
+
+    fn body_with_quote(&self, quote: Option<&HtmlBlock>) -> (String, String) {
         let mut document = self.body.document.clone();
         if let Some(index) = self.signature_separator_index
             && matches!(document.block(index), Some(&rte::Block::HorizontalRule))
@@ -724,7 +733,7 @@ impl ComposeState {
             },
             &document.flattened_text(),
             self.signature.as_ref(),
-            self.quote.as_ref(),
+            quote,
         )
     }
 

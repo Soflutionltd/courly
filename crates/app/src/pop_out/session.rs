@@ -130,6 +130,8 @@ pub struct MessageViewSessionEntry {
     pub message_id: String,
     pub thread_id: String,
     pub account_id: String,
+    #[serde(default)]
+    pub is_own_message: bool,
 
     // Window geometry
     pub width: f32,
@@ -464,6 +466,23 @@ mod tests {
         );
         session.compose_windows[0].detail.files_in_draft = true;
         assert!(session.legacy_draft_files().is_empty());
+    }
+
+    #[test]
+    fn detached_mail_keeps_ownership_across_restarts_and_loads_old_windows() {
+        let old = r#"{"message_id":"m","thread_id":"t","account_id":"a",
+            "width":640.0,"height":480.0,"x":null,"y":null}"#;
+        let mut entry: MessageViewSessionEntry = serde_json::from_str(old).expect("old window");
+        assert!(!entry.is_own_message);
+        entry.is_own_message = true;
+        let saved = serde_json::to_string(&entry).expect("save");
+        let loaded: MessageViewSessionEntry = serde_json::from_str(&saved).expect("load");
+        let state = crate::pop_out::message_view::MessageViewState::from_session_entry(
+            &loaded,
+            rtsk::generation::GenerationCounter::new().next(),
+            crate::pop_out::message_view::RenderingMode::OriginalHtml,
+        );
+        assert!(state.is_own_message);
     }
 
     #[test]

@@ -175,12 +175,14 @@ impl Settings {
 }
 
 fn start_signature_preview(editor: &mut SignatureEditorState) -> Task<SettingsMessage> {
-    let Some(html) = editor.raw_html.clone() else {
+    let Some(html) = editor.raw_html.as_deref() else {
         return Task::none();
     };
     let Some(inputs) = editor.preview.start() else {
         return Task::none();
     };
+    let html =
+        crate::signature_html::with_mail_font(html, crate::ui::widgets::mail_font_defaults());
     Task::perform(
         crate::ui::mail_body::render(html, inputs, Default::default()),
         move |body| SettingsMessage::SignatureEditorPreviewRendered { inputs, body },

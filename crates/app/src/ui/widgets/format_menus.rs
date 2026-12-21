@@ -388,7 +388,7 @@ const HIGHLIGHT_COLORS: [Rgb; 12] = [
 
 const COLORS_PER_ROW: usize = 6;
 
-/// The text sizes listed as shortcuts, in CSS pixels. Any size in
+/// The text sizes listed as shortcuts, in typographic points. Any size in
 /// [`rte::RUN_SIZE_RANGE`] can be typed.
 const TEXT_SIZES: [u16; 21] = [
     8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 22, 24, 26, 28, 32, 36, 48, 60, 72, 96, 144,
@@ -518,7 +518,7 @@ pub fn set_mail_font_defaults(defaults: MailFont) {
     *MAIL_FONT_DEFAULTS
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = defaults;
-    rte::widget::render::set_body_font_size(f32::from(defaults.size));
+    rte::widget::render::set_body_font_size(rte::points_to_pixels(f32::from(defaults.size)));
 }
 
 /// The default family as the editors draw it.
@@ -526,12 +526,18 @@ pub fn mail_font() -> Font {
     Font::new(mail_font_defaults().family.name())
 }
 
+fn point_size_label(size: rte::TextSize) -> String {
+    let mut value = size.point_value().to_string();
+    if rust_i18n::locale().starts_with("fr") {
+        value = value.replace('.', ",");
+    }
+    t!("compose.format.point_size", size = value).into_owned()
+}
+
 /// The size text takes when its format sets none.
 fn automatic_size(block: Option<BlockKind>) -> u16 {
     match block {
-        Some(BlockKind::Heading(HeadingLevel::H1)) => 18,
-        Some(BlockKind::Heading(HeadingLevel::H2)) => 16,
-        Some(BlockKind::Heading(HeadingLevel::H3)) => 14,
+        Some(BlockKind::Heading(level)) => level.points(),
         _ => mail_font_defaults().size,
     }
 }
@@ -597,7 +603,9 @@ pub fn format_bar<'a, M: Clone + 'a>(
     // The font and size the text at the caret is drawn and sent in: the
     // ones it sets, or the mail's defaults.
     let shown_font = current.font.unwrap_or(mail_font_defaults().family);
-    let shown_size = current.size.unwrap_or_else(|| automatic_size(block));
+    let shown_size = current
+        .size
+        .unwrap_or_else(|| rte::TextSize::points(automatic_size(block)));
 
     let mut open_menu = match state.open {
         Some(FormatMenu::Font) => Some(font_menu(query, shown_font, on_query, &set, install)),
@@ -636,7 +644,7 @@ pub fn format_bar<'a, M: Clone + 'a>(
     };
 
     let font_label = shown_font.name().to_owned();
-    let size_label = shown_size.to_string();
+    let size_label = point_size_label(shown_size);
     let font = menu_tool(
         FormatMenu::Font,
         &|| label_with_chevron(font_label.clone()),
@@ -694,12 +702,12 @@ pub fn format_bar<'a, M: Clone + 'a>(
         smaller: Tool::icon(
             icon::minus,
             t!("compose.format.smaller"),
-            step(shown_size.saturating_sub(1)),
+            step(shown_size.nearest_point().saturating_sub(1)),
         ),
         larger: Tool::icon(
             icon::plus,
             t!("compose.format.larger"),
-            step(shown_size.saturating_add(1)),
+            step(shown_size.nearest_point().saturating_add(1)),
         ),
         color,
         highlight,
@@ -756,10 +764,17 @@ pub fn mail_font_picker<'a, M: Clone + 'a>(
     );
     let size = anchored(
         trigger(
-            label_with_chevron(defaults.size.to_string()),
+            label_with_chevron(point_size_label(rte::TextSize::points(defaults.size))),
             on_toggle(FormatMenu::Size),
         ),
-        open(FormatMenu::Size).then(|| size_menu(query, defaults.size, on_query, &on_change)),
+        open(FormatMenu::Size).then(|| {
+            size_menu(
+                query,
+                rte::TextSize::points(defaults.size),
+                on_query,
+                &on_change,
+            )
+        }),
         Some(SELECT_MIN_WIDTH),
         on_toggle(FormatMenu::Size),
     );
@@ -1099,7 +1114,7 @@ pub fn language_menu<'a, M: Clone + 'a>(
 /// the size the text is in, the default when it sets none.
 fn size_menu<'a, M: Clone + 'a>(
     query: &'a str,
-    current: u16,
+    current: rte::TextSize,
     on_query: impl Fn(String) -> M + 'a,
     set: &impl Fn(FormatChange) -> M,
 ) -> Element<'a, M> {
@@ -1126,7 +1141,7 @@ fn size_menu<'a, M: Clone + 'a>(
             menu_item(
                 size.to_string(),
                 None,
-                current == size,
+                (current.point_value() - f32::from(size)).abs() < f32::EPSILON,
                 set(FormatChange::Size(Some(size))),
             )
         })

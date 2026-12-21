@@ -664,18 +664,22 @@ pub(super) async fn resolve_or_register_client(
     rtsk::discovery::dyn_registration::register(endpoint, &request).await
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn configured_google_client(saved_id: Option<&str>) -> (String, Option<String>) {
+    use rtsk::oauth::google_mac::{LEGACY_CLIENT_ID, NATIVE_CLIENT_ID};
+    // Only migrate at interactive sign-in, never during a background refresh.
+    let saved = saved_id.map(str::trim).filter(|id| *id != LEGACY_CLIENT_ID);
+    google_desktop_client(saved, Some(NATIVE_CLIENT_ID), None)
+}
+
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn configured_google_client(saved_id: Option<&str>) -> (String, Option<String>) {
     let configured_id = option_env!("COURLY_GOOGLE_CLIENT_ID")
         .map(str::to_owned)
         .or_else(|| std::env::var("COURLY_GOOGLE_CLIENT_ID").ok());
-    let configured_secret =
-        if cfg!(target_os = "macos") && option_env!("COURLY_GOOGLE_KEYCHAIN_SHA256").is_some() {
-            None
-        } else {
-            option_env!("COURLY_GOOGLE_CLIENT_SECRET")
-                .map(str::to_owned)
-                .or_else(|| std::env::var("COURLY_GOOGLE_CLIENT_SECRET").ok())
-        };
+    let configured_secret = option_env!("COURLY_GOOGLE_CLIENT_SECRET")
+        .map(str::to_owned)
+        .or_else(|| std::env::var("COURLY_GOOGLE_CLIENT_SECRET").ok());
     google_desktop_client(
         saved_id,
         configured_id.as_deref(),
@@ -794,7 +798,9 @@ pub(super) async fn run_capture_then_exchange(
             _ => {}
         }
     }
-    let auth = rtsk::oauth::run_oauth_authorization_flow(auth_request, &open_url).await?;
+    let auth = rtsk::oauth::run_oauth_authorization_flow(auth_request, &open_url)
+        .await
+        .map_err(oauth_error)?;
 
     let params = service_api::OauthExchangeCodeParams {
         provider_id: config.provider_id,
@@ -813,7 +819,7 @@ pub(super) async fn run_capture_then_exchange(
     let ack = client
         .exchange_oauth_code(params)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| oauth_error(e.to_string()))?;
     if ack.wrong_identity {
         return Err(t!(
             "account_setup.error.wrong_identity",
@@ -830,6 +836,26 @@ pub(super) async fn run_capture_then_exchange(
 fn hint_microsoft_account(params: &mut Vec<(String, String)>, address: &str) {
     params.retain(|(key, _)| key != "prompt");
     params.push(("login_hint".to_string(), address.to_string()));
+}
+
+pub(crate) fn oauth_error(message: String) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        use rtsk::oauth::google_mac;
+        if message.ends_with(google_mac::DENIED) {
+            return t!("account_setup.error.google_cancelled").into_owned();
+        }
+        if message.ends_with(google_mac::TIMEOUT) {
+            return t!("account_setup.error.google_timeout").into_owned();
+        }
+        if message.ends_with(google_mac::OFFLINE) {
+            return t!("account_setup.error.google_offline").into_owned();
+        }
+        if message.ends_with(google_mac::INVALID) {
+            return t!("account_setup.error.google_unavailable").into_owned();
+        }
+    }
+    message
 }
 
 pub(crate) fn open_browser_url(url: &str) -> Result<(), String> {
@@ -861,6 +887,27 @@ mod tests {
 
     fn v(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn google_native_sign_in_migrates_only_courly_accounts() {
+        use rtsk::oauth::google_mac::{LEGACY_CLIENT_ID, NATIVE_CLIENT_ID};
+        for id in [
+            None,
+            Some(" "),
+            Some(LEGACY_CLIENT_ID),
+            Some(NATIVE_CLIENT_ID),
+        ] {
+            assert_eq!(
+                configured_google_client(id),
+                (NATIVE_CLIENT_ID.to_owned(), None)
+            );
+        }
+        assert_eq!(
+            configured_google_client(Some("custom")),
+            ("custom".to_owned(), None)
+        );
     }
 
     #[test]

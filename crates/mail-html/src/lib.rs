@@ -167,7 +167,9 @@ table[data-courly-stack] { height: auto !important; }
 }
 /* The lines that name the sender of a quoted message, once read: the caller
    shows them as the header of the card. */
-[data-courly-quote-header] { display: none !important; }
+[data-courly-quote-header],
+/* Some clients place their separator after the last header line. */
+[data-courly-quote-header] + hr { display: none !important; }
 /* The rule Outlook draws above the header lines of a quoted message set it
    apart from the reply; the card's own edge does that now. */
 [data-courly-quote="card"][id*="mail-editor-reference-message-container"] > div:first-child,
@@ -547,18 +549,25 @@ fn content_size(document: &BaseDocument, width: f32, zoom: f32) -> (f32, f32) {
 /// Lay out and rasterise one HTML email. CPU only; call from a blocking
 /// worker, never from the UI thread.
 pub fn render(request: RenderRequest) -> RenderedMail {
-    render_measured(request, None)
+    render_measured(request, None, &[])
+}
+
+/// Match the editor's size for the reader's own cards inside incoming mail.
+/// The addresses are used only for layout, never inserted into the HTML.
+pub fn render_for_reader(request: RenderRequest, addresses: &[String]) -> RenderedMail {
+    render_measured(request, None, addresses)
 }
 
 /// Studio supplies temporary markers only for layout. No markers are sent or saved.
 pub fn render_studio(request: RenderRequest) -> (RenderedMail, Vec<(usize, [f32; 4])>) {
     let mut boxes = Vec::new();
-    let mail = render_measured(request, Some(&mut boxes));
+    let mail = render_measured(request, Some(&mut boxes), &[]);
     (mail, boxes)
 }
 fn render_measured(
     request: RenderRequest,
     boxes: Option<&mut Vec<(usize, [f32; 4])>>,
+    addresses: &[String],
 ) -> RenderedMail {
     let _rendering = RenderingGuard::enter();
     let zoom = if request.zoom.is_finite() {
@@ -598,6 +607,35 @@ fn render_measured(
         },
     );
     let (quote_cards, lead_header) = quotes::frame_quotes(&mut document, request.quote_only);
+    if zoom < 1.0 && !addresses.is_empty() {
+        // After flattening the thread each card has its own element. Undo
+        // compact zoom before layout so wrapping, links and selection agree.
+        for card in &quote_cards {
+            let Some(address) = card
+                .header
+                .as_ref()
+                .and_then(|header| header.address.as_deref())
+            else {
+                continue;
+            };
+            if !addresses
+                .iter()
+                .any(|own| own.eq_ignore_ascii_case(address))
+            {
+                continue;
+            }
+            let style = document
+                .get_node(card.node)
+                .and_then(|node| node.attr(local_name!("style")))
+                .unwrap_or_default();
+            let style = format!("{style};zoom:{} !important", zoom.recip());
+            document.mutate().set_attribute(
+                card.node,
+                QualName::new(None, ns!(), local_name!("style")),
+                &style,
+            );
+        }
+    }
     fit_wide_images(&mut document, width);
 
     let deadline = Instant::now() + REMOTE_DEADLINE;
@@ -1847,6 +1885,36 @@ mod tests {
     }
 
     #[test]
+    fn french_outlook_reply_splits_before_the_sender_even_with_a_rule_after_the_subject() {
+        let mail = render_html(
+            r#"<body><p>The reply</p><p>&nbsp;</p>
+               <p><b>De :</b> Alex [<a href="mailto:alex@example.org">mailto:alex@example.org</a>]<br>
+               <b>Envoyé :</b> jeudi 3 décembre 2026 à 12:35<br>
+               <b>Pour :</b> team@example.org<br>
+               <b>Cc :</b> copy@example.org<br>
+               <b>Objet :</b> Review</p><hr>
+               <p>The earlier message</p><p>Second paragraph</p></body>"#,
+        );
+        assert_quote_cards(&mail, "The reply", &["The earlier message"]);
+        let header = mail.quote_headers[0].as_ref().expect("French header");
+        assert_eq!(header.address.as_deref(), Some("alex@example.org"));
+        assert_eq!(header.to.as_deref(), Some("team@example.org"));
+        assert_eq!(header.cc.as_deref(), Some("copy@example.org"));
+    }
+
+    #[test]
+    fn a_recipient_label_after_a_rule_belongs_to_the_body() {
+        let mail = render_html(
+            r#"<p>Current answer</p><div>
+               <p>De : Alex<br>Envoyé : jeudi<br>Pour : team@example.org<br>Objet : Review</p>
+               <hr><p>Pour : validation</p><p>Second paragraph</p></div>"#,
+        );
+        assert_quote_cards(&mail, "Current answer", &["Pour : validation"]);
+        let header = mail.quote_headers[0].as_ref().expect("French header");
+        assert_eq!(header.to.as_deref(), Some("team@example.org"));
+    }
+
+    #[test]
     fn a_desktop_outlook_quote_runs_from_its_header_to_the_end() {
         let mail = render_html(
             r#"<body style="margin:0"><div class="WordSection1"><p>The reply</p>
@@ -2255,6 +2323,48 @@ mod tests {
             appearance: Appearance::default(),
             quote_only: false,
         })
+    }
+
+    #[test]
+    fn only_the_writers_quoted_card_uses_the_compose_size() {
+        let html = r#"<div style="font-size:14px">Incoming text</div>
+            <div><b>From:</b> Alex [ALEX@example.org]<br>
+            <b>Sent:</b> 12/21/2026 10:11 AM<br>
+            <b>To:</b> team@example.org<br>
+            <b>Subject:</b> Review</div>
+            <div style="font-size:14px;font-family:Avenir Next"><p>Original text</p></div>
+            <div class="gmail_quote"><div class="gmail_attr">On Dec 2, 2026 at 11:15 Sam &lt;sam@example.org&gt; wrote:</div>
+            <blockquote class="gmail_quote"><p style="font-size:14px">Older text</p></blockquote></div>"#;
+        let render_at = |zoom, addresses: &[String]| {
+            render_for_reader(
+                RenderRequest {
+                    html: html.to_string(),
+                    width: 640.0,
+                    zoom,
+                    inline_images: HashMap::new(),
+                    remote: None,
+                    appearance: Appearance::default(),
+                    quote_only: false,
+                },
+                addresses,
+            )
+        };
+        let own = ["alex@example.org".to_owned()];
+        let compact = render_at(0.8, &[]);
+        let full = render_at(1.0, &[]);
+        let mixed = render_at(0.8, &own);
+        assert_eq!(mixed.quote_headers.len(), 2);
+        let height = |mail: &RenderedMail, label: &str| text_line(mail, label).height;
+        assert!(height(&compact, "Original text") < height(&full, "Original text"));
+        assert_eq!(
+            height(&mixed, "Original text"),
+            height(&full, "Original text")
+        );
+        for other in ["Incoming text", "Older text"] {
+            assert_eq!(height(&mixed, other), height(&compact, other));
+        }
+        let large = render_at(1.25, &own);
+        assert!(height(&large, "Original text") > height(&full, "Original text"));
     }
 
     #[test]
