@@ -114,6 +114,7 @@ pub(crate) async fn dispatch(
         RequestParams::CalendarSetVisibility { params } => {
             calendar::handle_set_visibility(&boot_state, params).await
         }
+        RequestParams::CourlyDevice => thread_ui_state::device(&boot_state).await,
         RequestParams::ThreadUiStateSet { params } => {
             thread_ui_state::handle_set(&boot_state, params).await
         }
