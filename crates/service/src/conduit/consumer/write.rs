@@ -590,10 +590,14 @@ fn sync_thread_provider_flags(
 ) -> Result<(), String> {
     tx.execute(
         "UPDATE threads SET
-             is_pinned = EXISTS (
+             is_pinned = COALESCE((
+                 SELECT json_extract(params, '$.pinned') FROM pending_operations
+                 WHERE account_id = ?1 AND resource_id = ?2 AND operation_type = 'pin'
+                   AND status IN ('pending', 'executing')
+             ), EXISTS (
                  SELECT 1 FROM messages
                  WHERE account_id = ?1 AND thread_id = ?2 AND is_pinned = 1
-             ),
+             )),
              is_flag_complete = EXISTS (
                  SELECT 1 FROM messages
                  WHERE account_id = ?1 AND thread_id = ?2 AND is_flag_complete = 1

@@ -1879,7 +1879,7 @@ fn leaving_one_list_does_not_target_a_matching_id_in_another_account() {
 #[test]
 fn opening_the_assistant_log_refreshes_it_and_preserves_account_details_on_return() {
     let mut settings = Settings {
-        active_tab: Tab::Assistants,
+        active_tab: Tab::Ai,
         ..Settings::default()
     };
     settings.agents.expanded = Some("demo".into());
@@ -1893,8 +1893,8 @@ fn opening_the_assistant_log_refreshes_it_and_preserves_account_details_on_retur
     ));
     assert!(settings.agents.menu.is_none());
 
-    let (_, event) = settings.update(SettingsMessage::SelectTab(Tab::Assistants));
-    assert_eq!(settings.active_tab, Tab::Assistants);
+    let (_, event) = settings.update(SettingsMessage::SelectTab(Tab::Ai));
+    assert_eq!(settings.active_tab, Tab::Ai);
     assert_eq!(settings.agents.expanded.as_deref(), Some("demo"));
     assert!(event.is_none());
 }

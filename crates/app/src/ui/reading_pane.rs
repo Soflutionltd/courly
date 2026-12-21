@@ -235,6 +235,7 @@ pub struct QuoteLookup {
 /// Events the reading pane emits upward to the App.
 #[derive(Debug, Clone)]
 pub enum ReadingPaneEvent {
+    SaveCard(service_api::ThreadUiStateSetParams),
     RestoreJunk {
         account: String,
         thread: String,
@@ -1551,6 +1552,20 @@ impl ReadingPane {
             .collect();
         self.reconcile_replies(&detail.messages);
         self.sync_folds(&detail.messages);
+        for message in &detail.messages {
+            match detail
+                .card_states
+                .get(&message.id, message.message_id_header.as_deref())
+            {
+                Some(true) => {
+                    self.folded_messages.remove(&message.id);
+                }
+                Some(false) => {
+                    self.folded_messages.insert(message.id.clone());
+                }
+                None => {}
+            }
+        }
         self.thread_messages = detail.messages;
         self.thread_attachments = detail.attachments;
         self.attachment_menu = None;
@@ -2112,6 +2127,18 @@ impl Component for ReadingPane {
                                 .position(|message| !self.folded_messages.contains(&message.id));
                         }
                     }
+                    let message = &self.thread_messages[index];
+                    return (
+                        Task::none(),
+                        Some(ReadingPaneEvent::SaveCard(
+                            service_api::ThreadUiStateSetParams {
+                                account_id: message.account_id.clone(),
+                                thread_id: message.thread_id.clone(),
+                                attachments_collapsed: None,
+                                card: Some((message.id.clone(), opening)),
+                            },
+                        )),
+                    );
                 }
                 (Task::none(), None)
             }

@@ -874,6 +874,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                         r#"<div style="background:#168555;height:850px">Resize check</div>"#.into(),
                     );
                     state.mail.1.load_thread_detail(crate::db::AppThreadDetail {
+                        card_states: Default::default(),
                         thread_id: sample.thread_id.clone(),
                         account_id: sample.account_id.clone(),
                         subject: Some("Resize check".into()),
@@ -904,6 +905,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     sample.body_text = Some("Your verification code is 482913.".into());
                     sample.list_unsubscribe = Some("<https://example.org/leave>".into());
                     state.mail.1.load_thread_detail(crate::db::AppThreadDetail {
+                        card_states: Default::default(),
                         thread_id: sample.thread_id.clone(),
                         account_id: sample.account_id.clone(),
                         subject: Some("Message actions".into()),
@@ -1030,7 +1032,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     );
                 }
                 57 => {
-                    state.settings.active_tab = crate::ui::settings::Tab::Assistants;
+                    state.settings.active_tab = crate::ui::settings::Tab::Ai;
                     state.settings.agents.loaded = true;
                     state
                         .settings
@@ -1115,7 +1117,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                                     error: None,
                                 },
                             );
-                            Tab::Assistants
+                            Tab::Ai
                         }
                         66 => Tab::AssistantLog,
                         _ => {
@@ -1148,6 +1150,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     sent.body_html = Some(html);
                     sent.body_text = Some(plain);
                     state.mail.1.load_thread_detail(crate::db::AppThreadDetail {
+                        card_states: Default::default(),
                         thread_id: sent.thread_id.clone(),
                         account_id: sent.account_id.clone(),
                         subject: Some("Project update".into()),

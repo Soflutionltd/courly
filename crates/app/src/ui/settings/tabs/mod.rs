@@ -52,7 +52,6 @@ pub(super) fn settings_view(state: &Settings) -> Element<'_, SettingsMessage> {
         Tab::Appearance => theme_panel::theme_tab(state),
         Tab::Notifications => behavior::notifications_tab(state),
         Tab::Ai => ai::ai_tab(state),
-        Tab::Assistants => assistants::assistants_tab(state),
         Tab::AssistantLog => assistants::log_tab(state),
         Tab::Translator => translator::translator_tab(state),
         Tab::Shortcuts => reference::shortcuts_tab(),
@@ -269,7 +268,7 @@ fn delete_account_dialog(account_id: &str) -> Element<'_, SettingsMessage> {
 
 fn tab_nav(state: &Settings) -> Element<'_, SettingsMessage> {
     let active = match state.active_tab {
-        Tab::AssistantLog => Tab::Assistants,
+        Tab::AssistantLog => Tab::Ai,
         tab => tab,
     };
     let mut col = column![]

@@ -305,6 +305,19 @@ async fn dispatch_pending_op(
     // Contact and calendar writes the provider did not confirm: retried
     // through their own pipelines, not as a mail operation.
     match operation_type {
+        "pin" => {
+            let Some(pinned) = params.get("pinned").and_then(serde_json::Value::as_bool) else {
+                return ActionOutcome::Failed {
+                    error: ActionError::invalid_state("invalid queued pin"),
+                };
+            };
+            return match super::pin::replay(ctx, sync_runtime, account_id, resource_id, pinned)
+                .await
+            {
+                Ok(()) => ActionOutcome::Success,
+                Err(error) => ActionOutcome::Failed { error },
+            };
+        }
         cal::actions::RETRY_CREATE_OPERATION => {
             let cal_ctx = crate::cal_actions::calendar_context(ctx);
             return cal::actions::retry_create_calendar_event(&cal_ctx, account_id, resource_id)

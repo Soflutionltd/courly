@@ -36,7 +36,7 @@ mod signature;
 mod smart_folder;
 mod sync;
 mod template;
-mod thread_ui_state;
+pub mod thread_ui_state;
 mod version;
 
 pub use account::{
