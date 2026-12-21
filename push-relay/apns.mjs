@@ -24,7 +24,7 @@ export function createSender(keyId, key, dial = connect) {
     return 'bearer ' + jwt;
   }
 
-  return function send({ token, sound }) {
+  return function send({ token, sound, preview }) {
     if (!session || session.closed || session.destroyed) {
       const current = dial('https://api.sandbox.push.apple.com');
       session = current;
@@ -61,7 +61,14 @@ export function createSender(keyId, key, dial = connect) {
       stream.resume();
       const aps = { alert: { 'loc-key': 'COURLY_NEW_MAIL' } };
       if (sound) aps.sound = 'Courly-Plume.wav';
-      stream.end(JSON.stringify({ aps }));
+      const payload = { aps };
+      if (preview) {
+        aps['mutable-content'] = 1;
+        aps.alert.title = 'Courly';
+        payload.mailbox = preview.mailbox;
+        payload.item = preview.item;
+      }
+      stream.end(JSON.stringify(payload));
     });
   };
 }

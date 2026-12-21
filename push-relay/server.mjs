@@ -139,7 +139,12 @@ export function relay(directory, send, now, buildHash, cipher, services = {}) {
     if (blockedUntil > now()) fail(503, 'APNs throttled', Math.ceil((blockedUntil - now()) / 1000));
     if (!quotas.has(id)) quotas.set(id, limit(30, now));
     if (pending.size >= 32 || !quotas.get(id)() || !pushes()) fail(503, 'Push capacity exceeded', 60);
-    const delivery = Promise.resolve().then(() => send(device)).catch(() => {
+    const subscription = device.monitors?.find(row => row.subscription === event.subscriptionId);
+    const target = { token: device.token, sound: device.sound };
+    if (device.preview === true && subscription?.account.kind === 'graph' && /^[a-zA-Z0-9+=_-]{1,1024}$/.test(item)) {
+      target.preview = { mailbox: digest(subscription.account.id), item };
+    }
+    const delivery = Promise.resolve().then(() => send(target)).catch(() => {
       fail(503, 'APNs unavailable', 10);
     }).then(({ status, retry }) => {
       if (status === 410) {
@@ -203,7 +208,7 @@ export function relay(directory, send, now, buildHash, cipher, services = {}) {
           }
         } catch { return reply(400, 'Invalid accounts'); }
         const active = enabled && (monitors.length || subscriptions.length);
-        update(id, active ? { token, sound, enabled, subscriptions, monitors,
+        update(id, active ? { token, sound, enabled, preview: payload.preview === true, subscriptions, monitors,
           expires: now() + (monitors.length ? 30 * 86400000 : lifetime) } : null);
         const count = monitors.filter(row => row.success && !row.failures).length;
         response.setHeader('X-Courly-Active', String(count + subscriptions.length));

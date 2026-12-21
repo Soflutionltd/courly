@@ -46,6 +46,10 @@ test('sandbox only, signed JWT, generic localized alert and reconnect after GOAW
     session.emit('goaway');
   }
   assert.equal(sessions, 2);
+  const preview = {mailbox: 'a'.repeat(64), item:'one'};
+  await send({token, sound:true, preview});
+  assert.deepEqual(payload, {aps:{alert:{title:'Courly','loc-key':'COURLY_NEW_MAIL'},
+    sound:'Courly-Plume.wav','mutable-content':1},...preview});
 });
 
 async function fixture(t, services) {
@@ -225,9 +229,16 @@ test('server routes two accounts without registration beyond legacy expiry', asy
   }));
   await state.register();
   assert.equal(count,2);
+  await state.notify({...state.event,resource:'Users/example/Messages/private'});
+  assert.equal(state.calls.pop().preview,undefined);
+  state.device.preview = true;
+  await state.register();
   state.now += 9 * 86400000;
   await state.notify(state.event,{...state.event,subscriptionId:'two'});
   assert.equal(state.calls.length,2);
+  for (const [index, account] of ['one','two'].entries()) {
+    assert.deepEqual(state.calls[index].preview, {mailbox:createHash('sha256').update(account).digest('hex'),item:'one'});
+  }
 });
 
 import { scheduler, prepare } from './monitor.mjs';
