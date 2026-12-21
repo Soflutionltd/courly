@@ -20,7 +20,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 /// Writes a new message or a reply. The reply arrives addressed and with
-/// its subject, the original quoted under the text as Outlook does. Pops
+/// its subject, the original collapsed below the signature. Pops
 /// with `true` once the engine has taken the mail.
 class ComposeScreen extends StatefulWidget {
   const ComposeScreen({
@@ -48,6 +48,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
   final _body = TextEditingController();
 
   ComposeDraft? _draft;
+  bool _showOriginal = false;
   AccountSummary? _sender;
   bool get _fr =>
       View.of(context).platformDispatcher.locale.languageCode == 'fr';
@@ -779,8 +780,29 @@ class _ComposeScreenState extends State<ComposeScreen> {
             html: preview.html,
             signature: true,
           ),
-        if (draft.quotePreviewHtml.isNotEmpty)
-          _HtmlPreview(html: draft.quotePreviewHtml),
+        if (draft.quotePreviewHtml.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Semantics(
+                expanded: _showOriginal,
+                child: ActionChip(
+                  avatar: Icon(
+                    _showOriginal
+                        ? LucideIcons.chevronUp
+                        : LucideIcons.chevronDown,
+                    size: 16,
+                  ),
+                  label: Text(_text('Previous message', 'Message précédent')),
+                  onPressed: () =>
+                      setState(() => _showOriginal = !_showOriginal),
+                ),
+              ),
+            ),
+          ),
+          if (_showOriginal) _HtmlPreview(html: draft.quotePreviewHtml),
+        ],
       ],
     );
   }

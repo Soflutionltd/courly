@@ -8,6 +8,7 @@ import 'package:courly_mobile/src/rust/frb_generated.dart';
 import 'package:courly_mobile/theme.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _Composer extends Fake implements RustLibApi {
@@ -95,13 +96,13 @@ class _Composer extends Fake implements RustLibApi {
     required String accountId,
     required ComposeMode mode,
     ReplySource? replySource,
-  }) async => const ComposeDraft(
+  }) async => ComposeDraft(
     accountId: 'a',
     fromEmail: 'contact@example.org',
     subject: '',
     to: [],
     cc: [],
-    quotePreviewHtml: '',
+    quotePreviewHtml: replySource == null ? '' : '<p>Earlier message</p>',
   );
 
   @override
@@ -117,6 +118,49 @@ class _Composer extends Fake implements RustLibApi {
 }
 
 void main() {
+  for (final mode in [ComposeMode.reply, ComposeMode.replyAll]) {
+    testWidgets('$mode collapses history below the reply body', (tester) async {
+      final composer = _Composer();
+      RustLib.initMock(api: composer);
+      addTearDown(RustLib.dispose);
+      const source = ReplySource(
+        accountId: 'a',
+        threadId: 'thread',
+        messageId: 'original',
+        utcOffsetMinutes: 0,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CourlyTheme.light(),
+          home: ComposeScreen(
+            dataDir: 'fake',
+            mode: mode,
+            accountId: 'a',
+            replySource: source,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final chip = find.widgetWithText(ActionChip, 'Previous message');
+      expect(chip, findsOneWidget);
+      expect(
+        find.descendant(
+          of: chip,
+          matching: find.byIcon(LucideIcons.chevronDown),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(WebViewWidget), findsNothing);
+      expect(
+        tester.getTopLeft(chip).dy,
+        greaterThan(
+          tester.getBottomLeft(find.byKey(const Key('body-field'))).dy,
+        ),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('recipient labels scroll on one line and open the full address', (
     tester,
   ) async {
