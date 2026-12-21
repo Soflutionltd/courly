@@ -1,4 +1,5 @@
 use regex::Regex;
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 /// Why an image was flagged as a likely tracking pixel.
@@ -109,102 +110,68 @@ pub fn is_known_tracker(url: &str) -> bool {
 // Dimension helpers
 // ---------------------------------------------------------------------------
 
-/// Returns `true` when the value parsed from a dimension attribute is 0 or 1.
-fn is_tiny(value: &str) -> bool {
-    matches!(value, "0" | "1")
-}
-
-/// Check HTML attributes `width` and `height` for 0/1 values.
-fn has_tiny_attribute_dimensions(tag_body: &str) -> bool {
-    let w = WIDTH_ATTR_RE
-        .captures(tag_body)
-        .and_then(|c| c.get(1).map(|m| m.as_str()));
-    let h = HEIGHT_ATTR_RE
-        .captures(tag_body)
-        .and_then(|c| c.get(1).map(|m| m.as_str()));
-
-    // Both must be present and tiny (avoid false positives on images where only
-    // one dimension is set to 1 for aspect-ratio reasons).
-    matches!((w, h), (Some(w), Some(h)) if is_tiny(w) && is_tiny(h))
-}
-
-/// Check inline `style` for hidden/tiny-dimension CSS.
-fn has_hidden_style(tag_body: &str) -> bool {
-    let Some(caps) = STYLE_ATTR_RE.captures(tag_body) else {
-        return false;
-    };
-    let style = caps.get(1).map_or("", |m| m.as_str());
-
-    // display:none or visibility:hidden → definitely hidden
-    if DISPLAY_NONE_RE.is_match(style) || VISIBILITY_HIDDEN_RE.is_match(style) {
-        return true;
-    }
-
-    // Both CSS width and height ≤1 px
-    let w = CSS_WIDTH_RE
-        .captures(style)
-        .and_then(|c| c.get(1).map(|m| m.as_str()));
-    let h = CSS_HEIGHT_RE
-        .captures(style)
-        .and_then(|c| c.get(1).map(|m| m.as_str()));
-    matches!((w, h), (Some(w), Some(h)) if is_tiny(w) && is_tiny(h))
+fn dimension(pattern: &Regex, source: &str) -> Option<u32> {
+    pattern.captures(source)?.get(1)?.as_str().parse().ok()
 }
 
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
-/// Scan an HTML string for `<img>` tags that look like tracking pixels.
-///
-/// Returns one [`TrackingPixelResult`] per detected pixel. A single `<img>` tag
-/// can only produce one result - the first matching reason wins (known-tracker
-/// is checked first so the reason is as specific as possible).
+/// Return one result per suspected tracking pixel. The reader blocks by URL,
+/// so a hidden responsive variant must not block a visible use of the same URL.
+/// Known trackers and tiny beacons always stay blocked, even with duplicates.
 pub fn detect_tracking_pixels_in_html(html: &str) -> Vec<TrackingPixelResult> {
-    let mut results: Vec<TrackingPixelResult> = Vec::new();
+    let mut visible = HashSet::new();
+    let mut candidates = Vec::new();
 
     for img_match in IMG_TAG_RE.find_iter(html) {
         let tag = img_match.as_str();
-
-        // Extract src - skip tags without one.
-        let Some(src_caps) = SRC_RE.captures(tag) else {
+        let Some(src) = SRC_RE.captures(tag).and_then(|caps| caps.get(1)) else {
             continue;
         };
-        let url = src_caps
-            .get(1)
-            .map_or_else(String::new, |m| m.as_str().to_string());
-        if url.is_empty() {
+        let url = src.as_str();
+        let width = dimension(&WIDTH_ATTR_RE, tag);
+        let height = dimension(&HEIGHT_ATTR_RE, tag);
+        let style = STYLE_ATTR_RE
+            .captures(tag)
+            .and_then(|caps| caps.get(1))
+            .map_or("", |value| value.as_str());
+        let css_width = dimension(&CSS_WIDTH_RE, style);
+        let css_height = dimension(&CSS_HEIGHT_RE, style);
+        let tiny = |size| matches!(size, Some(0 | 1));
+        let sized = width.is_some_and(|w| w > 1)
+            && height.is_some_and(|h| h > 1)
+            && !tiny(css_width)
+            && !tiny(css_height);
+        let reason = if is_known_tracker(url) {
+            TrackingPixelReason::KnownTracker
+        } else if tiny(width) && tiny(height) {
+            TrackingPixelReason::TinyDimensions
+        } else if DISPLAY_NONE_RE.is_match(style)
+            || VISIBILITY_HIDDEN_RE.is_match(style)
+            || (tiny(css_width) && tiny(css_height))
+        {
+            TrackingPixelReason::HiddenByStyle
+        } else {
+            if sized {
+                visible.insert(url);
+            }
             continue;
-        }
-
-        // 1. Known tracker domain/path (most specific reason)
-        if is_known_tracker(&url) {
-            results.push(TrackingPixelResult {
-                url,
-                reason: TrackingPixelReason::KnownTracker,
-            });
-            continue;
-        }
-
-        // 2. Tiny HTML attribute dimensions (width="1" height="1")
-        if has_tiny_attribute_dimensions(tag) {
-            results.push(TrackingPixelResult {
-                url,
-                reason: TrackingPixelReason::TinyDimensions,
-            });
-            continue;
-        }
-
-        // 3. Hidden via inline style
-        if has_hidden_style(tag) {
-            results.push(TrackingPixelResult {
-                url,
-                reason: TrackingPixelReason::HiddenByStyle,
-            });
-            continue;
-        }
+        };
+        candidates.push((url, reason, sized));
     }
 
-    results
+    candidates
+        .into_iter()
+        .filter(|(url, reason, sized)| {
+            !(*sized && *reason == TrackingPixelReason::HiddenByStyle && visible.contains(url))
+        })
+        .map(|(url, reason, _)| TrackingPixelResult {
+            url: url.to_owned(),
+            reason,
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -247,6 +214,50 @@ mod tests {
         let results = detect_tracking_pixels_in_html(html);
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].reason, TrackingPixelReason::HiddenByStyle);
+    }
+
+    #[test]
+    fn a_hidden_responsive_copy_does_not_block_the_visible_picture() {
+        let large = r#"<img width="140" height="140" src="https://example.com/icon.jpg">"#;
+        let small = r#"<img style="display:none" src="https://example.com/icon.jpg" width="100" height="100">"#;
+        for html in [format!("{large}{small}"), format!("{small}{large}")] {
+            assert!(detect_tracking_pixels_in_html(&html).is_empty());
+        }
+    }
+
+    #[test]
+    fn hidden_or_unsized_copies_do_not_establish_a_visible_picture() {
+        let html = r#"
+            <img width="140" height="140" style="visibility:hidden" src="https://example.com/icon">
+            <img width="100" height="100" style="display:none" src="https://example.com/icon">
+            <img src="https://example.com/icon">
+        "#;
+        let results = detect_tracking_pixels_in_html(html);
+        assert_eq!(results.len(), 2);
+        assert!(
+            results
+                .iter()
+                .all(|pixel| pixel.reason == TrackingPixelReason::HiddenByStyle)
+        );
+    }
+
+    #[test]
+    fn responsive_copies_do_not_exempt_other_urls_or_beacons() {
+        let html = r#"
+            <img width="140" height="140" src="https://example.com/icon">
+            <img width="100" height="100" style="display:none" src="https://example.com/icon?open=1">
+            <img width="1" height="1" src="https://example.com/icon">
+            <img style="width:1px;height:1px;display:none" width="100" height="100" src="https://example.com/icon">
+            <img width="140" height="140" src="https://track.example.com/logo">
+            <img width="100" height="100" style="display:none" src="https://track.example.com/logo">
+        "#;
+        let results = detect_tracking_pixels_in_html(html);
+        assert_eq!(results.len(), 5);
+        assert_eq!(results[0].url, "https://example.com/icon?open=1");
+        assert_eq!(results[1].reason, TrackingPixelReason::TinyDimensions);
+        assert_eq!(results[2].reason, TrackingPixelReason::HiddenByStyle);
+        assert_eq!(results[3].reason, TrackingPixelReason::KnownTracker);
+        assert_eq!(results[4].reason, TrackingPixelReason::KnownTracker);
     }
 
     #[test]
