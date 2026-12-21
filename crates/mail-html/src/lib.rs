@@ -167,7 +167,9 @@ table[data-courly-stack] { height: auto !important; }
 }
 /* The lines that name the sender of a quoted message, once read: the caller
    shows them as the header of the card. */
-[data-courly-quote-header] { display: none !important; }
+[data-courly-quote-header],
+/* Some clients place their separator after the last header line. */
+[data-courly-quote-header] + hr { display: none !important; }
 /* The rule Outlook draws above the header lines of a quoted message set it
    apart from the reply; the card's own edge does that now. */
 [data-courly-quote="card"][id*="mail-editor-reference-message-container"] > div:first-child,
@@ -1844,6 +1846,24 @@ mod tests {
                 cc: None,
             })]
         );
+    }
+
+    #[test]
+    fn french_outlook_reply_splits_before_the_sender_even_with_a_rule_after_the_subject() {
+        let mail = render_html(
+            r#"<body><p>The reply</p><p>&nbsp;</p>
+               <p><b>De :</b> Alex [<a href="mailto:alex@example.org">mailto:alex@example.org</a>]<br>
+               <b>Envoyé :</b> jeudi 3 décembre 2026 à 12:35<br>
+               <b>Pour :</b> team@example.org<br>
+               <b>Cc :</b> copy@example.org<br>
+               <b>Objet :</b> Review</p><hr>
+               <p>The earlier message</p><p>Second paragraph</p></body>"#,
+        );
+        assert_quote_cards(&mail, "The reply", &["The earlier message"]);
+        let header = mail.quote_headers[0].as_ref().expect("French header");
+        assert_eq!(header.address.as_deref(), Some("alex@example.org"));
+        assert_eq!(header.to.as_deref(), Some("team@example.org"));
+        assert_eq!(header.cc.as_deref(), Some("copy@example.org"));
     }
 
     #[test]

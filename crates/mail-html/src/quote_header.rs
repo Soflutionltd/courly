@@ -35,7 +35,7 @@ const DATE: [&str; 8] = [
     "data",
     "verzonden",
 ];
-const TO: [&str; 5] = ["to", "à", "a", "an", "aan"];
+const TO: [&str; 6] = ["to", "à", "a", "an", "aan", "pour"];
 const CC: [&str; 1] = ["cc"];
 
 /// Words a mail client puts before the date of an attribution line.
