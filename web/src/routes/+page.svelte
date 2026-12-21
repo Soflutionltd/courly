@@ -106,7 +106,45 @@
 		return () => clearTimeout(timer);
 	});
 
+	let pairing = $state<{ platform: string; prefix: string; expires: number }>();
+	let proof = $state('');
+	let approving = $state(false);
+	const pairingKey = 'courly-pair';
+	function dismissPairing() {
+		sessionStorage.removeItem(pairingKey);
+		pairing = undefined;
+		proof = '';
+	}
+	async function authorizeDevice(event: SubmitEvent) {
+		event.preventDefault();
+		if (!pairing || approving || !account) return;
+		approving = true;
+		try {
+			if (pairing.expires < Date.now()) throw new Error(t.deviceError);
+			const response = await fetch('/api/courly/authorize', {
+				method: 'POST', redirect: 'error',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ device: pairing.prefix + proof.toLowerCase(), platform: pairing.platform, identity: account.username })
+			});
+			if (!response.ok) throw new Error(t.deviceError);
+			notice = t.deviceDone;
+		} catch {
+			showError(new Error(t.deviceError));
+		} finally {
+			approving = false;
+			dismissPairing();
+		}
+	}
+
 	$effect(() => {
+		const fragment = location.hash;
+		if (fragment.startsWith('#pair/')) {
+			history.replaceState(history.state, '', location.pathname + location.search);
+			sessionStorage.setItem(pairingKey, fragment + '/' + String(Date.now() + 300000));
+		}
+		const match = /^#pair\/(Mac|iPhone|iPad|Android|Windows|Linux)\/([0-9a-f]{58})\/(\d{13})$/.exec(sessionStorage.getItem(pairingKey) ?? '');
+		if (match && Number(match[3]) > Date.now()) pairing = { platform:match[1], prefix:match[2], expires:Number(match[3]) };
+		else sessionStorage.removeItem(pairingKey);
 		startAuth().then(
 			(signedIn) => {
 				account = signedIn;
@@ -468,6 +506,19 @@
 	<p class="flex h-full items-center justify-center text-secondary text-ink-3">{t.starting}</p>
 {:else if phase !== 'ready' || !account}
 	<SignIn onsignin={startSignIn} busy={phase === 'signing-in'} />
+{:else if pairing}
+	<main class="flex h-full items-center justify-center bg-surface-1 p-4">
+		<form class="grid max-w-sm gap-4 rounded-2xl bg-surface p-6 shadow-lg" onsubmit={authorizeDevice}>
+			<h1 class="text-title font-semibold">{t.deviceTitle}</h1>
+			<p class="break-words">{pairing.platform} · {account.username}</p>
+			<p>{t.deviceInfo}</p>
+			<label>{t.deviceCode}
+				<input class="mt-2 w-full rounded-lg bg-surface-1 p-3" required pattern="[a-fA-F0-9]{6}" maxlength="6" autocomplete="off" bind:value={proof} />
+			</label>
+			<button class="rounded-full bg-primary p-3 text-white" disabled={approving}>{t.deviceApprove}</button>
+			<button class="p-2" type="button" disabled={approving} onclick={dismissPairing}>{t.deviceCancel}</button>
+		</form>
+	</main>
 {:else}
 	<div class="flex h-full flex-col bg-surface-1">
 		<TopBar

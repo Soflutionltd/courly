@@ -18,7 +18,7 @@ export function validChoices(value: unknown, now: number): value is Entries {
 		Number.isSafeInteger(choice[0]) && choice[0] > 0 && choice[0] <= now + 300000 && typeof choice[1] === 'boolean');
 }
 
-export async function devices(request: Request, pool: Pool, origin: string, session: () => Promise<string | undefined>) {
+export async function devices(request: Request, pool: Pool, origin: string, session: () => Promise<{id:string;email:string} | undefined>) {
 	if (request.method !== 'POST' || request.headers.get('content-type')?.split(';')[0] !== 'application/json') return answer(400);
 	const action = new URL(request.url).pathname;
 	const browser = action === '/api/courly/authorize' || action === '/api/courly/revoke';
@@ -50,8 +50,10 @@ export async function devices(request: Request, pool: Pool, origin: string, sess
 	try { payload = JSON.parse(raw + decoder.decode()) as Record<string,unknown>; } catch { return answer(400); }
 	if (!payload || typeof payload !== 'object') return answer(400);
 	if (browser) {
-		const owner = await session();
-		if (!owner) return answer(401);
+		const user = await session();
+		if (!user) return answer(401);
+		if (payload.identity !== user.email) return answer(409);
+		const owner = user.id;
 		const {device,platform} = payload;
 		if (typeof device !== 'string' || !digest.test(device)) return answer(400);
 		if (action.endsWith('/revoke')) {

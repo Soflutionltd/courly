@@ -1,4 +1,11 @@
 const fr = {
+	deviceTitle: 'Autoriser cet appareil ?',
+	deviceInfo: 'Les préférences de tes boîtes seront synchronisées avec ton compte Courly.',
+	deviceCode: 'Code affiché par Courly sur cet appareil',
+	deviceApprove: 'Autoriser cet appareil',
+	deviceCancel: 'Annuler',
+	deviceDone: 'Appareil autorisé.',
+	deviceError: 'Autorisation impossible. Recommence depuis Courly.',
 	cardReadError: 'Impossible de charger ce message.',
 	cardSyncError: 'Impossible de synchroniser les cartes de cette conversation.',
 	categories: 'Catégories',
@@ -81,6 +88,13 @@ const fr = {
 type Messages = typeof fr;
 
 const en: Messages = {
+	deviceTitle: 'Authorize this device?',
+	deviceInfo: 'Your mailbox preferences will sync with your Courly account.',
+	deviceCode: 'Code shown by Courly on this device',
+	deviceApprove: 'Authorize this device',
+	deviceCancel: 'Cancel',
+	deviceDone: 'Device authorized.',
+	deviceError: 'Unable to authorize. Start again in Courly.',
 	cardReadError: 'Could not load this message.',
 	cardSyncError: 'Could not sync conversation cards.',
 	categories: 'Categories',
