@@ -570,7 +570,7 @@ settings.accounts.graph_files: "Allow reading and editing OneDrive files"
 settings.accounts.graph_preferences: "Allow reading and editing mailbox settings"
 
 settings.accounts.courly: "Courly account"
-settings.accounts.courly_info: "Your mailbox preferences will sync with your Courly account."
+settings.accounts.courly_info: "Sync current and future Microsoft mailboxes across approved devices. Courly stores encrypted permissions."
 settings.accounts.courly_allow: "Authorize this Mac"
 settings.accounts.courly_code: "Code to enter in Courly Web"
 settings.accounts.courly_error: "Connection unavailable. Try again."

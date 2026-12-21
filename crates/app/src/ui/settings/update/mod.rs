@@ -146,7 +146,7 @@ impl Component for Settings {
             SettingsMessage::PairingReady(digest) => {
                 if let Some(value) = digest.filter(|value| value.len() == 80 && value.bytes().all(|byte| byte.is_ascii_hexdigit())) {
                     self.pairing_code = Some(value[74..].to_uppercase());
-                    crate::ui::reading_pane::open_url_in_browser(&format!("https://courly-web.antoinep-templates.workers.dev/#pair/Mac/{}", &value[..74]));
+                    crate::ui::reading_pane::open_url_in_browser(&format!("https://courly-web.antoinep-templates.workers.dev/#mailboxes/Mac/{}", &value[..74]));
                 } else {
                     self.pairing_code = Some(String::new());
                 }

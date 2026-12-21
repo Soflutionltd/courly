@@ -570,7 +570,7 @@ settings.accounts.graph_files: "Autoriser la lecture et la modification des fich
 settings.accounts.graph_preferences: "Autoriser la lecture et la modification des réglages de la boîte"
 
 settings.accounts.courly: "Compte Courly"
-settings.accounts.courly_info: "Les préférences de vos boîtes seront synchronisées avec votre compte Courly."
+settings.accounts.courly_info: "Synchroniser vos boîtes Microsoft actuelles et futures sur vos appareils autorisés. Courly conserve les autorisations chiffrées."
 settings.accounts.courly_allow: "Autoriser ce Mac"
 settings.accounts.courly_code: "Code à saisir dans Courly Web"
 settings.accounts.courly_error: "Connexion indisponible. Réessayez."
