@@ -43,6 +43,12 @@ pub fn card_store(account: &str) -> String {
 fn card_key(id: &str, header: Option<&str>) -> String {
     let identity = header
         .map(str::trim)
+        .map(|value| {
+            value
+                .strip_prefix('<')
+                .and_then(|inner| inner.strip_suffix('>'))
+                .unwrap_or(value)
+        })
         .filter(|value| !value.is_empty())
         .unwrap_or(id);
     blake3::hash(identity.as_bytes()).to_hex().to_string()
@@ -156,6 +162,7 @@ fn card_choices_converge_across_local_ids_and_preserve_explicit_closes() {
     right.merge(&original);
     assert_eq!(left, right);
     assert_eq!(right.get("d", Some("<one>")), Some(false));
+    assert_eq!(right.get("d", Some("one")), Some(false));
     assert_eq!(right.get("d", Some("<two>")), Some(true));
     assert_ne!(card_store("a"), card_store("b"));
     let encoded = serde_json::to_string(&left).unwrap();
