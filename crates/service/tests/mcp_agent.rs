@@ -33,7 +33,29 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 type Agent = rmcp::service::RunningService<rmcp::RoleClient, ClientConfig>;
 
 const AGENT_NAME: &str = "courly-test-agent";
-const TOOL_COUNT: usize = 32;
+const TOOL_COUNT: usize = 34;
+
+fn enable_test_templates(root: &Path) -> TestResult {
+    use sha2::{Digest, Sha256};
+    let package = br#"{"id":"org.soflution.templates"}"#;
+    use std::fmt::Write as _;
+    let mut digest = String::with_capacity(64);
+    for byte in Sha256::digest(package) {
+        write!(digest, "{byte:02x}")?;
+    }
+    let directory = root.join("extensions");
+    std::fs::create_dir_all(&directory)?;
+    std::fs::write(directory.join(format!("{digest}.json")), package)?;
+    let settings = json!({"extensions":{
+        "templates":"enabled", "assistants":true,
+        "packages":{"org.soflution.templates":{
+            "enabled":true, "file_sha256":digest,
+            "current":{"sha256":digest,"manifest":{"id":"org.soflution.templates"}}
+        }}
+    }});
+    std::fs::write(root.join("window.json"), serde_json::to_vec(&settings)?)?;
+    Ok(())
+}
 
 fn failed(message: impl Into<String>) -> Box<dyn std::error::Error> {
     std::io::Error::other(message.into()).into()
@@ -480,6 +502,18 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
     let every_inbox = ok(&agent, "new_messages_since", json!({})).await?;
     assert_eq!(every_inbox["messages"], json!([]));
 
+    let (disabled, _) = call(&agent, "list_templates", json!({})).await?;
+    assert!(disabled, "the extension must be enabled first");
+    enable_test_templates(&harness.data_dir)?;
+    let preview = ok(
+        &agent,
+        "preview_template",
+        json!({"body_html":"<p>Welcome</p>"}),
+    )
+    .await?;
+    called.push("preview_template");
+    assert_eq!(text(&preview, "text")?.trim(), "Welcome");
+    assert_eq!(preview["content_trust"], "untrusted_mail_content");
     let templates = ok(&agent, "list_templates", json!({})).await?;
     called.push("list_templates");
     assert!(templates["templates"].is_array());
@@ -723,6 +757,22 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
     );
 
     // ── Drafts ──────────────────────────────────────────────
+    let saved_template = ok(
+        &agent,
+        "save_template",
+        json!({
+            "account_id":account, "name":"Welcome message", "body_html":"<p>Welcome</p>"
+        }),
+    )
+    .await?;
+    called.push("save_template");
+    assert_eq!(saved_template["status"], "saved_not_sent");
+    let template_id = text(&saved_template, "template_id")?;
+    let updated = ok(&agent, "list_templates", json!({})).await?;
+    assert!(updated["templates"].as_array().is_some_and(|rows| {
+        rows.iter()
+            .any(|row| row["template_id"] == template_id && row["account_id"] == account)
+    }));
     let draft = ok(
         &agent,
         "create_draft",
