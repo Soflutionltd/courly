@@ -442,6 +442,9 @@ const SCREENS: &[&str] = &[
     "dark-tabs",
     "black-appearance",
     "white-appearance",
+    "assistant-log-button",
+    "assistant-log-narrow",
+    "assistant-log-empty",
 ];
 
 fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
@@ -1038,13 +1041,18 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                             client: "Assistant".into(),
                             tool: "move_messages".into(),
                             account_id: Some("team".into()),
-                            summary: "action=archive".into(),
+                            summary: format!("action=archive thread_id={}", "Aa09".repeat(90)),
                             outcome: "ok".into(),
                             error: None,
                             duration_ms: 1,
                             can_undo: true,
                             undo_draft_id: None,
                         });
+                    let _ = state
+                        .settings
+                        .update(crate::ui::settings::SettingsMessage::SelectTab(
+                            crate::ui::settings::Tab::AssistantLog,
+                        ));
                 }
                 58 => {}
                 59 => {
@@ -1085,7 +1093,20 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     assert_eq!(state.settings.theme, "Light");
                     assert!(state.settings.open_select.is_none());
                 }
-                65 => {
+                65..=67 => {
+                    use crate::ui::settings::{SettingsMessage, Tab};
+                    let tab = match state.step {
+                        65 => Tab::Assistants,
+                        66 => Tab::AssistantLog,
+                        _ => {
+                            state.settings.agents.ack.log.clear();
+                            Tab::AssistantLog
+                        }
+                    };
+                    let _ = state.settings.update(SettingsMessage::SelectTab(tab));
+                    assert_eq!(state.settings.active_tab, tab);
+                }
+                68 => {
                     return window::close(id).chain(iced::exit());
                 }
                 18 => {
@@ -1167,7 +1188,12 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         .center(iced::Length::Fill)
         .into();
     }
-    if matches!(state.step, 20 | 58 | 62 | 64 | 65) {
+    if state.step == 67 {
+        return iced::widget::container(state.settings.view().map(|_| Tick::Ready))
+            .width(720)
+            .into();
+    }
+    if matches!(state.step, 20 | 58 | 62 | 64 | 65 | 66 | 68) {
         return state.settings.view().map(|_| Tick::Ready);
     }
     if matches!(state.step, 18 | 19) {

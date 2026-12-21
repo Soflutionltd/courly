@@ -7,7 +7,7 @@
 
 use std::borrow::Cow;
 
-use iced::widget::{Space, button, column, container, row, text};
+use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length};
 use rust_i18n::t;
 use service_api::{
@@ -116,24 +116,86 @@ pub(super) fn assistants_tab(state: &Settings) -> Element<'_, SettingsMessage> {
         col = col.push(section(tr(t!("settings.assistants.history")), decided));
     }
 
-    let mut log: Vec<RowBuilder<'_>> = agents.ack.log.iter().map(log_row).collect();
-    if log.is_empty() {
-        log.push(static_text_row(tr(t!("settings.assistants.log_empty"))));
-    }
-    log.push(action_row(
-        tr(t!("settings.assistants.refresh")),
+    col.push(section_untitled(vec![action_row(
+        Tab::AssistantLog.label(),
         None,
-        Some(icon::refresh()),
+        Some(Tab::AssistantLog.icon()),
         ActionKind::InApp,
-        msg(AgentsMsg::Refresh),
-    ));
-    col = col.push(section_with_subtitle(
-        tr(t!("settings.assistants.log")),
-        tr(t!("settings.assistants.log_description")),
-        log,
-    ));
+        SettingsMessage::SelectTab(Tab::AssistantLog),
+    )]))
+    .into()
+}
 
-    col.into()
+pub(super) fn log_tab(state: &Settings) -> Element<'_, SettingsMessage> {
+    let agents = &state.agents;
+    let navigation = row![
+        button(
+            row![
+                icon::arrow_left().size(ICON_XL),
+                text(Tab::Assistants.label()).size(TEXT_LG)
+            ]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center)
+        )
+        .on_press(SettingsMessage::SelectTab(Tab::Assistants))
+        .padding(PAD_BUTTON)
+        .style(theme::ButtonClass::Ghost.style()),
+        Space::new().width(Length::Fill),
+        button(
+            row![
+                icon::refresh().size(ICON_XL),
+                text(t!("settings.assistants.refresh")).size(TEXT_LG)
+            ]
+            .spacing(SPACE_XS)
+            .align_y(Alignment::Center)
+        )
+        .on_press(msg(AgentsMsg::Refresh))
+        .padding(PAD_BUTTON)
+        .style(theme::ButtonClass::Ghost.style()),
+    ]
+    .align_y(Alignment::Center);
+
+    let mut rows: Vec<_> = agents.ack.log.iter().map(log_row).collect();
+    if rows.is_empty() && agents.error.is_none() {
+        let note = if agents.loaded {
+            t!("settings.assistants.log_empty")
+        } else {
+            t!("settings.assistants.loading")
+        };
+        rows.push(static_text_row(tr(note)));
+    }
+
+    column![
+        navigation,
+        column![
+            text(Tab::AssistantLog.label())
+                .size(TEXT_HEADING)
+                .font(crate::font::text_bold()),
+            text(t!("settings.assistants.log_description"))
+                .size(TEXT_SM)
+                .style(theme::TextClass::Tertiary.style()),
+            agents.error.as_ref().map(|error| text(t!(
+                "settings.assistants.failed",
+                error = error
+            ))
+            .size(TEXT_SM)
+            .wrapping(text::Wrapping::WordOrGlyph)
+            .style(text::danger)),
+        ]
+        .spacing(SPACE_XXS),
+        scrollable(
+            container(section_untitled(rows))
+                .padding(SPACE_XS)
+                .width(Length::Fill)
+        )
+        .height(Length::Fill)
+        .spacing(SCROLLBAR_SPACING),
+    ]
+    .padding(PAD_SETTINGS_CONTENT)
+    .spacing(SPACE_MD)
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
 }
 
 /// A line of text inside a section, where no control fits.
@@ -607,31 +669,35 @@ fn log_row(entry: &AgentLogRow) -> RowBuilder<'_> {
             detail.push_str("  ");
             detail.push_str(&entry.summary);
         }
+        let heading = row![
+            text(tool_label(&entry.tool))
+                .size(TEXT_LG)
+                .width(Length::Fill)
+                .wrapping(text::Wrapping::WordOrGlyph)
+                .style(text::base),
+            text(outcome_label(&entry.outcome))
+                .size(TEXT_SM)
+                .style(outcome_style),
+            entry.can_undo.then(
+                || button(text(t!("settings.assistants.undo")).size(TEXT_MD))
+                    .on_press(msg(AgentsMsg::Undo(entry.id)))
+                    .padding([SPACE_XXXS, SPACE_XS])
+                    .style(theme::ButtonClass::Ghost.style())
+            ),
+        ]
+        .spacing(SPACE_SM)
+        .align_y(Alignment::Center);
         container(
-            row![
-                column![
-                    text(tool_label(&entry.tool))
-                        .size(TEXT_LG)
-                        .style(text::base),
-                    text(detail)
-                        .size(TEXT_SM)
-                        .style(theme::TextClass::Tertiary.style())
-                        .wrapping(text::Wrapping::None),
-                ]
-                .spacing(SPACE_XXXS)
-                .width(Length::Fill),
-                text(outcome_label(&entry.outcome))
+            column![
+                heading,
+                text(detail)
                     .size(TEXT_SM)
-                    .style(outcome_style),
-                entry.can_undo.then(
-                    || button(text(t!("settings.assistants.undo")).size(TEXT_MD))
-                        .on_press(msg(AgentsMsg::Undo(entry.id)))
-                        .padding(PAD_BUTTON)
-                        .style(theme::ButtonClass::Ghost.style())
-                ),
+                    .width(Length::Fill)
+                    .style(theme::TextClass::Tertiary.style())
+                    .wrapping(text::Wrapping::WordOrGlyph),
             ]
-            .spacing(SPACE_SM)
-            .align_y(Alignment::Center),
+            .spacing(SPACE_XXXS)
+            .width(Length::Fill),
         )
         .padding(PAD_SETTINGS_ROW)
         .width(Length::Fill)

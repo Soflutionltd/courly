@@ -53,6 +53,7 @@ pub(super) fn settings_view(state: &Settings) -> Element<'_, SettingsMessage> {
         Tab::Notifications => behavior::notifications_tab(state),
         Tab::Ai => ai::ai_tab(state),
         Tab::Assistants => assistants::assistants_tab(state),
+        Tab::AssistantLog => assistants::log_tab(state),
         Tab::Translator => translator::translator_tab(state),
         Tab::Shortcuts => reference::shortcuts_tab(),
         Tab::Layout => general::layout_tab(state),
@@ -72,23 +73,28 @@ pub(super) fn settings_view(state: &Settings) -> Element<'_, SettingsMessage> {
     let show_sheet = state.active_sheet.is_some() || sheet_t > 0.001;
 
     let scrollbar_gutter = SCROLLBAR_SPACING + 8.0;
-    let content_area = container(
+    // The log has its own scrolling list so its navigation stays visible.
+    let content = if state.active_tab == Tab::AssistantLog {
+        content
+    } else {
         scrollable(
             container(content)
                 .padding(PAD_SETTINGS_CONTENT)
                 .align_x(Alignment::Center),
         )
-        .height(Length::Fill),
-    )
-    .padding(iced::Padding {
-        top: 0.0,
-        right: scrollbar_gutter,
-        bottom: 0.0,
-        left: 0.0,
-    })
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .style(theme::ContainerClass::Content.style());
+        .height(Length::Fill)
+        .into()
+    };
+    let content_area = container(content)
+        .padding(iced::Padding {
+            top: 0.0,
+            right: scrollbar_gutter,
+            bottom: 0.0,
+            left: 0.0,
+        })
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(theme::ContainerClass::Content.style());
 
     let main_content: Element<'_, SettingsMessage> = if show_sheet {
         let sheet_content = match state.active_sheet {
@@ -262,7 +268,10 @@ fn delete_account_dialog(account_id: &str) -> Element<'_, SettingsMessage> {
 }
 
 fn tab_nav(state: &Settings) -> Element<'_, SettingsMessage> {
-    let active = state.active_tab;
+    let active = match state.active_tab {
+        Tab::AssistantLog => Tab::Assistants,
+        tab => tab,
+    };
     let mut col = column![]
         .spacing(SPACE_XXS)
         .width(SETTINGS_NAV_WIDTH.max(220.0));
