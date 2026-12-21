@@ -1986,6 +1986,34 @@ mod tests {
     }
 
     #[test]
+    fn points_survive_selection_draft_and_send_without_resizing_pasted_text() {
+        let mut editor = EditorState::from_html(
+            r#"<p>Write<span style="font-size:14px">paste</span><span style="font-size:10.5pt">other</span></p>"#,
+        );
+        editor.selection = DocSelection::range(DocPosition::new(0, 0), DocPosition::new(0, 5));
+        editor.apply_action(EditAction::SetFormat(FormatChange::Size(Some(14))));
+        let draft = editor.to_html();
+        let reopened = EditorState::from_html(&draft);
+        assert_eq!(reopened.to_html(), draft);
+        let runs = run_formats(&reopened, 0);
+        let chosen = runs[0].1.size.expect("chosen size");
+        assert_eq!(chosen, crate::TextSize::points(14));
+        assert_eq!(runs[1].1.size, Some(crate::TextSize::pixels(14)));
+        assert_eq!(runs[2].1.size.map(crate::TextSize::css_pixels), Some(14.0));
+        assert_eq!(runs[1].1.size.map(crate::TextSize::point_value), Some(10.5));
+        let sent = crate::mail_html::outgoing_html(
+            &draft,
+            Some(r#"<span style="font-size:11px">Signature</span>"#),
+            crate::MailFont::from_settings(Some("Arial"), Some("14")),
+            Some(r#"<p style="font-size:11pt">History</p>"#),
+        );
+        assert_eq!(sent.matches("font-size:14pt").count(), 2);
+        for size in ["14px", "10.5pt", "11px", "11pt"] {
+            assert!(sent.contains(&format!("font-size:{size}")));
+        }
+    }
+
+    #[test]
     fn set_format_keeps_the_other_attributes() {
         let mut state =
             EditorState::from_document(Document::from_blocks(vec![Block::paragraph("hello")]));
@@ -2006,7 +2034,7 @@ mod tests {
                     color: None,
                     background: None,
                     font: Some(FontFamily::GEORGIA),
-                    size: Some(24),
+                    size: Some(crate::TextSize::points(24)),
                     image: None,
                 },
             )]
@@ -2019,7 +2047,7 @@ mod tests {
             color: Some(RED),
             background: Some(RED),
             font: Some(FontFamily::GEORGIA),
-            size: Some(40),
+            size: Some(crate::TextSize::points(40)),
             image: None,
         };
         let mut state = EditorState::from_document(Document::from_blocks(vec![Block::Paragraph {
@@ -2155,9 +2183,15 @@ mod tests {
         state.selection = DocSelection::range(DocPosition::new(0, 0), DocPosition::new(0, 5));
 
         state.apply_action(EditAction::SetFormat(FormatChange::Size(Some(0))));
-        assert_eq!(run_formats(&state, 0)[0].1.size, Some(1));
+        assert_eq!(
+            run_formats(&state, 0)[0].1.size,
+            Some(crate::TextSize::points(1))
+        );
         state.apply_action(EditAction::SetFormat(FormatChange::Size(Some(9000))));
-        assert_eq!(run_formats(&state, 0)[0].1.size, Some(400));
+        assert_eq!(
+            run_formats(&state, 0)[0].1.size,
+            Some(crate::TextSize::points(400))
+        );
     }
 
     #[test]
@@ -2172,7 +2206,7 @@ mod tests {
         state.apply_action(EditAction::SetFormat(FormatChange::Size(Some(20))));
 
         let sized = RunFormat {
-            size: Some(20),
+            size: Some(crate::TextSize::points(20)),
             ..RunFormat::default()
         };
         assert_eq!(

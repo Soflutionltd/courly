@@ -1186,7 +1186,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     let mut sent = state.mail.1.thread_messages[0].clone();
                     sent.is_own_message = true;
                     let (html, plain) = state.composer.outgoing_body();
-                    assert!(html.contains("font-size:14px"));
+                    assert!(html.contains("font-size:14pt"));
                     sent.body_html = Some(html);
                     sent.body_text = Some(plain);
                     state.mail.1.load_thread_detail(crate::db::AppThreadDetail {
@@ -1210,7 +1210,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                         <b>Envoyé :</b> jeudi 3 décembre 2026 à 12:35<br>
                         <b>Pour :</b> team@example.org<br>
                         <b>Objet :</b> Review</p><hr>
-                        <p style="font-family:Avenir Next;font-size:14px">Thank you for confirming the meeting on Thursday.</p>
+                        <p style="font-family:Avenir Next;font-size:14pt">Thank you for confirming the meeting on Thursday.</p>
                         <div class="gmail_quote"><div class="gmail_attr">On Dec 2, 2026 at 11:15 Sam &lt;sam@example.org&gt; wrote:</div>
                         <blockquote class="gmail_quote">First message</blockquote></div>"#;
                     let reader = &mut state.reader;

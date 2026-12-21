@@ -396,7 +396,7 @@ mod tests {
         let signature = HtmlBlock::signature("<p>Camille</p>");
         let quote = HtmlBlock::quote(&source(Some("<p>Hi</p>"), None));
         let (html, _) = outgoing_body("<p>Reply</p>", "Reply", signature.as_ref(), quote.as_ref());
-        let wrapper = "<div style=\"font-family:Arial, Helvetica, sans-serif;font-size:13px\">";
+        let wrapper = "<div style=\"font-family:Arial, Helvetica, sans-serif;font-size:13pt\">";
         assert!(html.starts_with(wrapper), "{html}");
         let wrapper_end = html
             .find("</div><br>")

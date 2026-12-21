@@ -403,7 +403,7 @@ fn push_format_css(format: RunFormat, buf: &mut String) {
         declarations.push(format!("font-family:{}", font.css()));
     }
     if let Some(size) = format.size {
-        declarations.push(format!("font-size:{size}px"));
+        declarations.push(format!("font-size:{size}"));
     }
     buf.push_str(&declarations.join(";"));
 }

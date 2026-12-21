@@ -16,7 +16,7 @@ use html5ever::Attribute;
 use crate::document::{
     Block, BlockAttrs, Document, FontFamily, HeadingLevel, HtmlAttrs, INLINE_IMAGE_CHAR,
     InlineImage, InlineStyle, LINE_HEIGHT_RANGE, MAX_INDENT_LEVEL, RUN_SIZE_RANGE, Rgb, RunFormat,
-    StyledRun, Table, TableCell, TableRow, TextAlignment,
+    StyledRun, Table, TableCell, TableRow, TextAlignment, TextSize,
 };
 
 use dom::{Handle, NodeData};
@@ -272,7 +272,7 @@ fn element_block_attrs(attrs: &[Attribute]) -> BlockAttrs {
         }
     }
     if let Some(length) = line_height_length {
-        let font_size = font_size.map_or(CSS_DEFAULT_FONT_SIZE, f32::from);
+        let font_size = font_size.map_or(CSS_DEFAULT_FONT_SIZE, TextSize::css_pixels);
         let percent = crate::image::whole_pixels(length / font_size * 100.0);
         block.line_height = Some(
             u16::try_from(percent)
@@ -341,33 +341,34 @@ fn css_line_height_percent(value: &str) -> Option<u16> {
     Some(percent.clamp(*LINE_HEIGHT_RANGE.start(), *LINE_HEIGHT_RANGE.end()))
 }
 
-/// A CSS `font-size` in pixels, read from `px` and `pt` lengths only.
-fn css_font_size(value: &str) -> Option<u16> {
+/// Preserve each supported unit through paste, editing and draft reload.
+fn css_font_size(value: &str) -> Option<TextSize> {
     let lower = value.to_ascii_lowercase();
-    let pixels = match lower.strip_suffix("px") {
-        Some(px) => px.trim().parse::<f32>().ok()?,
-        None => lower.strip_suffix("pt")?.trim().parse::<f32>().ok()? * 4.0 / 3.0,
-    };
-    clamp_run_size(pixels)
+    let (number, unit) = lower.split_at_checked(lower.len().checked_sub(2)?)?;
+    let value = decimal_hundredths(number.trim())?;
+    if value == 0 {
+        return None;
+    }
+    let hundredths = u16::try_from(value.clamp(
+        u32::from(*RUN_SIZE_RANGE.start()) * 100,
+        u32::from(*RUN_SIZE_RANGE.end()) * 100,
+    ))
+    .ok()?;
+    match unit {
+        "pt" => Some(TextSize::PointHundredths(hundredths)),
+        "px" => Some(TextSize::PixelHundredths(hundredths)),
+        _ => None,
+    }
 }
 
 /// The pixel size of a `<font size="1">` to `<font size="7">`.
-fn legacy_font_size(value: &str) -> Option<u16> {
+fn legacy_font_size(value: &str) -> Option<TextSize> {
     const SIZES: [u16; 7] = [10, 13, 16, 18, 24, 32, 48];
     let index = value.trim().parse::<usize>().ok()?;
-    SIZES.get(index.checked_sub(1)?).copied()
-}
-
-fn clamp_run_size(pixels: f32) -> Option<u16> {
-    if !pixels.is_finite() || pixels <= 0.0 {
-        return None;
-    }
-    // The nearest size the editor holds, found without a float to integer
-    // cast: the range is a few hundred values.
-    RUN_SIZE_RANGE.min_by(|a, b| {
-        let distance = |size: &u16| (f32::from(*size) - pixels).abs();
-        distance(a).total_cmp(&distance(b))
-    })
+    SIZES
+        .get(index.checked_sub(1)?)
+        .copied()
+        .map(TextSize::pixels)
 }
 
 // ── Whitespace collapsing ───────────────────────────────
@@ -1191,11 +1192,11 @@ mod tests {
         let runs = doc.block(0).and_then(Block::runs).expect("runs");
         assert_eq!(runs.len(), 2);
         assert_eq!(runs[0].format.font, Some(FontFamily::GEORGIA));
-        assert_eq!(runs[0].format.size, Some(16));
+        assert_eq!(runs[0].format.size.map(TextSize::css_pixels), Some(16.0));
         assert_eq!(runs[0].format.background, None);
         // The span keeps the font of its paragraph and sets its own size.
         assert_eq!(runs[1].format.font, Some(FontFamily::GEORGIA));
-        assert_eq!(runs[1].format.size, Some(32));
+        assert_eq!(runs[1].format.size.map(TextSize::css_pixels), Some(32.0));
     }
 
     #[test]
@@ -1538,7 +1539,7 @@ mod tests {
                 color: Some(Rgb::new(0xcc, 0x00, 0x00)),
                 background: None,
                 font: Some(FontFamily::GEORGIA),
-                size: Some(18),
+                size: Some(TextSize::pixels(18)),
                 image: None,
             }
         );
@@ -1559,11 +1560,11 @@ mod tests {
                 color: Some(Rgb::new(0x00, 0x00, 0xff)),
                 background: None,
                 font: Some(FontFamily::COURIER_NEW),
-                size: Some(24),
+                size: Some(TextSize::pixels(24)),
                 image: None,
             }
         );
-        assert_eq!(runs[1].format.size, Some(16));
+        assert_eq!(runs[1].format.size.map(TextSize::css_pixels), Some(16.0));
         assert_eq!(runs[1].format.color, Some(Rgb::new(10, 20, 30)));
     }
 
@@ -1660,7 +1661,7 @@ mod tests {
 
         let oversized = from_html("<p><span style=\"font-size:9000px\">a</span></p>");
         let runs = oversized.block(0).and_then(Block::runs).expect("runs");
-        assert_eq!(runs[0].format.size, Some(400));
+        assert_eq!(runs[0].format.size, Some(TextSize::pixels(400)));
     }
 
     #[test]
@@ -1672,7 +1673,7 @@ mod tests {
         let runs = doc.block(0).and_then(Block::runs).expect("runs");
         assert_eq!(runs[0].format.color, Some(Rgb::new(0x11, 0x22, 0x33)));
         assert_eq!(runs[1].format.color, Some(Rgb::new(0x44, 0x55, 0x66)));
-        assert_eq!(runs[1].format.size, Some(20));
+        assert_eq!(runs[1].format.size, Some(TextSize::pixels(20)));
     }
 
     #[test]

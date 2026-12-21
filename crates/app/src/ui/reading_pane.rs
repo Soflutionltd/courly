@@ -3484,7 +3484,7 @@ mod tests {
             font,
             None,
         );
-        assert!(html.contains("font-size:14px"));
+        assert!(html.contains("font-size:14pt"));
         own.body_html = Some(html.clone());
         let mut pending = OutgoingBody::from((html, String::new()));
         pane.load_thread_detail(AppThreadDetail {
