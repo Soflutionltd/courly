@@ -1,3 +1,8 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:courly_mobile/mail_preferences.dart';
 import 'package:courly_mobile/screens/inbox_screen.dart';
 import 'package:courly_mobile/src/rust/api/engine.dart';
@@ -60,7 +65,55 @@ class _EngineGate extends StatefulWidget {
 }
 
 class _EngineGateState extends State<_EngineGate> {
-  late final Future<String> _dataDir = widget.startEngine();
+  late final Future<String> _dataDir = _start();
+  AppLifecycleListener? _listener;
+  final _active = Completer<void>();
+
+  Future<String> _start() async {
+    final directory = await widget.startEngine();
+    if (!mounted ||
+        defaultTargetPlatform != TargetPlatform.iOS ||
+        !mailPreferences.appleContacts) {
+      return directory;
+    }
+    // Serialize system prompts before the inbox starts notification setup.
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      _listener = AppLifecycleListener(
+        onResume: () {
+          if (!_active.isCompleted) _active.complete();
+        },
+      );
+      await _active.future;
+      if (!mounted) return directory;
+      _listener?.dispose();
+      _listener = null;
+    }
+    try {
+      await const MethodChannel('courly/contacts')
+          .invokeMethod<bool>('requestContactAccess');
+    } on PlatformException {
+      // Contacts are optional. The composer can ask again on a system error.
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              View.of(context).platformDispatcher.locale.languageCode == 'fr'
+                  ? 'Accès aux contacts temporairement indisponible.'
+                  : 'Contact access is temporarily unavailable.',
+            ),
+          ),
+        );
+      }
+    }
+    return directory;
+  }
+
+  @override
+  void dispose() {
+    _listener?.dispose();
+    if (!_active.isCompleted) _active.complete();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {

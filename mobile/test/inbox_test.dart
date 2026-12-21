@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:courly_mobile/main.dart';
+import 'package:flutter/services.dart';
 import 'package:courly_mobile/screens/inbox_screen.dart';
 import 'package:courly_mobile/widgets/folder_drawer.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -98,6 +100,40 @@ class _Mailbox extends Fake implements RustLibApi {
 }
 
 void main() {
+  testWidgets(
+    'contact access precedes inbox startup and denial keeps mail available',
+    (tester) async {
+      final mailbox = _Mailbox();
+      RustLib.initMock(api: mailbox);
+      addTearDown(RustLib.dispose);
+      final answer = Completer<bool>();
+      final requests = <String>[];
+      const channel = MethodChannel('courly/contacts');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) {
+        requests.add(call.method);
+        return answer.future;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pumpWidget(CourlyApp(startEngine: () async => 'fake'));
+      await tester.pump();
+      expect(requests, isEmpty);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(requests, ['requestContactAccess']);
+      expect(find.byType(InboxScreen), findsNothing);
+      answer.complete(false);
+      await tester.pumpAndSettle();
+      expect(find.byType(InboxScreen), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(requests, hasLength(1));
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
   testWidgets(
     'drawer remembers independent sections and opens the right nested folder',
     (tester) async {

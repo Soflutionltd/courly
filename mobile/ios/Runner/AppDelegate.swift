@@ -57,6 +57,10 @@ private final class EmailPicker: NSObject, CNContactPickerDelegate, UIAdaptivePr
       case "pickEmail":
         handler.present(result)
       case "requestContactAccess":
+        guard CNContactStore.authorizationStatus(for: .contacts) == .notDetermined else {
+          result(handler.authorized)
+          return
+        }
         CNContactStore().requestAccess(for: .contacts) { granted, error in
           DispatchQueue.main.async {
             if error != nil && CNContactStore.authorizationStatus(for: .contacts) == .notDetermined {
