@@ -1151,13 +1151,14 @@ impl ReadingPane {
         self.folded_cards = detail
             .messages
             .iter()
-            .filter(|message| {
-                detail
+            .enumerate()
+            .filter(|(index, message)| {
+                !detail
                     .card_states
                     .get(&message.id, message.message_id_header.as_deref())
-                    == Some(false)
+                    .unwrap_or(*index == 0)
             })
-            .map(|message| message.id.clone())
+            .map(|(_, message)| message.id.clone())
             .collect();
         self.thread_messages = detail.messages;
         self.thread_attachments = detail.attachments;
