@@ -14,10 +14,13 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 /// finished is replaced. With the address the user typed, Microsoft goes
 /// straight to that account instead of showing its account picker, as on
 /// the desktop.
-Future<MicrosoftSignIn> microsoftSignInStart({String? emailHint}) => RustLib
-    .instance
-    .api
-    .crateApiMicrosoftMicrosoftSignInStart(emailHint: emailHint);
+Future<MicrosoftSignIn> microsoftSignInStart({
+  String? emailHint,
+  required bool includeContacts,
+}) => RustLib.instance.api.crateApiMicrosoftMicrosoftSignInStart(
+  emailHint: emailHint,
+  includeContacts: includeContacts,
+);
 
 /// Call only after the user chooses to grant read access to personal contacts.
 /// Complete through microsoftSignInFinish, which updates the original account.

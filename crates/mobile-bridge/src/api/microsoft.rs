@@ -58,8 +58,11 @@ pub struct AddedAccount {
 /// finished is replaced. With the address the user typed, Microsoft goes
 /// straight to that account instead of showing its account picker, as on
 /// the desktop.
-pub fn microsoft_sign_in_start(email_hint: Option<String>) -> Result<MicrosoftSignIn, String> {
-    start_sign_in(email_hint, None)
+pub fn microsoft_sign_in_start(
+    email_hint: Option<String>,
+    include_contacts: bool,
+) -> Result<MicrosoftSignIn, String> {
+    start_sign_in(email_hint, None, include_contacts)
 }
 
 /// Call only after the user chooses to grant read access to personal contacts.
@@ -82,12 +85,17 @@ pub fn microsoft_contacts_reconnect_start(
             |row| row.get(0),
         )
         .map_err(|_| "contacts_unsupported".to_owned())?;
-    start_sign_in(Some(email.clone()), Some(Reconnect { account_id, email }))
+    start_sign_in(
+        Some(email.clone()),
+        Some(Reconnect { account_id, email }),
+        true,
+    )
 }
 
 fn start_sign_in(
     email_hint: Option<String>,
     reconnect: Option<Reconnect>,
+    include_contacts: bool,
 ) -> Result<MicrosoftSignIn, String> {
     let provider = GenericOAuthProvider::microsoft_graph_mobile();
     let mut request = provider.authorization_request();
@@ -100,8 +108,10 @@ fn start_sign_in(
             .extra_auth_params
             .push(("login_hint".to_owned(), email));
     }
-    if reconnect.is_some() {
+    if include_contacts {
         request.scopes.push("Contacts.Read".into());
+    }
+    if reconnect.is_some() {
         request
             .extra_auth_params
             .push(("prompt".into(), "consent".into()));
@@ -189,7 +199,9 @@ pub fn microsoft_sign_in_finish(callback_url: String) -> Result<AddedAccount, St
             oauth_provider: Some(PROVIDER_ID.to_owned()),
             oauth_client_id: Some(authorization.client_id),
             oauth_client_secret: None,
-            oauth_extra_scopes: None,
+            oauth_extra_scopes: exchange
+                .contacts_read_granted
+                .then(|| "Contacts.Read".to_string()),
             imap_host: None,
             imap_port: None,
             imap_security: None,
@@ -300,14 +312,15 @@ mod tests {
 
     #[test]
     fn the_start_url_targets_microsoft_with_the_phone_redirect_and_pkce() {
-        let start = microsoft_sign_in_start(Some("jo@contoso.com".to_owned())).expect("start");
+        let start =
+            microsoft_sign_in_start(Some("jo@contoso.com".to_owned()), true).expect("start");
         assert_eq!(start.callback_scheme, MICROSOFT_CALLBACK_SCHEME);
         let url = url::Url::parse(&start.auth_url).expect("url");
         assert_eq!(url.host_str(), Some("login.microsoftonline.com"));
         let pairs: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
         let expected =
             "Mail.ReadWrite Mail.Send MailboxSettings.Read offline_access openid profile User.Read";
-        assert_eq!(pairs.get("scope").map(String::as_str), Some(expected));
+        assert_eq!(pairs["scope"], format!("{expected} Contacts.Read"));
         let provider = GenericOAuthProvider::microsoft_graph_mobile();
         assert_eq!(provider.token_request().scope.as_deref(), Some(expected));
         assert_eq!(
@@ -329,6 +342,17 @@ mod tests {
     }
 
     #[test]
+    fn disabled_contacts_keep_the_mail_only_scopes() {
+        let start = microsoft_sign_in_start(None, false).unwrap();
+        let url = url::Url::parse(&start.auth_url).unwrap();
+        let base = GenericOAuthProvider::microsoft_graph_mobile().authorization_request();
+        assert_eq!(
+            url.query_pairs().find(|(key, _)| key == "scope").unwrap().1,
+            base.scopes.join(" ")
+        );
+    }
+
+    #[test]
     fn contact_consent_only_adds_read_permission() {
         let email = "reader@example.test".to_owned();
         let start = start_sign_in(
@@ -337,6 +361,7 @@ mod tests {
                 account_id: "first".into(),
                 email,
             }),
+            true,
         )
         .expect("start");
         let url = url::Url::parse(&start.auth_url).expect("url");

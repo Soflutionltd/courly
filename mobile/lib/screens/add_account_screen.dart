@@ -1,3 +1,4 @@
+import 'package:courly_mobile/mail_preferences.dart';
 import 'package:courly_mobile/screens/password_account_screen.dart';
 import 'package:courly_mobile/src/rust/api/accounts.dart';
 import 'package:courly_mobile/src/rust/api/microsoft.dart';
@@ -137,7 +138,10 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
   /// Microsoft's own sign-in page in Apple's authentication session, aimed
   /// at the typed address. Cancelling there leaves this screen as it was.
   Future<void> _signInWithMicrosoft(String email) async {
-    final start = await microsoftSignInStart(emailHint: email);
+    final start = await microsoftSignInStart(
+      emailHint: email,
+      includeContacts: mailPreferences.microsoftContacts,
+    );
     final String callback;
     try {
       callback = await FlutterWebAuth2.authenticate(

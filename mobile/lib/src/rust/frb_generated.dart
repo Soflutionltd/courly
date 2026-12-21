@@ -174,6 +174,7 @@ abstract class RustLibApi extends BaseApi {
 
   Future<MicrosoftSignIn> crateApiMicrosoftMicrosoftSignInStart({
     String? emailHint,
+    required bool includeContacts,
   });
 
   Future<DatabaseReport> crateApiDatabaseOpenCourlyDatabase({
@@ -833,12 +834,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<MicrosoftSignIn> crateApiMicrosoftMicrosoftSignInStart({
     String? emailHint,
+    required bool includeContacts,
   }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_opt_String(emailHint, serializer);
+          sse_encode_bool(includeContacts, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -851,7 +854,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_String,
         ),
         constMeta: kCrateApiMicrosoftMicrosoftSignInStartConstMeta,
-        argValues: [emailHint],
+        argValues: [emailHint, includeContacts],
         apiImpl: this,
       ),
     );
@@ -860,7 +863,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiMicrosoftMicrosoftSignInStartConstMeta =>
       const TaskConstMeta(
         debugName: "microsoft_sign_in_start",
-        argNames: ["emailHint"],
+        argNames: ["emailHint", "includeContacts"],
       );
 
   @override

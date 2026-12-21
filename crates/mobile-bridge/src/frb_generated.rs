@@ -658,10 +658,14 @@ fn wire__crate__api__microsoft__microsoft_sign_in_start_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_email_hint = <Option<String>>::sse_decode(&mut deserializer);
+            let api_include_contacts = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
-                    let output_ok = crate::api::microsoft::microsoft_sign_in_start(api_email_hint)?;
+                    let output_ok = crate::api::microsoft::microsoft_sign_in_start(
+                        api_email_hint,
+                        api_include_contacts,
+                    )?;
                     std::result::Result::Ok(output_ok)
                 })())
             }

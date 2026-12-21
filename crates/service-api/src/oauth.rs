@@ -87,6 +87,9 @@ pub struct OauthExchangeCodeAck {
     /// names it, no token is returned and nothing was persisted.
     #[serde(default)]
     pub wrong_identity: bool,
+    /// Confirmed by the Microsoft token response, never inferred from the request.
+    #[serde(default)]
+    pub contacts_read_granted: bool,
 }
 
 #[cfg(test)]
@@ -145,6 +148,7 @@ mod tests {
             refresh_token: Some(RedactedString::new("rt")),
             token_expires_at: Some(1234567890),
             wrong_identity: false,
+            contacts_read_granted: true,
         };
         let json = serde_json::to_value(&ack).expect("serialize");
         let recovered: OauthExchangeCodeAck = serde_json::from_value(json).expect("deserialize");
@@ -160,6 +164,7 @@ mod tests {
             refresh_token: None,
             token_expires_at: None,
             wrong_identity: false,
+            contacts_read_granted: false,
         };
         let json = serde_json::to_value(&ack).expect("serialize");
         let object = json.as_object().expect("object");
@@ -177,6 +182,7 @@ mod tests {
             refresh_token: Some(RedactedString::new("supersecret-refresh-token")),
             token_expires_at: Some(1234567890),
             wrong_identity: false,
+            contacts_read_granted: false,
         };
         let formatted = format!("{ack:?}");
         assert!(

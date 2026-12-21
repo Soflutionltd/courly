@@ -48,9 +48,9 @@ pub(crate) async fn handle_exchange_code(
     params: Box<OauthExchangeCodeParams>,
 ) -> Result<Value, ServiceError> {
     let p = *params;
-    let contacts = p.provider_id == "microsoft_graph"
-        && p.reauth_account_id.is_some()
-        && p.scopes.iter().any(|scope| scope == "Contacts.Read");
+    let requested_contacts =
+        p.provider_id == "microsoft_graph" && p.scopes.iter().any(|scope| scope == "Contacts.Read");
+    let contacts = requested_contacts && p.reauth_account_id.is_some();
     if contacts && p.expected_email.is_none() {
         return Err(ServiceError::Internal("contacts_identity_required".into()));
     }
@@ -91,8 +91,8 @@ pub(crate) async fn handle_exchange_code(
         .await
         .map_err(ServiceError::Internal)?;
 
-    if contacts
-        && !bundle
+    let contacts_read_granted = requested_contacts
+        && bundle
             .tokens
             .scope
             .as_deref()
@@ -101,8 +101,8 @@ pub(crate) async fn handle_exchange_code(
             .any(|scope| {
                 scope.eq_ignore_ascii_case("Contacts.Read")
                     || scope.eq_ignore_ascii_case("https://graph.microsoft.com/Contacts.Read")
-            })
-    {
+            });
+    if contacts && !contacts_read_granted {
         return Err(ServiceError::Internal("contacts_reconnect_required".into()));
     }
     let email = bundle.user_info.email.clone();
@@ -129,6 +129,7 @@ pub(crate) async fn handle_exchange_code(
             refresh_token: None,
             token_expires_at: None,
             wrong_identity: true,
+            contacts_read_granted: false,
         })
         .map_err(|e| ServiceError::Internal(e.to_string()));
     }
@@ -260,6 +261,7 @@ pub(crate) async fn handle_exchange_code(
             refresh_token: None,
             token_expires_at: None,
             wrong_identity: false,
+            contacts_read_granted,
         })
         .map_err(|e| ServiceError::Internal(e.to_string()));
     }
@@ -274,6 +276,7 @@ pub(crate) async fn handle_exchange_code(
         refresh_token: bundle.tokens.refresh_token.map(RedactedString::new),
         token_expires_at: Some(token_expires_at),
         wrong_identity: false,
+        contacts_read_granted,
     })
     .map_err(|e| ServiceError::Internal(e.to_string()))
 }
