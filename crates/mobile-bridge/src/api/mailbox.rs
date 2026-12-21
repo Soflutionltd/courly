@@ -128,6 +128,7 @@ pub struct FolderUnread {
 
 /// One conversation as a folder's list shows it.
 pub struct ThreadSummary {
+    pub is_replied: bool,
     pub matched_message_id: Option<String>,
     pub id: String,
     pub account_id: String,
@@ -294,6 +295,7 @@ pub fn search_mail(
             rusqlite::params![account_id, pattern, limit, address, short, word, term],
             |row| {
                 Ok(ThreadSummary {
+                    is_replied: false,
                     matched_message_id: row.get(9)?,
                     sender_address: row.get(10)?,
                     id: row.get(0)?,
@@ -412,6 +414,7 @@ fn indexed_search(
             Ok(ThreadSummary {
                 id: hit.thread_id,
                 account_id: hit.account_id,
+                is_replied: false,
                 matched_message_id: hit.match_message_id,
                 sender_address,
                 sender,
@@ -447,7 +450,29 @@ pub fn folder_threads(
         MailFolder::AllMail => get_threads_scoped(&reader, &scope, None, limit, Some(0))?,
         _ => get_threads_scoped(&reader, &scope, Some(folder.id()), limit, Some(0))?,
     };
-    Ok(summaries(threads))
+    let mut rows = summaries(threads);
+    if folder == MailFolder::Inbox {
+        // Only a reply to the displayed message counts, not one to an older card.
+        let mut replied = conn
+            .prepare(
+                "SELECT m.is_replied OR EXISTS(
+                SELECT 1 FROM messages r JOIN message_folders f
+                ON f.account_id=r.account_id AND f.message_id=r.id AND f.folder_id='SENT'
+                WHERE r.account_id=m.account_id AND r.thread_id=m.thread_id
+                AND r.date>=m.date AND r.id<>m.id
+                AND trim(r.in_reply_to_header,' <>')=nullif(trim(m.message_id_header,' <>'),'')
+            ) FROM messages m WHERE m.account_id=?1 AND m.id=?2",
+            )
+            .map_err(|error| error.to_string())?;
+        for row in &mut rows {
+            if let Some(id) = &row.matched_message_id {
+                row.is_replied = replied
+                    .query_row((&row.account_id, id), |record| record.get(0))
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+    }
+    Ok(rows)
 }
 
 pub fn account_folder_threads(
@@ -484,6 +509,7 @@ fn summaries(threads: Vec<DbThread>) -> Vec<ThreadSummary> {
                 .filter(|name| !name.trim().is_empty())
                 .or(thread.from_address)
                 .unwrap_or_default(),
+            is_replied: false,
             matched_message_id: thread.folder_message_id,
             id: thread.id,
             account_id: thread.account_id,
@@ -670,12 +696,15 @@ mod tests {
             ('a','two','t','peer@example.org','Received',2),
             ('a','three','t','me@example.org','Sent',3);
             INSERT INTO message_folders(account_id,message_id,folder_id) VALUES
-            ('a','one','INBOX'),('a','two','INBOX'),('a','three','SENT');").unwrap();
+            ('a','one','INBOX'),('a','two','INBOX'),('a','three','SENT');
+            UPDATE messages SET message_id_header='<two@example.org>' WHERE id='two';
+            UPDATE messages SET in_reply_to_header='two@example.org' WHERE id='three';").unwrap();
         for account in [Some("a".to_string()), None] {
             let inbox =
                 folder_threads(path.clone(), account.clone(), MailFolder::Inbox, 10).unwrap();
             assert_eq!(inbox.len(), 1);
             assert_eq!(inbox[0].matched_message_id.as_deref(), Some("two"));
+            assert!(inbox[0].is_replied);
             assert_eq!(inbox[0].snippet, "Received");
             assert_eq!(inbox[0].date_ms, Some(2));
             let sent = folder_threads(path.clone(), account, MailFolder::Sent, 10).unwrap();
@@ -685,6 +714,7 @@ mod tests {
             ('a','four','t','peer@example.org','Later',4);
             INSERT INTO message_folders(account_id,message_id,folder_id) VALUES ('a','four','INBOX');").unwrap();
         let inbox = folder_threads(path.clone(), None, MailFolder::Inbox, 10).unwrap();
+        assert!(!inbox[0].is_replied);
         assert_eq!(inbox[0].matched_message_id.as_deref(), Some("four"));
         let sent = folder_threads(path, None, MailFolder::Sent, 10).unwrap();
         assert_eq!(sent[0].matched_message_id.as_deref(), Some("three"));

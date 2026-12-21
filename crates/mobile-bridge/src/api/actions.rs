@@ -13,6 +13,40 @@ fn run_on_thread(
     thread_id: String,
     operation: WireMailOperation,
 ) -> Result<(), String> {
+    run_action(account_id, thread_id, operation, None)
+}
+
+pub enum MessageAction {
+    Unread,
+    Flag,
+    Unflag,
+    Trash,
+}
+
+pub fn act_on_message(
+    account_id: String,
+    thread_id: String,
+    message_id: String,
+    action: MessageAction,
+) -> Result<(), String> {
+    if message_id.is_empty() {
+        return Err("missing message id".into());
+    }
+    let operation = match action {
+        MessageAction::Unread => WireMailOperation::SetRead { to: false },
+        MessageAction::Flag => WireMailOperation::SetStarred { to: true },
+        MessageAction::Unflag => WireMailOperation::SetStarred { to: false },
+        MessageAction::Trash => WireMailOperation::Trash,
+    };
+    run_action(account_id, thread_id, operation, Some(vec![message_id]))
+}
+
+fn run_action(
+    account_id: String,
+    thread_id: String,
+    operation: WireMailOperation,
+    message_ids: Option<Vec<String>>,
+) -> Result<(), String> {
     let plan = ActionWirePlan {
         plan_id: PlanId::new_v7(),
         operations: vec![ActionWireOperation {
@@ -20,8 +54,7 @@ fn run_on_thread(
             account_id,
             thread_id,
             operation,
-            // The phone acts on whole conversations.
-            message_ids: None,
+            message_ids,
         }],
     };
     let ack: ActionPlanAck = super::engine::call(RequestParams::ActionExecutePlan { plan })?;

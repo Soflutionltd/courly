@@ -95,6 +95,7 @@ class _Mailbox extends Fake implements RustLibApi {
     sender: 'Camille',
     isRead: true,
     hasAttachments: false,
+    isReplied: false,
     isPinned: false,
   );
 }

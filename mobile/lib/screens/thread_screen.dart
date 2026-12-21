@@ -1,3 +1,4 @@
+import 'package:courly_mobile/mail_preferences.dart';
 import 'package:courly_mobile/screens/compose_screen.dart';
 import 'package:courly_mobile/src/rust/api/actions.dart';
 import 'package:courly_mobile/src/rust/api/compose.dart';
@@ -66,7 +67,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
         dataDir: widget.dataDir,
         accountId: widget.accountId,
         threadId: widget.threadId,
-        loadRemoteImages: _loadRemoteImages,
+        loadRemoteImages:
+            _loadRemoteImages || !mailPreferences.blockRemoteImages,
       );
       if (!mounted) return;
       setState(() {
@@ -125,10 +127,86 @@ class _ThreadScreenState extends State<ThreadScreen> {
     return thread.messages.lastOrNull;
   }
 
-  Future<void> _reply(ComposeMode mode) async {
+  bool _acting = false;
+
+  Widget _messageMenu(MessageView message) {
+    final fr = View.of(context).platformDispatcher.locale.languageCode == 'fr';
+    final labels = <Object, String>{
+      MessageAction.unread: fr ? 'Marquer comme non lu' : 'Mark as unread',
+      if (message.isStarred)
+        MessageAction.unflag: fr ? 'Retirer le drapeau' : 'Unflag'
+      else
+        MessageAction.flag: fr ? 'Ajouter un drapeau' : 'Flag',
+      ComposeMode.reply: fr ? 'Répondre' : 'Reply',
+      ComposeMode.replyAll: fr ? 'Répondre à tous' : 'Reply all',
+      ComposeMode.forward: fr ? 'Transférer' : 'Forward',
+      ComposeMode.new_: fr
+          ? 'Transférer en pièce jointe'
+          : 'Forward as attachment',
+      if (widget.canFile)
+        MessageAction.trash: fr
+            ? 'Mettre ce mail à la corbeille'
+            : 'Move this message to Trash',
+    };
+    return PopupMenuButton<Object>(
+      icon: const Icon(LucideIcons.ellipsis, size: 18),
+      tooltip: fr ? 'Actions du message' : 'Message actions',
+      enabled: !_acting,
+      itemBuilder: (_) => [
+        for (final entry in labels.entries)
+          PopupMenuItem(
+            value: entry.key,
+            child: Text(
+              entry.value,
+              style: entry.key == MessageAction.trash
+                  ? TextStyle(color: Theme.of(context).colorScheme.error)
+                  : null,
+            ),
+          ),
+      ],
+      onSelected: (action) async {
+        if (action is ComposeMode) {
+          await _reply(action, message);
+          return;
+        }
+        if (_acting) return;
+        setState(() => _acting = true);
+        try {
+          await actOnMessage(
+            accountId: widget.accountId,
+            threadId: widget.threadId,
+            messageId: message.id,
+            action: action as MessageAction,
+          );
+          if (!mounted) return;
+          if (action == MessageAction.unread || action == MessageAction.trash) {
+            Navigator.of(context).pop();
+          } else {
+            await _load();
+          }
+        } catch (error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  fr
+                      ? 'Action impossible. Réessayez.'
+                      : 'Action failed. Try again.',
+                ),
+              ),
+            );
+          }
+        } finally {
+          if (mounted) setState(() => _acting = false);
+        }
+      },
+    );
+  }
+
+  Future<void> _reply(ComposeMode mode, [MessageView? selected]) async {
     final thread = _thread;
     if (thread == null) return;
-    final target = _target(thread);
+    final target = selected ?? _target(thread);
     if (target == null) return;
     final sent = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -138,10 +216,13 @@ class _ThreadScreenState extends State<ThreadScreen> {
           mode: mode,
           accountId: widget.accountId,
           historyAttachments: _filesByMessage,
-          history: thread.messages.sublist(
-            0,
-            thread.messages.indexOf(target) + 1,
-          ),
+          forwardAsAttachment: mode == ComposeMode.new_,
+          forwardSubject: thread.subject,
+          history: mode == ComposeMode.forward
+              ? [target]
+              : mode == ComposeMode.new_
+              ? const []
+              : thread.messages.sublist(0, thread.messages.indexOf(target) + 1),
           replySource: ReplySource(
             accountId: widget.accountId,
             threadId: widget.threadId,
@@ -256,7 +337,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
           child: SearchHighlight(
             thread.subject.isEmpty ? '(sans objet)' : thread.subject,
             terms: widget.searchTerms,
-            style: theme.textTheme.titleLarge,
+            style: theme.textTheme.titleMedium,
           ),
         ),
         if (thread.remoteImagesBlocked)
@@ -266,6 +347,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
             accountId: widget.accountId,
             key: ValueKey('${message.id}-$_loadRemoteImages'),
             message: message,
+            actions: _messageMenu(message),
             attachments: _filesByMessage[message.id] ?? const [],
             terms: widget.searchTerms,
             open: message.id == targetId || _opened.contains(message.id),

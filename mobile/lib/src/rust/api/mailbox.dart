@@ -181,6 +181,7 @@ enum MailFolder {
 
 /// One conversation as a folder's list shows it.
 class ThreadSummary {
+  final bool isReplied;
   final String? matchedMessageId;
   final String id;
   final String accountId;
@@ -198,6 +199,7 @@ class ThreadSummary {
   final bool isPinned;
 
   const ThreadSummary({
+    required this.isReplied,
     this.matchedMessageId,
     required this.id,
     required this.accountId,
@@ -213,6 +215,7 @@ class ThreadSummary {
 
   @override
   int get hashCode =>
+      isReplied.hashCode ^
       matchedMessageId.hashCode ^
       id.hashCode ^
       accountId.hashCode ^
@@ -230,6 +233,7 @@ class ThreadSummary {
       identical(this, other) ||
       other is ThreadSummary &&
           runtimeType == other.runtimeType &&
+          isReplied == other.isReplied &&
           matchedMessageId == other.matchedMessageId &&
           id == other.id &&
           accountId == other.accountId &&

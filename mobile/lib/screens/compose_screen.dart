@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:ui' show ImageFilter;
 import 'dart:typed_data';
 
@@ -31,6 +32,8 @@ class ComposeScreen extends StatefulWidget {
     required this.mode,
     required this.accountId,
     this.replySource,
+    this.forwardAsAttachment = false,
+    this.forwardSubject = '',
     this.history = const [],
     this.historyAttachments = const {},
   });
@@ -39,6 +42,8 @@ class ComposeScreen extends StatefulWidget {
   final ComposeMode mode;
   final String accountId;
   final ReplySource? replySource;
+  final bool forwardAsAttachment;
+  final String forwardSubject;
   final List<MessageView> history;
   final Map<String, List<AttachmentView>> historyAttachments;
 
@@ -220,7 +225,10 @@ class _ComposeScreenState extends State<ComposeScreen> {
           fieldKey: Key('$key-field'),
           french: _fr,
           controller: field,
-          autofocus: primary && widget.mode == ComposeMode.new_,
+          autofocus:
+              primary &&
+              (widget.mode == ComposeMode.new_ ||
+                  widget.mode == ComposeMode.forward),
         ),
       ),
     );
@@ -301,6 +309,64 @@ class _ComposeScreenState extends State<ComposeScreen> {
     super.dispose();
   }
 
+  Future<List<LocalAttachment>> _forwardFiles() async {
+    if (widget.forwardAsAttachment) {
+      final source = widget.replySource!;
+      return [
+        await originalMessageFile(
+          dataDir: widget.dataDir,
+          accountId: source.accountId,
+          messageId: source.messageId,
+        ),
+      ];
+    }
+    if (widget.mode != ComposeMode.forward) return const [];
+    final source = widget.replySource!;
+    final files = <LocalAttachment>[];
+    var remaining = 20 * 1024 * 1024;
+    for (final file
+        in widget.historyAttachments[source.messageId] ??
+            const <AttachmentView>[]) {
+      if (!mounted) break;
+      final path = await fetchAttachment(
+        accountId: source.accountId,
+        messageId: source.messageId,
+        attachmentId: file.id,
+      );
+      if (!RegExp(r'^attachment_fetch_tmp/[a-zA-Z0-9_-]+$').hasMatch(path)) {
+        throw const FormatException('Invalid attachment path');
+      }
+      final original = File('${widget.dataDir}/$path');
+      try {
+        remaining -= await original.length();
+        if (remaining < 0) {
+          throw Exception(
+            _text(
+              'Attachments exceed 20 MB',
+              'Les pièces jointes dépassent 20 Mo',
+            ),
+          );
+        }
+        files.add(
+          LocalAttachment(
+            filename: file.filename.trim().isEmpty
+                ? 'attachment'
+                : file.filename.replaceAll(RegExp(r'[/\\"\x00-\x1f\x7f]'), '_'),
+            mime:
+                RegExp(r'^[a-zA-Z0-9.+_-]+/[a-zA-Z0-9.+_-]+$')
+                    .hasMatch(file.mimeType.split(';').first.trim())
+                ? file.mimeType.split(';').first.trim()
+                : 'application/octet-stream',
+            bytes: await original.readAsBytes(),
+          ),
+        );
+      } finally {
+        await original.delete();
+      }
+    }
+    return files;
+  }
+
   Future<void> _load() async {
     try {
       final draft = await composeDraft(
@@ -309,12 +375,20 @@ class _ComposeScreenState extends State<ComposeScreen> {
         accountId: widget.accountId,
         replySource: widget.replySource,
       );
+      final files = await _forwardFiles();
       if (!mounted) return;
       setState(() {
+        _files.addAll(files);
         _draft = draft;
         _to.text = draft.to.join(', ');
         _cc.text = draft.cc.join(', ');
-        _subject.text = draft.subject;
+        final subject = widget.forwardAsAttachment
+            ? widget.forwardSubject
+            : draft.subject;
+        _subject.text =
+            widget.forwardAsAttachment || widget.mode == ComposeMode.forward
+            ? '${_text("Fwd:", "TR :")} $subject'
+            : subject;
         _showCopies = draft.cc.isNotEmpty;
       });
       _lastRecipients = (_to.text, _hasCopies);
@@ -477,7 +551,8 @@ class _ComposeScreenState extends State<ComposeScreen> {
   bool get _dirty =>
       _files.isNotEmpty ||
       _body.text.trim().isNotEmpty ||
-      (widget.mode == ComposeMode.new_ &&
+      ((widget.mode == ComposeMode.new_ ||
+              widget.mode == ComposeMode.forward) &&
           [
             _to,
             _cc,
@@ -604,6 +679,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
 
   String get _title => switch (widget.mode) {
     ComposeMode.new_ => _text('New message', 'Nouveau message'),
+    ComposeMode.forward => _text('Forward', 'Transférer'),
     ComposeMode.reply => _text('Reply', 'Répondre'),
     ComposeMode.replyAll => _text('Reply all', 'Répondre à tous'),
   };
@@ -754,7 +830,20 @@ class _ComposeScreenState extends State<ComposeScreen> {
               ],
             ),
           ),
-        if (widget.history.isNotEmpty) ...[
+        if (widget.mode == ComposeMode.forward) ...[
+          ..._editor(),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              _text(
+                'Forwarded content, including quoted messages',
+                'Contenu transféré, y compris les messages cités',
+              ),
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+          ),
+          _HtmlPreview(html: draft.quotePreviewHtml),
+        ] else if (widget.history.isNotEmpty) ...[
           const SizedBox(height: 12),
           MessageCardFrame(
             open: true,
@@ -788,7 +877,9 @@ class _ComposeScreenState extends State<ComposeScreen> {
       child: TextField(
         key: const Key('body-field'),
         controller: _body,
-        autofocus: widget.mode != ComposeMode.new_,
+        autofocus:
+            widget.mode != ComposeMode.new_ &&
+            widget.mode != ComposeMode.forward,
         minLines: 2,
         maxLines: null,
         keyboardType: TextInputType.multiline,

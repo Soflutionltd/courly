@@ -142,6 +142,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MailboxContact dco_decode_mailbox_contact(dynamic raw);
 
   @protected
+  MessageAction dco_decode_message_action(dynamic raw);
+
+  @protected
   MessageView dco_decode_message_view(dynamic raw);
 
   @protected
@@ -331,6 +334,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MailboxContact sse_decode_mailbox_contact(SseDeserializer deserializer);
+
+  @protected
+  MessageAction sse_decode_message_action(SseDeserializer deserializer);
 
   @protected
   MessageView sse_decode_message_view(SseDeserializer deserializer);
@@ -578,6 +584,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     MailboxContact self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_message_action(MessageAction self, SseSerializer serializer);
 
   @protected
   void sse_encode_message_view(MessageView self, SseSerializer serializer);

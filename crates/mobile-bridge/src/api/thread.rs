@@ -14,7 +14,7 @@ use base64::Engine as _;
 use common::html_sanitizer::{RemoteImagePolicy, sanitize_html_body_with_image_policy};
 use db::db::ReadConn;
 use db::db::queries_extra::{get_thread_detail, query_inline_cid_hashes};
-use rusqlite::OptionalExtension;
+
 use service_api::{MarkChatReadAck, RequestParams};
 
 /// One conversation as the reading screen shows it.
@@ -38,6 +38,7 @@ pub struct MessageView {
     pub recipients: Vec<String>,
     pub date_ms: i64,
     pub is_read: bool,
+    pub is_starred: bool,
     pub is_own_message: bool,
     /// A one-line preview for the collapsed form of the message.
     pub preview: String,
@@ -90,22 +91,7 @@ pub(crate) fn open_read_only(path: &Path) -> Result<rusqlite::Connection, String
     .map_err(|e| format!("open {}: {e}", path.display()))
 }
 
-/// The user's "block remote images" setting; blocked unless they turned
-/// it off, as on the desktop.
-fn remote_images_blocked_by_setting(conn: &rusqlite::Connection) -> Result<bool, String> {
-    let value: Option<String> = conn
-        .query_row(
-            "SELECT value FROM settings WHERE key = 'block_remote_images'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|e| format!("read block_remote_images: {e}"))?;
-    Ok(value.as_deref() != Some("false"))
-}
-
-/// Open one conversation for reading. `load_remote_images` overrides the
-/// blocking setting for this conversation only.
+/// The phone resolves its privacy setting and any per-conversation override.
 pub fn thread_detail(
     data_dir: String,
     account_id: String,
@@ -126,7 +112,7 @@ pub fn thread_detail(
         rtsk::inline_image_store::InlineImageStoreReadState::get_batch_sync(&images, &cid_hashes)?
     };
 
-    let allow_remote = load_remote_images || !remote_images_blocked_by_setting(&conn)?;
+    let allow_remote = load_remote_images;
     let policy = if allow_remote {
         RemoteImagePolicy::AllowRemote
     } else {
@@ -175,6 +161,7 @@ pub fn thread_detail(
                 recipients,
                 date_ms: message.date,
                 is_read: message.is_read,
+                is_starred: message.is_starred,
                 is_own_message: message.is_own_message,
                 preview: message.collapsed_summary.unwrap_or_default(),
                 html: html_document(&body, content_security_policy(allow_remote)),
@@ -272,7 +259,7 @@ pub(crate) fn html_document(body: &str, csp: &str) -> String {
 <style>html,body{{margin:0;padding:0;background:#fff;color:#1f1f1f;\
 font:15px -apple-system,system-ui,sans-serif;-webkit-text-size-adjust:100%;}}\
 body{{padding:4px 16px 16px;overflow-wrap:break-word;}}\
-img{{max-width:100%;height:auto;}}table{{max-width:100%;}}</style></head>\
+img{{max-width:100%;height:auto!important;}}table{{max-width:100%!important;}}</style></head>\
 <body>{body}</body></html>"
     )
 }

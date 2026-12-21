@@ -968,6 +968,23 @@ class _ThreadRow extends StatelessWidget {
                                 ),
                               ),
                             ),
+                            if (thread.isReplied)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: Icon(
+                                  LucideIcons.reply,
+                                  size: 14,
+                                  color: scheme.onSurfaceVariant,
+                                  semanticLabel:
+                                      View.of(context)
+                                              .platformDispatcher
+                                              .locale
+                                              .languageCode ==
+                                          'fr'
+                                      ? 'Répondu'
+                                      : 'Replied',
+                                ),
+                              ),
                             if (thread.isPinned)
                               Padding(
                                 padding: const EdgeInsets.only(right: 6),

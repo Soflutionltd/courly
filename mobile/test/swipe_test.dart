@@ -37,6 +37,7 @@ class _SwipeMailbox extends Fake implements RustLibApi {
         subject: 'Budget',
         sender: 'Camille',
         snippet: 'June',
+        isReplied: false,
         isPinned: pinned,
         isRead: true,
         hasAttachments: false,
@@ -90,6 +91,7 @@ class _GroupedMailbox extends _SwipeMailbox {
           subject: 'Note $offset',
           sender: 'Camille Martin',
           snippet: 'Notes',
+          isReplied: offset == 1,
           isPinned: offset == 2,
           dateMs: DateTime(
             now.year,
@@ -118,6 +120,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('CM'), findsNWidgets(3));
+    expect(find.bySemanticsLabel(RegExp('Replied')), findsOneWidget);
     final headings = [
       find.byKey(const Key('toggle-pinned')),
       find.text('Today'),

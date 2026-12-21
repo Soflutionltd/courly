@@ -7,7 +7,19 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `run_on_thread`
+// These functions are ignored because they are not marked as `pub`: `run_action`, `run_on_thread`
+
+Future<void> actOnMessage({
+  required String accountId,
+  required String threadId,
+  required String messageId,
+  required MessageAction action,
+}) => RustLib.instance.api.crateApiActionsActOnMessage(
+  accountId: accountId,
+  threadId: threadId,
+  messageId: messageId,
+  action: action,
+);
 
 /// Move the conversation out of the inbox into the archive.
 Future<void> archiveThread({
@@ -53,3 +65,5 @@ Future<void> setThreadPinned({
   threadId: threadId,
   pinned: pinned,
 );
+
+enum MessageAction { unread, flag, unflag, trash }

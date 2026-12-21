@@ -29,6 +29,7 @@ pub enum ComposeMode {
     New,
     Reply,
     ReplyAll,
+    Forward,
 }
 
 /// The original a reply is written on.
@@ -352,19 +353,25 @@ pub fn compose_draft(
                 quote_preview_html: String::new(),
             });
         }
-        ComposeMode::Reply => false,
+        ComposeMode::Reply | ComposeMode::Forward => false,
         ComposeMode::ReplyAll => true,
     };
     let source = reply_source.ok_or("a reply needs the message it answers")?;
     let original = load_original(dir, &source.account_id, &source)?;
-    let (to, cc) = reply_recipients(&original.message, &original.own_emails, reply_all);
+    let subject = original.message.subject.as_deref().unwrap_or_default();
+    let (to, cc, subject) = if matches!(mode, ComposeMode::Forward) {
+        (Vec::new(), Vec::new(), subject.to_owned())
+    } else {
+        let (to, cc) = reply_recipients(&original.message, &original.own_emails, reply_all);
+        (to, cc, reply_subject(subject))
+    };
     let images: HashMap<String, Vec<u8>> = original.quote.images.into_iter().collect();
     Ok(ComposeDraft {
         account_id,
         from_email,
         to,
         cc,
-        subject: reply_subject(original.message.subject.as_deref().unwrap_or_default()),
+        subject,
         quote_preview_html: super::thread::html_document(
             &embed_inline_images(&original.quote.html, &images),
             "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:",
@@ -747,19 +754,24 @@ pub fn send_mail(data_dir: String, mail: OutgoingMail) -> Result<(), String> {
             body_text.push_str("\n\n");
             body_text.push_str(&original.quote.text);
             images.extend(original.quote.images);
-            (
-                if same_account {
-                    SendIntent::Reply
-                } else {
-                    SendIntent::New
-                },
-                original
-                    .message
-                    .message_id_header
-                    .or_else(|| same_account.then_some(original.message.id)),
-                same_account.then_some(source.thread_id),
-                same_account.then_some(source.message_id),
-            )
+            if matches!(mail.mode, ComposeMode::Forward) {
+                // Already assembled with the selected files. Avoid provider re-quoting.
+                (SendIntent::New, None, None, None)
+            } else {
+                (
+                    if same_account {
+                        SendIntent::Reply
+                    } else {
+                        SendIntent::New
+                    },
+                    original
+                        .message
+                        .message_id_header
+                        .or_else(|| same_account.then_some(original.message.id)),
+                    same_account.then_some(source.thread_id),
+                    same_account.then_some(source.message_id),
+                )
+            }
         }
     };
 
@@ -800,6 +812,57 @@ pub fn send_mail(data_dir: String, mail: OutgoingMail) -> Result<(), String> {
         return Err("the engine refused the mail".to_owned());
     }
     Ok(())
+}
+
+pub fn original_message_file(
+    data_dir: String,
+    account_id: String,
+    message_id: String,
+) -> Result<LocalAttachment, String> {
+    let ack: service_api::MessageSourceAck = super::engine::call(RequestParams::MessageSource {
+        params: service_api::MessageSourceParams {
+            account_id,
+            message_id,
+        },
+    })?;
+    let bytes = read_forward_file(Path::new(&data_dir), &ack.relative_path, ack.size_bytes)?;
+    Ok(LocalAttachment {
+        filename: "message.eml".into(),
+        mime: "message/rfc822".into(),
+        bytes,
+    })
+}
+
+fn read_forward_file(dir: &Path, relative: &str, size: u64) -> Result<Vec<u8>, String> {
+    let path = Path::new(relative);
+    if size == 0
+        || size > 20 * 1024 * 1024
+        || path.parent() != Some(Path::new("attachment_fetch_tmp"))
+    {
+        return Err("invalid or oversized message".into());
+    }
+    let bytes = std::fs::read(dir.join(path));
+    std::fs::remove_file(dir.join(path)).map_err(|error| error.to_string())?;
+    let bytes = bytes.map_err(|error| error.to_string())?;
+    if bytes.len() as u64 != size {
+        return Err("incomplete message".into());
+    }
+    Ok(bytes)
+}
+
+#[test]
+fn forward_file_preserves_original_octets_and_rejects_bad_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let relative = "attachment_fetch_tmp/test-mail";
+    std::fs::create_dir(dir.path().join("attachment_fetch_tmp")).unwrap();
+    let raw = b"Subject: Example\r\n\r\nBody";
+    std::fs::write(dir.path().join(relative), raw).unwrap();
+    assert!(read_forward_file(dir.path(), "../test-mail", 1).is_err());
+    assert_eq!(
+        read_forward_file(dir.path(), relative, raw.len() as u64).unwrap(),
+        raw
+    );
+    assert!(!dir.path().join(relative).exists());
 }
 
 fn validate_files(files: &[LocalAttachment]) -> Result<(), String> {

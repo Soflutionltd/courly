@@ -443,7 +443,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
     ]);
+    final blockImages = fr
+        ? 'Bloquer les images distantes'
+        : 'Block remote images';
     group(fr ? 'Confidentialité' : 'Privacy', [
+      if (matches(blockImages))
+        toggle(
+          blockImages,
+          prefs.blockRemoteImages,
+          (value) => prefs.update(
+            directory: widget.directory,
+            blockRemoteImages: value,
+          ),
+          subtitle: fr
+              ? 'Le chargement des images peut signaler à l’expéditeur que vous avez ouvert son mail.'
+              : 'Loading images can tell senders when you open their email.',
+        ),
       if (matches(_PrivacyLabels.of(context).title))
         _SettingRow(
           key: const Key('courly-privacy'),

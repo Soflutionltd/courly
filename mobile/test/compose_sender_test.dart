@@ -160,6 +160,7 @@ void main() {
                   recipients: const [],
                   dateMs: 1000,
                   isRead: true,
+                  isStarred: false,
                   isOwnMessage: id == 'mine',
                   preview: 'Preview $id',
                   html: '<p>$id</p>',

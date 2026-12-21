@@ -61,6 +61,7 @@ class MessageCard extends StatefulWidget {
     required this.open,
     required this.onToggle,
     this.showChevron = false,
+    this.actions,
   });
 
   final String accountId;
@@ -70,6 +71,7 @@ class MessageCard extends StatefulWidget {
   final bool open;
   final VoidCallback? onToggle;
   final bool showChevron;
+  final Widget? actions;
 
   @override
   State<MessageCard> createState() => _MessageCardState();
@@ -240,6 +242,16 @@ class _MessageCardState extends State<MessageCard> {
                           style: theme.textTheme.titleSmall,
                         ),
                       ),
+                      if (message.isStarred)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: Icon(
+                            LucideIcons.flag,
+                            size: 14,
+                            color: theme.colorScheme.primary,
+                            semanticLabel: _text('Flagged', 'Avec drapeau'),
+                          ),
+                        ),
                       if (widget.attachments.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 5),
@@ -253,9 +265,13 @@ class _MessageCardState extends State<MessageCard> {
                             ),
                           ),
                         ),
-                      Text(
-                        _when(message.dateMs.toInt()),
-                        style: theme.textTheme.bodySmall,
+                      Flexible(
+                        child: Text(
+                          _when(message.dateMs.toInt()),
+                          style: theme.textTheme.bodySmall,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ],
                   ),
@@ -277,6 +293,7 @@ class _MessageCardState extends State<MessageCard> {
               ),
             ),
             ?translate,
+            if (open && widget.actions != null) widget.actions!,
             if (onToggle != null && widget.showChevron)
               Padding(
                 padding: const EdgeInsets.only(left: 6, top: 2),
@@ -349,12 +366,16 @@ class _MailBodyState extends State<_MailBody> {
   var wide = doc.scrollWidth;
   var room = window.innerWidth;
   if (wide > room + 1) { body.style.zoom = room / wide; }
-  return Math.ceil(doc.scrollHeight * (parseFloat(body.style.zoom) || 1));
+  // WebKit already reports scaled coordinates after applying CSS zoom.
+  var bottom = body.getBoundingClientRect().bottom + window.scrollY;
+  return Math.ceil(Math.max(bottom, doc.scrollHeight > doc.clientHeight ? doc.scrollHeight : 0));
 })()
 ''';
 
   late final WebViewController _controller;
   double _height = 120;
+  double? _width;
+  bool _ready = false;
 
   @override
   void initState() {
@@ -381,6 +402,7 @@ class _MailBodyState extends State<_MailBody> {
   }
 
   Future<void> _prepareBody() async {
+    _ready = true;
     if (widget.terms.isNotEmpty) {
       try {
         await _controller.runJavaScript(highlightMailScript(widget.terms));
@@ -399,15 +421,27 @@ class _MailBodyState extends State<_MailBody> {
     final height = result is num
         ? result.toDouble()
         : double.tryParse('$result');
-    if (height == null || !mounted) return;
+    if (height == null || height <= 0 || !mounted || height == _height) return;
     setState(() => _height = height);
   }
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: _height,
-      child: WebViewWidget(controller: _controller),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (_width != constraints.maxWidth) {
+          _width = constraints.maxWidth;
+          if (_ready) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _measure();
+            });
+          }
+        }
+        return SizedBox(
+          height: _height,
+          child: WebViewWidget(controller: _controller),
+        );
+      },
     );
   }
 }

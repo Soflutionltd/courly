@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `content_security_policy`, `display_names`, `embed_inline_images`, `html_document`, `image_mime_type`, `open_read_only`, `plain_text_body`, `remote_images_blocked_by_setting`
+// These functions are ignored because they are not marked as `pub`: `content_security_policy`, `display_names`, `embed_inline_images`, `html_document`, `image_mime_type`, `open_read_only`, `plain_text_body`
 
 /// Fetch through the same account-scoped cache and provider as the desktop.
 /// Only the relative name of the temporary file crosses the bridge.
@@ -21,8 +21,7 @@ Future<String> fetchAttachment({
   attachmentId: attachmentId,
 );
 
-/// Open one conversation for reading. `load_remote_images` overrides the
-/// blocking setting for this conversation only.
+/// The phone resolves its privacy setting and any per-conversation override.
 Future<ThreadView> threadDetail({
   required String dataDir,
   required String accountId,
@@ -93,6 +92,7 @@ class MessageView {
   final List<String> recipients;
   final PlatformInt64 dateMs;
   final bool isRead;
+  final bool isStarred;
   final bool isOwnMessage;
 
   /// A one-line preview for the collapsed form of the message.
@@ -108,6 +108,7 @@ class MessageView {
     required this.recipients,
     required this.dateMs,
     required this.isRead,
+    required this.isStarred,
     required this.isOwnMessage,
     required this.preview,
     required this.html,
@@ -121,6 +122,7 @@ class MessageView {
       recipients.hashCode ^
       dateMs.hashCode ^
       isRead.hashCode ^
+      isStarred.hashCode ^
       isOwnMessage.hashCode ^
       preview.hashCode ^
       html.hashCode;
@@ -136,6 +138,7 @@ class MessageView {
           recipients == other.recipients &&
           dateMs == other.dateMs &&
           isRead == other.isRead &&
+          isStarred == other.isStarred &&
           isOwnMessage == other.isOwnMessage &&
           preview == other.preview &&
           html == other.html;

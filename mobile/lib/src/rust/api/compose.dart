@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account_email`, `append_signature`, `build_quote`, `escape`, `load_original`, `quote_date`, `render_signature`, `reply_recipients`, `reply_subject`, `selected_signature`, `signature_enabled`, `signature_revision`, `stage_file`, `stage_inline_images`, `strip_one_mark`, `validate_files`
+// These functions are ignored because they are not marked as `pub`: `account_email`, `append_signature`, `build_quote`, `escape`, `load_original`, `quote_date`, `read_forward_file`, `render_signature`, `reply_recipients`, `reply_subject`, `selected_signature`, `signature_enabled`, `signature_revision`, `stage_file`, `stage_inline_images`, `strip_one_mark`, `validate_files`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Original`, `Quote`
 
 /// Fill a compose screen: empty for a new message, addressed and quoted for
@@ -42,6 +42,16 @@ Future<SignaturePreview> previewSignature({
 /// while the network is down.
 Future<void> sendMail({required String dataDir, required OutgoingMail mail}) =>
     RustLib.instance.api.crateApiComposeSendMail(dataDir: dataDir, mail: mail);
+
+Future<LocalAttachment> originalMessageFile({
+  required String dataDir,
+  required String accountId,
+  required String messageId,
+}) => RustLib.instance.api.crateApiComposeOriginalMessageFile(
+  dataDir: dataDir,
+  accountId: accountId,
+  messageId: messageId,
+);
 
 /// A compose screen filled in before the user types.
 class ComposeDraft {
@@ -87,7 +97,7 @@ class ComposeDraft {
 }
 
 /// What the compose screen is writing.
-enum ComposeMode { new_, reply, replyAll }
+enum ComposeMode { new_, reply, replyAll, forward }
 
 class LocalAttachment {
   final String filename;

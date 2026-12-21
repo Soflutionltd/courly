@@ -17,11 +17,13 @@ void main() {
       addTearDown(() => directory.delete(recursive: true));
       final prefs = MailPreferences();
       await prefs.init(directory.path);
+      expect(prefs.blockRemoteImages, isFalse);
       expect(prefs.signatureEnabled, isTrue);
       expect(prefs.previewLines, 2);
       await prefs.update(
         themeMode: ThemeMode.dark,
         previewLines: 0,
+        blockRemoteImages: true,
         swipeEnabled: false,
         signatureEnabled: false,
         appleContacts: false,
@@ -34,6 +36,7 @@ void main() {
       );
       final restored = MailPreferences();
       await restored.init(directory.path);
+      expect(restored.blockRemoteImages, isTrue);
       expect(restored.themeMode, ThemeMode.dark);
       expect(restored.previewLines, 0);
       expect(restored.signatureEnabled, isFalse);
