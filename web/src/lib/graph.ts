@@ -273,7 +273,7 @@ async function signedHtml(token: TokenSource, mail: OutgoingMail, reply: boolean
 	const entries = await readSignatures(<T>(path: string) => graphJson<T>(token, path, {
 		headers: { Prefer: 'outlook.body-content-type="text"' }
 	}));
-	return composeHtml(mail.text, selectSignature(entries, reply, mail.to.length === 1 ? mail.to[0].address : undefined));
+	return composeHtml(mail.text, selectSignature(entries, reply, mail.to.length === 1 && mail.cc.length === 0 ? mail.to[0].address : undefined));
 }
 
 function messageFields(mail: OutgoingMail, content: string) {

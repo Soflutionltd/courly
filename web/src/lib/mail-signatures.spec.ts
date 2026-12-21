@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { blake3 } from '@noble/hashes/blake3.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { answerMessage, sendMail } from './graph';
 import { readSignatures, selectSignature, withHistory, composeHtml } from './mail-signatures';
@@ -36,6 +38,21 @@ describe('mailbox signatures and history', () => {
 		expect(html).toContain('Zoé');
 		expect(html).toContain('14px');
 		expect(html).not.toMatch(/courly-rule|position|onclick|script|<hr/);
+	});
+	it.each([true, false])('limits private signatures to a single recipient (copy: %s)', async copied => {
+		const hash = bytesToHex(blake3(new TextEncoder().encode(mail.to[0].address)));
+		const personal = {...normal, id:'personal', is_default:false, body_html:`<!--courly-rule:${hash}--><b>Private</b>`};
+		const content = btoa(JSON.stringify({version:1, signatures:[normal, personal]}));
+		const fetchMock = vi.fn<typeof fetch>()
+			.mockResolvedValueOnce(Response.json({value:[{id:'one',displayName:'Courly',isHidden:true}]}))
+			.mockResolvedValueOnce(Response.json({value:[{subject:'signatures',body:{content}}]}))
+			.mockResolvedValueOnce(new Response(null,{status:202}));
+		vi.stubGlobal('fetch',fetchMock);
+		await sendMail(token,{...mail,cc:copied ? [{address:'copy@example.org'}] : []});
+		const body = fetchMock.mock.calls[2][1]?.body;
+		if (typeof body !== 'string') throw new Error('Expected JSON message');
+		const payload = JSON.parse(body) as { message: { body: { content: string } } };
+		expect(payload.message.body.content.includes('Private')).toBe(!copied);
 	});
 	it('uses distinct defaults and falls back for replies', () => {
 		expect(selectSignature([normal, reply], true)).toEqual(reply);
