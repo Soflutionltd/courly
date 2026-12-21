@@ -186,7 +186,7 @@ impl Default for AgentRights {
 }
 
 impl AgentRights {
-    const fn uniform(grant: AgentGrant) -> Self {
+    pub const fn uniform(grant: AgentGrant) -> Self {
         Self {
             read: grant,
             draft: grant,
@@ -254,6 +254,12 @@ pub enum AgentParams {
         account_id: String,
         rights: AgentRights,
     },
+    /// One verified installation, on one mailbox. None restores inheritance.
+    SetAssistantPolicy {
+        account_id: String,
+        access_id: String,
+        policy: Option<AssistantPolicy>,
+    },
     /// Approve (run it now) or refuse a waiting action.
     Decide {
         approval_id: i64,
@@ -261,9 +267,28 @@ pub enum AgentParams {
     },
 }
 
+/// Ordinary grants are kept intact while trust is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssistantPolicy {
+    pub rights: AgentRights,
+    pub trusted: bool,
+}
+
+impl AssistantPolicy {
+    pub fn effective(self) -> AgentRights {
+        if self.trusted {
+            AgentRights::uniform(AgentGrant::Allow)
+        } else {
+            self.rights.normalized()
+        }
+    }
+}
+
 /// One account's policy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentPolicyRow {
+    #[serde(default)]
+    pub assistants: std::collections::BTreeMap<String, AssistantPolicy>,
     pub account_id: String,
     pub email: String,
     pub level: AgentLevel,

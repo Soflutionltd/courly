@@ -2,7 +2,7 @@ use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Element, Length};
 use rust_i18n::t;
 
-use crate::agent_connect::AgentLink;
+use crate::agent_connect::{AgentApp, AgentLink};
 use crate::ui::layout::*;
 use crate::ui::settings::row_widgets::*;
 use crate::ui::settings::types::*;
@@ -154,86 +154,119 @@ fn connect_section(state: &Settings) -> Option<Element<'_, SettingsMessage>> {
     if !running || state.agent_links.is_empty() {
         return None;
     }
-    let rows = state
-        .agent_links
-        .iter()
-        .map(|&(agent, link, skills)| {
-            if state.connecting_agent == Some(agent) {
-                return info_row(agent.name(), &t!("settings.ai.connect_running"));
+    let mut rows: Vec<RowBuilder<'_>> = Vec::new();
+    for &(agent, link, skills) in &state.agent_links {
+        let connect = SettingsMessage::ConnectAgent(agent);
+        let owner = if link == AgentLink::ViaHub {
+            AgentApp::McpHub
+        } else {
+            agent
+        };
+        let installed = status_has_access(state, owner.client_key());
+        let access_missing = !installed
+            && matches!(
+                link,
+                AgentLink::Added | AgentLink::Connected | AgentLink::ViaHub
+            );
+        let (detail, action) = match link {
+            _ if state.connecting_agent == Some(agent) => (t!("settings.ai.connect_running"), None),
+            AgentLink::Missing => (t!("settings.ai.connect_missing"), None),
+            AgentLink::Available => (
+                t!("settings.ai.connect_available", app = agent.name()),
+                Some((t!("settings.assistants.connect"), connect)),
+            ),
+            _ if access_missing => (
+                t!("settings.ai.connect_access_missing"),
+                Some((
+                    t!("settings.assistants.reconnect"),
+                    SettingsMessage::ConnectAgent(owner),
+                )),
+            ),
+            _ if !skills => (
+                t!("settings.ai.connect_skills_missing"),
+                Some((t!("settings.assistants.install"), connect)),
+            ),
+            AgentLink::ViaHub => (t!("settings.ai.connect_via_hub"), None),
+            AgentLink::Added if agent.can_restart() => {
+                let armed = state.restart_armed == Some(agent);
+                let note = if armed {
+                    t!("settings.ai.connect_restart_confirm", app = agent.name())
+                } else {
+                    t!("settings.ai.connect_restart", app = agent.name())
+                };
+                let label = if armed {
+                    t!("settings.assistants.restart_now")
+                } else {
+                    t!("settings.assistants.restart")
+                };
+                (note, Some((label, SettingsMessage::RestartAgent(agent))))
             }
-            // Its access was removed while its configuration still names
-            // Courly: connecting again gives it a new one.
-            let has_access = status_has_access(state, agent.client_key());
-            if !has_access && matches!(link, AgentLink::Added | AgentLink::Connected) {
-                return action_row(
-                    agent.name(),
-                    Some(tr(t!("settings.ai.connect_access_missing"))),
-                    None,
-                    ActionKind::InApp,
-                    SettingsMessage::ConnectAgent(agent),
-                );
-            }
-            // Connected before Courly shipped skills, or they were removed:
-            // connecting again writes them.
-            if !skills
-                && matches!(
-                    link,
-                    AgentLink::Added | AgentLink::Connected | AgentLink::ViaHub
-                )
-            {
-                return action_row(
-                    agent.name(),
-                    Some(tr(t!("settings.ai.connect_skills_missing"))),
-                    None,
-                    ActionKind::InApp,
-                    SettingsMessage::ConnectAgent(agent),
-                );
-            }
-            match link {
-                AgentLink::Missing => info_row(agent.name(), &t!("settings.ai.connect_missing")),
-                AgentLink::Available => action_row(
-                    agent.name(),
-                    Some(tr(t!("settings.ai.connect_available", app = agent.name()))),
-                    None,
-                    ActionKind::InApp,
-                    SettingsMessage::ConnectAgent(agent),
-                ),
-                AgentLink::Added if agent.can_restart() => {
-                    let note = if state.restart_armed == Some(agent) {
-                        t!("settings.ai.connect_restart_confirm", app = agent.name())
-                    } else {
-                        t!("settings.ai.connect_restart", app = agent.name())
-                    };
-                    action_row(
-                        agent.name(),
-                        Some(tr(note)),
-                        None,
-                        ActionKind::InApp,
-                        SettingsMessage::RestartAgent(agent),
+            AgentLink::Added => (
+                t!("settings.ai.connect_new_session", app = agent.name()),
+                Some((t!("settings.assistants.reconnect"), connect)),
+            ),
+            AgentLink::Connected => (
+                t!("settings.assistants.connected"),
+                Some((t!("settings.assistants.reconnect"), connect)),
+            ),
+        };
+        let tint = theme::avatar_color(agent.name());
+        let icon = match agent {
+            AgentApp::ClaudeDesktop => crate::icon::sparkles(),
+            AgentApp::ClaudeCode => crate::icon::zap(),
+            AgentApp::Codex => crate::icon::globe(),
+            AgentApp::Cursor => crate::icon::edit(),
+            AgentApp::McpHub => crate::icon::link(),
+        };
+        let ready = matches!(link, AgentLink::Connected | AgentLink::ViaHub)
+            && skills
+            && !access_missing
+            && state.connecting_agent != Some(agent);
+        let badge = container(icon.size(ICON_XL).color(tint))
+            .padding(SPACE_XS)
+            .style(move |_| container::Style {
+                background: Some(iced::Background::Color(iced::Color { a: 0.11, ..tint })),
+                border: iced::Border::default().rounded(SPACE_XS),
+                ..Default::default()
+            });
+        let mut line = row![
+            badge,
+            column![
+                text(agent.name())
+                    .size(TEXT_LG)
+                    .font(crate::font::text_bold()),
+                text(detail.into_owned()).size(TEXT_MD).style(if ready {
+                    text::success
+                } else {
+                    theme::TextClass::Tertiary.style()
+                })
+            ]
+            .spacing(SPACE_XXS)
+            .width(Length::Fill)
+        ]
+        .spacing(SPACE_SM)
+        .align_y(Alignment::Center);
+        if let Some((label, press)) = action {
+            line = line.push(
+                button(text(label.into_owned()).size(TEXT_MD))
+                    .padding(PAD_BUTTON)
+                    .style(
+                        if ready {
+                            theme::ButtonClass::Secondary
+                        } else {
+                            theme::ButtonClass::Primary
+                        }
+                        .style(),
                     )
-                }
-                AgentLink::Added => action_row(
-                    agent.name(),
-                    Some(tr(t!(
-                        "settings.ai.connect_new_session",
-                        app = agent.name()
-                    ))),
-                    None,
-                    ActionKind::InApp,
-                    SettingsMessage::ConnectAgent(agent),
-                ),
-                AgentLink::Connected => action_row(
-                    agent.name(),
-                    Some(tr(t!("settings.ai.connect_connected"))),
-                    None,
-                    ActionKind::InApp,
-                    SettingsMessage::ConnectAgent(agent),
-                ),
-                // McpHub carries Courly: a direct entry would duplicate it.
-                AgentLink::ViaHub => info_row(agent.name(), &t!("settings.ai.connect_via_hub")),
-            }
-        })
-        .collect();
+                    .on_press_maybe(state.connecting_agent.is_none().then_some(press)),
+            );
+        }
+        rows.push(static_row(
+            container(line)
+                .padding(PAD_SETTINGS_ROW)
+                .width(Length::Fill),
+        ));
+    }
     Some(section_with_subtitle(
         tr(t!("settings.ai.connect")),
         tr(t!("settings.ai.connect_description")),
@@ -254,24 +287,34 @@ fn status_has_access(state: &Settings, client: &str) -> bool {
 }
 
 pub(super) fn ai_tab(state: &Settings) -> Element<'_, SettingsMessage> {
-    let mut col = column![]
+    let mut sections = column![]
         .spacing(SPACE_LG)
-        .width(Length::Fill.max(SETTINGS_CONTENT_MAX_WIDTH));
-
-    if let Some(waiting) = super::assistants::pending_approvals(state) {
-        col = col.push(waiting);
+        .width(Length::Fill.max(SETTINGS_CONTENT_MAX_WIDTH + 120));
+    if state.agents.page != AssistantPage::Requests && state.agents.waiting().next().is_some() {
+        sections = sections.push(section_untitled(vec![action_row(
+            tr(t!("settings.assistants.waiting")),
+            Some(tr(t!("settings.assistants.waiting_description"))),
+            Some(crate::icon::clock()),
+            ActionKind::InApp,
+            SettingsMessage::Agents(AgentsMsg::Page(AssistantPage::Requests)),
+        )]));
     }
-    col = col.push(assistant_section(state));
+    sections
+        .push(super::assistants::permissions_and_activity(state))
+        .push(assistant_section(state))
+        .into()
+}
+
+pub(super) fn connections(state: &Settings) -> Element<'_, SettingsMessage> {
+    let mut col = column![].spacing(SPACE_MD);
+    if let Some(connect) = connect_section(state) {
+        col = col.push(connect);
+    }
     col = col.push(agents_section(state));
     if let Some(accesses) = accesses_section(state) {
         col = col.push(accesses);
     }
-    if let Some(connect) = connect_section(state) {
-        col = col.push(connect);
-    }
-
-    col.push(super::assistants::permissions_and_activity(state))
-        .into()
+    col.into()
 }
 
 fn assistant_section(state: &Settings) -> Element<'_, SettingsMessage> {

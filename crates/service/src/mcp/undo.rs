@@ -309,7 +309,7 @@ pub(crate) async fn apply(boot: &Arc<BootSharedState>, id: i64) -> Result<(), St
     let account = match &undo {
         Undo::Draft { account, .. } | Undo::Mail { account, .. } => account.clone(),
     };
-    if policy::load(boot).await?.is_hidden(&account) {
+    if policy::load(boot, None).await?.is_hidden(&account) {
         return Err(STALE.into());
     }
     tools::require_account(boot, &account)

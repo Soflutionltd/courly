@@ -1385,6 +1385,107 @@ fn account_of_message(harness: &Harness, message_id: &str) -> TestResult<String>
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn trust_requires_a_live_individual_access_and_stays_on_one_mailbox() -> TestResult {
+    let mut harness = Harness::boot_with("trust", 2).await?;
+    harness.enable().await?;
+    let overview: AgentAck = harness
+        .request(RequestParams::Agent {
+            params: AgentParams::Overview,
+        })
+        .await?;
+    assert_eq!(overview.policies.len(), 2);
+    let account_id = overview.policies[0].account_id.clone();
+    let rights = overview.policies[0].rights;
+    let change = |id: &str, trusted| RequestParams::Agent {
+        params: AgentParams::SetAssistantPolicy {
+            account_id: account_id.clone(),
+            access_id: id.into(),
+            policy: Some(service_api::AssistantPolicy { rights, trusted }),
+        },
+    };
+    let (manual, token) = harness.manual_access("Codex").await?;
+    let first = connect(&manual, &token).await?;
+    let held = ok(
+        &first,
+        "create_folder",
+        json!({"account_id":account_id,"name":"Filing"}),
+    )
+    .await?;
+    let request = json!({"approval_id": held["approval_id"].as_i64().ok_or_else(||failed("expected pending call"))?});
+    assert_eq!(
+        ok(&first, "get_approval", request.clone()).await?["status"],
+        "pending"
+    );
+    let (other, second_token) = harness.manual_access("Codex").await?;
+    let second = connect(&other, &second_token).await?;
+    let (refused, message) = call(&second, "get_approval", request).await?;
+    assert!(refused && message.to_string().contains("Unknown approval_id"));
+    first.cancel().await?;
+    second.cancel().await?;
+    assert!(
+        harness
+            .request::<AgentAck>(change(&manual.accesses[0].id, true))
+            .await
+            .is_err()
+    );
+    let mut id = String::new();
+    for client in ["hub", "codex"] {
+        let status = harness
+            .access(McpAccessParams::Create {
+                name: "Codex".into(),
+                client: Some(client.into()),
+            })
+            .await?;
+        id = status
+            .accesses
+            .iter()
+            .find(|item| item.client.as_deref() == Some(client))
+            .ok_or_else(|| failed("missing test access"))?
+            .id
+            .clone();
+        if client == "hub" {
+            assert!(
+                harness
+                    .request::<AgentAck>(change(&id, true))
+                    .await
+                    .is_err()
+            );
+        }
+    }
+    let ack: AgentAck = harness.request(change(&id, true)).await?;
+    for row in &ack.policies {
+        if row.account_id == account_id {
+            assert!(row.assistants[&id].trusted);
+            assert_eq!(row.assistants[&id].effective().send, AgentGrant::Allow);
+            assert_eq!(row.rights, rights);
+        } else {
+            assert!(row.assistants.is_empty());
+        }
+    }
+    let restored: AgentAck = harness.request(change(&id, false)).await?;
+    assert_eq!(
+        restored
+            .policies
+            .iter()
+            .find(|row| row.account_id == account_id)
+            .ok_or_else(|| failed("missing mailbox"))?
+            .assistants[&id]
+            .effective(),
+        rights
+    );
+    harness
+        .access(McpAccessParams::Delete { id: id.clone() })
+        .await?;
+    assert!(
+        harness
+            .request::<AgentAck>(change(&id, true))
+            .await
+            .is_err()
+    );
+    harness.shutdown().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_hidden_account_leaves_no_trace_next_to_a_visible_one() -> TestResult {
     let mut harness = Harness::boot_with("hidden", 2).await?;
     let enabled = harness.enable().await?;

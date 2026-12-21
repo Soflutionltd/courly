@@ -31,29 +31,11 @@ fn when(created_at_ms: i64) -> String {
     format_relative_time(created_at_ms / 1000)
 }
 
-pub(super) fn pending_approvals(state: &Settings) -> Option<Element<'_, SettingsMessage>> {
-    let agents = &state.agents;
-    if !agents.loaded {
-        return None;
-    }
-    let waiting: Vec<RowBuilder<'_>> = agents
-        .waiting()
-        .map(|approval| approval_row(approval, agents.deciding))
-        .collect();
-    (!waiting.is_empty()).then(|| {
-        section_with_subtitle(
-            tr(t!("settings.assistants.waiting")),
-            tr(t!("settings.assistants.waiting_description")),
-            waiting,
-        )
-    })
-}
-
 pub(super) fn permissions_and_activity(state: &Settings) -> Element<'_, SettingsMessage> {
     let agents = &state.agents;
     let mut col = column![]
         .spacing(SPACE_LG)
-        .width(Length::Fill.max(SETTINGS_CONTENT_MAX_WIDTH));
+        .width(Length::Fill.max(SETTINGS_CONTENT_MAX_WIDTH + 120));
 
     col = col.push(
         column![
@@ -68,6 +50,50 @@ pub(super) fn permissions_and_activity(state: &Settings) -> Element<'_, Settings
         .spacing(SPACE_XXS),
     );
 
+    let mut tabs = row![].spacing(SPACE_XXS);
+    for (page, label) in [
+        (
+            AssistantPage::Permissions,
+            t!("settings.assistants.permissions").into_owned(),
+        ),
+        (
+            AssistantPage::Connections,
+            t!("settings.assistants.connections").into_owned(),
+        ),
+        (
+            AssistantPage::Requests,
+            format!(
+                "{} · {}",
+                t!("settings.assistants.requests"),
+                agents.waiting().count()
+            ),
+        ),
+        (
+            AssistantPage::Activity,
+            t!("settings.assistants.activity").into_owned(),
+        ),
+    ] {
+        tabs = tabs.push(
+            button(text(label).size(TEXT_MD).center().width(Length::Fill))
+                .padding([SPACE_XS, SPACE_XXS])
+                .width(Length::FillPortion(1))
+                .style(
+                    theme::ButtonClass::Nav {
+                        active: agents.page == page,
+                    }
+                    .style(),
+                )
+                .on_press(if page == AssistantPage::Activity {
+                    SettingsMessage::SelectTab(Tab::AssistantLog)
+                } else {
+                    msg(AgentsMsg::Page(page))
+                }),
+        );
+    }
+    col = col.push(tabs);
+    if agents.page == AssistantPage::Connections {
+        return col.push(super::ai::connections(state)).into();
+    }
     let server_on = state
         .agent_server
         .as_ref()
@@ -97,31 +123,38 @@ pub(super) fn permissions_and_activity(state: &Settings) -> Element<'_, Settings
         return col.into();
     }
 
-    let mut rights: Vec<RowBuilder<'_>> = Vec::new();
-    for policy in &agents.ack.policies {
-        rights.push(level_row(policy, agents));
-        let expanded = agents.expanded.as_deref() == Some(policy.account_id.as_str());
-        rights.push(expand_row(policy, expanded));
-        if expanded {
-            for capability in AgentCapability::ALL {
-                rights.push(grant_row(policy, capability, agents));
-            }
+    if agents.page == AssistantPage::Permissions {
+        return col.push(permissions(state)).into();
+    }
+    if agents.page == AssistantPage::Requests {
+        let waiting: Vec<RowBuilder<'_>> = agents
+            .waiting()
+            .map(|approval| approval_row(approval, agents.deciding))
+            .collect();
+        if !waiting.is_empty() {
+            col = col.push(section_with_subtitle(
+                tr(t!("settings.assistants.waiting")),
+                tr(t!("settings.assistants.waiting_description")),
+                waiting,
+            ));
         }
-    }
-    if rights.is_empty() {
-        rights.push(static_text_row(tr(t!("settings.assistants.no_account"))));
-    }
-    col = col.push(section_with_subtitle(
-        tr(t!("settings.assistants.rights")),
-        tr(t!("settings.assistants.rights_description")),
-        rights,
-    ));
 
-    let decided: Vec<RowBuilder<'_>> = agents.decided().map(decided_row).collect();
-    if !decided.is_empty() {
-        col = col.push(section(tr(t!("settings.assistants.history")), decided));
-    }
+        if agents.waiting().next().is_none() {
+            col = col.push(text(t!("settings.assistants.clear")).size(TEXT_MD));
+        }
+        let decided: Vec<RowBuilder<'_>> = agents.decided().map(decided_row).collect();
+        if !decided.is_empty() {
+            col = col.push(section(tr(t!("settings.assistants.history")), decided));
+        }
 
+        return col
+            .push(
+                button(text(t!("settings.assistants.refresh")))
+                    .on_press(msg(AgentsMsg::Refresh))
+                    .style(theme::ButtonClass::Secondary.style()),
+            )
+            .into();
+    }
     col.push(section_untitled(vec![action_row(
         Tab::AssistantLog.label(),
         None,
@@ -421,6 +454,9 @@ fn status_text(approval: &AgentApprovalRow) -> String {
         ApprovalStatus::Running => t!("settings.assistants.status_running"),
         ApprovalStatus::Done => t!("settings.assistants.status_done"),
         ApprovalStatus::Failed => match approval.error.as_deref() {
+            Some("This assistant access is no longer active.") => {
+                t!("settings.assistants.access_gone")
+            }
             Some(error) if !error.is_empty() => {
                 t!("settings.assistants.status_failed", error = error)
             }
@@ -499,10 +535,188 @@ fn approval_row(approval: &AgentApprovalRow, deciding: Option<i64>) -> RowBuilde
     })
 }
 
-fn level_row<'a>(policy: &'a AgentPolicyRow, agents: &'a AgentsState) -> RowBuilder<'a> {
+fn permissions(state: &Settings) -> Element<'_, SettingsMessage> {
+    let agents = &state.agents;
+    let Some(policy) = agents
+        .mailbox
+        .as_deref()
+        .and_then(|id| agents.policy(id))
+        .or_else(|| agents.ack.policies.first())
+    else {
+        return text(t!("settings.assistants.no_account")).into();
+    };
+    let id = &policy.account_id;
+    let default = tr(t!("settings.assistants.default"));
+    let mut choices = vec![widgets::SelectOption {
+        value: String::new(),
+        label: default,
+        icon: None,
+    }];
+    let mut selected = None;
+    for access in state
+        .agent_server
+        .iter()
+        .flat_map(|status| &status.accesses)
+        .filter(|item| item.is_individual())
+    {
+        if agents.access.as_ref() == Some(&access.id) {
+            selected = Some(access);
+        }
+        choices.push(widgets::SelectOption {
+            value: access.id.clone(),
+            label: &access.name,
+            icon: None,
+        });
+    }
+    let assistant = widgets::select_with_icons(
+        choices,
+        Some(agents.access.as_deref().unwrap_or_default()),
+        agents.menu == Some(AgentMenu::Assistant),
+        !agents.saving,
+        default,
+        msg(AgentsMsg::ToggleMenu(AgentMenu::Assistant)),
+        |value| msg(AgentsMsg::Assistant(value)),
+    );
+    let mailbox = widgets::select_with_icons(
+        agents
+            .ack
+            .policies
+            .iter()
+            .map(|item| widgets::SelectOption {
+                value: item.account_id.clone(),
+                label: &item.email,
+                icon: None,
+            })
+            .collect(),
+        Some(id),
+        agents.menu == Some(AgentMenu::Mailbox),
+        !agents.saving,
+        &policy.email,
+        msg(AgentsMsg::ToggleMenu(AgentMenu::Mailbox)),
+        |value| msg(AgentsMsg::Mailbox(value)),
+    );
+    let mut rows = vec![
+        setting_row_with_description(
+            tr(t!("settings.assistants.assistant")),
+            None,
+            assistant,
+            msg(AgentsMsg::ToggleMenu(AgentMenu::Assistant)),
+        ),
+        setting_row_with_description(
+            tr(t!("settings.assistants.mailbox")),
+            None,
+            mailbox,
+            msg(AgentsMsg::ToggleMenu(AgentMenu::Mailbox)),
+        ),
+    ];
+    let scope = agents.scoped(policy);
+    if let Some(access) = selected {
+        rows.push(toggle_row(
+            tr(t!("settings.assistants.trust")),
+            t!("settings.assistants.trust_detail"),
+            scope.trusted,
+            move |active| msg(AgentsMsg::Trust(id.clone(), active)),
+        ));
+        if agents
+            .confirming
+            .as_ref()
+            .is_some_and(|(mail, assistant)| mail == id && assistant == &access.id)
+        {
+            rows.push(static_row(
+                container(
+                    column![
+                        text(
+                            t!(
+                                "settings.assistants.warning",
+                                app = access.name.as_str(),
+                                email = policy.email.as_str()
+                            )
+                            .into_owned()
+                        )
+                        .size(TEXT_MD),
+                        row![
+                            Space::new().width(Length::Fill),
+                            button(text(t!("settings.assistants.cancel")).size(TEXT_MD))
+                                .padding(PAD_BUTTON)
+                                .style(theme::ButtonClass::Ghost.style())
+                                .on_press(msg(AgentsMsg::CancelTrust)),
+                            button(text(t!("settings.assistants.confirm")).size(TEXT_MD))
+                                .padding(PAD_BUTTON)
+                                .style(theme::ButtonClass::Primary.style())
+                                .on_press(msg(AgentsMsg::ConfirmTrust(
+                                    id.clone(),
+                                    access.id.clone()
+                                )))
+                        ]
+                        .spacing(SPACE_XS)
+                    ]
+                    .spacing(SPACE_SM),
+                )
+                .padding(PAD_SETTINGS_ROW)
+                .width(Length::Fill),
+            ));
+        }
+        if policy.assistants.contains_key(&access.id) {
+            rows.push(action_row(
+                tr(t!("settings.assistants.inherit")),
+                None,
+                Some(icon::refresh()),
+                ActionKind::InApp,
+                msg(AgentsMsg::Inherit(id.clone())),
+            ));
+        }
+    } else {
+        rows.push(static_text_row(tr(t!("settings.assistants.shared"))));
+    }
+    let mut col = column![section(tr(t!("settings.assistants.scope")), rows)].spacing(SPACE_MD);
+    if agents.access.is_some() && selected.is_none() {
+        return col
+            .push(text(t!("settings.assistants.access_gone")).style(text::danger))
+            .into();
+    }
+    let rights = scope.effective();
+    let mut grants = vec![level_row(policy, agents, AgentLevel::of(&rights))];
+    for capability in AgentCapability::ALL {
+        grants.push(grant_row(policy, capability, agents));
+    }
+    let allow = button(text(t!("settings.assistants.allow_all")).size(TEXT_MD))
+        .padding(PAD_BUTTON)
+        .style(theme::ButtonClass::Secondary.style())
+        .on_press_maybe(
+            (!scope.trusted
+                && !agents.saving
+                && rights != service_api::AgentRights::uniform(AgentGrant::Allow))
+            .then(|| msg(AgentsMsg::AllowAll(id.clone()))),
+        );
+    col = col.push(
+        row![
+            text(if agents.saving {
+                t!("settings.assistants.saving")
+            } else if scope.trusted {
+                t!("settings.assistants.active")
+            } else {
+                t!("settings.assistants.rights_description")
+            })
+            .size(TEXT_SM)
+            .width(Length::Fill)
+            .style(theme::TextClass::Tertiary.style()),
+            allow
+        ]
+        .align_y(Alignment::Center)
+        .spacing(SPACE_SM),
+    );
+    col.push(section(tr(t!("settings.assistants.rights")), grants))
+        .into()
+}
+
+fn level_row<'a>(
+    policy: &'a AgentPolicyRow,
+    agents: &'a AgentsState,
+    level: AgentLevel,
+) -> RowBuilder<'a> {
     let mut levels = AgentLevel::PRESETS.to_vec();
     // `Custom` is shown as the current state, never offered as a choice.
-    if policy.level == AgentLevel::Custom {
+    if level == AgentLevel::Custom {
         levels.push(AgentLevel::Custom);
     }
     let options: Vec<widgets::SelectOption<'a>> = levels
@@ -517,10 +731,10 @@ fn level_row<'a>(policy: &'a AgentPolicyRow, agents: &'a AgentsState) -> RowBuil
     let account_id = policy.account_id.clone();
     let dropdown = widgets::select_with_icons(
         options,
-        Some(level_key(policy.level)),
+        Some(level_key(level)),
         agents.menu.as_ref() == Some(&menu),
-        true,
-        level_label(policy.level),
+        !agents.saving,
+        level_label(level),
         msg(AgentsMsg::ToggleMenu(menu.clone())),
         move |key| {
             msg(AgentsMsg::SetLevel {
@@ -530,8 +744,8 @@ fn level_row<'a>(policy: &'a AgentPolicyRow, agents: &'a AgentsState) -> RowBuil
         },
     );
     setting_row_with_description(
-        policy.email.as_str(),
-        Some(level_description(policy.level)),
+        tr(t!("settings.assistants.preset")),
+        Some(level_description(level)),
         dropdown,
         msg(AgentsMsg::ToggleMenu(menu)),
     )
@@ -557,24 +771,7 @@ fn level_of_key(key: &str) -> AgentLevel {
     }
 }
 
-fn expand_row(policy: &AgentPolicyRow, expanded: bool) -> RowBuilder<'_> {
-    action_row(
-        tr(if expanded {
-            t!("settings.assistants.customize_hide")
-        } else {
-            t!("settings.assistants.customize")
-        }),
-        None,
-        Some(if expanded {
-            icon::chevron_down()
-        } else {
-            icon::chevron_right()
-        }),
-        ActionKind::InApp,
-        msg(AgentsMsg::Expand(policy.account_id.clone())),
-    )
-}
-
+#[cfg(test)]
 fn grant_key(grant: AgentGrant) -> &'static str {
     match grant {
         AgentGrant::Deny => "deny",
@@ -583,6 +780,7 @@ fn grant_key(grant: AgentGrant) -> &'static str {
     }
 }
 
+#[cfg(test)]
 fn grant_of_key(key: &str) -> AgentGrant {
     match key {
         "allow" => AgentGrant::Allow,
@@ -596,46 +794,82 @@ fn grant_row<'a>(
     capability: AgentCapability,
     agents: &'a AgentsState,
 ) -> RowBuilder<'a> {
-    // Reading never waits for approval: an assistant reads dozens of times
-    // per task. The Service treats a stored "ask" on reading as "allow".
-    let grants: &[AgentGrant] = if capability == AgentCapability::Read {
-        &[AgentGrant::Deny, AgentGrant::Allow]
-    } else {
-        &[AgentGrant::Deny, AgentGrant::Ask, AgentGrant::Allow]
+    let rights = agents.scoped(policy).effective();
+    let enabled =
+        !agents.saving && (capability == AgentCapability::Read || rights.read != AgentGrant::Deny);
+    let mut switches = row![].spacing(SPACE_XXXS);
+    for grant in [AgentGrant::Deny, AgentGrant::Ask, AgentGrant::Allow] {
+        let active = rights.get(capability) == grant;
+        // Reads happen in batches. The service cannot pause individual reads.
+        if capability == AgentCapability::Read && grant == AgentGrant::Ask {
+            continue;
+        }
+        let action = msg(AgentsMsg::SetGrant {
+            account_id: policy.account_id.clone(),
+            capability,
+            grant,
+        });
+        switches = switches.push(
+            button(
+                text(grant_label(grant))
+                    .size(TEXT_MD)
+                    .center()
+                    .width(Length::Fill),
+            )
+            .width(Length::FillPortion(1))
+            .padding([SPACE_XS, SPACE_XXS])
+            .style(
+                if active {
+                    theme::ButtonClass::Primary
+                } else {
+                    theme::ButtonClass::Ghost
+                }
+                .style(),
+            )
+            .on_press_maybe(enabled.then_some(action)),
+        );
+    }
+    let glyph = match capability {
+        AgentCapability::Read => icon::search(),
+        AgentCapability::Draft => icon::edit(),
+        AgentCapability::Send => icon::send(),
+        AgentCapability::Organize => icon::archive(),
+        AgentCapability::Folders => icon::folder(),
+        AgentCapability::SaveFiles => icon::paperclip(),
+        AgentCapability::Automate => icon::zap(),
+        AgentCapability::Calendar => icon::calendar(),
     };
-    let options: Vec<widgets::SelectOption<'a>> = grants
-        .iter()
-        .map(|grant| widgets::SelectOption {
-            value: grant_key(*grant).to_string(),
-            label: grant_label(*grant),
-            icon: None,
-        })
-        .collect();
-    let current = policy.rights.get(capability);
-    let menu = AgentMenu::Grant(policy.account_id.clone(), capability);
-    let account_id = policy.account_id.clone();
-    // Nothing but reading can be granted on an account agents cannot read.
-    let enabled = capability == AgentCapability::Read || policy.rights.read != AgentGrant::Deny;
-    let dropdown = widgets::select_with_icons(
-        options,
-        Some(grant_key(current)),
-        agents.menu.as_ref() == Some(&menu),
-        enabled,
-        grant_label(current),
-        msg(AgentsMsg::ToggleMenu(menu.clone())),
-        move |key| {
-            msg(AgentsMsg::SetGrant {
-                account_id: account_id.clone(),
-                capability,
-                grant: grant_of_key(&key),
-            })
-        },
-    );
-    setting_row_with_description(
-        capability_label(capability),
-        Some(capability_description(capability)),
-        dropdown,
-        msg(AgentsMsg::ToggleMenu(menu)),
+    static_row(
+        container(
+            row![
+                glyph
+                    .size(ICON_XL)
+                    .style(theme::TextClass::Tertiary.style()),
+                column![
+                    text(capability_label(capability)).size(TEXT_LG),
+                    text(capability_description(capability))
+                        .size(TEXT_SM)
+                        .style(theme::TextClass::Tertiary.style())
+                ]
+                .spacing(SPACE_XXXS)
+                .width(Length::FillPortion(5)),
+                container(switches)
+                    .padding(SPACE_XXXS)
+                    .style(|theme: &iced::Theme| container::Style {
+                        background: Some(iced::Background::Color(iced::Color {
+                            a: 0.065,
+                            ..theme.seed().text
+                        })),
+                        border: iced::Border::default().rounded(SPACE_XS),
+                        ..Default::default()
+                    })
+                    .width(Length::FillPortion(6))
+            ]
+            .align_y(Alignment::Center)
+            .spacing(SPACE_XS),
+        )
+        .padding(PAD_SETTINGS_ROW)
+        .width(Length::Fill),
     )
 }
 

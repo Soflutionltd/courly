@@ -54,7 +54,7 @@ pub use action::{
 };
 pub use agent::{
     AgentAck, AgentApprovalPending, AgentApprovalRow, AgentCapability, AgentGrant, AgentLevel,
-    AgentLogRow, AgentParams, AgentPolicyRow, AgentRights, ApprovalStatus,
+    AgentLogRow, AgentParams, AgentPolicyRow, AgentRights, ApprovalStatus, AssistantPolicy,
 };
 pub use attachment::{
     AttachmentCacheSizeAck, AttachmentCacheSizeParams, AttachmentClearCacheAck,

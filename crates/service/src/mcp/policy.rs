@@ -27,6 +27,8 @@ pub(crate) struct Access {
     rights: HashMap<String, AgentRights>,
     hidden: HashSet<String>,
     accounts: Vec<String>,
+    trusted: HashSet<String>,
+    pub(super) access_id: Option<String>,
 }
 
 /// What the gate decided.
@@ -49,15 +51,50 @@ const NOTHING: AgentRights = AgentRights {
     calendar: AgentGrant::Deny,
 };
 
-/// Parse a stored grants document. A row exists only because the user
-/// chose something, so one that no longer parses (corrupted, or written by
-/// another version) fails closed: the account is hidden until the user
-/// sets it again, never silently given the default preset.
-pub(crate) fn parse_rights(json: &str) -> AgentRights {
-    serde_json::from_str(json).unwrap_or_else(|error| {
-        log::warn!("agent policy: stored grants unreadable, account hidden: {error}");
-        NOTHING
-    })
+/// Old builds see only the ordinary grants. An installation ID is never a display name.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub(super) struct StoredPolicy {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub assistants: std::collections::BTreeMap<String, service_api::AssistantPolicy>,
+    #[serde(flatten)]
+    pub base: AgentRights,
+}
+
+impl StoredPolicy {
+    pub fn parse(json: &str) -> Self {
+        serde_json::from_str(json).unwrap_or_else(|_| {
+            log::warn!("agent policy: stored grants unreadable, account hidden");
+            Self {
+                base: NOTHING,
+                ..Self::default()
+            }
+        })
+    }
+
+    fn resolve(&self, individual: Option<&str>) -> (AgentRights, bool) {
+        individual
+            .and_then(|id| self.assistants.get(id))
+            .map_or((self.base.normalized(), false), |scope| {
+                (scope.effective(), scope.trusted)
+            })
+    }
+}
+
+#[cfg(test)]
+fn parse_rights(json: &str) -> AgentRights {
+    StoredPolicy::parse(json).base
+}
+
+pub(super) fn individual_id(
+    boot_state: &Arc<BootSharedState>,
+    id: &str,
+) -> Result<Option<String>, String> {
+    let (accesses, _) = boot_state.mcp().accesses.list();
+    let access = accesses
+        .iter()
+        .find(|item| item.id == id)
+        .ok_or_else(|| "This assistant access is no longer active.".to_string())?;
+    Ok(access.is_individual().then(|| access.id.clone()))
 }
 
 impl Access {
@@ -78,8 +115,16 @@ impl Access {
         Self {
             rights,
             hidden,
+            trusted: HashSet::new(),
+            access_id: None,
             accounts,
         }
+    }
+
+    pub(super) fn is_trusted(&self, account: Option<&str>) -> bool {
+        account.is_some_and(|id| {
+            self.trusted.contains(id) && self.accounts.iter().any(|known| known == id)
+        })
     }
 
     pub(crate) fn rights(&self, account_id: &str) -> AgentRights {
@@ -143,21 +188,39 @@ impl Access {
 }
 
 /// Read the grants of every account.
-pub(crate) async fn load(boot_state: &Arc<BootSharedState>) -> Result<Access, String> {
+pub(crate) async fn load(
+    boot_state: &Arc<BootSharedState>,
+    access_id: Option<&str>,
+) -> Result<Access, String> {
+    let individual = access_id
+        .map(|id| individual_id(boot_state, id))
+        .transpose()?
+        .flatten();
+    let authenticated = access_id.map(str::to_owned);
     let read_db = boot_state
         .read_db_state()
         .ok_or_else(|| "Courly is still starting. Retry in a few seconds.".to_string())?;
     read_db
-        .with_read(|conn| {
+        .with_read(move |conn| {
             let accounts = list_agent_accounts(conn)?
                 .into_iter()
                 .map(|account| account.id)
                 .collect();
+            let mut trusted = HashSet::new();
             let stored = list_agent_policies(conn)?
                 .into_iter()
-                .map(|(account_id, json)| (account_id, parse_rights(&json)))
+                .map(|(id, json)| {
+                    let (rights, trust) = StoredPolicy::parse(&json).resolve(individual.as_deref());
+                    if trust {
+                        trusted.insert(id.clone());
+                    }
+                    (id, rights)
+                })
                 .collect();
-            Ok(Access::new(accounts, stored))
+            let mut access = Access::new(accounts, stored);
+            access.trusted = trusted;
+            access.access_id = authenticated;
+            Ok(access)
         })
         .await
 }
@@ -217,6 +280,44 @@ mod tests {
             all_hidden.gate(AgentCapability::Read, None),
             Gate::Forbidden(_)
         ));
+    }
+
+    #[test]
+    fn trust_is_opt_in_and_bound_to_one_installation_and_mailbox() {
+        let rights = preset(AgentLevel::ReadOnly);
+        let mut stored =
+            StoredPolicy::parse(&serde_json::to_string(&rights).expect("serialize legacy grants"));
+        assert_eq!(stored.resolve(Some("a")), (rights, false));
+        stored.assistants.insert(
+            "a".into(),
+            service_api::AssistantPolicy {
+                rights,
+                trusted: true,
+            },
+        );
+        let saved = serde_json::to_string(&stored).expect("serialize scoped grants");
+        assert_eq!(
+            serde_json::from_str::<AgentRights>(&saved).expect("read old format"),
+            rights
+        );
+        let mut roundtrip = StoredPolicy::parse(&saved);
+        assert_eq!(roundtrip.resolve(None), (rights, false));
+        assert_eq!(roundtrip.resolve(Some("b")), (rights, false));
+        assert_eq!(
+            roundtrip.resolve(Some("a")),
+            (AgentRights::uniform(AgentGrant::Allow), true)
+        );
+        roundtrip
+            .assistants
+            .get_mut("a")
+            .expect("saved access")
+            .trusted = false;
+        assert_eq!(roundtrip.resolve(Some("a")), (rights, false));
+        let mut scope = access();
+        scope.trusted.insert("work".into());
+        assert!(scope.is_trusted(Some("work")));
+        assert!(!scope.is_trusted(Some("fresh")));
+        assert!(!scope.is_trusted(None));
     }
 
     #[test]

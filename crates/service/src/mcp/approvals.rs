@@ -27,7 +27,7 @@ use service_api::{
 
 use super::audit::{self, Outcome};
 use super::catalog;
-use super::policy::{self, Access, Gate, parse_rights};
+use super::policy::{self, Access, Gate, StoredPolicy};
 use super::tools::{self, ToolError, ToolResult, parse_args, read, require_account};
 use crate::boot::BootSharedState;
 
@@ -51,9 +51,24 @@ const MAX_RESULT_BYTES: usize = 16 * 1024;
 const DECIDED_SHOWN: u32 = 30;
 const LOG_SHOWN: u32 = 100;
 
+/// Remember the authenticated connection even after the request arguments expire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+enum ApprovalOrigin {
+    Shared,
+    Access(String),
+}
+
+impl ApprovalOrigin {
+    fn from_id(id: Option<&str>) -> Self {
+        id.map_or(Self::Shared, |id| Self::Access(id.to_owned()))
+    }
+}
+
 /// What the user is shown about a held call, stored as `detail`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Detail {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<ApprovalOrigin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     account_email: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -506,9 +521,15 @@ pub(crate) async fn hold(
     tool: &str,
     args: &Map<String, Value>,
     client: &str,
+    access_id: Option<&str>,
 ) -> ToolResult {
     tools::check_args(tool, args)?;
-    let args_json = Value::Object(args.clone()).to_string();
+    // A tuple is unambiguous: old calls stored a bare object. No tool parameter
+    // can provide or overwrite the authenticated installation.
+    let args_json = match access_id {
+        Some(id) => serde_json::json!([id, args]).to_string(),
+        None => Value::Object(args.clone()).to_string(),
+    };
     if args_json.len() > MAX_ARGS_BYTES {
         return Err(ToolError::rejected(
             "The call is too large to hold for approval. Send a smaller one.",
@@ -527,6 +548,7 @@ pub(crate) async fn hold(
     };
     let mut detail = describe(boot_state, tool, args, account_id.clone()).await?;
     detail.account_email = account_email;
+    detail.origin = Some(ApprovalOrigin::from_id(access_id));
     let row = AgentApprovalInsert {
         created_at_ms: now_ms(),
         client: clip(client, MAX_CLIENT_CHARS),
@@ -602,7 +624,14 @@ pub(crate) async fn get_approval(
         .account_id
         .as_deref()
         .is_none_or(|account_id| !access.is_hidden(account_id));
-    if row.client != clip(client, MAX_CLIENT_CHARS) || !visible {
+    // Old entries without an origin remain available to the user in Courly only.
+    let origin = serde_json::from_str::<Detail>(&row.detail_json)
+        .ok()
+        .and_then(|detail| detail.origin);
+    if origin != Some(ApprovalOrigin::from_id(access.access_id.as_deref()))
+        || row.client != clip(client, MAX_CLIENT_CHARS)
+        || !visible
+    {
         return Err(unknown());
     }
     let result = row
@@ -678,15 +707,18 @@ pub(crate) async fn overview(boot_state: &Arc<BootSharedState>) -> Result<AgentA
     let available = super::lock(&boot_state.mcp().history).available();
     write_db
         .with_read(move |conn| {
-            let stored: std::collections::HashMap<String, AgentRights> = list_agent_policies(conn)?
-                .into_iter()
-                .map(|(account_id, json)| (account_id, parse_rights(&json)))
-                .collect();
+            let mut stored: std::collections::HashMap<String, StoredPolicy> =
+                list_agent_policies(conn)?
+                    .into_iter()
+                    .map(|(account_id, json)| (account_id, StoredPolicy::parse(&json)))
+                    .collect();
             let policies = list_agent_accounts(conn)?
                 .into_iter()
                 .map(|account| {
-                    let rights = stored.get(&account.id).copied().unwrap_or_default();
+                    let doc = stored.remove(&account.id).unwrap_or_default();
+                    let rights = doc.base;
                     AgentPolicyRow {
+                        assistants: doc.assistants,
                         level: AgentLevel::of(&rights),
                         rights,
                         account_id: account.id,
@@ -725,13 +757,25 @@ pub(crate) async fn overview(boot_state: &Arc<BootSharedState>) -> Result<AgentA
         .map_err(internal)
 }
 
+pub(crate) enum PolicyChange {
+    Default(AgentRights),
+    Individual(String, Option<service_api::AssistantPolicy>),
+}
+
 /// Store an account's grants.
 pub(crate) async fn set_policy(
     boot_state: &Arc<BootSharedState>,
     account_id: String,
-    rights: AgentRights,
+    change: PolicyChange,
 ) -> Result<(), ServiceError> {
-    let json = serde_json::to_string(&rights.normalized()).map_err(internal)?;
+    if let PolicyChange::Individual(id, _) = &change
+        && !matches!(policy::individual_id(boot_state, id), Ok(Some(_)))
+    {
+        return Err(ServiceError::InvalidParams {
+            method: "agent.call".into(),
+            message: "An active individual assistant access is required.".into(),
+        });
+    }
     let write_db = boot_state.write_db_state()?;
     write_db
         .with_write(move |conn| {
@@ -741,6 +785,27 @@ pub(crate) async fn set_policy(
             if !known {
                 return Err(format!("unknown account {account_id}"));
             }
+            let mut stored = list_agent_policies(&conn.as_read())?
+                .into_iter()
+                .find(|(id, _)| id == &account_id)
+                .map(|(_, json)| StoredPolicy::parse(&json))
+                .unwrap_or_default();
+            match change {
+                PolicyChange::Default(rights) => {
+                    stored.base = rights.normalized();
+                    if stored.base.read == service_api::AgentGrant::Deny {
+                        stored.assistants.clear();
+                    }
+                }
+                PolicyChange::Individual(id, Some(mut policy)) => {
+                    policy.rights = policy.rights.normalized();
+                    stored.assistants.insert(id, policy);
+                }
+                PolicyChange::Individual(id, None) => {
+                    stored.assistants.remove(&id);
+                }
+            }
+            let json = serde_json::to_string(&stored).map_err(|error| error.to_string())?;
             agent::set_agent_policy(conn, &account_id, &json, now_ms())
         })
         .await
@@ -831,11 +896,18 @@ async fn carry_out(boot_state: &Arc<BootSharedState>, claim: &AgentApprovalClaim
     let Some(spec) = catalog::find(&claim.tool) else {
         return Carried::failed(format!("unknown tool {}", claim.tool));
     };
-    let args: Map<String, Value> = match serde_json::from_str(&claim.args_json) {
-        Ok(args) => args,
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum PendingCall {
+        Scoped(String, Map<String, Value>),
+        Legacy(Map<String, Value>),
+    }
+    let (access_id, args) = match serde_json::from_str(&claim.args_json) {
+        Ok(PendingCall::Scoped(id, args)) => (Some(id), args),
+        Ok(PendingCall::Legacy(args)) => (None, args),
         Err(error) => return Carried::failed(format!("stored arguments unreadable: {error}")),
     };
-    let access = match policy::load(boot_state).await {
+    let access = match policy::load(boot_state, access_id.as_deref()).await {
         Ok(access) => access,
         Err(message) => return Carried::failed(message),
     };

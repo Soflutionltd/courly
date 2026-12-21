@@ -26,7 +26,20 @@ pub(crate) async fn handle_call(
             None
         }
         AgentParams::SetPolicy { account_id, rights } => {
-            mcp::set_policy(boot_state, account_id, rights).await?;
+            mcp::set_policy(boot_state, account_id, mcp::PolicyChange::Default(rights)).await?;
+            None
+        }
+        AgentParams::SetAssistantPolicy {
+            account_id,
+            access_id,
+            policy,
+        } => {
+            mcp::set_policy(
+                boot_state,
+                account_id,
+                mcp::PolicyChange::Individual(access_id, policy),
+            )
+            .await?;
             None
         }
         AgentParams::Decide {
