@@ -316,6 +316,7 @@ pub struct HtmlBodyState {
     alternate: Option<(RenderInputs, Arc<RenderedBody>)>,
     pictures: Pictures,
     zoom: f32,
+    is_own_message: bool,
     /// Ticket of the render in flight, if any.
     in_flight: Option<u64>,
     failed: bool,
@@ -379,6 +380,7 @@ impl Default for HtmlBodyState {
             alternate: None,
             pictures: Pictures::default(),
             zoom: reading_zoom(),
+            is_own_message: false,
             in_flight: None,
             failed: false,
             allow_remote: REMOTE_CONTENT_ALLOWED.with(Cell::get),
@@ -395,6 +397,25 @@ impl Default for HtmlBodyState {
 }
 
 impl HtmlBodyState {
+    /// Keep a compact inbox from shrinking the writer's copy after delivery.
+    /// A larger reading zoom still applies for accessibility.
+    pub fn for_message(is_own_message: bool) -> Self {
+        let mut state = Self {
+            is_own_message,
+            ..Self::default()
+        };
+        state.set_zoom(reading_zoom());
+        state
+    }
+
+    /// HTML next to the editable text shares the editor's unscaled CSS pixels.
+    pub fn compose_preview() -> Self {
+        Self {
+            zoom: 1.0,
+            ..Self::default()
+        }
+    }
+
     pub fn show_link_menu(&mut self, href: String, at: Vector) {
         self.selection_menu = None;
         self.link_menu = Some((href, at));
@@ -459,6 +480,11 @@ impl HtmlBodyState {
 
     /// Change the reading zoom. Returns true when a new render should start.
     pub fn set_zoom(&mut self, zoom: f32) -> bool {
+        let zoom = if self.is_own_message {
+            zoom.max(1.0)
+        } else {
+            zoom
+        };
         if (self.zoom - zoom).abs() < f32::EPSILON {
             return false;
         }

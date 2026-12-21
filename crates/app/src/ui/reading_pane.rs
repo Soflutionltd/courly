@@ -519,14 +519,11 @@ pub struct OutgoingBody {
 
 impl From<(String, String)> for OutgoingBody {
     fn from((html, plain): (String, String)) -> Self {
-        // Keep the editor's size through undo, even with a compact reading zoom.
-        let mut state = mail_body::HtmlBodyState::default();
-        state.set_zoom(mail_body::reading_zoom().max(1.0));
         Self {
             id: uuid::Uuid::new_v4(),
             html,
             plain,
-            state,
+            state: mail_body::HtmlBodyState::for_message(true),
         }
     }
 }
@@ -1165,7 +1162,7 @@ impl ReadingPane {
         );
         let outgoing = self
             .outgoing_bodies()
-            .filter_map(|body| body.state.set_zoom(zoom.max(1.0)).then(|| body.render()));
+            .filter_map(|body| body.state.set_zoom(zoom).then(|| body.render()));
         Task::batch([messages, Task::batch(outgoing)])
     }
 
@@ -1488,7 +1485,7 @@ impl ReadingPane {
         self.html_bodies = detail
             .messages
             .iter()
-            .map(|_| super::mail_body::HtmlBodyState::default())
+            .map(|msg| mail_body::HtmlBodyState::for_message(msg.is_own_message))
             .collect();
 
         self.invites = detail
@@ -3432,6 +3429,55 @@ mod tests {
         ));
         pane.thread_messages[0].account_id = "other".into();
         assert!(pane.update(click).1.is_none());
+    }
+
+    #[test]
+    fn compact_reading_keeps_the_sent_copy_at_the_composers_size() {
+        use crate::pop_out::compose::HtmlBlock;
+        let mut pane = pane_with_one_message();
+        let incoming = pane.thread_messages[0].clone();
+        let mut own = incoming.clone();
+        own.id = "sent".into();
+        own.is_own_message = true;
+        let font = rte::MailFont::from_settings(Some("Avenir Next"), Some("14"));
+        let mut signature = HtmlBlock::signature("<p>Regards</p>").expect("signature");
+        let html = rte::mail_html::outgoing_html(
+            "<p>Project update</p>",
+            Some(&signature.html),
+            font,
+            None,
+        );
+        assert!(html.contains("font-size:14px"));
+        own.body_html = Some(html.clone());
+        let mut pending = OutgoingBody::from((html, String::new()));
+        pane.load_thread_detail(AppThreadDetail {
+            thread_id: own.thread_id.clone(),
+            account_id: own.account_id.clone(),
+            subject: None,
+            is_starred: false,
+            messages: vec![incoming, own],
+            labels: vec![],
+            attachments: vec![],
+            inline_images: HashMap::new(),
+        });
+        let inputs = |state: &mut mail_body::HtmlBodyState| {
+            state.set_width(640.0);
+            state.start().expect("render inputs")
+        };
+        assert_eq!(inputs(&mut signature.preview).zoom, 1.0);
+        let pending_inputs = inputs(&mut pending.state);
+        assert_eq!(pending_inputs.zoom, 1.0);
+        assert_eq!(inputs(&mut pane.html_bodies[0].clone()).zoom, 0.8);
+        assert_eq!(
+            inputs(&mut pane.html_bodies[1].clone()).zoom,
+            pending_inputs.zoom
+        );
+        let _ = pane.set_reading_zoom(1.25);
+        assert_eq!(inputs(&mut pane.html_bodies[1].clone()).zoom, 1.25);
+        let _ = pane.set_reading_zoom(0.75);
+        assert_eq!(inputs(&mut pane.html_bodies[0]).zoom, 0.75);
+        let sent_inputs = inputs(&mut pane.html_bodies[1]);
+        assert_eq!(sent_inputs.zoom, pending_inputs.zoom);
     }
 
     #[tokio::test]

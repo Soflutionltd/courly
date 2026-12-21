@@ -74,7 +74,7 @@ impl SignatureEditorState {
             body_editor: RteEditorState::new(),
             format_bar: crate::ui::widgets::FormatBarState::default(),
             raw_html: None,
-            preview: crate::ui::mail_body::HtmlBodyState::default(),
+            preview: crate::ui::mail_body::HtmlBodyState::compose_preview(),
             import_error: None,
             save_error: None,
             is_default: false,

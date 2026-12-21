@@ -89,7 +89,7 @@ impl HtmlBlock {
         Self {
             html,
             text,
-            preview: HtmlBodyState::default(),
+            preview: HtmlBodyState::compose_preview(),
         }
     }
 

@@ -247,11 +247,23 @@ impl ReadyApp {
             return Task::none();
         }
         crate::ui::widgets::set_mail_font_defaults(defaults);
+        let previews = Task::batch(self.pop_out_windows.iter_mut().filter_map(|(&id, window)| {
+            let PopOutWindow::Compose(state) = window else {
+                return None;
+            };
+            state.signature.as_mut()?.preview.swap_content().then(|| {
+                start_compose_preview(
+                    id,
+                    state,
+                    crate::pop_out::compose::ComposePreview::Signature,
+                )
+            })
+        }));
         let Some(client) = self.service_client.as_ref().cloned() else {
             log::warn!("settings.set: no ServiceClient yet; mail font not persisted");
-            return Task::none();
+            return previews;
         };
-        Task::perform(
+        let save = Task::perform(
             async move { client.set_settings(vec![value]).await },
             |result| {
                 if let Err(e) = result {
@@ -259,7 +271,8 @@ impl ReadyApp {
                 }
                 Message::Noop
             },
-        )
+        );
+        Task::batch([previews, save])
     }
 
     /// Make `code` the language a click on Translate writes into, kept
@@ -1055,8 +1068,15 @@ fn start_compose_preview(
     let Some(inputs) = block.preview.start() else {
         return Task::none();
     };
+    let html = match which {
+        ComposePreview::Signature => crate::signature_html::with_mail_font(
+            &block.html,
+            crate::ui::widgets::mail_font_defaults(),
+        ),
+        ComposePreview::Quote => block.html.clone(),
+    };
     Task::perform(
-        crate::ui::mail_body::render(block.html.clone(), inputs, Default::default()),
+        crate::ui::mail_body::render(html, inputs, Default::default()),
         move |body| {
             Message::PopOut(
                 window_id,

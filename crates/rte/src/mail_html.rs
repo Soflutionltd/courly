@@ -127,16 +127,21 @@ pub fn outgoing_html(
     // What the writer wrote reads in the mail's font and size wherever its
     // text sets none, as the editor showed it; the quoted history keeps
     // the fonts it came with.
-    let mut html = format!(
-        "<div style=\"font-family:{};font-size:{}px\">{html}</div>",
-        font.family.css(),
-        font.size,
-    );
+    let mut html = with_mail_font(&html, font);
     if let Some(quote) = quote {
         html.push_str("<br>");
         html.push_str(quote);
     }
     html
+}
+
+/// Use the same inherited type in a standalone signature preview and sent mail.
+pub fn with_mail_font(html: &str, font: MailFont) -> String {
+    format!(
+        "<div style=\"font-family:{};font-size:{}px\">{html}</div>",
+        font.family.css(),
+        font.size,
+    )
 }
 
 /// The content id a `cid:` source names, `None` for any other source.

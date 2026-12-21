@@ -445,6 +445,8 @@ const SCREENS: &[&str] = &[
     "assistant-log-button",
     "assistant-log-narrow",
     "assistant-log-empty",
+    "font-compose",
+    "font-sent",
 ];
 
 fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
@@ -1125,6 +1127,38 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     assert_eq!(state.settings.active_tab, tab);
                 }
                 68 => {
+                    crate::ui::widgets::set_mail_font_defaults(rte::MailFont::from_settings(
+                        Some("Avenir Next"),
+                        Some("14"),
+                    ));
+                    state.composer =
+                        crate::pop_out::compose::ComposeState::new(&state.sidebar.accounts);
+                    state.composer.inline = true;
+                    state.composer.subject = "Project update".into();
+                    state.composer.body = rte::EditorState::from_html(
+                        "<p>Thank you for confirming the meeting on Thursday.</p>",
+                    );
+                }
+                69 => {
+                    state.mail = mail_sample();
+                    let mut sent = state.mail.1.thread_messages[0].clone();
+                    sent.is_own_message = true;
+                    let (html, plain) = state.composer.outgoing_body();
+                    assert!(html.contains("font-size:14px"));
+                    sent.body_html = Some(html);
+                    sent.body_text = Some(plain);
+                    state.mail.1.load_thread_detail(crate::db::AppThreadDetail {
+                        thread_id: sent.thread_id.clone(),
+                        account_id: sent.account_id.clone(),
+                        subject: Some("Project update".into()),
+                        is_starred: false,
+                        messages: vec![sent],
+                        labels: vec![],
+                        attachments: vec![],
+                        inline_images: Default::default(),
+                    });
+                }
+                70 => {
                     return window::close(id).chain(iced::exit());
                 }
                 18 => {
@@ -1245,7 +1279,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
         )
         .map(|_| Tick::Ready)
     };
-    if matches!(state.step, 14..=17 | 29 | 46..=56) {
+    if matches!(state.step, 14..=17 | 29 | 46..=56 | 69) {
         let rail = chrome::rail(
             &state.sidebar,
             crate::app::AppMode::Mail,

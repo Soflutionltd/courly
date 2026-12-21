@@ -29,9 +29,11 @@ pub(super) fn handle_message_view_update(
             state.code_copied = Default::default();
             state.body_text = body_text;
             state.body_html = body_html;
-            state.html_body = crate::ui::mail_body::HtmlBodyState::with_original(
-                state.rendering_mode == RenderingMode::OriginalHtml,
-            );
+            state.html_body =
+                crate::ui::mail_body::HtmlBodyState::for_message(state.is_own_message);
+            state
+                .html_body
+                .set_original(state.rendering_mode == RenderingMode::OriginalHtml);
             Task::none()
         }
         MessageViewMessage::BodyLoaded(_, Err(e)) => {
@@ -207,7 +209,9 @@ pub(crate) fn start_html_render(
     };
     let inline_images = crate::ui::mail_body::inline_image_bytes(&state.inline_images);
     Task::perform(
-        state.html_body.render_for_width(html, inputs, inline_images),
+        state
+            .html_body
+            .render_for_width(html, inputs, inline_images),
         move |body| {
             Message::PopOut(
                 window_id,
