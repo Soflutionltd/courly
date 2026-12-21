@@ -14,6 +14,8 @@ import 'package:courly_mobile/src/rust/api/contacts.dart';
 import 'package:courly_mobile/screens/compose_contacts.dart';
 import 'package:courly_mobile/src/rust/api/mailbox.dart';
 import 'package:courly_mobile/src/rust/api/compose.dart';
+import 'package:courly_mobile/src/rust/api/thread.dart';
+import 'package:courly_mobile/widgets/message_card.dart';
 import 'package:courly_mobile/widgets/glass.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -29,12 +31,14 @@ class ComposeScreen extends StatefulWidget {
     required this.mode,
     required this.accountId,
     this.replySource,
+    this.history = const [],
   });
 
   final String dataDir;
   final ComposeMode mode;
   final String accountId;
   final ReplySource? replySource;
+  final List<MessageView> history;
 
   @override
   State<ComposeScreen> createState() => _ComposeScreenState();
@@ -48,7 +52,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
   final _body = TextEditingController();
 
   ComposeDraft? _draft;
-  bool _showOriginal = false;
+  final _opened = <String>{};
   AccountSummary? _sender;
   bool get _fr =>
       View.of(context).platformDispatcher.locale.languageCode == 'fr';
@@ -748,64 +752,62 @@ class _ComposeScreenState extends State<ComposeScreen> {
               ],
             ),
           ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
-          child: TextField(
-            key: const Key('body-field'),
-            controller: _body,
-            autofocus: widget.mode != ComposeMode.new_,
-            minLines: 2,
-            maxLines: null,
-            keyboardType: TextInputType.multiline,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: _bareField.copyWith(
-              hintText: _text('Your message', 'Votre message'),
+        if (widget.history.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          MessageCardFrame(
+            open: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: _editor(),
             ),
           ),
-        ),
-        if (_signatureFailed)
-          TextButton.icon(
-            onPressed: _refreshSignature,
-            icon: const Icon(LucideIcons.refreshCw, size: 16),
-            label: Text(
-              _text(
-                'Could not load signature. Retry',
-                'Signature indisponible. Réessayer',
-              ),
+          for (final message in widget.history.reversed)
+            MessageCard(
+              key: ValueKey(message.id),
+              message: message,
+              terms: const [],
+              showChevron: true,
+              open: _opened.contains(message.id),
+              onToggle: () => setState(() {
+                if (!_opened.remove(message.id)) _opened.add(message.id);
+              }),
             ),
-          ),
-        if (_signature case final preview? when preview.html.isNotEmpty)
-          _HtmlPreview(
-            key: ValueKey(preview.revision),
-            html: preview.html,
-            signature: true,
-          ),
-        if (draft.quotePreviewHtml.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Semantics(
-                expanded: _showOriginal,
-                child: ActionChip(
-                  avatar: Icon(
-                    _showOriginal
-                        ? LucideIcons.chevronUp
-                        : LucideIcons.chevronDown,
-                    size: 16,
-                  ),
-                  label: Text(_text('Previous message', 'Message précédent')),
-                  onPressed: () =>
-                      setState(() => _showOriginal = !_showOriginal),
-                ),
-              ),
-            ),
-          ),
-          if (_showOriginal) _HtmlPreview(html: draft.quotePreviewHtml),
-        ],
+        ] else
+          ..._editor(),
       ],
     );
   }
+
+  List<Widget> _editor() => [
+    Padding(
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+      child: TextField(
+        key: const Key('body-field'),
+        controller: _body,
+        autofocus: widget.mode != ComposeMode.new_,
+        minLines: 2,
+        maxLines: null,
+        keyboardType: TextInputType.multiline,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: _bareField.copyWith(
+          hintText: _text('Your message', 'Votre message'),
+        ),
+      ),
+    ),
+    if (_signatureFailed)
+      TextButton.icon(
+        onPressed: _refreshSignature,
+        icon: const Icon(LucideIcons.refreshCw, size: 16),
+        label: Text(
+          _text(
+            'Could not load signature. Retry',
+            'Signature indisponible. Réessayer',
+          ),
+        ),
+      ),
+    if (_signature case final preview? when preview.html.isNotEmpty)
+      _HtmlPreview(key: ValueKey(preview.revision), html: preview.html),
+  ];
 }
 
 class _Line extends StatelessWidget {
@@ -1030,10 +1032,9 @@ class _RecipientLineState extends State<_RecipientLine> {
   }
 }
 
-/// Read-only signature or quoted message, separate from the editable body.
+/// Read-only signature, separate from the editable body.
 class _HtmlPreview extends StatefulWidget {
-  const _HtmlPreview({super.key, required this.html, this.signature = false});
-  final bool signature;
+  const _HtmlPreview({super.key, required this.html});
 
   final String html;
 
@@ -1063,9 +1064,7 @@ class _HtmlPreviewState extends State<_HtmlPreview> {
   }
 
   Future<void> _measure() async {
-    final result = await _controller.runJavaScriptReturningResult(
-      widget.signature
-          ? '''
+    final result = await _controller.runJavaScriptReturningResult('''
         (() => {
           const body = document.body;
           body.style.zoom = '';
@@ -1073,9 +1072,7 @@ class _HtmlPreviewState extends State<_HtmlPreview> {
           if (width > window.innerWidth + 1) body.style.zoom = window.innerWidth / width;
           return Math.ceil(body.getBoundingClientRect().height);
         })()
-      '''
-          : 'Math.ceil(document.documentElement.scrollHeight)',
-    );
+      ''');
     final height = result is num
         ? result.toDouble()
         : double.tryParse('$result');

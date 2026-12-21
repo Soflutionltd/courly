@@ -1,4 +1,6 @@
 import 'package:courly_mobile/widgets/mail_field.dart';
+import 'package:courly_mobile/widgets/message_card.dart';
+import 'package:courly_mobile/src/rust/api/thread.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:courly_mobile/screens/compose_screen.dart';
 import 'package:courly_mobile/src/rust/api/compose.dart';
@@ -100,7 +102,7 @@ class _Composer extends Fake implements RustLibApi {
     accountId: 'a',
     fromEmail: 'contact@example.org',
     subject: '',
-    to: [],
+    to: replySource == null ? [] : ['sam@example.org'],
     cc: [],
     quotePreviewHtml: replySource == null ? '' : '<p>Earlier message</p>',
   );
@@ -137,26 +139,51 @@ void main() {
             mode: mode,
             accountId: 'a',
             replySource: source,
+            history: [
+              for (final id in ['first', 'mine', 'original'])
+                MessageView(
+                  id: id,
+                  sender: id == 'mine' ? 'Contact' : 'Sam',
+                  senderAddress: id == 'mine'
+                      ? 'contact@example.org'
+                      : 'sam@example.org',
+                  recipients: const [],
+                  dateMs: 1000,
+                  isRead: true,
+                  isOwnMessage: id == 'mine',
+                  preview: 'Preview $id',
+                  html: '<p>$id</p>',
+                ),
+            ],
           ),
         ),
       );
       await tester.pumpAndSettle();
-      final chip = find.widgetWithText(ActionChip, 'Previous message');
-      expect(chip, findsOneWidget);
+      final cards = find.byType(MessageCard);
+      expect(find.text('Previous message'), findsNothing);
+      expect(find.byType(MessageCardFrame), findsNWidgets(4));
+      expect(
+        tester.widgetList<MessageCard>(cards).map((card) => card.message.id),
+        ['original', 'mine', 'first'],
+      );
       expect(
         find.descendant(
-          of: chip,
+          of: cards,
           matching: find.byIcon(LucideIcons.chevronDown),
         ),
-        findsOneWidget,
+        findsNWidgets(3),
       );
       expect(find.byType(WebViewWidget), findsNothing);
+      final body = find.byKey(const Key('body-field'));
       expect(
-        tester.getTopLeft(chip).dy,
-        greaterThan(
-          tester.getBottomLeft(find.byKey(const Key('body-field'))).dy,
-        ),
+        tester.getTopLeft(cards.first).dy,
+        greaterThan(tester.getBottomLeft(body).dy),
       );
+      await tester.enterText(body, 'Reply text');
+      await tester.tap(find.byIcon(LucideIcons.send));
+      await tester.pumpAndSettle();
+      expect(composer.mail?.replySource, source);
+      expect(composer.mail?.bodyText, 'Reply text');
       expect(tester.takeException(), isNull);
     });
   }
