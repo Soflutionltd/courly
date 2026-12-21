@@ -7,19 +7,34 @@
 	let {
 		accountName,
 		query,
-		onsearch,
+		onsearch, suggest, onerror,
 		onclear
 	}: {
 		accountName: string;
 		/** The search on screen, empty when the list shows a folder. */
 		query: string;
-		onsearch: (query: string) => void;
+		suggest: (prefix: string) => Promise<string[]>;
+		onerror: (error: unknown) => void;
+		onsearch: (query: string, exact?: boolean) => void;
 		onclear: () => void;
 	} = $props();
 
 	// The field follows the search shown (cleared from elsewhere, it empties)
 	// and is the reader's to type in between.
 	let typed = $derived(query);
+
+	let choices = $state<string[]>([]);
+	let active = $state(false);
+	$effect(() => {
+		const prefix = typed.trim().toLowerCase();
+		choices = [];
+		if (!active || !prefix || typed === query) return;
+		let current = true;
+		const timer = setTimeout(() => {
+			suggest(prefix).then(rows => { if (current) choices = rows; }, error => { if (current) onerror(error); });
+		}, 150);
+		return () => { current = false; clearTimeout(timer); };
+	});
 
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
@@ -39,11 +54,15 @@
 		<img src={logo} alt="" class="size-7" />
 		<span class="hidden text-title font-semibold sm:inline">{t.appName}</span>
 	</div>
-	<form class="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-full bg-surface px-3" role="search" onsubmit={submit}>
+	<form onfocusout={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) active = false; }} class="relative flex h-9 min-w-0 flex-1 items-center gap-2 rounded-full bg-surface px-3" role="search" onsubmit={submit}>
 		<Search class="size-4 shrink-0 text-ink-3" aria-hidden="true" />
 		<input
 			type="search"
-			class="min-w-0 flex-1 bg-transparent text-body outline-none placeholder:text-ink-3"
+			oninput={() => active = true}
+			onfocus={() => active = true}
+			onkeydown={event => { if (event.key === 'Escape') active = false; }}
+			autocomplete="off"
+			class="h-full min-w-0 flex-1 bg-transparent py-0 text-body outline-none placeholder:text-ink-3"
 			placeholder={t.search}
 			aria-label={t.search}
 			bind:value={typed}
@@ -58,6 +77,15 @@
 			>
 				<X class="size-4" aria-hidden="true" />
 			</button>
+		{/if}
+		{#if choices.length}
+			<div class="absolute inset-x-0 top-full z-50 mt-1 rounded-xl bg-surface p-1 shadow-lg">
+				{#each choices as address (address)}
+					<button type="button" class="block w-full truncate rounded-lg px-3 py-2 text-left text-body hover:bg-surface-1"
+						onpointerdown={event => event.preventDefault()}
+						onclick={() => { active = false; typed = address; onsearch(address,true); }}>{address}</button>
+				{/each}
+			</div>
 		{/if}
 	</form>
 	<span

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { SquarePen } from '@lucide/svelte';
-	import { liveQuery } from 'dexie';
+	import { SvelteSet } from 'svelte/reactivity'; import { liveQuery } from 'dexie';
 	import { graphToken, signIn, signOut, startAuth, type MailAccount } from '#lib/auth.ts';
 	import Compose from '#lib/components/compose.svelte';
 	import FolderPane from '#lib/components/folder-pane.svelte';
@@ -12,7 +12,7 @@
 	import {
 		answerMessage,
 		moveMessage,
-		searchMessages,
+		searchMessages, messagesFromSender,
 		sendMail,
 		setRead,
 		type AnswerKind,
@@ -363,7 +363,18 @@
 		}
 	}
 
-	async function runSearch(query: string) {
+	async function suggestSenders(prefix: string) {
+		const mailbox = account?.mailboxId;
+		if (!mailbox) return [];
+		const addresses = new SvelteSet<string>();
+		await db.messages.where('accountId').equals(mailbox).each(message => {
+			const address = message.fromAddress.trim().toLowerCase();
+			if (address.startsWith(prefix)) addresses.add(address);
+		});
+		return mailbox === account?.mailboxId ? [...addresses].sort().slice(0,6) : [];
+	}
+
+	async function runSearch(query: string, exact = false) {
 		const accountId = account?.mailboxId;
 		if (!accountId) return;
 		const run = ++searchRun;
@@ -372,7 +383,7 @@
 		selectedMessageId = undefined;
 		searching = true;
 		try {
-			const found = await searchMessages(token, query);
+			const found = await (exact ? messagesFromSender : searchMessages)(token, query);
 			if (run !== searchRun) return;
 			searchResults = found.map((item) => mergeMessage(undefined, item, accountId, item.parentFolderId ?? ''));
 		} finally {
@@ -462,8 +473,10 @@
 		<TopBar
 			accountName={account.username}
 			query={searchQuery}
-			onsearch={(query: string) => {
-				runSearch(query).catch(showError);
+			suggest={suggestSenders}
+			onerror={showError}
+			onsearch={(query: string, exact?: boolean) => {
+				runSearch(query, exact).catch(showError);
 			}}
 			onclear={clearSearch}
 		/>

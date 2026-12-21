@@ -333,3 +333,24 @@ export async function answerMessage(
 	await graphFetch(token, path, { ...jsonPost(message), method: 'PATCH' });
 	await graphFetch(token, path + '/send', { method: 'POST' });
 }
+
+export async function messagesFromSender(token: TokenSource, address: string): Promise<GraphFoundMessage[]> {
+	const sender = address.trim().toLowerCase();
+	const filter = new URLSearchParams({
+		$filter: "from/emailAddress/address eq '" + sender.replaceAll("'", "''") + "'",
+		$select: MESSAGE_FIELDS + ',parentFolderId', $top: '100'
+	});
+	let next: string | undefined = GRAPH_ROOT + '/me/messages?' + filter.toString();
+	const found = new Map<string, GraphFoundMessage>();
+	const seen = new Set<string>();
+	while (next) {
+		if (!next.startsWith(GRAPH_ROOT + '/me/messages?') || seen.has(next)) throw new Error('Invalid message page');
+		seen.add(next);
+		const page: Page<GraphFoundMessage> = await graphJson(token, next);
+		for (const message of page.value) {
+			if (message.id && message.from?.emailAddress?.address?.toLowerCase() === sender) found.set(message.id,message);
+		}
+		next = page['@odata.nextLink'];
+	}
+	return [...found.values()].sort((first, second) => (second.receivedDateTime ?? '').localeCompare(first.receivedDateTime ?? ''));
+}

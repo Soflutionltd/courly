@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GraphError, wellKnownFolderIds } from './graph';
+import { GraphError, messagesFromSender, wellKnownFolderIds } from './graph';
 
 const token = () => Promise.resolve('token');
 
@@ -88,4 +88,16 @@ describe('wellKnownFolderIds', () => {
 		);
 		await expect(wellKnownFolderIds(token)).rejects.toBeInstanceOf(GraphError);
 	});
+});
+
+it('matches only the chosen sender across pages and escapes apostrophes', async () => {
+	const address = "o'connor@example.org";
+	const message = (id: string, sender: string) => ({id, from:{ emailAddress:{address:sender}}});
+	const fetchMock = vi.fn<typeof fetch>()
+		.mockResolvedValueOnce(Response.json({value:[message('1', address), message('2','other@example.org')],
+			'@odata.nextLink':'https://graph.microsoft.com/v1.0/me/messages?$skip=100'}))
+		.mockResolvedValueOnce(Response.json({value:[message('3',address.toUpperCase())]}));
+	vi.stubGlobal('fetch',fetchMock);
+	expect((await messagesFromSender(token,address)).map(row => row.id)).toEqual(['1','3']);
+	const url = fetchMock.mock.calls[0][0]; expect(new URL(url instanceof Request ? url.url : url).searchParams.get('$filter')).toContain("o''connor");
 });
