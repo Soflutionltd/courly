@@ -14,6 +14,7 @@ import 'package:courly_mobile/screens/add_account_screen.dart';
 import 'package:courly_mobile/screens/settings_screen.dart';
 import 'package:courly_mobile/screens/compose_screen.dart';
 import 'package:courly_mobile/src/rust/api/actions.dart';
+import 'package:courly_mobile/src/rust/api/engine.dart' show refreshMailbox;
 import 'package:courly_mobile/src/rust/api/compose.dart';
 import 'package:courly_mobile/screens/thread_screen.dart';
 import 'package:courly_mobile/src/rust/api/mailbox.dart';
@@ -53,6 +54,8 @@ class _InboxScreenState extends State<InboxScreen> {
   List<ThreadSummary> _threads = const [];
   String? _loadError;
   bool _loaded = false;
+  late final AppLifecycleListener _lifecycle;
+  final _syncs = <String, Future<bool>>{};
   Timer? _refresh;
   Timer? _typing;
   int _revision = 0;
@@ -100,7 +103,51 @@ class _InboxScreenState extends State<InboxScreen> {
       _loaded = false;
       _loadError = null;
     });
-    _reload();
+    unawaited(_openMailbox());
+  }
+
+  Future<void> _openMailbox() async {
+    await _reload();
+    if (mounted && !_searching && _filing == 0) await _refreshFromServer();
+  }
+
+  Future<bool> _syncAccount(String id) async {
+    try {
+      await refreshMailbox(accountId: id);
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      _syncs.remove(id);
+    }
+  }
+
+  Future<void> _refreshFromServer() async {
+    final accountId = _custom?.accountId ?? _accountId;
+    final accounts = _accounts
+        .where(
+          (account) =>
+              account.canSend && (accountId == null || account.id == accountId),
+        )
+        .toList();
+    final refreshed = await Future.wait([
+      for (final account in accounts)
+        _syncs.putIfAbsent(account.id, () => _syncAccount(account.id)),
+    ]);
+    if (!mounted || accountId != (_custom?.accountId ?? _accountId)) return;
+    final failed = [
+      for (final (index, ok) in refreshed.indexed)
+        if (!ok) accounts[index].email,
+    ];
+    if (failed.isNotEmpty && ModalRoute.of(context)?.isCurrent == true) {
+      // Queue behind any undo action instead of replacing it.
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_labels.syncIncomplete(failed.join(', ')))),
+      );
+    }
+    if (_filing == 0 && !(_typing?.isActive ?? false)) {
+      await _reload(checkArrivals: true);
+    }
   }
 
   void _search(String value) {
@@ -119,7 +166,12 @@ class _InboxScreenState extends State<InboxScreen> {
   @override
   void initState() {
     super.initState();
-    _reload();
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (mounted && _filing == 0) unawaited(_refreshFromServer());
+      },
+    );
+    unawaited(_openMailbox());
     _refresh = Timer.periodic(_refreshEvery, (_) {
       if (!_loading &&
           !_searching &&
@@ -133,6 +185,7 @@ class _InboxScreenState extends State<InboxScreen> {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _refresh?.cancel();
     _typing?.cancel();
     _query.dispose();
@@ -464,7 +517,7 @@ class _InboxScreenState extends State<InboxScreen> {
           ),
       ],
       body: RefreshIndicator(
-        onRefresh: _reload,
+        onRefresh: _refreshFromServer,
         child: CustomScrollView(
           key: const Key('inbox-list'),
           physics: const AlwaysScrollableScrollPhysics(),

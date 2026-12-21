@@ -17,7 +17,7 @@ use service_api::{
     RequestParams, ServiceResponse, parse_service_message, write_message,
 };
 use tokio::io::DuplexStream;
-use tokio::sync::{Mutex, oneshot};
+use tokio::sync::{Mutex, broadcast, oneshot};
 
 /// Bytes buffered in each direction between the app and the Service.
 const PIPE_CAPACITY: usize = 1024 * 1024;
@@ -28,6 +28,7 @@ struct Engine {
     to_service: Mutex<DuplexStream>,
     pending: std::sync::Mutex<HashMap<u64, oneshot::Sender<ServiceResponse>>>,
     next_id: AtomicU64,
+    completions: broadcast::Sender<service_api::SyncCompleted>,
 }
 
 static ENGINE: OnceLock<Engine> = OnceLock::new();
@@ -80,6 +81,7 @@ pub fn start_engine(data_dir: String) -> Result<EngineReady, String> {
         to_service: Mutex::new(app_writer),
         pending: std::sync::Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
+        completions: broadcast::channel(128).0,
     };
     if ENGINE.set(engine).is_err() {
         return Err("the engine is already running".to_owned());
@@ -130,6 +132,13 @@ pub(crate) fn block_on<F: std::future::Future>(future: F) -> Result<F::Output, S
 /// Send one request and wait for its response, decoded as `T`.
 pub(crate) fn call<T: serde::de::DeserializeOwned>(params: RequestParams) -> Result<T, String> {
     let engine = running_engine()?;
+    engine.runtime.block_on(request(engine, params))
+}
+
+async fn request<T: serde::de::DeserializeOwned>(
+    engine: &'static Engine,
+    params: RequestParams,
+) -> Result<T, String> {
     let id = engine.next_id.fetch_add(1, Ordering::Relaxed);
     let (reply_tx, reply_rx) = oneshot::channel();
     engine
@@ -137,20 +146,46 @@ pub(crate) fn call<T: serde::de::DeserializeOwned>(params: RequestParams) -> Res
         .lock()
         .map_err(|_| "engine request table poisoned".to_owned())?
         .insert(id, reply_tx);
-
     let method = params.method_name();
-    let response = engine.runtime.block_on(async {
-        {
-            let mut writer = engine.to_service.lock().await;
-            write_message(&JsonRpcRequest::new(id, &params), &mut *writer)
-                .await
-                .map_err(|error| format!("{method}: write request: {error}"))?;
-        }
+    let exchange = async {
+        // Finish a started frame even if the caller times out.
+        engine
+            .runtime
+            .spawn(async move {
+                let mut writer = engine.to_service.lock().await;
+                if !engine
+                    .pending
+                    .lock()
+                    .map_err(|_| "engine request table poisoned".to_owned())?
+                    .contains_key(&id)
+                {
+                    return Ok::<(), String>(());
+                }
+                write_message(&JsonRpcRequest::new(id, &params), &mut *writer)
+                    .await
+                    .map_err(|error| format!("{method}: write request: {error}"))
+            })
+            .await
+            .map_err(|error| error.to_string())??;
         reply_rx
             .await
             .map_err(|_| format!("{method}: the engine stopped before answering"))
-    })?;
-
+    };
+    let response = if method == "sync.start_account" {
+        tokio::time::timeout(std::time::Duration::from_secs(5), exchange)
+            .await
+            .unwrap_or_else(|_| Err("sync_timeout".to_string()))
+    } else {
+        exchange.await
+    };
+    if response.is_err() {
+        engine
+            .pending
+            .lock()
+            .map_err(|_| "engine request table poisoned".to_owned())?
+            .remove(&id);
+    }
+    let response = response?;
     match response {
         ServiceResponse::Success(value) => serde_json::from_value(value)
             .map_err(|error| format!("{method}: unexpected response: {error}")),
@@ -158,9 +193,52 @@ pub(crate) fn call<T: serde::de::DeserializeOwned>(params: RequestParams) -> Res
     }
 }
 
-/// Hand every response the Service writes to the request waiting for it.
-/// Notifications are not consumed yet; they are read and dropped so the
-/// pipe never fills.
+/// Subscribe before starting the run: a fast account may finish before the ack.
+/// The service coalesces requests and returns the existing run ID in that case.
+pub async fn refresh_mailbox(account_id: String) -> Result<(), String> {
+    let engine = running_engine()?;
+    let completions = engine.completions.subscribe();
+    engine
+        .runtime
+        .spawn(async move {
+            let ack = request::<service_api::SyncStartAck>(
+                engine,
+                RequestParams::SyncStartAccount {
+                    params: service_api::SyncStartAccountParams { account_id },
+                },
+            )
+            .await?;
+            tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                wait_for_sync(completions, ack),
+            )
+            .await
+            .map_err(|_| "sync_timeout".to_string())?
+        })
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+async fn wait_for_sync(
+    mut completions: broadcast::Receiver<service_api::SyncCompleted>,
+    ack: service_api::SyncStartAck,
+) -> Result<(), String> {
+    loop {
+        let completed = completions
+            .recv()
+            .await
+            .map_err(|error| error.to_string())?;
+        if completed.run_id != ack.run_id || completed.account_id != ack.account_id {
+            continue;
+        }
+        return match completed.result {
+            service_api::SyncResult::Completed => Ok(()),
+            service_api::SyncResult::Failed(reason) => Err(reason),
+            service_api::SyncResult::Cancelled => Err("sync_cancelled".into()),
+        };
+    }
+}
+
 async fn route_responses(mut reader: BoundedLineReader<DuplexStream>) {
     loop {
         let line = match reader.next_line().await {
@@ -171,15 +249,21 @@ async fn route_responses(mut reader: BoundedLineReader<DuplexStream>) {
                 return;
             }
         };
-        let Ok(ParsedServiceMessage::Response {
-            id: Some(id),
-            response,
-        }) = parse_service_message(&line)
-        else {
-            continue;
-        };
         let Some(engine) = ENGINE.get() else {
             return;
+        };
+        let (id, response) = match parse_service_message(&line) {
+            Ok(ParsedServiceMessage::Notification(service_api::Notification::SyncCompleted(
+                completed,
+            ))) => {
+                let _ = engine.completions.send(completed);
+                continue;
+            }
+            Ok(ParsedServiceMessage::Response {
+                id: Some(id),
+                response,
+            }) => (id, response),
+            _ => continue,
         };
         let waiter = match engine.pending.lock() {
             Ok(mut pending) => pending.remove(&id),
@@ -195,6 +279,39 @@ async fn route_responses(mut reader: BoundedLineReader<DuplexStream>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_waits_for_matching_account_and_run_and_propagates_failure() {
+        use service_api::{SyncCompleted, SyncResult, SyncRunId, SyncStartAck};
+        let (events, receiver) = broadcast::channel(4);
+        let run_id = SyncRunId::new_v7();
+        for (account, run, result) in [
+            ("other", run_id, SyncResult::Completed),
+            ("a", SyncRunId::new_v7(), SyncResult::Completed),
+            ("a", run_id, SyncResult::Failed("offline".into())),
+        ] {
+            events
+                .send(SyncCompleted {
+                    account_id: account.into(),
+                    run_id: run,
+                    result,
+                    service_generation: 0,
+                })
+                .unwrap();
+        }
+        drop(events);
+        let ack = SyncStartAck {
+            account_id: "a".into(),
+            run_id,
+            already_in_flight: true,
+        };
+        assert_eq!(
+            tokio::runtime::Runtime::new()
+                .unwrap()
+                .block_on(wait_for_sync(receiver, ack)),
+            Err("offline".into())
+        );
+    }
 
     /// One test only: the engine is process-wide, like the app's.
     #[test]
@@ -226,6 +343,14 @@ mod tests {
         let denied =
             crate::api::contacts::mailbox_contacts(path.clone(), "first".into(), String::new());
         assert_eq!(denied.err().as_deref(), Some("contacts_reconnect_required"));
+        conn.execute("INSERT INTO accounts (id,email,provider) VALUES ('offline','offline@example.test','test-provider')", []).unwrap();
+        let failure = block_on(refresh_mailbox("offline".into()))
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            failure.contains("unsupported sync provider"),
+            "unexpected sync error: {failure}"
+        );
         assert!(check_data_dir("other").is_err());
         assert!(start_engine(path).is_err(), "a second engine is refused");
     }

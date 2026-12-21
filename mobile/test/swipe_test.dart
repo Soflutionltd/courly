@@ -7,6 +7,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _SwipeMailbox extends Fake implements RustLibApi {
+  @override
+  Future<void> crateApiEngineRefreshMailbox({
+    required String accountId,
+  }) async {}
+
   bool pinned = false;
   bool trashed = false;
   final actions = <String>[];

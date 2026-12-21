@@ -13,6 +13,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _Mailbox extends Fake implements RustLibApi {
+  final refreshed = <String>[];
+  Completer<void>? sync;
+  bool hasNewMessage = false;
+
+  @override
+  Future<void> crateApiEngineRefreshMailbox({required String accountId}) async {
+    refreshed.add(accountId);
+    if (sync != null) {
+      await sync!.future;
+      hasNewMessage = true;
+    }
+  }
+
   @override
   Future<List<AccountFolder>> crateApiMailboxAccountFolders({
     required String dataDir,
@@ -71,6 +84,7 @@ class _Mailbox extends Fake implements RustLibApi {
     required int limit,
   }) async {
     opened.add((accountId, folder));
+    if (hasNewMessage) return [message("Fresh mail")];
     return [];
   }
 
@@ -101,6 +115,66 @@ class _Mailbox extends Fake implements RustLibApi {
 }
 
 void main() {
+  testWidgets('all inboxes sync on launch and when the phone resumes', (
+    tester,
+  ) async {
+    final mailbox = _Mailbox();
+    RustLib.initMock(api: mailbox);
+    addTearDown(RustLib.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CourlyTheme.light(),
+        home: const InboxScreen(dataDir: 'fake'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(mailbox.refreshed, ['a', 'b']);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(mailbox.refreshed, ['a', 'b', 'a', 'b']);
+  });
+
+  testWidgets(
+    'refresh waits for the selected mailbox and keeps cached mail on failure',
+    (tester) async {
+      final mailbox = _Mailbox();
+      RustLib.initMock(api: mailbox);
+      addTearDown(RustLib.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CourlyTheme.light(),
+          home: const InboxScreen(dataDir: 'fake', accountId: 'a'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(mailbox.refreshed, ['a']);
+      final refresh = tester
+          .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+          .onRefresh;
+      mailbox.sync = Completer<void>();
+      final waiting = refresh();
+      final duplicate = refresh();
+      await tester.pump();
+      expect(mailbox.refreshed, ['a', 'a']);
+      expect(find.text('Fresh mail'), findsNothing);
+      mailbox.sync!.complete();
+      await Future.wait([waiting, duplicate]);
+      await tester.pumpAndSettle();
+      expect(find.text('Fresh mail'), findsWidgets);
+      mailbox.sync = Completer<void>();
+      final retry = refresh();
+      mailbox.sync!.completeError('offline');
+      await retry;
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Sync incomplete for contact@example.org'),
+        findsOneWidget,
+      );
+      expect(find.text('Fresh mail'), findsWidgets);
+    },
+  );
+
   testWidgets(
     'contact access precedes inbox startup and denial keeps mail available',
     (tester) async {

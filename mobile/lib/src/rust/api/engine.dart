@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `block_on`, `call`, `check_data_dir`, `route_responses`, `running_engine`
+// These functions are ignored because they are not marked as `pub`: `block_on`, `call`, `check_data_dir`, `route_responses`, `running_engine`, `wait_for_sync`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Engine`
 
 /// Start the engine on `data_dir` and wait until its boot sequence is done.
@@ -21,6 +21,11 @@ Future<EngineReady> startEngine({required String dataDir}) =>
 /// Round-trip a ping through the running engine; returns its uptime in
 /// milliseconds.
 Future<BigInt> enginePing() => RustLib.instance.api.crateApiEngineEnginePing();
+
+/// Subscribe before starting the run: a fast account may finish before the ack.
+/// The service coalesces requests and returns the existing run ID in that case.
+Future<void> refreshMailbox({required String accountId}) =>
+    RustLib.instance.api.crateApiEngineRefreshMailbox(accountId: accountId);
 
 /// What the engine reported once its boot sequence finished.
 class EngineReady {

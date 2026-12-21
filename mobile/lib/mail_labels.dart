@@ -5,6 +5,9 @@ class MailLabels {
   const MailLabels(String language) : _fr = language == 'fr';
 
   final bool _fr;
+  String syncIncomplete(String accounts) => _fr
+      ? 'Synchronisation incomplète pour $accounts. Tirez vers le bas pour réessayer.'
+      : 'Sync incomplete for $accounts. Pull down to retry.';
   String get pinnedGroup => _fr ? 'Épinglés' : 'Pinned';
   String get today => _fr ? 'Aujourd’hui' : 'Today';
   String get yesterday => _fr ? 'Hier' : 'Yesterday';
