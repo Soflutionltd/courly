@@ -2883,24 +2883,108 @@ async fn find_quoted_candidate(
         .find(|candidate| ui::widgets::written_then(quote.date.as_deref(), Some(candidate.date))))
 }
 
-/// The attachments of the stored message `look_up` stands for, with that
-/// message's id, as the quote's card shows them. Only a message of the
-/// conversation's own account counts: its attachments are fetched through
-/// that account. `None` when none is found or it carries none.
+/// File ownership needs a full date, unlike a sender label. Interpret
+/// unzoned headers in local time and reject ambiguous daylight-saving times.
+fn quote_minute(header: &str) -> Option<i64> {
+    use std::sync::LazyLock;
+    static STAMP: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?ix)\b(?:([0-9]{1,2})[.\s]+(\p{L}+)| (\p{L}+)\s+([0-9]{1,2}))[.,\s]+([0-9]{4})[,\s]+(?:à\s+|at\s+|um\s+)?([0-9]{1,2}):([0-9]{2})(?::[0-9]{2})?\s*(am|pm)?\s*$"
+        ).expect("quote timestamp")
+    });
+    let fields = STAMP.captures(header)?;
+    let day = fields
+        .get(1)
+        .or_else(|| fields.get(4))?
+        .as_str()
+        .parse()
+        .ok()?;
+    let month = match fields
+        .get(2)
+        .or_else(|| fields.get(3))?
+        .as_str()
+        .to_lowercase()
+        .as_str()
+    {
+        "jan" | "janv" | "janvier" | "january" | "januar" => 1,
+        "feb" | "févr" | "février" | "february" | "februar" => 2,
+        "mar" | "mars" | "march" | "märz" => 3,
+        "apr" | "avr" | "avril" | "april" => 4,
+        "mai" | "may" => 5,
+        "jun" | "juin" | "june" | "juni" => 6,
+        "jul" | "juil" | "juillet" | "july" | "juli" => 7,
+        "aug" | "août" | "august" => 8,
+        "sep" | "sept" | "septembre" | "september" => 9,
+        "oct" | "octobre" | "october" | "okt" | "oktober" => 10,
+        "nov" | "novembre" | "november" => 11,
+        "dec" | "déc" | "décembre" | "december" | "dez" | "dezember" => 12,
+        _ => return None,
+    };
+    let year = fields[5].parse().ok()?;
+    let mut hour: i8 = fields[6].parse().ok()?;
+    if let Some(period) = fields.get(8) {
+        if !(1..=12).contains(&hour) {
+            return None;
+        }
+        hour = hour % 12
+            + if period.as_str().eq_ignore_ascii_case("pm") {
+                12
+            } else {
+                0
+            };
+    }
+    let time =
+        jiff::civil::DateTime::new(year, month, day, hour, fields[7].parse().ok()?, 0, 0).ok()?;
+    Some(
+        jiff::tz::TimeZone::system()
+            .to_ambiguous_timestamp(time)
+            .unambiguous()
+            .ok()?
+            .as_millisecond(),
+    )
+}
+
+#[test]
+fn quoted_files_require_the_full_local_minute() {
+    let original = quote_minute("jeudi 3 décembre 2026 à 10:35").expect("French header");
+    assert_eq!(quote_minute("Dec 3, 2026 at 10:35 AM"), Some(original));
+    assert_eq!(
+        quote_minute("3 déc. 2026 à 16:35"),
+        Some(original + 6 * 3600000)
+    );
+    assert_ne!(quote_minute("3 novembre 2026 à 10:35"), Some(original));
+    assert_eq!(quote_minute("jeudi 10:35"), None);
+    assert_eq!(quote_minute("31 février 2026 à 10:35"), None);
+}
+
 async fn find_quote_attachments(
     db: &db::Db,
     look_up: &ui::reading_pane::QuoteLookUp,
 ) -> Result<Option<(String, Vec<db::ThreadAttachment>)>, String> {
-    let Some(candidate) = find_quoted_candidate(db, &look_up.quote)
-        .await?
-        .filter(|candidate| candidate.account_id == look_up.quote.account_id)
-    else {
+    let Some(minute) = look_up.quote.date.as_deref().and_then(quote_minute) else {
         return Ok(None);
     };
-    let attachments = db
-        .load_message_visible_attachments(candidate.account_id, candidate.id.clone())
+    let account = look_up.quote.account_id.clone();
+    let parent = look_up.quoting_id.clone();
+    let address = look_up.quote.address.clone();
+    let name = look_up.quote.name.clone();
+    let owner = db
+        .with_read(move |conn| {
+            rtsk::db::queries_extra::message_queries::quoted_attachment_owner(
+                conn,
+                &account,
+                &parent,
+                address.as_deref(),
+                name.as_deref(),
+                minute,
+            )
+        })
         .await?;
-    Ok((!attachments.is_empty()).then_some((candidate.id, attachments)))
+    let Some(id) = owner else { return Ok(None) };
+    let files = db
+        .load_message_visible_attachments(look_up.quote.account_id.clone(), id.clone())
+        .await?;
+    Ok((!files.is_empty()).then_some((id, files)))
 }
 
 /// The stored message a quote stands for, with the inline images of its

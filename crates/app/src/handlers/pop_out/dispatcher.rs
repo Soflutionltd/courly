@@ -1207,8 +1207,9 @@ fn reader_file(state: &MessageViewState, attachment_id: &str) -> Option<Attachme
 }
 
 fn build_save_all_params(state: &MessageViewState, message_id: &str) -> SaveAllAttachmentsParams {
+    let mut seen = std::collections::HashSet::new();
     let items = reader_files(state)
-        .filter(|row| row.message_id == message_id)
+        .filter(|row| row.message_id == message_id && seen.insert(&row.id))
         .map(|row| file_ref(state, row))
         .collect();
     SaveAllAttachmentsParams {
@@ -1328,6 +1329,8 @@ async fn reader_pdf_drag_uses_the_host_window_and_the_files_own_message() {
         assert_eq!(all.items.len(), 1);
         assert_eq!(all.items[0].attachment_id, file);
     }
+    reader.quote_files.insert(1, reader.quote_files[&0].clone());
+    assert_eq!(build_save_all_params(&reader, "original").items.len(), 1);
     assert_eq!(reader_drag_window(id, main, true), main);
     assert_eq!(reader_drag_window(id, main, false), id);
     assert!(reader_file(&reader, "wrong").is_none());
