@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 class _Files extends Fake implements RustLibApi {
   final requests = <(String, String, String)>[];
+  bool failSecond = false;
   final first = Completer<String>();
   @override
   Future<String> crateApiThreadFetchAttachment({
@@ -17,6 +18,7 @@ class _Files extends Fake implements RustLibApi {
     required String attachmentId,
   }) async {
     requests.add((accountId, messageId, attachmentId));
+    if (failSecond && requests.length == 2) throw Exception("offline");
     return requests.length == 1 ? first.future : 'attachment_fetch_tmp/second';
   }
 }
@@ -104,4 +106,66 @@ void main() {
     expect(calls.single.method, 'discard');
     expect(calls.single.arguments, {'path': 'attachment_fetch_tmp/late'});
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  for (final failure in [false, true]) {
+    testWidgets(
+      'one compact strip and batch export, partial failure: $failure',
+      (tester) async {
+        await start(tester);
+        files.failSecond = failure;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 340,
+                child: AttachmentStrip(
+                  accountId: 'source',
+                  files: List.generate(
+                    4,
+                    (index) => AttachmentView(
+                      id: 'file$index',
+                      messageId: 'message',
+                      filename: 'notes.pdf',
+                      mimeType: 'application/pdf',
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(
+          tester.getSize(find.byType(AttachmentStrip)).height,
+          lessThanOrEqualTo(54),
+        );
+        expect(find.text('Download all').hitTestable(), findsNothing);
+        await tester.drag(
+          find.byType(SingleChildScrollView),
+          const Offset(-900, 0),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Download all'));
+        await tester.tap(find.text('Download all'));
+        await tester.tapAt(tester.getCenter(find.text('notes.pdf').last));
+        expect(files.requests, hasLength(1));
+        files.first.complete('attachment_fetch_tmp/first');
+        await tester.pumpAndSettle();
+        expect(
+          files.requests,
+          List.generate(
+            failure ? 2 : 4,
+            (index) => ('source', 'message', 'file$index'),
+          ),
+        );
+        if (failure) {
+          expect(calls.single.method, 'discard');
+          expect(find.text('Retry'), findsOneWidget);
+        } else {
+          expect(calls.single.method, 'save');
+          expect(calls.single.arguments, hasLength(4));
+        }
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+  }
 }

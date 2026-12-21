@@ -265,6 +265,14 @@ class _MessageCardState extends State<MessageCard> {
                             ),
                           ),
                         ),
+                      if (widget.attachments.length > 1)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: Text(
+                            '${widget.attachments.length}',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
                       Flexible(
                         child: Text(
                           _when(message.dateMs.toInt()),
@@ -314,13 +322,11 @@ class _MessageCardState extends State<MessageCard> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Semantics(expanded: onToggle == null ? null : open, child: header),
-          if (open)
-            for (final file in widget.attachments)
-              AttachmentRow(
-                key: ValueKey(file.id),
-                accountId: widget.accountId,
-                file: file,
-              ),
+          if (open && widget.attachments.isNotEmpty)
+            AttachmentStrip(
+              accountId: widget.accountId,
+              files: widget.attachments,
+            ),
           if (open)
             // A new key gives the other document its own web view.
             _MailBody(

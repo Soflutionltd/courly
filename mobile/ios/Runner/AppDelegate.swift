@@ -539,6 +539,7 @@ private final class AttachmentDocument: NSObject, QLPreviewControllerDataSource 
 
 private final class AttachmentViewer: NSObject, QLPreviewControllerDelegate,
     UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+  private var exportedFiles: [URL] = []
   private var document: AttachmentDocument?
   private var pending: FlutterResult?
 
@@ -551,26 +552,35 @@ private final class AttachmentViewer: NSObject, QLPreviewControllerDelegate,
   }
 
   private func present(_ call: FlutterMethodCall, reply: @escaping FlutterResult) {
-    guard let args = call.arguments as? [String: String], let path = args["path"],
-          path.range(of: #"^attachment_fetch_tmp/[a-f0-9]{64}-[a-f0-9-]{36}\z"#,
-                     options: .regularExpression) != nil,
-          let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+    let items = (call.arguments as? [[String: String]])
+      ?? (call.arguments as? [String: String]).map { [$0] } ?? []
+    guard !items.isEmpty, let support = FileManager.default.urls(
+      for: .applicationSupportDirectory, in: .userDomainMask).first else {
       reply(FlutterError(code: "invalid", message: nil, details: nil))
       return
     }
-    let source = support.appendingPathComponent(path)
-    // The engine creates a unique extraction per request. Consume it even on cancellation.
+    var sources: [URL] = []
     defer {
-      if FileManager.default.fileExists(atPath: source.path) {
+      for source in sources where FileManager.default.fileExists(atPath: source.path) {
         try? FileManager.default.removeItem(at: source)
       }
+    }
+    for item in items {
+      guard let path = item["path"],
+            path.range(of: #"^attachment_fetch_tmp/[a-f0-9]{64}-[a-f0-9-]{36}\z"#,
+                       options: .regularExpression) != nil else { continue }
+      sources.append(support.appendingPathComponent(path))
+    }
+    guard sources.count == items.count,
+          call.method == "save" || items.count == 1 else {
+      reply(FlutterError(code: "invalid", message: nil, details: nil))
+      return
     }
     if call.method == "discard" {
       reply(nil)
       return
     }
-    guard ["preview", "share", "save"].contains(call.method),
-          let name = args["filename"], let mime = args["mime"] else {
+    guard ["preview", "share", "save"].contains(call.method) else {
       reply(FlutterError(code: "invalid", message: nil, details: nil))
       return
     }
@@ -581,13 +591,20 @@ private final class AttachmentViewer: NSObject, QLPreviewControllerDelegate,
       reply(FlutterError(code: "busy", message: nil, details: nil))
       return
     }
-    let file: URL
+    var names = Set<String>()
     do {
-      file = try Self.prepare(source: source, name: name, mime: mime)
+      for (source, item) in zip(sources, items) {
+        guard let name = item["filename"], let mime = item["mime"] else {
+          throw CocoaError(.fileReadInvalidFileName)
+        }
+        exportedFiles.append(try Self.prepare(source: source, name: name, mime: mime, names: &names))
+      }
     } catch {
+      clearFiles()
       reply(FlutterError(code: "file", message: nil, details: nil))
       return
     }
+    let file = exportedFiles[0]
     pending = reply
     document = AttachmentDocument(file)
     let controller: UIViewController
@@ -597,7 +614,7 @@ private final class AttachmentViewer: NSObject, QLPreviewControllerDelegate,
       preview.delegate = self
       controller = preview
     } else if call.method == "save" {
-      let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+      let picker = UIDocumentPickerViewController(forExporting: exportedFiles, asCopy: true)
       picker.delegate = self
       controller = picker
     } else {
@@ -620,7 +637,7 @@ private final class AttachmentViewer: NSObject, QLPreviewControllerDelegate,
     }
   }
 
-  private static func prepare(source: URL, name: String, mime: String) throws -> URL {
+  private static func prepare(source: URL, name: String, mime: String, names: inout Set<String>) throws -> URL {
     let manager = FileManager.default
     let attributes = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
     guard attributes.isRegularFile == true, attributes.isSymbolicLink != true else {
@@ -640,6 +657,13 @@ private final class AttachmentViewer: NSObject, QLPreviewControllerDelegate,
       let suffix = (filename as NSString).pathExtension
       filename = defaultName + (suffix.isEmpty || suffix.utf8.count > 32 ? "" : "." + suffix)
     }
+    let stem = (filename as NSString).deletingPathExtension
+    let suffix = (filename as NSString).pathExtension
+    var index = 2
+    while !names.insert(filename.lowercased()).inserted {
+      filename = stem + " (\(index))" + (suffix.isEmpty ? "" : "." + suffix)
+      index += 1
+    }
     let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try manager.createDirectory(at: folder, withIntermediateDirectories: false)
     let file = folder.appendingPathComponent(filename)
@@ -652,11 +676,18 @@ private final class AttachmentViewer: NSObject, QLPreviewControllerDelegate,
     }
   }
 
+  private func clearFiles() {
+    for file in exportedFiles {
+      try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    }
+    exportedFiles.removeAll()
+  }
+
   private func finish(error: Error? = nil) {
-    guard let reply = pending, let file = document?.file else { return }
+    guard let reply = pending else { return }
     pending = nil
     document = nil
-    try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    clearFiles()
     if error != nil {
       reply(FlutterError(code: "share", message: nil, details: nil))
     } else {
