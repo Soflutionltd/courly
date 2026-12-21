@@ -15,11 +15,13 @@ import 'package:material_ui/material_ui.dart';
 class _Mailbox extends Fake implements RustLibApi {
   final refreshed = <String>[];
   Completer<void>? sync;
+  final failures = <String, String>{};
   bool hasNewMessage = false;
 
   @override
   Future<void> crateApiEngineRefreshMailbox({required String accountId}) async {
     refreshed.add(accountId);
+    if (failures[accountId] case final error?) throw error;
     if (sync != null) {
       await sync!.future;
       hasNewMessage = true;
@@ -115,6 +117,60 @@ class _Mailbox extends Fake implements RustLibApi {
 }
 
 void main() {
+  testWidgets(
+    'automatic sync stays quiet until repeated failures and resets after recovery',
+    (tester) async {
+      final mailbox = _Mailbox();
+      mailbox.failures['a'] = 'sync_timeout';
+      mailbox.failures['b'] = 'offline';
+      RustLib.initMock(api: mailbox);
+      addTearDown(RustLib.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CourlyTheme.light(),
+          home: const InboxScreen(dataDir: 'fake'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> resume() async {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.byType(SnackBar), findsNothing);
+      await resume();
+      expect(find.byType(SnackBar), findsNothing);
+      await resume();
+      expect(
+        find.textContaining('Sync incomplete for contact@example.net'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('contact@example.org'), findsNothing);
+      expect(find.textContaining('Pull down'), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await resume();
+      expect(find.byType(SnackBar), findsNothing);
+      mailbox.failures.remove('b');
+      await resume();
+      mailbox.failures['b'] = 'offline';
+      await resume();
+      await resume();
+      expect(find.byType(SnackBar), findsNothing);
+      await resume();
+      expect(
+        find.textContaining('Sync incomplete for contact@example.net'),
+        findsOneWidget,
+      );
+      expect(mailbox.refreshed.where((id) => id == 'a'), hasLength(8));
+    },
+  );
+
   testWidgets('all inboxes sync on launch and when the phone resumes', (
     tester,
   ) async {

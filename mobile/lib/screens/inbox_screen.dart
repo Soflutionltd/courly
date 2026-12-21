@@ -45,6 +45,8 @@ class InboxScreen extends StatefulWidget {
   State<InboxScreen> createState() => _InboxScreenState();
 }
 
+enum _SyncOutcome { complete, pending, failed }
+
 class _InboxScreenState extends State<InboxScreen> {
   /// How often the list is read again while accounts sync.
   static const _refreshEvery = Duration(seconds: 5);
@@ -55,7 +57,9 @@ class _InboxScreenState extends State<InboxScreen> {
   String? _loadError;
   bool _loaded = false;
   late final AppLifecycleListener _lifecycle;
-  final _syncs = <String, Future<bool>>{};
+  final _syncs = <String, Future<_SyncOutcome>>{};
+  final _syncFailures = <String, int>{};
+  final _reportedFailures = <String>{};
   Timer? _refresh;
   Timer? _typing;
   int _revision = 0;
@@ -111,18 +115,25 @@ class _InboxScreenState extends State<InboxScreen> {
     if (mounted && !_searching && _filing == 0) await _refreshFromServer();
   }
 
-  Future<bool> _syncAccount(String id) async {
+  Future<_SyncOutcome> _syncAccount(String id) async {
     try {
       await refreshMailbox(accountId: id);
-      return true;
-    } catch (_) {
-      return false;
+      _syncFailures.remove(id);
+      _reportedFailures.remove(id);
+      return _SyncOutcome.complete;
+    } catch (error) {
+      // The bridge stops waiting before the resident engine stops working.
+      if (error.toString().contains('sync_timeout')) {
+        return _SyncOutcome.pending;
+      }
+      _syncFailures.update(id, (count) => count + 1, ifAbsent: () => 1);
+      return _SyncOutcome.failed;
     } finally {
       _syncs.remove(id);
     }
   }
 
-  Future<void> _refreshFromServer() async {
+  Future<void> _refreshFromServer({bool manual = false}) async {
     final accountId = _custom?.accountId ?? _accountId;
     final accounts = _accounts
         .where(
@@ -135,15 +146,34 @@ class _InboxScreenState extends State<InboxScreen> {
         _syncs.putIfAbsent(account.id, () => _syncAccount(account.id)),
     ]);
     if (!mounted || accountId != (_custom?.accountId ?? _accountId)) return;
-    final failed = [
-      for (final (index, ok) in refreshed.indexed)
-        if (!ok) accounts[index].email,
-    ];
-    if (failed.isNotEmpty && ModalRoute.of(context)?.isCurrent == true) {
-      // Queue behind any undo action instead of replacing it.
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_labels.syncIncomplete(failed.join(', ')))),
-      );
+    if (ModalRoute.of(context)?.isCurrent == true &&
+        (manual ||
+            WidgetsBinding.instance.lifecycleState ==
+                AppLifecycleState.resumed)) {
+      final failed = <String>[];
+      var pending = false;
+      for (final (index, outcome) in refreshed.indexed) {
+        final account = accounts[index];
+        if (outcome == _SyncOutcome.pending) pending = true;
+        // Count actual runs, not callers sharing a run. The resident engine
+        // handles retries. Report a persistent failure once until recovery.
+        if (outcome != _SyncOutcome.failed ||
+            !_syncFailures.containsKey(account.id) ||
+            (!manual && _syncFailures[account.id]! < 3)) {
+          continue;
+        }
+        if (_reportedFailures.add(account.id) || manual) {
+          failed.add(account.email);
+        }
+      }
+      if (failed.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(_labels.syncIncomplete(failed.join(', ')))),
+        );
+      } else if (pending && manual) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(_labels.syncUnconfirmed)));
+      }
     }
     if (_filing == 0 && !(_typing?.isActive ?? false)) {
       await _reload(checkArrivals: true);
@@ -517,7 +547,7 @@ class _InboxScreenState extends State<InboxScreen> {
           ),
       ],
       body: RefreshIndicator(
-        onRefresh: _refreshFromServer,
+        onRefresh: () => _refreshFromServer(manual: true),
         child: CustomScrollView(
           key: const Key('inbox-list'),
           physics: const AlwaysScrollableScrollPhysics(),

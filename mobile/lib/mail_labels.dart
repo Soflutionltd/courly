@@ -5,9 +5,12 @@ class MailLabels {
   const MailLabels(String language) : _fr = language == 'fr';
 
   final bool _fr;
+  String get syncUnconfirmed => _fr
+      ? 'La mise à jour des mails n’a pas encore été confirmée.'
+      : 'Mail refresh has not yet been confirmed.';
   String syncIncomplete(String accounts) => _fr
-      ? 'Synchronisation incomplète pour $accounts. Tirez vers le bas pour réessayer.'
-      : 'Sync incomplete for $accounts. Pull down to retry.';
+      ? 'Synchronisation incomplète pour $accounts. Certains mails peuvent manquer.'
+      : 'Sync incomplete for $accounts. Some messages may be missing.';
   String get pinnedGroup => _fr ? 'Épinglés' : 'Pinned';
   String get today => _fr ? 'Aujourd’hui' : 'Today';
   String get yesterday => _fr ? 'Hier' : 'Yesterday';
