@@ -204,39 +204,7 @@ pub fn thread_detail(
         })
         .collect();
 
-    let mut labels: Vec<_> = detail
-        .labels
-        .into_iter()
-        .map(|label| ConversationLabel {
-            group_id: label.label_id,
-            applied: true,
-            name: label.name,
-            background: label.color_bg,
-            foreground: label.color_fg,
-        })
-        .collect();
-    let mut groups = conn.prepare(
-        "SELECT g.id, g.name, g.color_bg, g.color_fg FROM label_groups g
-         WHERE EXISTS (SELECT 1 FROM label_group_members m WHERE m.group_id=g.id AND m.account_id=?1)
-         ORDER BY g.sort_order, g.name"
-    ).map_err(|error| error.to_string())?;
-    let rows = groups
-        .query_map([&account_id], |row| {
-            Ok(ConversationLabel {
-                group_id: row.get::<_, i64>(0)?.to_string(),
-                applied: false,
-                name: row.get(1)?,
-                background: row.get(2)?,
-                foreground: row.get(3)?,
-            })
-        })
-        .map_err(|error| error.to_string())?;
-    for row in rows {
-        let group = row.map_err(|error| error.to_string())?;
-        if !labels.iter().any(|label| label.group_id == group.group_id) {
-            labels.push(group);
-        }
-    }
+    let labels = conversation_labels(&conn, &account_id, detail.labels)?;
     Ok(ThreadView {
         labels,
         subject: detail.subject.unwrap_or_default(),
@@ -433,4 +401,82 @@ pub fn thread_has_label(
         &thread_id,
     )?;
     Ok(labels.iter().any(|label| label.label_id == group_id))
+}
+
+fn conversation_labels(
+    conn: &rusqlite::Connection,
+    account_id: &str,
+    applied: Vec<db::db::queries_extra::ThreadLabel>,
+) -> Result<Vec<ConversationLabel>, String> {
+    let mut labels: Vec<_> = applied
+        .into_iter()
+        .map(|label| ConversationLabel {
+            group_id: label.label_id,
+            applied: true,
+            name: label.name,
+            background: label.color_bg,
+            foreground: label.color_fg,
+        })
+        .collect();
+    let mut groups = conn.prepare(
+        "SELECT g.id, g.name, g.color_bg, g.color_fg FROM label_groups g
+         WHERE EXISTS (SELECT 1 FROM label_group_members m WHERE m.group_id=g.id AND m.account_id=?1)
+         ORDER BY g.sort_order, g.name"
+    ).map_err(|error| error.to_string())?;
+    let rows = groups
+        .query_map([account_id], |row| {
+            Ok(ConversationLabel {
+                group_id: row.get::<_, i64>(0)?.to_string(),
+                applied: false,
+                name: row.get(1)?,
+                background: row.get(2)?,
+                foreground: row.get(3)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    for row in rows {
+        let group = row.map_err(|error| error.to_string())?;
+        if !labels.iter().any(|label| label.group_id == group.group_id) {
+            labels.push(group);
+        }
+    }
+    Ok(labels)
+}
+
+pub struct ConversationPreferences {
+    pub labels: Vec<ConversationLabel>,
+    pub opened: Vec<String>,
+}
+
+/// Refresh metadata without parsing MIME or loading attachment bytes.
+pub fn conversation_preferences(
+    data_dir: String,
+    account_id: String,
+    thread_id: String,
+) -> Result<ConversationPreferences, String> {
+    let conn = open_read_only(&Path::new(&data_dir).join(db::db::DB_FILE_NAME))?;
+    let read = ReadConn::from_raw(&conn);
+    let applied = db::db::queries_extra::query_thread_labels(&read, &account_id, &thread_id)?;
+    let labels = conversation_labels(&conn, &account_id, applied)?;
+    let raw = db::db::queries::get_setting(
+        &read,
+        &service_api::thread_ui_state::card_store(&account_id),
+    )?;
+    let cards = service_api::thread_ui_state::CardStates::parse(raw.as_deref())?;
+    let mut stmt = conn
+        .prepare("SELECT id, message_id_header FROM messages WHERE account_id=?1 AND thread_id=?2")
+        .map_err(|error| error.to_string())?;
+    let rows = stmt
+        .query_map([account_id, thread_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })
+        .map_err(|error| error.to_string())?;
+    let mut opened = Vec::new();
+    for row in rows {
+        let (id, header) = row.map_err(|error| error.to_string())?;
+        if cards.get(&id, header.as_deref()) == Some(true) {
+            opened.push(id);
+        }
+    }
+    Ok(ConversationPreferences { labels, opened })
 }

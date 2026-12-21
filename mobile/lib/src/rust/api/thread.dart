@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `content_security_policy`, `display_names`, `embed_inline_images`, `html_document`, `image_mime_type`, `open_read_only`, `plain_text_body`
+// These functions are ignored because they are not marked as `pub`: `content_security_policy`, `conversation_labels`, `display_names`, `embed_inline_images`, `html_document`, `image_mime_type`, `open_read_only`, `plain_text_body`
 
 Future<void> setCardOpen({
   required String accountId,
@@ -66,6 +66,17 @@ Future<bool> threadHasLabel({
   accountId: accountId,
   threadId: threadId,
   groupId: groupId,
+);
+
+/// Refresh metadata without parsing MIME or loading attachment bytes.
+Future<ConversationPreferences> conversationPreferences({
+  required String dataDir,
+  required String accountId,
+  required String threadId,
+}) => RustLib.instance.api.crateApiThreadConversationPreferences(
+  dataDir: dataDir,
+  accountId: accountId,
+  threadId: threadId,
 );
 
 /// One attachment of the conversation (inline images excluded).
@@ -137,6 +148,24 @@ class ConversationLabel {
           name == other.name &&
           background == other.background &&
           foreground == other.foreground;
+}
+
+class ConversationPreferences {
+  final List<ConversationLabel> labels;
+  final List<String> opened;
+
+  const ConversationPreferences({required this.labels, required this.opened});
+
+  @override
+  int get hashCode => labels.hashCode ^ opened.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ConversationPreferences &&
+          runtimeType == other.runtimeType &&
+          labels == other.labels &&
+          opened == other.opened;
 }
 
 /// One message of a conversation.

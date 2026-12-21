@@ -88,6 +88,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ConversationLabel dco_decode_conversation_label(dynamic raw);
 
   @protected
+  ConversationPreferences dco_decode_conversation_preferences(dynamic raw);
+
+  @protected
   DatabaseReport dco_decode_database_report(dynamic raw);
 
   @protected
@@ -278,6 +281,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConversationLabel sse_decode_conversation_label(SseDeserializer deserializer);
+
+  @protected
+  ConversationPreferences sse_decode_conversation_preferences(
+    SseDeserializer deserializer,
+  );
 
   @protected
   DatabaseReport sse_decode_database_report(SseDeserializer deserializer);
@@ -518,6 +526,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_conversation_label(
     ConversationLabel self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_conversation_preferences(
+    ConversationPreferences self,
     SseSerializer serializer,
   );
 

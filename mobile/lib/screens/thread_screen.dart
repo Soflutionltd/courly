@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:courly_mobile/mail_preferences.dart';
 import 'package:courly_mobile/screens/compose_screen.dart';
 import 'package:courly_mobile/src/rust/api/actions.dart';
@@ -47,6 +49,72 @@ class ThreadScreen extends StatefulWidget {
 
 class _ThreadScreenState extends State<ThreadScreen> {
   ThreadView? _thread;
+  List<ConversationLabel> _labels = const [];
+  Timer? _timer;
+  int _revision = 0;
+  bool _refreshing = false;
+  bool _refreshFailed = false;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refreshPreferences() async {
+    if (_refreshing ||
+        _acting ||
+        _saving.isNotEmpty ||
+        _thread == null ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    final start = _revision;
+    _refreshing = true;
+    try {
+      final preferences = await conversationPreferences(
+        dataDir: widget.dataDir,
+        accountId: widget.accountId,
+        threadId: widget.threadId,
+      );
+      if (!mounted || start != _revision || _acting || _saving.isNotEmpty) {
+        return;
+      }
+      _refreshFailed = false;
+      if (_opened.length == preferences.opened.length &&
+          _opened.containsAll(preferences.opened) &&
+          _labels.length == preferences.labels.length &&
+          _labels.asMap().entries.every(
+            (entry) => entry.value == preferences.labels[entry.key],
+          )) {
+        return;
+      }
+      setState(() {
+        _labels = preferences.labels;
+        _opened
+          ..clear()
+          ..addAll(preferences.opened);
+      });
+    } catch (error) {
+      if (mounted && !_refreshFailed) {
+        _refreshFailed = true;
+        final fr =
+            View.of(context).platformDispatcher.locale.languageCode == 'fr';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              fr
+                  ? 'Actualisation de la conversation impossible.'
+                  : 'Could not refresh the conversation.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      _refreshing = false;
+    }
+  }
+
   Map<String, List<AttachmentView>> _filesByMessage = const {};
   String? _loadError;
   bool _loadRemoteImages = false;
@@ -57,6 +125,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
 
   Future<void> _toggleCard(String id) async {
     if (!_saving.add(id)) return;
+    _revision++;
     final open = !_opened.contains(id);
     setState(() {
       if (open) {
@@ -106,6 +175,10 @@ class _ThreadScreenState extends State<ThreadScreen> {
   @override
   void initState() {
     super.initState();
+    _timer = Timer.periodic(
+      const Duration(seconds: 20),
+      (_) => _refreshPreferences(),
+    );
     _load();
     if (widget.markRead) _markRead();
   }
@@ -128,6 +201,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
                 .map((item) => item.id),
           );
         }
+        _revision++;
+        _labels = thread.labels;
         _thread = thread;
         _filesByMessage = attachmentsByMessage(thread.attachments);
         _loadError = null;
@@ -219,14 +294,14 @@ class _ThreadScreenState extends State<ThreadScreen> {
                   : null,
             ),
           ),
-        if (_thread?.labels.isNotEmpty ?? false) ...[
+        if (_labels.isNotEmpty) ...[
           PopupMenuItem<Object>(
             enabled: false,
             child: Text(
               fr ? 'Catégories de la conversation' : 'Conversation categories',
             ),
           ),
-          for (final label in _thread!.labels)
+          for (final label in _labels)
             CheckedPopupMenuItem<Object>(
               value: label,
               checked: label.applied,
@@ -446,14 +521,14 @@ class _ThreadScreenState extends State<ThreadScreen> {
             style: theme.textTheme.titleMedium,
           ),
         ),
-        if (thread.labels.any((label) => label.applied))
+        if (_labels.any((label) => label.applied))
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
             child: Wrap(
               spacing: 6,
               runSpacing: 4,
               children: [
-                for (final label in thread.labels.where((item) => item.applied))
+                for (final label in _labels.where((item) => item.applied))
                   DecoratedBox(
                     decoration: BoxDecoration(
                       color: _labelColor(
