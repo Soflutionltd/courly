@@ -64,6 +64,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AddedAccount dco_decode_box_autoadd_added_account(dynamic raw);
 
   @protected
+  bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
@@ -80,6 +83,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ComposeMode dco_decode_compose_mode(dynamic raw);
+
+  @protected
+  ConversationLabel dco_decode_conversation_label(dynamic raw);
 
   @protected
   DatabaseReport dco_decode_database_report(dynamic raw);
@@ -113,6 +119,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<AttachmentView> dco_decode_list_attachment_view(dynamic raw);
+
+  @protected
+  List<ConversationLabel> dco_decode_list_conversation_label(dynamic raw);
 
   @protected
   List<FolderUnread> dco_decode_list_folder_unread(dynamic raw);
@@ -158,6 +167,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AddedAccount? dco_decode_opt_box_autoadd_added_account(dynamic raw);
+
+  @protected
+  bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
@@ -242,6 +254,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
@@ -260,6 +275,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ComposeMode sse_decode_compose_mode(SseDeserializer deserializer);
+
+  @protected
+  ConversationLabel sse_decode_conversation_label(SseDeserializer deserializer);
 
   @protected
   DatabaseReport sse_decode_database_report(SseDeserializer deserializer);
@@ -297,6 +315,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<AttachmentView> sse_decode_list_attachment_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ConversationLabel> sse_decode_list_conversation_label(
     SseDeserializer deserializer,
   );
 
@@ -356,6 +379,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AddedAccount? sse_decode_opt_box_autoadd_added_account(
     SseDeserializer deserializer,
   );
+
+  @protected
+  bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
@@ -457,6 +483,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
     SseSerializer serializer,
@@ -485,6 +514,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_compose_mode(ComposeMode self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_conversation_label(
+    ConversationLabel self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_database_report(
@@ -531,6 +566,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_attachment_view(
     List<AttachmentView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_conversation_label(
+    List<ConversationLabel> self,
     SseSerializer serializer,
   );
 
@@ -611,6 +652,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     AddedAccount? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_i_64(

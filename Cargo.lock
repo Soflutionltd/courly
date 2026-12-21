@@ -7847,6 +7847,7 @@ dependencies = [
 name = "service-api"
 version = "0.2.23"
 dependencies = [
+ "blake3",
  "bytes",
  "serde",
  "serde_json",

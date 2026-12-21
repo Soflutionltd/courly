@@ -19,6 +19,7 @@ use service_api::{MarkChatReadAck, RequestParams};
 
 /// One conversation as the reading screen shows it.
 pub struct ThreadView {
+    pub labels: Vec<ConversationLabel>,
     pub subject: String,
     /// Chronological order. The reader displays the latest message first.
     pub messages: Vec<MessageView>,
@@ -28,8 +29,33 @@ pub struct ThreadView {
     pub remote_images_blocked: bool,
 }
 
+pub struct ConversationLabel {
+    pub name: String,
+    pub background: String,
+    pub foreground: String,
+}
+
+pub fn set_card_open(
+    account_id: String,
+    thread_id: String,
+    message_id: String,
+    open: bool,
+) -> Result<(), String> {
+    let _: service_api::ThreadUiStateSetAck =
+        super::engine::call(RequestParams::ThreadUiStateSet {
+            params: service_api::ThreadUiStateSetParams {
+                account_id,
+                thread_id,
+                attachments_collapsed: None,
+                card: Some((message_id, open)),
+            },
+        })?;
+    Ok(())
+}
+
 /// One message of a conversation.
 pub struct MessageView {
+    pub card_open: Option<bool>,
     pub id: String,
     /// The sender's name, else their address.
     pub sender: String,
@@ -103,6 +129,11 @@ pub fn thread_detail(
     let bodies = open_read_only(&dir.join("bodies.db"))?;
     let read = ReadConn::from_raw(&conn);
 
+    let raw = db::db::queries::get_setting(
+        &read,
+        &service_api::thread_ui_state::card_store(&account_id),
+    )?;
+    let cards = service_api::thread_ui_state::CardStates::parse(raw.as_deref())?;
     let detail = get_thread_detail(&read, &bodies, &account_id, &thread_id)?;
     let cid_hashes = query_inline_cid_hashes(&read, &account_id, &thread_id)?;
     let inline_images = if cid_hashes.is_empty() {
@@ -153,6 +184,7 @@ pub fn thread_detail(
             recipients.extend(display_names(message.cc_addresses.as_deref()));
             let sender_address = message.from_address.unwrap_or_default();
             MessageView {
+                card_open: cards.get(&message.id, message.message_id_header.as_deref()),
                 sender: message
                     .from_name
                     .filter(|name| !name.trim().is_empty())
@@ -171,6 +203,15 @@ pub fn thread_detail(
         .collect();
 
     Ok(ThreadView {
+        labels: detail
+            .labels
+            .into_iter()
+            .map(|label| ConversationLabel {
+                name: label.name,
+                background: label.color_bg,
+                foreground: label.color_fg,
+            })
+            .collect(),
         subject: detail.subject.unwrap_or_default(),
         messages,
         attachments: detail

@@ -645,6 +645,8 @@ pub fn message_card<'a, M: 'a>(thread: &'a Thread) -> Element<'a, M> {
 #[allow(clippy::too_many_arguments)]
 pub fn expanded_message_card<'a, M: Clone + 'a>(
     msg: &'a ThreadMessage,
+    folded: bool,
+    toggle: M,
     index: usize,
     date_display: DateDisplay,
     first_message_date: Option<i64>,
@@ -776,7 +778,16 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
         );
     }
 
+    let fold = header_icon_button(
+        if folded {
+            icon::chevron_right()
+        } else {
+            icon::chevron_down()
+        },
+        toggle,
+    );
     let avatar_rows = row![
+        fold,
         avatar,
         column![
             row![
@@ -810,6 +821,9 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
         Some(on_recipients(index, None)),
     );
 
+    if folded {
+        return message_card_frame(avatar_rows.into());
+    }
     let header = column![avatar_rows, to_row].spacing(SPACE_XXS);
 
     let (html_message, quoted) = match html_body {

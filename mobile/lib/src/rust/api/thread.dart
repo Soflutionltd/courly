@@ -9,6 +9,18 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `content_security_policy`, `display_names`, `embed_inline_images`, `html_document`, `image_mime_type`, `open_read_only`, `plain_text_body`
 
+Future<void> setCardOpen({
+  required String accountId,
+  required String threadId,
+  required String messageId,
+  required bool open,
+}) => RustLib.instance.api.crateApiThreadSetCardOpen(
+  accountId: accountId,
+  threadId: threadId,
+  messageId: messageId,
+  open: open,
+);
+
 /// Fetch through the same account-scoped cache and provider as the desktop.
 /// Only the relative name of the temporary file crosses the bridge.
 Future<String> fetchAttachment({
@@ -80,8 +92,33 @@ class AttachmentView {
           size == other.size;
 }
 
+class ConversationLabel {
+  final String name;
+  final String background;
+  final String foreground;
+
+  const ConversationLabel({
+    required this.name,
+    required this.background,
+    required this.foreground,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ background.hashCode ^ foreground.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ConversationLabel &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          background == other.background &&
+          foreground == other.foreground;
+}
+
 /// One message of a conversation.
 class MessageView {
+  final bool? cardOpen;
   final String id;
 
   /// The sender's name, else their address.
@@ -102,6 +139,7 @@ class MessageView {
   final String html;
 
   const MessageView({
+    this.cardOpen,
     required this.id,
     required this.sender,
     required this.senderAddress,
@@ -116,6 +154,7 @@ class MessageView {
 
   @override
   int get hashCode =>
+      cardOpen.hashCode ^
       id.hashCode ^
       sender.hashCode ^
       senderAddress.hashCode ^
@@ -132,6 +171,7 @@ class MessageView {
       identical(this, other) ||
       other is MessageView &&
           runtimeType == other.runtimeType &&
+          cardOpen == other.cardOpen &&
           id == other.id &&
           sender == other.sender &&
           senderAddress == other.senderAddress &&
@@ -146,6 +186,7 @@ class MessageView {
 
 /// One conversation as the reading screen shows it.
 class ThreadView {
+  final List<ConversationLabel> labels;
   final String subject;
 
   /// Chronological order. The reader displays the latest message first.
@@ -157,6 +198,7 @@ class ThreadView {
   final bool remoteImagesBlocked;
 
   const ThreadView({
+    required this.labels,
     required this.subject,
     required this.messages,
     required this.attachments,
@@ -165,6 +207,7 @@ class ThreadView {
 
   @override
   int get hashCode =>
+      labels.hashCode ^
       subject.hashCode ^
       messages.hashCode ^
       attachments.hashCode ^
@@ -175,6 +218,7 @@ class ThreadView {
       identical(this, other) ||
       other is ThreadView &&
           runtimeType == other.runtimeType &&
+          labels == other.labels &&
           subject == other.subject &&
           messages == other.messages &&
           attachments == other.attachments &&

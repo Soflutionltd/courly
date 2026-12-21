@@ -53,6 +53,55 @@ class _ThreadScreenState extends State<ThreadScreen> {
 
   /// Messages the reader unfolded, on top of the latest one.
   final Set<String> _opened = {};
+  final Set<String> _saving = {};
+
+  Future<void> _toggleCard(String id) async {
+    if (!_saving.add(id)) return;
+    final open = !_opened.contains(id);
+    setState(() {
+      if (open) {
+        _opened.add(id);
+      } else {
+        _opened.remove(id);
+      }
+    });
+    try {
+      await setCardOpen(
+        accountId: widget.accountId,
+        threadId: widget.threadId,
+        messageId: id,
+        open: open,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        if (open) {
+          _opened.remove(id);
+        } else {
+          _opened.add(id);
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            View.of(context).platformDispatcher.locale.languageCode == 'fr'
+                ? 'Impossible de mémoriser l’état de la carte.'
+                : 'Could not save the card state.',
+          ),
+        ),
+      );
+    } finally {
+      _saving.remove(id);
+    }
+  }
+
+  Color _labelColor(String hex, Color fallback) {
+    final digits = hex.replaceFirst('#', '');
+    final value = int.tryParse(digits, radix: 16);
+    return value != null && digits.length == 6
+        ? Color(0xff000000 | value)
+        : fallback;
+  }
 
   @override
   void initState() {
@@ -72,6 +121,13 @@ class _ThreadScreenState extends State<ThreadScreen> {
       );
       if (!mounted) return;
       setState(() {
+        if (_thread == null) {
+          _opened.addAll(
+            thread.messages
+                .where((item) => item.cardOpen == true)
+                .map((item) => item.id),
+          );
+        }
         _thread = thread;
         _filesByMessage = attachmentsByMessage(thread.attachments);
         _loadError = null;
@@ -340,6 +396,41 @@ class _ThreadScreenState extends State<ThreadScreen> {
             style: theme.textTheme.titleMedium,
           ),
         ),
+        if (thread.labels.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (final label in thread.labels)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: _labelColor(
+                        label.background,
+                        theme.colorScheme.secondaryContainer,
+                      ),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      child: Text(
+                        label.name,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: _labelColor(
+                            label.foreground,
+                            theme.colorScheme.onSecondaryContainer,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         if (thread.remoteImagesBlocked)
           _RemoteImagesNotice(onShow: _showRemoteImages),
         for (final message in ordered)
@@ -353,9 +444,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
             open: message.id == targetId || _opened.contains(message.id),
             onToggle: message.id == targetId
                 ? null
-                : () => setState(() {
-                    if (!_opened.remove(message.id)) _opened.add(message.id);
-                  }),
+                : () => _toggleCard(message.id),
           ),
       ],
     );

@@ -3855,6 +3855,7 @@ mod tests {
     fn thread_ui_state_set_method_name_is_dotted() {
         let p = RequestParams::ThreadUiStateSet {
             params: ThreadUiStateSetParams {
+                card: None,
                 account_id: "acc-1".into(),
                 thread_id: "thread-1".into(),
                 attachments_collapsed: Some(true),
@@ -3867,6 +3868,7 @@ mod tests {
     fn thread_ui_state_set_timeout_is_five_seconds() {
         let p = RequestParams::ThreadUiStateSet {
             params: ThreadUiStateSetParams {
+                card: None,
                 account_id: "acc-1".into(),
                 thread_id: "thread-1".into(),
                 attachments_collapsed: Some(true),
@@ -3882,6 +3884,7 @@ mod tests {
     fn thread_ui_state_set_round_trips_from_method_params() {
         let original = RequestParams::ThreadUiStateSet {
             params: ThreadUiStateSetParams {
+                card: None,
                 account_id: "acc-1".into(),
                 thread_id: "thread-1".into(),
                 attachments_collapsed: Some(false),

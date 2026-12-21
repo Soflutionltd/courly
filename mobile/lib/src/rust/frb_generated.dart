@@ -79,7 +79,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1821404556;
+  int get rustContentHash => -1104748788;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -231,6 +231,13 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiComposeSendMail({
     required String dataDir,
     required OutgoingMail mail,
+  });
+
+  Future<void> crateApiThreadSetCardOpen({
+    required String accountId,
+    required String threadId,
+    required String messageId,
+    required bool open,
   });
 
   Future<void> crateApiActionsSetThreadPinned({
@@ -1247,6 +1254,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<void> crateApiThreadSetCardOpen({
+    required String accountId,
+    required String threadId,
+    required String messageId,
+    required bool open,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(accountId, serializer);
+          sse_encode_String(threadId, serializer);
+          sse_encode_String(messageId, serializer);
+          sse_encode_bool(open, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 28,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiThreadSetCardOpenConstMeta,
+        argValues: [accountId, threadId, messageId, open],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiThreadSetCardOpenConstMeta => const TaskConstMeta(
+    debugName: "set_card_open",
+    argNames: ["accountId", "threadId", "messageId", "open"],
+  );
+
+  @override
   Future<void> crateApiActionsSetThreadPinned({
     required String accountId,
     required String threadId,
@@ -1262,7 +1307,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1293,7 +1338,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1327,7 +1372,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1366,7 +1411,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1398,7 +1443,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1433,7 +1478,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1465,7 +1510,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1497,7 +1542,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 36,
             port: port_,
           );
         },
@@ -1620,6 +1665,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  bool dco_decode_box_autoadd_bool(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as bool;
+  }
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_i_64(raw);
@@ -1663,6 +1714,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ComposeMode dco_decode_compose_mode(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ComposeMode.values[raw as int];
+  }
+
+  @protected
+  ConversationLabel dco_decode_conversation_label(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return ConversationLabel(
+      name: dco_decode_String(arr[0]),
+      background: dco_decode_String(arr[1]),
+      foreground: dco_decode_String(arr[2]),
+    );
   }
 
   @protected
@@ -1771,6 +1835,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ConversationLabel> dco_decode_list_conversation_label(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_conversation_label).toList();
+  }
+
+  @protected
   List<FolderUnread> dco_decode_list_folder_unread(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_folder_unread).toList();
@@ -1847,19 +1917,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   MessageView dco_decode_message_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return MessageView(
-      id: dco_decode_String(arr[0]),
-      sender: dco_decode_String(arr[1]),
-      senderAddress: dco_decode_String(arr[2]),
-      recipients: dco_decode_list_String(arr[3]),
-      dateMs: dco_decode_i_64(arr[4]),
-      isRead: dco_decode_bool(arr[5]),
-      isStarred: dco_decode_bool(arr[6]),
-      isOwnMessage: dco_decode_bool(arr[7]),
-      preview: dco_decode_String(arr[8]),
-      html: dco_decode_String(arr[9]),
+      cardOpen: dco_decode_opt_box_autoadd_bool(arr[0]),
+      id: dco_decode_String(arr[1]),
+      sender: dco_decode_String(arr[2]),
+      senderAddress: dco_decode_String(arr[3]),
+      recipients: dco_decode_list_String(arr[4]),
+      dateMs: dco_decode_i_64(arr[5]),
+      isRead: dco_decode_bool(arr[6]),
+      isStarred: dco_decode_bool(arr[7]),
+      isOwnMessage: dco_decode_bool(arr[8]),
+      preview: dco_decode_String(arr[9]),
+      html: dco_decode_String(arr[10]),
     );
   }
 
@@ -1891,6 +1962,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AddedAccount? dco_decode_opt_box_autoadd_added_account(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_added_account(raw);
+  }
+
+  @protected
+  bool? dco_decode_opt_box_autoadd_bool(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_bool(raw);
   }
 
   @protected
@@ -2005,13 +2082,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ThreadView dco_decode_thread_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return ThreadView(
-      subject: dco_decode_String(arr[0]),
-      messages: dco_decode_list_message_view(arr[1]),
-      attachments: dco_decode_list_attachment_view(arr[2]),
-      remoteImagesBlocked: dco_decode_bool(arr[3]),
+      labels: dco_decode_list_conversation_label(arr[0]),
+      subject: dco_decode_String(arr[1]),
+      messages: dco_decode_list_message_view(arr[2]),
+      attachments: dco_decode_list_attachment_view(arr[3]),
+      remoteImagesBlocked: dco_decode_bool(arr[4]),
     );
   }
 
@@ -2159,6 +2237,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  bool sse_decode_box_autoadd_bool(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_bool(deserializer));
+  }
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_i_64(deserializer));
@@ -2212,6 +2296,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return ComposeMode.values[inner];
+  }
+
+  @protected
+  ConversationLabel sse_decode_conversation_label(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_background = sse_decode_String(deserializer);
+    var var_foreground = sse_decode_String(deserializer);
+    return ConversationLabel(
+      name: var_name,
+      background: var_background,
+      foreground: var_foreground,
+    );
   }
 
   @protected
@@ -2356,6 +2455,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ConversationLabel> sse_decode_list_conversation_label(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ConversationLabel>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_conversation_label(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<FolderUnread> sse_decode_list_folder_unread(
     SseDeserializer deserializer,
   ) {
@@ -2468,6 +2581,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   MessageView sse_decode_message_view(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_cardOpen = sse_decode_opt_box_autoadd_bool(deserializer);
     var var_id = sse_decode_String(deserializer);
     var var_sender = sse_decode_String(deserializer);
     var var_senderAddress = sse_decode_String(deserializer);
@@ -2479,6 +2593,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_preview = sse_decode_String(deserializer);
     var var_html = sse_decode_String(deserializer);
     return MessageView(
+      cardOpen: var_cardOpen,
       id: var_id,
       sender: var_sender,
       senderAddress: var_senderAddress,
@@ -2535,6 +2650,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_added_account(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_bool(deserializer));
     } else {
       return null;
     }
@@ -2689,11 +2815,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   ThreadView sse_decode_thread_view(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_labels = sse_decode_list_conversation_label(deserializer);
     var var_subject = sse_decode_String(deserializer);
     var var_messages = sse_decode_list_message_view(deserializer);
     var var_attachments = sse_decode_list_attachment_view(deserializer);
     var var_remoteImagesBlocked = sse_decode_bool(deserializer);
     return ThreadView(
+      labels: var_labels,
       subject: var_subject,
       messages: var_messages,
       attachments: var_attachments,
@@ -2822,6 +2950,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
     SseSerializer serializer,
@@ -2872,6 +3006,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_compose_mode(ComposeMode self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_conversation_label(
+    ConversationLabel self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.background, serializer);
+    sse_encode_String(self.foreground, serializer);
   }
 
   @protected
@@ -2982,6 +3127,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_conversation_label(
+    List<ConversationLabel> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_conversation_label(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_folder_unread(
     List<FolderUnread> self,
     SseSerializer serializer,
@@ -3087,6 +3244,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_message_view(MessageView self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_bool(self.cardOpen, serializer);
     sse_encode_String(self.id, serializer);
     sse_encode_String(self.sender, serializer);
     sse_encode_String(self.senderAddress, serializer);
@@ -3142,6 +3300,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_added_account(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_bool(self, serializer);
     }
   }
 
@@ -3264,6 +3432,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_thread_view(ThreadView self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_conversation_label(self.labels, serializer);
     sse_encode_String(self.subject, serializer);
     sse_encode_list_message_view(self.messages, serializer);
     sse_encode_list_attachment_view(self.attachments, serializer);

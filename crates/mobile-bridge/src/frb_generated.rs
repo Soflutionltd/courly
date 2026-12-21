@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1821404556;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1104748788;
 
 // Section: executor
 
@@ -1056,6 +1056,47 @@ fn wire__crate__api__compose__send_mail_impl(
         },
     )
 }
+fn wire__crate__api__thread__set_card_open_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_card_open",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_account_id = <String>::sse_decode(&mut deserializer);
+            let api_thread_id = <String>::sse_decode(&mut deserializer);
+            let api_message_id = <String>::sse_decode(&mut deserializer);
+            let api_open = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::thread::set_card_open(
+                        api_account_id,
+                        api_thread_id,
+                        api_message_id,
+                        api_open,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__actions__set_thread_pinned_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1494,6 +1535,20 @@ impl SseDecode for crate::api::compose::ComposeMode {
     }
 }
 
+impl SseDecode for crate::api::thread::ConversationLabel {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_background = <String>::sse_decode(deserializer);
+        let mut var_foreground = <String>::sse_decode(deserializer);
+        return crate::api::thread::ConversationLabel {
+            name: var_name,
+            background: var_background,
+            foreground: var_foreground,
+        };
+    }
+}
+
 impl SseDecode for crate::api::database::DatabaseReport {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1633,6 +1688,20 @@ impl SseDecode for Vec<crate::api::thread::AttachmentView> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::thread::AttachmentView>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::thread::ConversationLabel> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::thread::ConversationLabel>::sse_decode(
                 deserializer,
             ));
         }
@@ -1783,6 +1852,7 @@ impl SseDecode for crate::api::actions::MessageAction {
 impl SseDecode for crate::api::thread::MessageView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_cardOpen = <Option<bool>>::sse_decode(deserializer);
         let mut var_id = <String>::sse_decode(deserializer);
         let mut var_sender = <String>::sse_decode(deserializer);
         let mut var_senderAddress = <String>::sse_decode(deserializer);
@@ -1794,6 +1864,7 @@ impl SseDecode for crate::api::thread::MessageView {
         let mut var_preview = <String>::sse_decode(deserializer);
         let mut var_html = <String>::sse_decode(deserializer);
         return crate::api::thread::MessageView {
+            card_open: var_cardOpen,
             id: var_id,
             sender: var_sender,
             sender_address: var_senderAddress,
@@ -1849,6 +1920,17 @@ impl SseDecode for Option<crate::api::microsoft::AddedAccount> {
             return Some(<crate::api::microsoft::AddedAccount>::sse_decode(
                 deserializer,
             ));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<bool> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<bool>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -2018,12 +2100,14 @@ impl SseDecode for crate::api::mailbox::ThreadSummary {
 impl SseDecode for crate::api::thread::ThreadView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_labels = <Vec<crate::api::thread::ConversationLabel>>::sse_decode(deserializer);
         let mut var_subject = <String>::sse_decode(deserializer);
         let mut var_messages = <Vec<crate::api::thread::MessageView>>::sse_decode(deserializer);
         let mut var_attachments =
             <Vec<crate::api::thread::AttachmentView>>::sse_decode(deserializer);
         let mut var_remoteImagesBlocked = <bool>::sse_decode(deserializer);
         return crate::api::thread::ThreadView {
+            labels: var_labels,
             subject: var_subject,
             messages: var_messages,
             attachments: var_attachments,
@@ -2137,21 +2221,22 @@ fn pde_ffi_dispatcher_primary_impl(
         ),
         26 => wire__crate__api__mailbox__search_mail_impl(port, ptr, rust_vec_len, data_len),
         27 => wire__crate__api__compose__send_mail_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__actions__set_thread_pinned_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__engine__start_engine_impl(port, ptr, rust_vec_len, data_len),
-        30 => {
+        28 => wire__crate__api__thread__set_card_open_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__actions__set_thread_pinned_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__engine__start_engine_impl(port, ptr, rust_vec_len, data_len),
+        31 => {
             wire__crate__api__push__sync_push_subscriptions_impl(port, ptr, rust_vec_len, data_len)
         }
-        31 => wire__crate__api__thread__thread_detail_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__translate__translatable_segments_impl(
+        32 => wire__crate__api__thread__thread_detail_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__translate__translatable_segments_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        33 => wire__crate__api__actions__trash_thread_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__mailbox__unread_counts_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__translate__with_translated_text_impl(
+        34 => wire__crate__api__actions__trash_thread_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__mailbox__unread_counts_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__translate__with_translated_text_impl(
             port,
             ptr,
             rust_vec_len,
@@ -2358,6 +2443,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::compose::ComposeMode>
     for crate::api::compose::ComposeMode
 {
     fn into_into_dart(self) -> crate::api::compose::ComposeMode {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::thread::ConversationLabel {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.background.into_into_dart().into_dart(),
+            self.foreground.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::thread::ConversationLabel
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::thread::ConversationLabel>
+    for crate::api::thread::ConversationLabel
+{
+    fn into_into_dart(self) -> crate::api::thread::ConversationLabel {
         self
     }
 }
@@ -2574,6 +2681,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::actions::MessageAction>
 impl flutter_rust_bridge::IntoDart for crate::api::thread::MessageView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.card_open.into_into_dart().into_dart(),
             self.id.into_into_dart().into_dart(),
             self.sender.into_into_dart().into_dart(),
             self.sender_address.into_into_dart().into_dart(),
@@ -2750,6 +2858,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::mailbox::ThreadSummary>
 impl flutter_rust_bridge::IntoDart for crate::api::thread::ThreadView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.labels.into_into_dart().into_dart(),
             self.subject.into_into_dart().into_dart(),
             self.messages.into_into_dart().into_dart(),
             self.attachments.into_into_dart().into_dart(),
@@ -2882,6 +2991,15 @@ impl SseEncode for crate::api::compose::ComposeMode {
     }
 }
 
+impl SseEncode for crate::api::thread::ConversationLabel {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.background, serializer);
+        <String>::sse_encode(self.foreground, serializer);
+    }
+}
+
 impl SseEncode for crate::api::database::DatabaseReport {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2981,6 +3099,16 @@ impl SseEncode for Vec<crate::api::thread::AttachmentView> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::thread::AttachmentView>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::thread::ConversationLabel> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::thread::ConversationLabel>::sse_encode(item, serializer);
         }
     }
 }
@@ -3107,6 +3235,7 @@ impl SseEncode for crate::api::actions::MessageAction {
 impl SseEncode for crate::api::thread::MessageView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<bool>>::sse_encode(self.card_open, serializer);
         <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.sender, serializer);
         <String>::sse_encode(self.sender_address, serializer);
@@ -3154,6 +3283,16 @@ impl SseEncode for Option<crate::api::microsoft::AddedAccount> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::microsoft::AddedAccount>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<bool> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <bool>::sse_encode(value, serializer);
         }
     }
 }
@@ -3278,6 +3417,7 @@ impl SseEncode for crate::api::mailbox::ThreadSummary {
 impl SseEncode for crate::api::thread::ThreadView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::thread::ConversationLabel>>::sse_encode(self.labels, serializer);
         <String>::sse_encode(self.subject, serializer);
         <Vec<crate::api::thread::MessageView>>::sse_encode(self.messages, serializer);
         <Vec<crate::api::thread::AttachmentView>>::sse_encode(self.attachments, serializer);

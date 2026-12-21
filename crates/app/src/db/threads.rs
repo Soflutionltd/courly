@@ -37,6 +37,7 @@ pub struct AppThreadDetail {
     pub subject: Option<String>,
     pub is_starred: bool,
     pub messages: Vec<ThreadMessage>,
+    pub card_states: service_api::thread_ui_state::CardStates,
     pub labels: Vec<ResolvedLabel>,
     pub attachments: Vec<ThreadAttachment>,
     /// Pre-loaded CID-to-image-bytes map for inline `<img src="cid:...">` resolution.
@@ -64,6 +65,7 @@ fn convert_thread_detail(detail: ThreadDetail) -> AppThreadDetail {
         .collect();
 
     AppThreadDetail {
+        card_states: Default::default(),
         thread_id: detail.thread_id,
         account_id: detail.account_id,
         subject: detail.subject,
@@ -138,13 +140,24 @@ pub async fn load_thread_detail(
     let db_account_id = account_id.clone();
     let db_thread_id = thread_id.clone();
     let queued = std::time::Instant::now();
-    let (db_data, cid_hashes, waited_ms, queries_ms) = db
+    let (db_data, cid_hashes, cards, waited_ms, queries_ms) = db
         .with_read(move |conn| {
             let waited_ms = queued.elapsed().as_millis();
             let queries_started = std::time::Instant::now();
             let data = query_thread_from_db(conn, &db_account_id, &db_thread_id)?;
             let cids = query_inline_cid_hashes(conn, &db_account_id, &db_thread_id)?;
-            Ok((data, cids, waited_ms, queries_started.elapsed().as_millis()))
+            let raw = rtsk::db::get_setting(
+                conn,
+                &service_api::thread_ui_state::card_store(&db_account_id),
+            )?;
+            let cards = service_api::thread_ui_state::CardStates::parse(raw.as_deref())?;
+            Ok((
+                data,
+                cids,
+                cards,
+                waited_ms,
+                queries_started.elapsed().as_millis(),
+            ))
         })
         .await?;
 
@@ -181,6 +194,7 @@ pub async fn load_thread_detail(
         let detail = assemble_thread_detail(db_data, body_map, &account_id, &thread_id);
         let mut app_detail = convert_thread_detail(detail);
         app_detail.inline_images = inline_images;
+        app_detail.card_states = cards;
         log::info!(
             "Thread open timing: waited {waited_ms} ms for a read connection, queries {queries_ms} ms, bodies {bodies_ms} ms, inline images {images_ms} ms, assembly {} ms, {message_count} messages",
             assembly_started.elapsed().as_millis()

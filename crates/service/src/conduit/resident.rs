@@ -1575,6 +1575,7 @@ async fn signature_sync_loop(
     account_id: String,
 ) {
     let mut last_revision = None;
+    let mut card_revision = None;
     let mut checks: u32 = 0;
     // After a failure the mailbox is left alone until the next full pass,
     // so a store that refuses writes is not asked again every few seconds.
@@ -1582,6 +1583,22 @@ async fn signature_sync_loop(
     loop {
         let full_pass = checks.is_multiple_of(SIGNATURE_PULL_EVERY);
         checks = checks.wrapping_add(1);
+        if slot.provider == ConduitProviderKind::Graph {
+            match super::mailbox_cards::sync(
+                &inner.engine.engine(),
+                &account_id,
+                &inner.read_db,
+                &inner.write_db,
+                &mut card_revision,
+                full_pass,
+            )
+            .await
+            {
+                Ok(true) => slot.mutation_signal.notify_one(),
+                Ok(false) => {}
+                Err(error) => log::warn!("card sync failed: {error}"),
+            }
+        }
         if failed && !full_pass {
             tokio::select! {
                 () = slot.cancel.cancelled() => return,

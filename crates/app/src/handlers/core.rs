@@ -442,6 +442,27 @@ impl ReadyApp {
                 response,
                 reply,
             } => self.respond_to_meeting_invite(message_id, account_id, event_id, response, reply),
+            ReadingPaneEvent::SaveCard(params) => {
+                let Some(client) = self.service_client.as_ref().cloned() else {
+                    log::warn!("card preference not saved: service unavailable");
+                    return Task::none();
+                };
+                Task::perform(
+                    async move {
+                        client
+                            .request::<service_api::ThreadUiStateSetAck>(
+                                service_api::RequestParams::ThreadUiStateSet { params },
+                            )
+                            .await
+                    },
+                    |outcome| {
+                        if let Err(error) = outcome {
+                            log::warn!("card preference failed: {error}");
+                        }
+                        Message::Noop
+                    },
+                )
+            }
             ReadingPaneEvent::ToggleStar => {
                 self.update(Message::ExecuteCommand(CommandId::EmailStar))
             }

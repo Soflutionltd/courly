@@ -67,6 +67,7 @@ pub enum ReadingPaneMessage {
     NextMessage,
     /// Navigate to the previous message in the thread (expand it).
     PrevMessage,
+    ToggleCard(usize),
     ToggleStar,
     /// User clicked a hyperlink in the HTML body; open it in the system browser.
     LinkClicked(String),
@@ -277,6 +278,7 @@ pub enum ReadingPaneEvent {
         reply: service_api::WireRsvpReply,
     },
     /// User toggled the star on the thread.
+    SaveCard(service_api::ThreadUiStateSetParams),
     ToggleStar,
     /// Leave the mailing list a message came from. The pane already shows
     /// it as in progress; `ReadingPane::finish_unsubscribe` settles it.
@@ -351,6 +353,7 @@ const PREFETCH_DELAY: std::time::Duration = std::time::Duration::from_millis(500
 
 pub struct ReadingPane {
     pub thread_messages: Vec<ThreadMessage>,
+    folded_cards: std::collections::HashSet<String>,
     pub thread_attachments: Vec<ThreadAttachment>,
     /// The attachments of messages quoted at the end of the conversation's
     /// messages but stored outside it, found in the mailbox. Kept apart: a
@@ -977,6 +980,7 @@ impl ReadingPane {
     pub fn new() -> Self {
         Self {
             thread_messages: Vec::new(),
+            folded_cards: Default::default(),
             thread_attachments: Vec::new(),
             quote_attachments: Vec::new(),
             quote_originals: HashMap::new(),
@@ -1144,6 +1148,17 @@ impl ReadingPane {
         {
             self.forget_quote_originals();
         }
+        self.folded_cards = detail
+            .messages
+            .iter()
+            .filter(|message| {
+                detail
+                    .card_states
+                    .get(&message.id, message.message_id_header.as_deref())
+                    == Some(false)
+            })
+            .map(|message| message.id.clone())
+            .collect();
         self.thread_messages = detail.messages;
         self.thread_attachments = detail.attachments;
         self.attachment_menu = None;
@@ -1156,6 +1171,7 @@ impl ReadingPane {
     /// down to it. Nothing moves when it is the message already on top, or
     /// when it is not in the conversation.
     pub fn open_on_match(&mut self, message_id: &str) -> Task<ReadingPaneMessage> {
+        self.folded_cards.remove(message_id);
         self.match_target = self
             .thread_messages
             .iter()
@@ -1495,6 +1511,7 @@ impl Component for ReadingPane {
                     Some(_) => return (Task::none(), None),
                     None => 0,
                 };
+                self.folded_cards.remove(&self.thread_messages[next].id);
                 self.focused_message = Some(next);
                 (Task::none(), None)
             }
@@ -1507,8 +1524,29 @@ impl Component for ReadingPane {
                     Some(_) => return (Task::none(), None),
                     None => self.thread_messages.len() - 1,
                 };
+                self.folded_cards.remove(&self.thread_messages[prev].id);
                 self.focused_message = Some(prev);
                 (Task::none(), None)
+            }
+            ReadingPaneMessage::ToggleCard(index) => {
+                let Some(message) = self.thread_messages.get(index) else {
+                    return (Task::none(), None);
+                };
+                let open = self.folded_cards.remove(&message.id);
+                if !open {
+                    self.folded_cards.insert(message.id.clone());
+                }
+                (
+                    Task::none(),
+                    Some(ReadingPaneEvent::SaveCard(
+                        service_api::ThreadUiStateSetParams {
+                            account_id: message.account_id.clone(),
+                            thread_id: message.thread_id.clone(),
+                            attachments_collapsed: None,
+                            card: Some((message.id.clone(), open)),
+                        },
+                    )),
+                )
             }
             ReadingPaneMessage::ToggleStar => (Task::none(), Some(ReadingPaneEvent::ToggleStar)),
             ReadingPaneMessage::LinkClicked(url) => {
@@ -2177,7 +2215,7 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
     let first_message_date = pane.thread_messages.last().and_then(|m| m.date);
     let mut msg_col = column![].spacing(SPACE_XS).padding(messages_pad);
 
-    // Every message of the conversation is shown in full: none is folded.
+    // A selected search result is opened even if the user previously folded it.
     for (i, msg) in pane.thread_messages.iter().enumerate() {
         let html_body = msg.body_html.as_ref().map(|_| {
             super::mail_body::view_with_commitments(
@@ -2269,6 +2307,8 @@ fn message_list<'a>(pane: &'a ReadingPane) -> Element<'a, ReadingPaneMessage> {
             .collect();
         let card = widgets::expanded_message_card(
             msg,
+            pane.folded_cards.contains(&msg.id),
+            ReadingPaneMessage::ToggleCard(i),
             i,
             pane.date_display,
             first_message_date,
