@@ -12,12 +12,12 @@ test('preferences accept only dated boolean choices with digest keys', () => {
 
 test('authorization requires a same-origin signed-in session and sync needs a device', async () => {
 	const origin = 'https://example.org';
-	const pool = { query: vi.fn().mockResolvedValue({rows:[{count:1}]}) } as unknown as Pool;
+	const query = vi.fn().mockResolvedValue({rows:[{count:1}]}); const pool = { query } as unknown as Pool;
 	const request = (path: string, source: string) => devices(new Request(origin+'/api/courly/'+path,{
 		method:'POST', headers:{origin:source,'content-type':'application/json'},body:'{}'
-	}),pool,origin,async () => undefined);
+	}),pool,origin,() => Promise.resolve(undefined));
 	expect((await request('authorize','https://other.example')).status).toBe(403);
-	expect(pool.query).not.toHaveBeenCalled();
+	expect(query).not.toHaveBeenCalled();
 	expect((await request('authorize',origin)).status).toBe(401);
 	expect((await request('sync',origin)).status).toBe(401);
 });
