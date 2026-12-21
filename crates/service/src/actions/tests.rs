@@ -690,6 +690,36 @@ async fn archive_nonexistent_thread_does_not_succeed() {
 }
 
 #[tokio::test]
+async fn offline_graph_pin_keeps_the_latest_direction_until_confirmed() {
+    let (ctx, _dir) = make_test_ctx();
+    insert_test_account(&ctx, "acc1");
+    insert_test_thread(&ctx, "acc1", "t1");
+    with_test_conn(&ctx, |conn| {
+        conn.execute(
+            "UPDATE accounts SET provider = 'graph' WHERE id = 'acc1'",
+            [],
+        )
+        .unwrap();
+    });
+    for pinned in [true, false] {
+        assert!(
+            super::pin::pin(&ctx, "acc1", "t1", pinned)
+                .await
+                .is_success()
+        );
+        super::pending::process_pending_ops(&ctx, None).await;
+        with_test_conn(&ctx, |conn| {
+            let state: (i64, bool, i64) = conn.query_row(
+                "SELECT count(*), json_extract(params, '$.pinned'), retry_count FROM pending_operations
+                 WHERE account_id='acc1' AND resource_id='t1' AND operation_type='pin' AND status='pending'",
+                [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
+            ).unwrap();
+            assert_eq!(state, (1, pinned, 1));
+        });
+    }
+}
+
+#[tokio::test]
 async fn pin_is_local_only_success() {
     let (ctx, _tmp) = make_test_ctx();
     insert_test_account(&ctx, "acc1");

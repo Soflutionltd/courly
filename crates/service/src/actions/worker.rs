@@ -182,6 +182,8 @@ async fn run(
                 return;
             }
             () = boot_state.await_action_worker_wakeup() => {}
+            // Mobile has no desktop subscription to kick retries after an offline action.
+            () = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
         }
     }
 }
