@@ -56,6 +56,18 @@ Future<void> markThreadRead({
   threadId: threadId,
 );
 
+Future<bool> threadHasLabel({
+  required String dataDir,
+  required String accountId,
+  required String threadId,
+  required String groupId,
+}) => RustLib.instance.api.crateApiThreadThreadHasLabel(
+  dataDir: dataDir,
+  accountId: accountId,
+  threadId: threadId,
+  groupId: groupId,
+);
+
 /// One attachment of the conversation (inline images excluded).
 class AttachmentView {
   final String id;
@@ -93,24 +105,35 @@ class AttachmentView {
 }
 
 class ConversationLabel {
+  final String groupId;
+  final bool applied;
   final String name;
   final String background;
   final String foreground;
 
   const ConversationLabel({
+    required this.groupId,
+    required this.applied,
     required this.name,
     required this.background,
     required this.foreground,
   });
 
   @override
-  int get hashCode => name.hashCode ^ background.hashCode ^ foreground.hashCode;
+  int get hashCode =>
+      groupId.hashCode ^
+      applied.hashCode ^
+      name.hashCode ^
+      background.hashCode ^
+      foreground.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is ConversationLabel &&
           runtimeType == other.runtimeType &&
+          groupId == other.groupId &&
+          applied == other.applied &&
           name == other.name &&
           background == other.background &&
           foreground == other.foreground;

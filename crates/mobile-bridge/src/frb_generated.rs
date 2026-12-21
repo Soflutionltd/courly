@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1104748788;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -620217716;
 
 // Section: executor
 
@@ -1097,6 +1097,47 @@ fn wire__crate__api__thread__set_card_open_impl(
         },
     )
 }
+fn wire__crate__api__actions__set_thread_label_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_thread_label",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_account_id = <String>::sse_decode(&mut deserializer);
+            let api_thread_id = <String>::sse_decode(&mut deserializer);
+            let api_group_id = <String>::sse_decode(&mut deserializer);
+            let api_applied = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::actions::set_thread_label(
+                        api_account_id,
+                        api_thread_id,
+                        api_group_id,
+                        api_applied,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__actions__set_thread_pinned_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1242,6 +1283,47 @@ fn wire__crate__api__thread__thread_detail_impl(
                         api_account_id,
                         api_thread_id,
                         api_load_remote_images,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__thread__thread_has_label_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "thread_has_label",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_data_dir = <String>::sse_decode(&mut deserializer);
+            let api_account_id = <String>::sse_decode(&mut deserializer);
+            let api_thread_id = <String>::sse_decode(&mut deserializer);
+            let api_group_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::thread::thread_has_label(
+                        api_data_dir,
+                        api_account_id,
+                        api_thread_id,
+                        api_group_id,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -1538,10 +1620,14 @@ impl SseDecode for crate::api::compose::ComposeMode {
 impl SseDecode for crate::api::thread::ConversationLabel {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_groupId = <String>::sse_decode(deserializer);
+        let mut var_applied = <bool>::sse_decode(deserializer);
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_background = <String>::sse_decode(deserializer);
         let mut var_foreground = <String>::sse_decode(deserializer);
         return crate::api::thread::ConversationLabel {
+            group_id: var_groupId,
+            applied: var_applied,
             name: var_name,
             background: var_background,
             foreground: var_foreground,
@@ -2222,21 +2308,23 @@ fn pde_ffi_dispatcher_primary_impl(
         26 => wire__crate__api__mailbox__search_mail_impl(port, ptr, rust_vec_len, data_len),
         27 => wire__crate__api__compose__send_mail_impl(port, ptr, rust_vec_len, data_len),
         28 => wire__crate__api__thread__set_card_open_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__actions__set_thread_pinned_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__engine__start_engine_impl(port, ptr, rust_vec_len, data_len),
-        31 => {
+        29 => wire__crate__api__actions__set_thread_label_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__actions__set_thread_pinned_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__engine__start_engine_impl(port, ptr, rust_vec_len, data_len),
+        32 => {
             wire__crate__api__push__sync_push_subscriptions_impl(port, ptr, rust_vec_len, data_len)
         }
-        32 => wire__crate__api__thread__thread_detail_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__translate__translatable_segments_impl(
+        33 => wire__crate__api__thread__thread_detail_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__thread__thread_has_label_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__translate__translatable_segments_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        34 => wire__crate__api__actions__trash_thread_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__mailbox__unread_counts_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__translate__with_translated_text_impl(
+        36 => wire__crate__api__actions__trash_thread_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__mailbox__unread_counts_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__translate__with_translated_text_impl(
             port,
             ptr,
             rust_vec_len,
@@ -2450,6 +2538,8 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::compose::ComposeMode>
 impl flutter_rust_bridge::IntoDart for crate::api::thread::ConversationLabel {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.group_id.into_into_dart().into_dart(),
+            self.applied.into_into_dart().into_dart(),
             self.name.into_into_dart().into_dart(),
             self.background.into_into_dart().into_dart(),
             self.foreground.into_into_dart().into_dart(),
@@ -2994,6 +3084,8 @@ impl SseEncode for crate::api::compose::ComposeMode {
 impl SseEncode for crate::api::thread::ConversationLabel {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.group_id, serializer);
+        <bool>::sse_encode(self.applied, serializer);
         <String>::sse_encode(self.name, serializer);
         <String>::sse_encode(self.background, serializer);
         <String>::sse_encode(self.foreground, serializer);

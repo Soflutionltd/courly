@@ -30,6 +30,8 @@ pub struct ThreadView {
 }
 
 pub struct ConversationLabel {
+    pub group_id: String,
+    pub applied: bool,
     pub name: String,
     pub background: String,
     pub foreground: String,
@@ -202,16 +204,41 @@ pub fn thread_detail(
         })
         .collect();
 
-    Ok(ThreadView {
-        labels: detail
-            .labels
-            .into_iter()
-            .map(|label| ConversationLabel {
-                name: label.name,
-                background: label.color_bg,
-                foreground: label.color_fg,
+    let mut labels: Vec<_> = detail
+        .labels
+        .into_iter()
+        .map(|label| ConversationLabel {
+            group_id: label.label_id,
+            applied: true,
+            name: label.name,
+            background: label.color_bg,
+            foreground: label.color_fg,
+        })
+        .collect();
+    let mut groups = conn.prepare(
+        "SELECT g.id, g.name, g.color_bg, g.color_fg FROM label_groups g
+         WHERE EXISTS (SELECT 1 FROM label_group_members m WHERE m.group_id=g.id AND m.account_id=?1)
+         ORDER BY g.sort_order, g.name"
+    ).map_err(|error| error.to_string())?;
+    let rows = groups
+        .query_map([&account_id], |row| {
+            Ok(ConversationLabel {
+                group_id: row.get::<_, i64>(0)?.to_string(),
+                applied: false,
+                name: row.get(1)?,
+                background: row.get(2)?,
+                foreground: row.get(3)?,
             })
-            .collect(),
+        })
+        .map_err(|error| error.to_string())?;
+    for row in rows {
+        let group = row.map_err(|error| error.to_string())?;
+        if !labels.iter().any(|label| label.group_id == group.group_id) {
+            labels.push(group);
+        }
+    }
+    Ok(ThreadView {
+        labels,
         subject: detail.subject.unwrap_or_default(),
         messages,
         attachments: detail
@@ -391,4 +418,19 @@ mod tests {
         rtsk::body_store::open_body_store_connection(dir.path()).expect("body store");
         assert!(thread_detail(path, "acct".into(), "missing".into(), false).is_err());
     }
+}
+
+pub fn thread_has_label(
+    data_dir: String,
+    account_id: String,
+    thread_id: String,
+    group_id: String,
+) -> Result<bool, String> {
+    let conn = open_read_only(&Path::new(&data_dir).join(db::db::DB_FILE_NAME))?;
+    let labels = db::db::queries_extra::query_thread_labels(
+        &ReadConn::from_raw(&conn),
+        &account_id,
+        &thread_id,
+    )?;
+    Ok(labels.iter().any(|label| label.label_id == group_id))
 }

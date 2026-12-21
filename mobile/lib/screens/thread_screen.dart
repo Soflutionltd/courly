@@ -219,6 +219,20 @@ class _ThreadScreenState extends State<ThreadScreen> {
                   : null,
             ),
           ),
+        if (_thread?.labels.isNotEmpty ?? false) ...[
+          PopupMenuItem<Object>(
+            enabled: false,
+            child: Text(
+              fr ? 'Catégories de la conversation' : 'Conversation categories',
+            ),
+          ),
+          for (final label in _thread!.labels)
+            CheckedPopupMenuItem<Object>(
+              value: label,
+              checked: label.applied,
+              child: Text(label.name),
+            ),
+        ],
       ],
       onSelected: (action) async {
         if (action is ComposeMode) {
@@ -228,6 +242,42 @@ class _ThreadScreenState extends State<ThreadScreen> {
         if (_acting) return;
         setState(() => _acting = true);
         try {
+          if (action is ConversationLabel) {
+            await setThreadLabel(
+              accountId: widget.accountId,
+              threadId: widget.threadId,
+              groupId: action.groupId,
+              applied: !action.applied,
+            );
+            // A journal acknowledgement precedes the local projection.
+            for (final delay in [50, 100, 200, 400, 800, 1600]) {
+              await Future<void>.delayed(Duration(milliseconds: delay));
+              if (!mounted) return;
+              final applied = await threadHasLabel(
+                dataDir: widget.dataDir,
+                accountId: widget.accountId,
+                threadId: widget.threadId,
+                groupId: action.groupId,
+              );
+              if (applied != action.applied) {
+                if (mounted) await _load();
+                return;
+              }
+            }
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    fr
+                        ? 'Modification en attente de confirmation.'
+                        : 'Change awaiting confirmation.',
+                  ),
+                ),
+              );
+              await _load();
+            }
+            return;
+          }
           await actOnMessage(
             accountId: widget.accountId,
             threadId: widget.threadId,
@@ -396,14 +446,14 @@ class _ThreadScreenState extends State<ThreadScreen> {
             style: theme.textTheme.titleMedium,
           ),
         ),
-        if (thread.labels.isNotEmpty)
+        if (thread.labels.any((label) => label.applied))
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
             child: Wrap(
               spacing: 6,
               runSpacing: 4,
               children: [
-                for (final label in thread.labels)
+                for (final label in thread.labels.where((item) => item.applied))
                   DecoratedBox(
                     decoration: BoxDecoration(
                       color: _labelColor(

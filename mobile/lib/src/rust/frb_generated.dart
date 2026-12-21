@@ -79,7 +79,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1104748788;
+  int get rustContentHash => -620217716;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -240,6 +240,13 @@ abstract class RustLibApi extends BaseApi {
     required bool open,
   });
 
+  Future<void> crateApiActionsSetThreadLabel({
+    required String accountId,
+    required String threadId,
+    required String groupId,
+    required bool applied,
+  });
+
   Future<void> crateApiActionsSetThreadPinned({
     required String accountId,
     required String threadId,
@@ -259,6 +266,13 @@ abstract class RustLibApi extends BaseApi {
     required String accountId,
     required String threadId,
     required bool loadRemoteImages,
+  });
+
+  Future<bool> crateApiThreadThreadHasLabel({
+    required String dataDir,
+    required String accountId,
+    required String threadId,
+    required String groupId,
   });
 
   Future<List<String>> crateApiTranslateTranslatableSegments({
@@ -1292,6 +1306,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<void> crateApiActionsSetThreadLabel({
+    required String accountId,
+    required String threadId,
+    required String groupId,
+    required bool applied,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(accountId, serializer);
+          sse_encode_String(threadId, serializer);
+          sse_encode_String(groupId, serializer);
+          sse_encode_bool(applied, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 29,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiActionsSetThreadLabelConstMeta,
+        argValues: [accountId, threadId, groupId, applied],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiActionsSetThreadLabelConstMeta =>
+      const TaskConstMeta(
+        debugName: "set_thread_label",
+        argNames: ["accountId", "threadId", "groupId", "applied"],
+      );
+
+  @override
   Future<void> crateApiActionsSetThreadPinned({
     required String accountId,
     required String threadId,
@@ -1307,7 +1360,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1338,7 +1391,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1372,7 +1425,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1411,7 +1464,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1432,6 +1485,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<bool> crateApiThreadThreadHasLabel({
+    required String dataDir,
+    required String accountId,
+    required String threadId,
+    required String groupId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(dataDir, serializer);
+          sse_encode_String(accountId, serializer);
+          sse_encode_String(threadId, serializer);
+          sse_encode_String(groupId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 34,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiThreadThreadHasLabelConstMeta,
+        argValues: [dataDir, accountId, threadId, groupId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiThreadThreadHasLabelConstMeta =>
+      const TaskConstMeta(
+        debugName: "thread_has_label",
+        argNames: ["dataDir", "accountId", "threadId", "groupId"],
+      );
+
+  @override
   Future<List<String>> crateApiTranslateTranslatableSegments({
     required String html,
   }) {
@@ -1443,7 +1535,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1478,7 +1570,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 36,
             port: port_,
           );
         },
@@ -1510,7 +1602,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 37,
             port: port_,
           );
         },
@@ -1542,7 +1634,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 36,
+            funcId: 38,
             port: port_,
           );
         },
@@ -1720,12 +1812,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ConversationLabel dco_decode_conversation_label(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return ConversationLabel(
-      name: dco_decode_String(arr[0]),
-      background: dco_decode_String(arr[1]),
-      foreground: dco_decode_String(arr[2]),
+      groupId: dco_decode_String(arr[0]),
+      applied: dco_decode_bool(arr[1]),
+      name: dco_decode_String(arr[2]),
+      background: dco_decode_String(arr[3]),
+      foreground: dco_decode_String(arr[4]),
     );
   }
 
@@ -2303,10 +2397,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_groupId = sse_decode_String(deserializer);
+    var var_applied = sse_decode_bool(deserializer);
     var var_name = sse_decode_String(deserializer);
     var var_background = sse_decode_String(deserializer);
     var var_foreground = sse_decode_String(deserializer);
     return ConversationLabel(
+      groupId: var_groupId,
+      applied: var_applied,
       name: var_name,
       background: var_background,
       foreground: var_foreground,
@@ -3014,6 +3112,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.groupId, serializer);
+    sse_encode_bool(self.applied, serializer);
     sse_encode_String(self.name, serializer);
     sse_encode_String(self.background, serializer);
     sse_encode_String(self.foreground, serializer);

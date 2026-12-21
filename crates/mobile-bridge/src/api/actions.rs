@@ -108,3 +108,27 @@ pub fn set_thread_pinned(
         WireMailOperation::SetPinned { to: pinned },
     )
 }
+
+pub fn set_thread_label(
+    account_id: String,
+    thread_id: String,
+    group_id: String,
+    applied: bool,
+) -> Result<(), String> {
+    let group_id = service_api::WireLabelGroupId(
+        group_id
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id > 0)
+            .ok_or("invalid label group")?,
+    );
+    run_on_thread(
+        account_id,
+        thread_id,
+        if applied {
+            WireMailOperation::ApplyLabelGroup { group_id }
+        } else {
+            WireMailOperation::RemoveLabelGroup { group_id }
+        },
+    )
+}

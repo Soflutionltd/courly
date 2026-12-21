@@ -66,4 +66,16 @@ Future<void> setThreadPinned({
   pinned: pinned,
 );
 
+Future<void> setThreadLabel({
+  required String accountId,
+  required String threadId,
+  required String groupId,
+  required bool applied,
+}) => RustLib.instance.api.crateApiActionsSetThreadLabel(
+  accountId: accountId,
+  threadId: threadId,
+  groupId: groupId,
+  applied: applied,
+);
+
 enum MessageAction { unread, flag, unflag, trash }
