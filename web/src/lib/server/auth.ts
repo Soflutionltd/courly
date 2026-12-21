@@ -51,5 +51,5 @@ export function createAuth(env: Env) {
 		rateLimit: { enabled: true, storage: 'database', window: 60, max: 100 },
 		advanced: { ipAddress: { ipAddressHeaders: ['cf-connecting-ip'] } }
 	});
-	return { auth, close: () => pool.end() };
+	return { auth, pool, close: () => pool.end() };
 }
