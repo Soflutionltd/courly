@@ -117,6 +117,68 @@ class _Composer extends Fake implements RustLibApi {
 }
 
 void main() {
+  testWidgets('recipient labels scroll on one line and open the full address', (
+    tester,
+  ) async {
+    final composer = _Composer();
+    RustLib.initMock(api: composer);
+    addTearDown(RustLib.dispose);
+    tester.view.physicalSize = const Size(375, 812);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CourlyTheme.light(),
+        home: const ComposeScreen(
+          dataDir: 'fake',
+          mode: ComposeMode.new_,
+          accountId: 'a',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    const first = 'long.address.for.a.recipient@example.org';
+    const last = 'other.recipient@example.net';
+    final input = find.byKey(const Key('to-field'));
+    await tester.enterText(input, '$first, $last');
+    await tester.enterText(find.byKey(const Key('subject-field')), 'Subject');
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(MailField).at(1)).height, 48);
+    expect(tester.widget<Text>(find.text(first)).maxLines, 1);
+    expect(
+      tester.getTopLeft(find.text(first)).dy,
+      tester.getTopLeft(find.text(last)).dy,
+    );
+    await tester.tap(find.text(first));
+    await tester.pumpAndSettle();
+    expect(find.byType(SelectableText), findsOneWidget);
+    expect(
+      tester.widget<SelectableText>(find.byType(SelectableText)).data,
+      first,
+    );
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.text(first), const Offset(-240, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(last));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove'));
+    await tester.pumpAndSettle();
+    expect(find.text(last), findsNothing);
+    await tester.tap(find.text(first));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(input).controller!.text, first);
+    await tester.enterText(input, 'new@example.org');
+    await tester.enterText(find.byKey(const Key('body-field')), 'Hello');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(LucideIcons.send));
+    await tester.pumpAndSettle();
+    expect(composer.mail?.to, ['new@example.org']);
+  });
+
   testWidgets(
     'a signature updated during composition keeps the draft for review',
     (tester) async {

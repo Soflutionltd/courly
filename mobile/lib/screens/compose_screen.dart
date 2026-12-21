@@ -209,10 +209,10 @@ class _ComposeScreenState extends State<ComposeScreen> {
             ),
           ],
         ),
-        child: _Field(
+        child: _RecipientLine(
           fieldKey: Key('$key-field'),
+          french: _fr,
           controller: field,
-          keyboardType: TextInputType.emailAddress,
           autofocus: primary && widget.mode == ComposeMode.new_,
         ),
       ),
@@ -693,6 +693,8 @@ class _ComposeScreenState extends State<ComposeScreen> {
                   Expanded(
                     child: Text(
                       _sender?.email ?? draft.fromEmail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodyLarge,
                     ),
                   ),
@@ -716,10 +718,13 @@ class _ComposeScreenState extends State<ComposeScreen> {
         ],
         _Line(
           label: _text('Subject', 'Objet'),
-          child: _Field(
-            fieldKey: const Key('subject-field'),
+          child: TextField(
+            key: const Key('subject-field'),
             controller: _subject,
-            capitalization: TextCapitalization.sentences,
+            textCapitalization: TextCapitalization.sentences,
+            minLines: 1,
+            maxLines: 2,
+            decoration: _bareField,
           ),
         ),
         const Padding(
@@ -799,7 +804,7 @@ class _Line extends StatelessWidget {
           child: Row(
             children: [
               SizedBox(
-                width: 58,
+                width: trailing == null ? 58 : 30,
                 child: Text(
                   label,
                   style: theme.textTheme.bodyMedium?.copyWith(
@@ -817,33 +822,188 @@ class _Line extends StatelessWidget {
   }
 }
 
-class _Field extends StatelessWidget {
-  const _Field({
+class _RecipientLine extends StatefulWidget {
+  const _RecipientLine({
     required this.fieldKey,
     required this.controller,
-    this.keyboardType,
-    this.capitalization = TextCapitalization.none,
-    this.autofocus = false,
+    required this.autofocus,
+    required this.french,
   });
-
   final Key fieldKey;
   final TextEditingController controller;
-  final TextInputType? keyboardType;
-  final TextCapitalization capitalization;
   final bool autofocus;
+  final bool french;
+
+  @override
+  State<_RecipientLine> createState() => _RecipientLineState();
+}
+
+class _RecipientLineState extends State<_RecipientLine> {
+  final _focus = FocusNode();
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _edit({int? index}) {
+    final field = widget.controller;
+    final tokens = RegExp(r'[^,;\s]+').allMatches(field.text).toList();
+    if (index != null) {
+      final match = tokens[index];
+      field.selection = TextSelection(
+        baseOffset: match.start,
+        extentOffset: match.end,
+      );
+    } else {
+      final value =
+          '${_ComposeScreenState._addresses(field.text).join(', ')}, ';
+      field.value = TextEditingValue(
+        text: value,
+        selection: TextSelection.collapsed(offset: value.length),
+      );
+    }
+    setState(() => _editing = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
+  bool _editing = false;
+  Future<void> _showAddress(int index, String address) async {
+    final original = widget.controller.text;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        content: SelectableText(address),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'edit'),
+            child: Text(widget.french ? 'Modifier' : 'Edit'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'remove'),
+            child: Text(widget.french ? 'Retirer' : 'Remove'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(widget.french ? 'Fermer' : 'Close'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || original != widget.controller.text) return;
+    if (action == 'edit') _edit(index: index);
+    if (action == 'remove') {
+      final remaining = _ComposeScreenState._addresses(original)
+        ..removeAt(index);
+      widget.controller.text = remaining.join(', ');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return TextField(
-      key: fieldKey,
-      controller: controller,
-      maxLines: keyboardType == TextInputType.emailAddress ? 4 : 2,
-      minLines: 1,
-      keyboardType: keyboardType,
-      textCapitalization: capitalization,
-      autofocus: autofocus,
-      autocorrect: keyboardType != TextInputType.emailAddress,
-      decoration: _bareField,
+    return Focus(
+      canRequestFocus: false,
+      onFocusChange: (focused) {
+        if (mounted && _editing != focused) setState(() => _editing = focused);
+      },
+      child: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: widget.controller,
+        builder: (context, value, _) {
+          final addresses = _ComposeScreenState._addresses(value.text);
+          if (_editing ||
+              addresses.isEmpty ||
+              !addresses.every(_ComposeScreenState._address.hasMatch)) {
+            return TextField(
+              key: widget.fieldKey,
+              controller: widget.controller,
+              focusNode: _focus,
+              keyboardType: TextInputType.emailAddress,
+              autocorrect: false,
+              autofocus: widget.autofocus,
+              maxLines: 1,
+              decoration: _bareField,
+            );
+          }
+          final scheme = Theme.of(context).colorScheme;
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              return ScrollConfiguration(
+                behavior: ScrollConfiguration.of(context)
+                    .copyWith(scrollbars: false),
+                child: SingleChildScrollView(
+                  controller: _scroll,
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final (index, address) in addresses.indexed)
+                        Semantics(
+                          button: true,
+                          label: address,
+                          excludeSemantics: true,
+                          onTap: () => _showAddress(index, address),
+                          child: InkWell(
+                            key: ValueKey(
+                              '${widget.fieldKey}-recipient-$index',
+                            ),
+                            onTap: () => _showAddress(index, address),
+                            child: Container(
+                              height: 44,
+                              alignment: Alignment.center,
+                              padding: const EdgeInsets.only(right: 4),
+                              child: Container(
+                                constraints: BoxConstraints(
+                                  maxWidth: (constraints.maxWidth - 38).clamp(
+                                    72.0,
+                                    170.0,
+                                  ),
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: scheme.primary.withValues(alpha: .09),
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Text(
+                                  address,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: scheme.primary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      IconButton(
+                        icon: const Icon(LucideIcons.plus, size: 17),
+                        tooltip: widget.french
+                            ? 'Ajouter une adresse'
+                            : 'Add address',
+                        onPressed: () => _edit(),
+                        constraints: const BoxConstraints(
+                          minHeight: 44,
+                          minWidth: 34,
+                        ),
+                        padding: EdgeInsets.zero,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      ),
     );
   }
 }
