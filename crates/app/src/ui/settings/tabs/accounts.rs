@@ -32,6 +32,20 @@ pub(super) fn accounts_tab(state: &Settings) -> Element<'_, SettingsMessage> {
         vec![accounts_section_body(state)],
     ));
 
+    let mut device = column![
+        text(t!("settings.accounts.courly_info")).size(TEXT_MD),
+        button(text(t!("settings.accounts.courly_allow")))
+            .on_press(SettingsMessage::LinkCourly)
+    ].spacing(SPACE_XS).padding(PAD_SETTINGS_ROW);
+    if let Some(code) = &state.pairing_code {
+        device = device.push(text(if code.is_empty() {
+            t!("settings.accounts.courly_error").to_string()
+        } else {
+            format!("{} {code}",t!("settings.accounts.courly_code"))
+        }));
+    }
+    col = col.push(section(tr(t!("settings.accounts.courly")), vec![Box::new(move |_| device.into())]));
+
     col = col.push(section_untitled(vec![toggle_row(
         tr(t!("settings.accounts.domain_expiry_alerts")),
         t!("settings.accounts.domain_expiry_alerts_description"),
