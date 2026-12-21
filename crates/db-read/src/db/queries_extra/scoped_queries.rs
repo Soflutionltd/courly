@@ -94,7 +94,7 @@ t.message_count, t.is_read, t.is_starred, t.is_important, t.has_attachments,
 t.is_snoozed, t.snooze_until, t.is_pinned, t.is_muted, t.is_flag_complete,
 CASE WHEN fm.id IS NULL THEN m.from_name ELSE fm.from_name END AS from_name,
 CASE WHEN fm.id IS NULL THEN m.from_address ELSE fm.from_address END AS from_address,
-fm.to_addresses AS to_addresses";
+fm.to_addresses AS to_addresses, fm.id AS folder_message_id";
 
 /// Latest message per thread among those the server files in the folder
 /// bound to `?{folder_idx}`.

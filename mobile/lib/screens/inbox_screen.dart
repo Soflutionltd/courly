@@ -274,6 +274,7 @@ class _InboxScreenState extends State<InboxScreen> {
           accountId: thread.accountId,
           threadId: thread.id,
           matchedMessageId: thread.matchedMessageId,
+          folder: !_searching && _custom == null ? _folder : null,
           searchTerms: terms,
           markRead: !thread.isRead,
           canFile: _canFile,

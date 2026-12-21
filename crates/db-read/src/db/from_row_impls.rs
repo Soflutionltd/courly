@@ -81,6 +81,11 @@ impl FromRow for DbThread {
             is_flag_complete: row.get::<_, i64>("is_flag_complete")? != 0,
             from_name: row.get("from_name")?,
             from_address: row.get("from_address")?,
+            folder_message_id: if row.as_ref().column_index("folder_message_id").is_ok() {
+                row.get("folder_message_id")?
+            } else {
+                None
+            },
             to_addresses,
         })
     }

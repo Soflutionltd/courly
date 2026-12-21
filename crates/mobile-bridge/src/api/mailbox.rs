@@ -484,7 +484,7 @@ fn summaries(threads: Vec<DbThread>) -> Vec<ThreadSummary> {
                 .filter(|name| !name.trim().is_empty())
                 .or(thread.from_address)
                 .unwrap_or_default(),
-            matched_message_id: None,
+            matched_message_id: thread.folder_message_id,
             id: thread.id,
             account_id: thread.account_id,
             subject: thread.subject.unwrap_or_default(),
@@ -653,6 +653,41 @@ mod tests {
                 .is_empty()
         );
         unread_counts(path).unwrap();
+    }
+
+    #[test]
+    fn inbox_and_sent_select_their_own_message_in_a_mixed_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_string_lossy().into_owned();
+        super::super::database::open_courly_database(path.clone()).unwrap();
+        let conn = rusqlite::Connection::open(dir.path().join(db::db::DB_FILE_NAME)).unwrap();
+        conn.execute_batch("INSERT INTO accounts(id,email) VALUES ('a','me@example.org');
+            INSERT INTO folders(account_id,id,name) VALUES ('a','INBOX','Inbox'),('a','SENT','Sent');
+            INSERT INTO threads(account_id,id,subject,last_message_at) VALUES ('a','t','Meeting',3);
+            INSERT INTO thread_folders(account_id,thread_id,folder_id) VALUES ('a','t','INBOX'),('a','t','SENT');
+            INSERT INTO messages(account_id,id,thread_id,from_address,snippet,date) VALUES
+            ('a','one','t','peer@example.org','First',1),
+            ('a','two','t','peer@example.org','Received',2),
+            ('a','three','t','me@example.org','Sent',3);
+            INSERT INTO message_folders(account_id,message_id,folder_id) VALUES
+            ('a','one','INBOX'),('a','two','INBOX'),('a','three','SENT');").unwrap();
+        for account in [Some("a".to_string()), None] {
+            let inbox =
+                folder_threads(path.clone(), account.clone(), MailFolder::Inbox, 10).unwrap();
+            assert_eq!(inbox.len(), 1);
+            assert_eq!(inbox[0].matched_message_id.as_deref(), Some("two"));
+            assert_eq!(inbox[0].snippet, "Received");
+            assert_eq!(inbox[0].date_ms, Some(2));
+            let sent = folder_threads(path.clone(), account, MailFolder::Sent, 10).unwrap();
+            assert_eq!(sent[0].matched_message_id.as_deref(), Some("three"));
+        }
+        conn.execute_batch("INSERT INTO messages(account_id,id,thread_id,from_address,snippet,date) VALUES
+            ('a','four','t','peer@example.org','Later',4);
+            INSERT INTO message_folders(account_id,message_id,folder_id) VALUES ('a','four','INBOX');").unwrap();
+        let inbox = folder_threads(path.clone(), None, MailFolder::Inbox, 10).unwrap();
+        assert_eq!(inbox[0].matched_message_id.as_deref(), Some("four"));
+        let sent = folder_threads(path, None, MailFolder::Sent, 10).unwrap();
+        assert_eq!(sent[0].matched_message_id.as_deref(), Some("three"));
     }
 
     #[test]

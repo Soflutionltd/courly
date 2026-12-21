@@ -1,6 +1,7 @@
 import 'package:courly_mobile/screens/compose_screen.dart';
 import 'package:courly_mobile/src/rust/api/actions.dart';
 import 'package:courly_mobile/src/rust/api/compose.dart';
+import 'package:courly_mobile/src/rust/api/mailbox.dart';
 import 'package:courly_mobile/src/rust/api/thread.dart';
 import 'package:courly_mobile/widgets/glass.dart';
 import 'package:courly_mobile/widgets/message_card.dart';
@@ -11,8 +12,7 @@ import 'package:material_ui/material_ui.dart';
 /// What became of a conversation the reader left from its screen.
 enum ThreadOutcome { archived, deleted }
 
-/// One conversation, opened from the inbox: its messages newest first, the
-/// latest one open and the earlier ones folded to a line, as in Outlook.
+/// Show the folder or search match first, then the rest newest first.
 /// Archiving or deleting it pops the screen with the [ThreadOutcome].
 class ThreadScreen extends StatefulWidget {
   const ThreadScreen({
@@ -21,6 +21,7 @@ class ThreadScreen extends StatefulWidget {
     required this.accountId,
     required this.threadId,
     this.matchedMessageId,
+    this.folder,
     this.searchTerms = const [],
     required this.markRead,
     required this.canFile,
@@ -30,6 +31,7 @@ class ThreadScreen extends StatefulWidget {
   final String accountId;
   final String threadId;
   final String? matchedMessageId;
+  final MailFolder? folder;
   final List<String> searchTerms;
 
   /// Whether opening the conversation should mark it read.
@@ -107,14 +109,26 @@ class _ThreadScreenState extends State<ThreadScreen> {
     }
   }
 
+  MessageView? _target(ThreadView thread) {
+    final id = widget.matchedMessageId;
+    if (id != null) {
+      final match = thread.messages.where((item) => item.id == id).firstOrNull;
+      if (match != null || widget.folder == null) return match;
+    }
+    // A provider may only have filed the conversation, not its messages.
+    if (widget.folder == MailFolder.inbox || widget.folder == MailFolder.sent) {
+      final sent = widget.folder == MailFolder.sent;
+      for (final message in thread.messages.reversed) {
+        if (message.isOwnMessage == sent) return message;
+      }
+    }
+    return thread.messages.lastOrNull;
+  }
+
   Future<void> _reply(ComposeMode mode) async {
     final thread = _thread;
-    if (thread == null || thread.messages.isEmpty) return;
-    final target = widget.matchedMessageId == null
-        ? thread.messages.last
-        : thread.messages
-              .where((item) => item.id == widget.matchedMessageId)
-              .firstOrNull;
+    if (thread == null) return;
+    final target = _target(thread);
     if (target == null) return;
     final sent = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -179,13 +193,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
       ],
       // Built inside the page, where the padding includes the glass bar.
       body: Builder(builder: (context) => _body(context, thread)),
-      bottom:
-          thread == null ||
-              thread.messages.isEmpty ||
-              (widget.matchedMessageId != null &&
-                  !thread.messages.any(
-                    (item) => item.id == widget.matchedMessageId,
-                  ))
+      bottom: thread == null || _target(thread) == null
           ? null
           : Row(
               children: [
@@ -228,7 +236,13 @@ class _ThreadScreenState extends State<ThreadScreen> {
       return const Center(child: CircularProgressIndicator());
     }
     final theme = Theme.of(context);
-    final targetId = widget.matchedMessageId ?? thread.messages.lastOrNull?.id;
+    final target = _target(thread);
+    final targetId = target?.id;
+    final ordered = [
+      ?target,
+      for (final item in thread.messages.reversed)
+        if (item.id != targetId) item,
+    ];
     return ListView(
       key: const Key('thread-view'),
       // Starts below the glass bar and ends above the reply buttons.
@@ -247,7 +261,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
         ),
         if (thread.remoteImagesBlocked)
           _RemoteImagesNotice(onShow: _showRemoteImages),
-        for (final message in thread.messages.reversed)
+        for (final message in ordered)
           MessageCard(
             accountId: widget.accountId,
             key: ValueKey('${message.id}-$_loadRemoteImages'),
