@@ -7,6 +7,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+Map<String, List<AttachmentView>> attachmentsByMessage(
+  List<AttachmentView> files,
+) {
+  final grouped = <String, List<AttachmentView>>{};
+  for (final file in files) {
+    (grouped[file.messageId] ??= []).add(file);
+  }
+  return grouped;
+}
+
 class MessageCardFrame extends StatelessWidget {
   const MessageCardFrame({super.key, required this.open, required this.child});
 
@@ -44,6 +54,7 @@ class MessageCard extends StatefulWidget {
   const MessageCard({
     super.key,
     required this.message,
+    required this.attachments,
     required this.terms,
     required this.open,
     required this.onToggle,
@@ -51,6 +62,7 @@ class MessageCard extends StatefulWidget {
   });
 
   final MessageView message;
+  final List<AttachmentView> attachments;
   final List<String> terms;
   final bool open;
   final VoidCallback? onToggle;
@@ -225,6 +237,19 @@ class _MessageCardState extends State<MessageCard> {
                           style: theme.textTheme.titleSmall,
                         ),
                       ),
+                      if (widget.attachments.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 5),
+                          child: Icon(
+                            LucideIcons.paperclip,
+                            size: 14,
+                            color: theme.colorScheme.onSurfaceVariant,
+                            semanticLabel: _text(
+                              'Attachments',
+                              'Pièces jointes',
+                            ),
+                          ),
+                        ),
                       Text(
                         _when(message.dateMs.toInt()),
                         style: theme.textTheme.bodySmall,
@@ -270,6 +295,8 @@ class _MessageCardState extends State<MessageCard> {
         children: [
           Semantics(expanded: onToggle == null ? null : open, child: header),
           if (open)
+            for (final file in widget.attachments) _attachment(file, theme),
+          if (open)
             // A new key gives the other document its own web view.
             _MailBody(
               key: ValueKey(translated != null),
@@ -279,6 +306,46 @@ class _MessageCardState extends State<MessageCard> {
         ],
       ),
     );
+  }
+
+  Widget _attachment(AttachmentView file, ThemeData theme) {
+    final bytes = file.size?.toInt();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+      child: Row(
+        children: [
+          Icon(
+            LucideIcons.file,
+            size: 16,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              file.filename.isEmpty
+                  ? _text('(unnamed)', '(sans nom)')
+                  : file.filename,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyMedium,
+            ),
+          ),
+          if (bytes != null) ...[
+            const SizedBox(width: 8),
+            Text(_size(bytes), style: theme.textTheme.bodySmall),
+          ],
+        ],
+      ),
+    );
+  }
+
+  String _size(int bytes) {
+    if (bytes < 1024) return '$bytes ${_text('B', 'o')}';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).round()} ${_text('KB', 'Ko')}';
+    }
+    final megabytes = (bytes / (1024 * 1024)).toStringAsFixed(1);
+    return _text('$megabytes MB', "${megabytes.replaceFirst('.', ',')} Mo");
   }
 
   static String _when(int dateMs) {

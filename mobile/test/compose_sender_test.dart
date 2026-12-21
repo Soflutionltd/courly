@@ -139,6 +139,16 @@ void main() {
             mode: mode,
             accountId: 'a',
             replySource: source,
+            historyAttachments: attachmentsByMessage([
+              for (final (index, owner) in ['mine', 'original', 'mine'].indexed)
+                AttachmentView(
+                  id: 'file-$index',
+                  messageId: owner,
+                  filename: '$owner.pdf',
+                  mimeType: 'application/pdf',
+                  size: 1024,
+                ),
+            ]),
             history: [
               for (final id in ['first', 'mine', 'original'])
                 MessageView(
@@ -161,6 +171,19 @@ void main() {
       await tester.pumpAndSettle();
       final cards = find.byType(MessageCard);
       expect(find.text('Previous message'), findsNothing);
+      expect(find.byIcon(LucideIcons.paperclip), findsNWidgets(2));
+      expect(find.text('mine.pdf'), findsNothing);
+      expect(find.text('original.pdf'), findsNothing);
+      for (final card in tester.widgetList<MessageCard>(cards)) {
+        expect(
+          card.attachments.map((file) => file.messageId),
+          List.filled(switch (card.message.id) {
+            'mine' => 2,
+            'original' => 1,
+            _ => 0,
+          }, card.message.id),
+        );
+      }
       expect(find.byType(MessageCardFrame), findsNWidgets(4));
       expect(
         tester.widgetList<MessageCard>(cards).map((card) => card.message.id),

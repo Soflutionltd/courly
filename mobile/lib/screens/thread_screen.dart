@@ -44,6 +44,7 @@ class ThreadScreen extends StatefulWidget {
 
 class _ThreadScreenState extends State<ThreadScreen> {
   ThreadView? _thread;
+  Map<String, List<AttachmentView>> _filesByMessage = const {};
   String? _loadError;
   bool _loadRemoteImages = false;
 
@@ -68,6 +69,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
       if (!mounted) return;
       setState(() {
         _thread = thread;
+        _filesByMessage = attachmentsByMessage(thread.attachments);
         _loadError = null;
       });
     } catch (error) {
@@ -121,6 +123,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
           dataDir: widget.dataDir,
           mode: mode,
           accountId: widget.accountId,
+          historyAttachments: _filesByMessage,
           history: thread.messages.sublist(
             0,
             thread.messages.indexOf(target) + 1,
@@ -248,6 +251,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
           MessageCard(
             key: ValueKey('${message.id}-$_loadRemoteImages'),
             message: message,
+            attachments: _filesByMessage[message.id] ?? const [],
             terms: widget.searchTerms,
             open: message.id == targetId || _opened.contains(message.id),
             onToggle: message.id == targetId
@@ -256,8 +260,6 @@ class _ThreadScreenState extends State<ThreadScreen> {
                     if (!_opened.remove(message.id)) _opened.add(message.id);
                   }),
           ),
-        if (thread.attachments.isNotEmpty)
-          _Attachments(attachments: thread.attachments),
       ],
     );
   }
@@ -295,47 +297,5 @@ class _RemoteImagesNotice extends StatelessWidget {
         ],
       ),
     );
-  }
-}
-
-class _Attachments extends StatelessWidget {
-  const _Attachments({required this.attachments});
-
-  final List<AttachmentView> attachments;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Divider(height: 1),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Text(
-            '${attachments.length} pièce${attachments.length > 1 ? 's' : ''} jointe${attachments.length > 1 ? 's' : ''}',
-            style: theme.textTheme.titleSmall,
-          ),
-        ),
-        for (final attachment in attachments)
-          ListTile(
-            dense: true,
-            leading: const Icon(LucideIcons.file),
-            title: Text(
-              attachment.filename.isEmpty ? '(sans nom)' : attachment.filename,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            subtitle: Text(_size(attachment.size?.toInt())),
-          ),
-      ],
-    );
-  }
-
-  static String _size(int? bytes) {
-    if (bytes == null) return '';
-    if (bytes < 1024) return '$bytes o';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).round()} Ko';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} Mo';
   }
 }

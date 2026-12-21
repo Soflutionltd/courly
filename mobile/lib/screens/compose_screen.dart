@@ -32,6 +32,7 @@ class ComposeScreen extends StatefulWidget {
     required this.accountId,
     this.replySource,
     this.history = const [],
+    this.historyAttachments = const {},
   });
 
   final String dataDir;
@@ -39,6 +40,7 @@ class ComposeScreen extends StatefulWidget {
   final String accountId;
   final ReplySource? replySource;
   final List<MessageView> history;
+  final Map<String, List<AttachmentView>> historyAttachments;
 
   @override
   State<ComposeScreen> createState() => _ComposeScreenState();
@@ -765,6 +767,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
             MessageCard(
               key: ValueKey(message.id),
               message: message,
+              attachments: widget.historyAttachments[message.id] ?? const [],
               terms: const [],
               showChevron: true,
               open: _opened.contains(message.id),
