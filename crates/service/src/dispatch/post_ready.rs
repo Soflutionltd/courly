@@ -9,6 +9,8 @@
 //! Moved verbatim from the old monolithic `dispatch.rs` - no behaviour
 //! change in Phase 1 of the bulletproofing refactor.
 
+#[path = "mailbox_sync.rs"]
+mod mailbox_sync;
 use crate::boot;
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -43,6 +45,7 @@ pub(crate) fn spawn_post_ready_push_startup(
             }
         };
         sync_runtime.start_resident_ingress().await;
+        tokio::spawn(mailbox_sync::run(Arc::downgrade(&boot_state)));
 
         let resident_account_ids: Result<Vec<String>, String> = db_state
             .with_write(|conn| {

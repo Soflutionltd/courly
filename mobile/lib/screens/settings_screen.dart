@@ -77,8 +77,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: Text(fr ? 'Autoriser cet appareil ?' : 'Authorize this device?'),
         content: Text(
           fr
-              ? 'Les préférences de vos boîtes seront synchronisées avec votre compte Courly.\n\nCode à saisir dans Courly Web : $code'
-              : 'Your mailbox preferences will sync with your Courly account.\n\nEnter this code in Courly Web: $code',
+              ? 'Synchroniser vos boîtes Microsoft actuelles et futures avec vos appareils autorisés ? Courly conservera les autorisations chiffrées.\n\nCode à saisir dans Courly Web : $code'
+              : 'Sync current and future Microsoft mailboxes across authorized devices? Courly will store encrypted permissions.\n\nEnter this code in Courly Web: $code',
         ),
         actions: [
           TextButton(
@@ -97,7 +97,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (confirmed == true &&
         !await launchUrl(
           Uri.parse(
-            'https://courly-web.antoinep-templates.workers.dev/#pair/$platform/${digest.substring(0, 74)}',
+            'https://courly-web.antoinep-templates.workers.dev/#mailboxes/$platform/${digest.substring(0, 74)}',
           ),
           mode: LaunchMode.externalApplication,
         )) {
