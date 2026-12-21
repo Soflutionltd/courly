@@ -132,6 +132,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
       );
       if (mounted && selected != null && !_sending) {
         setState(() => _sender = selected);
+        _refreshSignature();
       }
     } catch (_) {
       if (!mounted) return;
@@ -222,6 +223,61 @@ class _ComposeScreenState extends State<ComposeScreen> {
   bool _showCopies = false;
   bool _sending = false;
 
+  SignaturePreview? _signature;
+  bool _signatureFailed = false;
+  int _signatureRequest = 0;
+  Timer? _signatureTimer;
+  Timer? _signatureSync;
+  (String, bool)? _lastRecipients;
+  bool get _hasCopies =>
+      _addresses(_cc.text).isNotEmpty || _addresses(_bcc.text).isNotEmpty;
+
+  void _recipientChanged() {
+    if ((_to.text, _hasCopies) == _lastRecipients) return;
+    _lastRecipients = (_to.text, _hasCopies);
+    _signatureTimer?.cancel();
+    _signatureRequest++;
+    _signatureTimer = Timer(
+      const Duration(milliseconds: 180),
+      () => _refreshSignature(background: true),
+    );
+  }
+
+  Future<void> _refreshSignature({bool background = false}) async {
+    final draft = _draft;
+    if (draft == null || _sending) return;
+    _signatureTimer?.cancel();
+    final request = ++_signatureRequest;
+    if (!background && (_signature != null || _signatureFailed)) {
+      setState(() {
+        _signature = null;
+        _signatureFailed = false;
+      });
+    }
+    try {
+      final preview = await previewSignature(
+        dataDir: widget.dataDir,
+        mode: widget.mode,
+        accountId: _sender?.id ?? draft.accountId,
+        to: _addresses(_to.text),
+        hasCopies: _hasCopies,
+      );
+      if (!mounted || request != _signatureRequest || _sending) return;
+      if (_signature != preview || _signatureFailed) {
+        setState(() {
+          _signature = preview;
+          _signatureFailed = false;
+        });
+      }
+    } catch (_) {
+      if (!mounted || request != _signatureRequest || _sending) return;
+      setState(() {
+        _signature = null;
+        _signatureFailed = true;
+      });
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -230,6 +286,8 @@ class _ComposeScreenState extends State<ComposeScreen> {
 
   @override
   void dispose() {
+    _signatureTimer?.cancel();
+    _signatureSync?.cancel();
     for (final controller in [_to, _cc, _bcc, _subject, _body]) {
       controller.dispose();
     }
@@ -251,6 +309,17 @@ class _ComposeScreenState extends State<ComposeScreen> {
         _cc.text = draft.cc.join(', ');
         _subject.text = draft.subject;
         _showCopies = draft.cc.isNotEmpty;
+      });
+      _lastRecipients = (_to.text, _hasCopies);
+      for (final field in [_to, _cc, _bcc]) {
+        field.addListener(_recipientChanged);
+      }
+      unawaited(_refreshSignature());
+      _signatureSync = Timer.periodic(const Duration(seconds: 20), (_) {
+        if (ModalRoute.of(context)?.isCurrent == true &&
+            !(_signatureTimer?.isActive ?? false)) {
+          unawaited(_refreshSignature(background: true));
+        }
       });
     } catch (error) {
       if (!mounted) return;
@@ -412,6 +481,27 @@ class _ComposeScreenState extends State<ComposeScreen> {
   Future<void> _send() async {
     final draft = _draft;
     if (draft == null || _sending || _picking) return;
+    if (_signatureTimer?.isActive == true || _signature == null) {
+      final previous = _signature?.revision ?? '';
+      final request = _signatureRequest + 1;
+      await _refreshSignature(background: true);
+      if (!mounted ||
+          _sending ||
+          _picking ||
+          _signature == null ||
+          request != _signatureRequest) {
+        return;
+      }
+      if (_signature!.revision != previous) {
+        _tell(
+          _text(
+            'Check the signature, then tap Send again.',
+            'Vérifiez la signature, puis touchez à nouveau Envoyer.',
+          ),
+        );
+        return;
+      }
+    }
     final to = _addresses(_to.text);
     final cc = _addresses(_cc.text);
     final bcc = _addresses(_bcc.text);
@@ -448,14 +538,27 @@ class _ComposeScreenState extends State<ComposeScreen> {
           subject: _subject.text,
           bodyText: _body.text,
           files: _files.toList(),
+          signatureRevision: _signature!.revision,
           replySource: widget.replySource,
         ),
       );
       if (!mounted) return;
       Navigator.of(context).pop(true);
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
       setState(() => _sending = false);
+      if (error.toString().contains('signature_changed')) {
+        await _refreshSignature();
+        if (mounted) {
+          _tell(
+            _text(
+              'Signature changed. Review it before sending again.',
+              'La signature a changé. Vérifiez-la avant l’envoi.',
+            ),
+          );
+        }
+        return;
+      }
       _tell(_text('Unable to send message.', 'Le message n\'a pas pu partir.'));
     }
   }
@@ -645,7 +748,7 @@ class _ComposeScreenState extends State<ComposeScreen> {
             key: const Key('body-field'),
             controller: _body,
             autofocus: widget.mode != ComposeMode.new_,
-            minLines: 8,
+            minLines: 2,
             maxLines: null,
             keyboardType: TextInputType.multiline,
             textCapitalization: TextCapitalization.sentences,
@@ -654,8 +757,25 @@ class _ComposeScreenState extends State<ComposeScreen> {
             ),
           ),
         ),
+        if (_signatureFailed)
+          TextButton.icon(
+            onPressed: _refreshSignature,
+            icon: const Icon(LucideIcons.refreshCw, size: 16),
+            label: Text(
+              _text(
+                'Could not load signature. Retry',
+                'Signature indisponible. Réessayer',
+              ),
+            ),
+          ),
+        if (_signature case final preview? when preview.html.isNotEmpty)
+          _HtmlPreview(
+            key: ValueKey(preview.revision),
+            html: preview.html,
+            signature: true,
+          ),
         if (draft.quotePreviewHtml.isNotEmpty)
-          _QuotePreview(html: draft.quotePreviewHtml),
+          _HtmlPreview(html: draft.quotePreviewHtml),
       ],
     );
   }
@@ -728,19 +848,20 @@ class _Field extends StatelessWidget {
   }
 }
 
-/// The quoted original under the text, as the recipient will see it.
-class _QuotePreview extends StatefulWidget {
-  const _QuotePreview({required this.html});
+/// Read-only signature or quoted message, separate from the editable body.
+class _HtmlPreview extends StatefulWidget {
+  const _HtmlPreview({super.key, required this.html, this.signature = false});
+  final bool signature;
 
   final String html;
 
   @override
-  State<_QuotePreview> createState() => _QuotePreviewState();
+  State<_HtmlPreview> createState() => _HtmlPreviewState();
 }
 
-class _QuotePreviewState extends State<_QuotePreview> {
+class _HtmlPreviewState extends State<_HtmlPreview> {
   late final WebViewController _controller;
-  double _height = 160;
+  double _height = 120;
 
   @override
   void initState() {
@@ -761,7 +882,17 @@ class _QuotePreviewState extends State<_QuotePreview> {
 
   Future<void> _measure() async {
     final result = await _controller.runJavaScriptReturningResult(
-      'Math.ceil(document.documentElement.scrollHeight)',
+      widget.signature
+          ? '''
+        (() => {
+          const body = document.body;
+          body.style.zoom = '';
+          const width = document.documentElement.scrollWidth;
+          if (width > window.innerWidth + 1) body.style.zoom = window.innerWidth / width;
+          return Math.ceil(body.getBoundingClientRect().height);
+        })()
+      '''
+          : 'Math.ceil(document.documentElement.scrollHeight)',
     );
     final height = result is num
         ? result.toDouble()

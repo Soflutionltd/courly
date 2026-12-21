@@ -69,6 +69,7 @@ pub struct OutgoingMail {
     pub subject: String,
     pub body_text: String,
     pub files: Option<Vec<LocalAttachment>>,
+    pub signature_revision: String,
     /// Set for a reply.
     pub reply_source: Option<ReplySource>,
 }
@@ -427,6 +428,80 @@ fn append_signature(
 mod signature_tests {
     use super::*;
     #[test]
+    fn preview_tracks_mailbox_defaults_and_never_sends_after_a_change() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().to_str().unwrap().to_string();
+        crate::api::database::open_courly_database(path.clone()).unwrap();
+        let conn = rusqlite::Connection::open(directory.path().join(db::db::DB_FILE_NAME)).unwrap();
+        conn.execute_batch(r#"
+            INSERT INTO accounts (id,email,provider) VALUES ('a','a@example.org','graph'),('b','b@example.org','graph');
+            INSERT INTO signatures (id,account_id,name,body_html,is_default,is_reply_default) VALUES
+            ('one','a','Main','<a href="https://example.org">Team A</a><img src="data:image/png;base64,iVBORw0KGgo="/>',1,0),
+            ('two','a','Reply','<b>Short reply</b>',0,1),
+            ('three','b','Main','<p>Team B</p>',1,0);
+        "#).unwrap();
+        let preview = |account: &str, mode| {
+            preview_signature(path.clone(), account.into(), mode, vec![], false).unwrap()
+        };
+        let marker = format!(
+            "<!--courly-rule:{}--><b>Private</b>",
+            rtsk::blob_hash::BlobHash::hash(b"solo@example.org")
+        );
+        conn.execute("INSERT INTO signatures (id,account_id,name,body_html) VALUES ('private','a','Personal',?1)",[marker]).unwrap();
+        let personal = |copies| {
+            preview_signature(
+                path.clone(),
+                "a".into(),
+                ComposeMode::New,
+                vec!["solo@example.org".into()],
+                copies,
+            )
+            .unwrap()
+        };
+        assert!(personal(false).html.contains("Private"));
+        assert!(!personal(true).html.contains("Private"));
+        let first = preview("a", ComposeMode::New);
+        assert_eq!(first.html.matches("Team A").count(), 1);
+        assert!(first.html.contains("https://example.org"));
+        assert!(first.html.contains("data:image/png;base64,"));
+        assert!(!first.html.contains("cid:"));
+        assert!(
+            preview("a", ComposeMode::Reply)
+                .html
+                .contains("Short reply")
+        );
+        assert!(preview("b", ComposeMode::New).html.contains("Team B"));
+        conn.execute(
+            "UPDATE signatures SET body_html='<p>Updated</p>' WHERE id='one'",
+            [],
+        )
+        .unwrap();
+        assert_ne!(first.revision, preview("a", ComposeMode::New).revision);
+        let outgoing = OutgoingMail {
+            mode: ComposeMode::New,
+            account_id: "a".into(),
+            to: vec!["recipient@example.org".into()],
+            cc: vec![],
+            bcc: vec![],
+            subject: "Test".into(),
+            body_text: "Hello".into(),
+            files: None,
+            signature_revision: first.revision,
+            reply_source: None,
+        };
+        assert_eq!(
+            send_mail(path.clone(), outgoing).unwrap_err(),
+            "signature_changed"
+        );
+        std::fs::write(
+            directory.path().join("mail-preferences.json"),
+            r#"{"signatureEnabled":false}"#,
+        )
+        .unwrap();
+        assert!(preview("a", ComposeMode::New).html.is_empty());
+    }
+
+    #[test]
     fn signature_before_quote_and_inline_photo() {
         let mut html = "Body".to_string();
         let mut plain = html.clone();
@@ -511,54 +586,57 @@ fn respects_the_saved_signature_switch() {
     assert!(!signature_enabled(dir.path()).unwrap());
 }
 
-/// Hand the mail to the engine, which journals it and sends it, retrying
-/// while the network is down.
-pub fn send_mail(data_dir: String, mail: OutgoingMail) -> Result<(), String> {
-    let clean = |list: Vec<String>| -> Vec<String> {
-        list.into_iter()
-            .map(|email| email.trim().to_owned())
-            .filter(|email| !email.is_empty())
-            .collect()
-    };
-    let (to, cc, bcc) = (clean(mail.to), clean(mail.cc), clean(mail.bcc));
-    if to.is_empty() && cc.is_empty() && bcc.is_empty() {
-        return Err("add at least one recipient".to_owned());
+fn selected_signature(
+    dir: &Path,
+    account: &str,
+    email: &str,
+    mode: &ComposeMode,
+    to: &[String],
+    has_copies: bool,
+) -> Result<Option<db::db::types::DbSignature>, String> {
+    if !signature_enabled(dir)? {
+        return Ok(None);
     }
-    let dir = Path::new(&data_dir);
-    let (email, display_name) = account_email(dir, &mail.account_id)?;
-    let signature = if !signature_enabled(dir)? {
-        None
-    } else {
-        let connection = open_read_only(&dir.join(db::db::DB_FILE_NAME))?;
-        db::db::queries_extra::signature_for_mobile(
-            &ReadConn::from_raw(&connection),
-            &mail.account_id,
-            &email,
-            !matches!(mail.mode, ComposeMode::New),
-            match to.as_slice() {
-                [address] if cc.is_empty() && bcc.is_empty() => Some(address.as_str()),
-                _ => None,
-            },
-        )?
-    };
-    let from = match display_name.filter(|name| !name.trim().is_empty()) {
-        Some(name) => format!("{name} <{email}>"),
-        None => email,
-    };
+    let connection = open_read_only(&dir.join(db::db::DB_FILE_NAME))?;
+    db::db::queries_extra::signature_for_mobile(
+        &ReadConn::from_raw(&connection),
+        account,
+        email,
+        !matches!(mode, ComposeMode::New),
+        match to {
+            [address] if !has_copies => Some(address.trim()),
+            _ => None,
+        },
+    )
+}
 
-    let mut body_html = plain_text_body(mail.body_text.trim_end());
-    let mut body_text = mail.body_text.trim_end().to_owned();
-    let mut images = Vec::new();
-    let send_id = PlanId::new_v7();
+fn signature_revision(signature: Option<&db::db::types::DbSignature>) -> String {
+    signature.map_or_else(String::new, |entry| {
+        let hash = |value: &str| rtsk::blob_hash::BlobHash::hash(value.as_bytes());
+        format!(
+            "{}:{}",
+            hash(&entry.body_html),
+            hash(entry.body_text.as_deref().unwrap_or_default())
+        )
+    })
+}
+
+fn render_signature(
+    body_html: &mut String,
+    body_text: &mut String,
+    images: &mut Vec<(String, Vec<u8>)>,
+    signature: Option<db::db::types::DbSignature>,
+    nonce: &str,
+) {
     if let Some(signature) = signature {
         let start = body_html.len();
         if let Err(reason) = append_signature(
-            &mut body_html,
-            &mut body_text,
-            &mut images,
+            body_html,
+            body_text,
+            images,
             &signature.body_html,
             signature.body_text.as_deref(),
-            &send_id.to_string(),
+            nonce,
         ) {
             log::warn!("Rendering the signature as text: {reason}");
             images.clear();
@@ -575,6 +653,87 @@ pub fn send_mail(data_dir: String, mail: OutgoingMail) -> Result<(), String> {
             }
         }
     }
+}
+
+pub struct SignaturePreview {
+    pub html: String,
+    pub revision: String,
+}
+
+pub fn preview_signature(
+    data_dir: String,
+    account_id: String,
+    mode: ComposeMode,
+    to: Vec<String>,
+    has_copies: bool,
+) -> Result<SignaturePreview, String> {
+    let dir = Path::new(&data_dir);
+    let (email, _) = account_email(dir, &account_id)?;
+    let signature = selected_signature(dir, &account_id, &email, &mode, &to, has_copies)?;
+    let revision = signature_revision(signature.as_ref());
+    let mut html = String::new();
+    let mut images = Vec::new();
+    render_signature(
+        &mut html,
+        &mut String::new(),
+        &mut images,
+        signature,
+        "preview",
+    );
+    if !html.is_empty() {
+        html = super::thread::html_document(
+            &embed_inline_images(
+                html.strip_prefix("<br>").unwrap_or(&html),
+                &images.into_iter().collect(),
+            ),
+            "default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:",
+        );
+    }
+    Ok(SignaturePreview { html, revision })
+}
+
+/// Hand the mail to the engine, which journals it and sends it, retrying
+/// while the network is down.
+pub fn send_mail(data_dir: String, mail: OutgoingMail) -> Result<(), String> {
+    let clean = |list: Vec<String>| -> Vec<String> {
+        list.into_iter()
+            .map(|email| email.trim().to_owned())
+            .filter(|email| !email.is_empty())
+            .collect()
+    };
+    let (to, cc, bcc) = (clean(mail.to), clean(mail.cc), clean(mail.bcc));
+    if to.is_empty() && cc.is_empty() && bcc.is_empty() {
+        return Err("add at least one recipient".to_owned());
+    }
+    let dir = Path::new(&data_dir);
+    let (email, display_name) = account_email(dir, &mail.account_id)?;
+    let signature = selected_signature(
+        dir,
+        &mail.account_id,
+        &email,
+        &mail.mode,
+        &to,
+        !cc.is_empty() || !bcc.is_empty(),
+    )?;
+    if signature_revision(signature.as_ref()) != mail.signature_revision {
+        return Err("signature_changed".into());
+    }
+    let from = match display_name.filter(|name| !name.trim().is_empty()) {
+        Some(name) => format!("{name} <{email}>"),
+        None => email,
+    };
+
+    let mut body_html = plain_text_body(mail.body_text.trim_end());
+    let mut body_text = mail.body_text.trim_end().to_owned();
+    let mut images = Vec::new();
+    let send_id = PlanId::new_v7();
+    render_signature(
+        &mut body_html,
+        &mut body_text,
+        &mut images,
+        signature,
+        &send_id.to_string(),
+    );
     let (intent, in_reply_to, thread_id, source_message_id) = match (&mail.mode, mail.reply_source)
     {
         (ComposeMode::New, _) => (SendIntent::New, None, None, None),

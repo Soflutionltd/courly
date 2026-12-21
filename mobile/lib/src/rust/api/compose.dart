@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `account_email`, `append_signature`, `build_quote`, `escape`, `load_original`, `quote_date`, `reply_recipients`, `reply_subject`, `signature_enabled`, `stage_file`, `stage_inline_images`, `strip_one_mark`, `validate_files`
+// These functions are ignored because they are not marked as `pub`: `account_email`, `append_signature`, `build_quote`, `escape`, `load_original`, `quote_date`, `render_signature`, `reply_recipients`, `reply_subject`, `selected_signature`, `signature_enabled`, `signature_revision`, `stage_file`, `stage_inline_images`, `strip_one_mark`, `validate_files`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Original`, `Quote`
 
 /// Fill a compose screen: empty for a new message, addressed and quoted for
@@ -22,6 +22,20 @@ Future<ComposeDraft> composeDraft({
   mode: mode,
   accountId: accountId,
   replySource: replySource,
+);
+
+Future<SignaturePreview> previewSignature({
+  required String dataDir,
+  required String accountId,
+  required ComposeMode mode,
+  required List<String> to,
+  required bool hasCopies,
+}) => RustLib.instance.api.crateApiComposePreviewSignature(
+  dataDir: dataDir,
+  accountId: accountId,
+  mode: mode,
+  to: to,
+  hasCopies: hasCopies,
 );
 
 /// Hand the mail to the engine, which journals it and sends it, retrying
@@ -109,6 +123,7 @@ class OutgoingMail {
   final String subject;
   final String bodyText;
   final List<LocalAttachment>? files;
+  final String signatureRevision;
 
   /// Set for a reply.
   final ReplySource? replySource;
@@ -122,6 +137,7 @@ class OutgoingMail {
     required this.subject,
     required this.bodyText,
     this.files,
+    required this.signatureRevision,
     this.replySource,
   });
 
@@ -135,6 +151,7 @@ class OutgoingMail {
       subject.hashCode ^
       bodyText.hashCode ^
       files.hashCode ^
+      signatureRevision.hashCode ^
       replySource.hashCode;
 
   @override
@@ -150,6 +167,7 @@ class OutgoingMail {
           subject == other.subject &&
           bodyText == other.bodyText &&
           files == other.files &&
+          signatureRevision == other.signatureRevision &&
           replySource == other.replySource;
 }
 
@@ -186,4 +204,22 @@ class ReplySource {
           threadId == other.threadId &&
           messageId == other.messageId &&
           utcOffsetMinutes == other.utcOffsetMinutes;
+}
+
+class SignaturePreview {
+  final String html;
+  final String revision;
+
+  const SignaturePreview({required this.html, required this.revision});
+
+  @override
+  int get hashCode => html.hashCode ^ revision.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SignaturePreview &&
+          runtimeType == other.runtimeType &&
+          html == other.html &&
+          revision == other.revision;
 }

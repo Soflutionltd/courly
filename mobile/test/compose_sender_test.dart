@@ -12,6 +12,26 @@ import 'package:material_ui/material_ui.dart';
 
 class _Composer extends Fake implements RustLibApi {
   OutgoingMail? mail;
+  final previews = <String>[];
+  bool previewHasCopies = false;
+  bool changed = false;
+
+  @override
+  Future<SignaturePreview> crateApiComposePreviewSignature({
+    required String dataDir,
+    required String accountId,
+    required ComposeMode mode,
+    required List<String> to,
+    required bool hasCopies,
+  }) async {
+    previewHasCopies = hasCopies;
+    previews.add('$accountId/${to.join(",")}');
+    return SignaturePreview(
+      html: '',
+      revision: changed ? 'updated' : accountId,
+    );
+  }
+
   final queries = <String>[];
 
   @override
@@ -89,11 +109,50 @@ class _Composer extends Fake implements RustLibApi {
     required String dataDir,
     required OutgoingMail mail,
   }) async {
+    if (changed && mail.signatureRevision != 'updated') {
+      throw 'signature_changed';
+    }
     this.mail = mail;
   }
 }
 
 void main() {
+  testWidgets(
+    'a signature updated during composition keeps the draft for review',
+    (tester) async {
+      final composer = _Composer();
+      RustLib.initMock(api: composer);
+      addTearDown(RustLib.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CourlyTheme.light(),
+          home: const ComposeScreen(
+            dataDir: 'fake',
+            mode: ComposeMode.new_,
+            accountId: 'a',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('to-field')),
+        'cam@example.net',
+      );
+      await tester.enterText(find.byKey(const Key('body-field')), 'Still here');
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      composer.changed = true;
+      await tester.tap(find.byIcon(LucideIcons.send));
+      await tester.pumpAndSettle();
+      expect(composer.mail, isNull);
+      expect(find.text('Still here'), findsOneWidget);
+      expect(find.textContaining('Signature changed'), findsOneWidget);
+      await tester.tap(find.byIcon(LucideIcons.send));
+      await tester.pumpAndSettle();
+      expect(composer.mail?.signatureRevision, 'updated');
+      expect(composer.mail?.bodyText, 'Still here');
+    },
+  );
   testWidgets(
     'compact fields and selected attachment reach the outgoing message',
     (tester) async {
@@ -332,6 +391,10 @@ void main() {
       await tester.tap(find.byIcon(LucideIcons.send));
       await tester.pumpAndSettle();
       expect(composer.mail?.accountId, 'b');
+      expect(composer.previews.first, 'a/');
+      expect(composer.previews.last, 'b/cam@example.net,sam@example.org');
+      expect(composer.previewHasCopies, isTrue);
+      expect(composer.mail?.signatureRevision, 'b');
       expect(composer.mail?.cc, ['alex@example.org']);
       expect(composer.mail?.to, ['cam@example.net', 'sam@example.org']);
       expect(composer.mail?.subject, 'Lunch');

@@ -179,6 +179,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SignInMethod dco_decode_sign_in_method(dynamic raw);
 
   @protected
+  SignaturePreview dco_decode_signature_preview(dynamic raw);
+
+  @protected
   ThreadSummary dco_decode_thread_summary(dynamic raw);
 
   @protected
@@ -375,6 +378,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SignInMethod sse_decode_sign_in_method(SseDeserializer deserializer);
+
+  @protected
+  SignaturePreview sse_decode_signature_preview(SseDeserializer deserializer);
 
   @protected
   ThreadSummary sse_decode_thread_summary(SseDeserializer deserializer);
@@ -630,6 +636,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_sign_in_method(SignInMethod self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_signature_preview(
+    SignaturePreview self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_thread_summary(ThreadSummary self, SseSerializer serializer);
