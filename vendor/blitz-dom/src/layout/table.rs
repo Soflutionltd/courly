@@ -598,7 +598,24 @@ fn collect_table_cells(
         return;
     }
 
-    match display.inside() {
+    // Responsive emails turn rows and row groups into blocks at narrow
+    // widths. Keep their cells in the grid instead of dropping the entire
+    // subtree. Hidden and out-of-flow nodes were handled above.
+    let inside = if display == style::values::computed::Display::Block {
+        match node
+            .element_data()
+            .map(|element| element.name.local.as_ref())
+        {
+            Some("tr") => DisplayInside::TableRow,
+            Some("thead") => DisplayInside::TableHeaderGroup,
+            Some("tbody") => DisplayInside::TableRowGroup,
+            Some("tfoot") => DisplayInside::TableFooterGroup,
+            _ => display.inside(),
+        }
+    } else {
+        display.inside()
+    };
+    match inside {
         DisplayInside::TableRowGroup
         | DisplayInside::TableHeaderGroup
         | DisplayInside::TableFooterGroup
@@ -626,7 +643,7 @@ fn collect_table_cells(
                 );
             }
             doc.nodes[node_id].children = children;
-            if display.inside() != DisplayInside::Contents {
+            if inside != DisplayInside::Contents {
                 for row in &mut rows[first_row..] {
                     row.group.get_or_insert(node_id);
                 }

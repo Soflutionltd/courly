@@ -1545,6 +1545,42 @@ mod tests {
     }
 
     #[test]
+    fn mobile_block_rows_keep_linked_content_without_revealing_hidden_rows() {
+        let html = r#"<style>@media(max-width:640px) {
+            thead, tbody, tfoot, tr, td { display:block !important }
+            }
+            tr.hidden, tbody.hidden { display:none !important }
+            </style><body style="margin:0"><table width="100%">
+            <thead><tr><th>Title</th></tr></thead>
+            <tbody><tr><td>Notice</td><td><a href="https://example.org/view"><span
+            style="background:#1a73e8;color:white;padding:8px 16px;border-radius:4px">Details</span></a></td></tr>
+            <tr class="hidden"><td><a href="https://example.org/hidden">Hidden row</a></td></tr></tbody>
+            <tbody class="hidden"><tr><td>Hidden group</td></tr></tbody>
+            <tfoot><tr><td>Footer</td></tr></tfoot></table></body>"#;
+        for width in [380.0, 500.0, 620.0] {
+            let mail = render(RenderRequest {
+                html: html.to_string(),
+                width,
+                zoom: 0.8,
+                inline_images: HashMap::new(),
+                remote: None,
+                appearance: Appearance::default(),
+                quote_only: false,
+            });
+            for expected in ["Title", "Notice", "Details", "Footer"] {
+                assert!(
+                    mail.text.iter().any(|line| line.text.contains(expected)),
+                    "missing {expected} at {width}"
+                );
+            }
+            assert!(!mail.text.iter().any(|line| line.text.contains("Hidden")));
+            assert_eq!(mail.links.len(), 1);
+            assert_eq!(mail.links[0].href, "https://example.org/view");
+            assert!(mail.links[0].height >= 22.0);
+        }
+    }
+
+    #[test]
     fn block_cells_still_render() {
         let html = r#"<table><tr><td style="display:block !important">
             <p style="height:300px">Paid</p></td></tr></table>"#;
