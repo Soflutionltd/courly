@@ -5304,6 +5304,7 @@ dependencies = [
  "num-traits",
  "parley",
  "peniko",
+ "stylo",
  "taffy",
  "vello_cpu",
 ]

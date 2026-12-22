@@ -127,6 +127,8 @@ table[style*="border-collapse" i]:not([style*="separate" i]) {
    proportions. */
 img[data-courly-fit] { max-width: 100% !important; height: auto !important; }
 table[data-courly-stack] { height: auto !important; }
+[data-courly-gutter] { background-image: none !important; }
+[data-courly-button] { display: inline-block !important; }
 
 /* Only the reader marks runs that spill out of the pane. Preserve hard
    line breaks, colours, font sizes and the structure of the original. */
@@ -451,6 +453,110 @@ fn fit_stacked_tables(
     }
 }
 
+/// A decorative table gutter can use a hard cutoff: two stops in one
+/// colour, then two in another. With reversed lengths the rasterizer
+/// floods the whole cell with the first colour. Use the cell's fallback
+/// only for this case, leaving ordinary gradients and layered art intact.
+fn reversed_gutter(images: &[style::values::computed::Image]) -> bool {
+    use style::values::generics::image::{
+        GenericGradient,
+        GenericGradientItem::{ComplexColorStop, SimpleColorStop},
+        GenericImage, GradientFlags,
+    };
+    let [GenericImage::Gradient(gradient)] = images else {
+        return false;
+    };
+    let GenericGradient::Linear { items, flags, .. } = gradient.as_ref() else {
+        return false;
+    };
+    let [
+        SimpleColorStop(first),
+        ComplexColorStop {
+            color: top,
+            position: end,
+        },
+        ComplexColorStop {
+            color: bottom,
+            position: start,
+        },
+        SimpleColorStop(last),
+    ] = &items[..]
+    else {
+        return false;
+    };
+    !flags.contains(GradientFlags::REPEATING)
+        && first == top
+        && last == bottom
+        && first != last
+        && matches!((end.to_length(), start.to_length()), (Some(end), Some(start)) if end.px() > start.px())
+}
+
+/// Inline text backgrounds in Blitz only cover the glyph run. Give a
+/// padded link (or its inner label) a real box before link hit testing.
+/// Inspect computed styles so class rules work just like inline CSS.
+fn fit_mail_decorations(document: &mut BaseDocument) {
+    let Ok(nodes) = document.query_selector_all("td, th, a[href], a[href] *") else {
+        return;
+    };
+    let mut changes = Vec::new();
+    for &id in &nodes {
+        let Some(node) = document.get_node(id) else {
+            continue;
+        };
+        let Some(styles) = node.primary_styles() else {
+            continue;
+        };
+        let background = styles.get_background();
+        if node.data.is_element_with_tag_name(&local_name!("td"))
+            || node.data.is_element_with_tag_name(&local_name!("th"))
+        {
+            if reversed_gutter(&background.background_image.0)
+                && node.children.iter().any(|&child| {
+                    document.get_node(child).is_some_and(|node| {
+                        node.data.is_element_with_tag_name(&local_name!("table"))
+                    })
+                })
+            {
+                changes.push((id, "data-courly-gutter"));
+            }
+            continue;
+        }
+        if !styles.clone_display().is_inline_flow() {
+            continue;
+        }
+        let padding = styles.get_padding();
+        if padding
+            .padding_left
+            .0
+            .to_length()
+            .is_some_and(|v| v.px() > 0.0)
+            && padding
+                .padding_right
+                .0
+                .to_length()
+                .is_some_and(|v| v.px() > 0.0)
+            && background
+                .background_color
+                .resolve_to_absolute(&styles.clone_color())
+                .as_color_color()
+                .components[3]
+                > 0.0
+        {
+            changes.push((id, "data-courly-button"));
+        }
+    }
+    if changes.is_empty() {
+        return;
+    }
+    {
+        let mut mutator = document.mutate();
+        for (id, name) in changes {
+            mutator.set_attribute(id, QualName::new(None, ns!(), LocalName::from(name)), "");
+        }
+    }
+    document.resolve(0.0);
+}
+
 /// Reflow overflowing text and stacked tables together before painting
 /// and measuring link/selection coordinates. Leave Studio untouched.
 fn fit_mail_content(document: &mut BaseDocument, width: f32) {
@@ -653,6 +759,7 @@ fn render_measured(
     }
 
     if boxes.is_none() {
+        fit_mail_decorations(&mut document);
         fit_mail_content(&mut document, width);
     }
     let (mut content_width, mut content_height) = content_size(&document, width, zoom);
@@ -973,6 +1080,82 @@ mod tests {
             appearance: Appearance::default(),
             quote_only: false,
         })
+    }
+
+    #[test]
+    fn padded_mail_buttons_keep_their_fill_and_click_target_at_reader_zooms() {
+        for button in [
+            r#"<a href="https://example.org/view"><span class="action">View details</span></a>"#,
+            r#"<a class="action" href="https://example.org/view">View details</a>"#,
+        ] {
+            for zoom in [0.8, 1.0, 1.25] {
+                let html = format!(
+                    r#"<style>.action {{background:#1a73e8;color:white;padding:8px 16px;border-radius:4px}}</style>
+                  <body style="margin:0;line-height:20px">
+                  <table cellspacing="0"><tr><td style="padding:12px"><h3>{button}</h3></td></tr></table></body>"#
+                );
+                let mail = render(RenderRequest {
+                    html,
+                    width: 600.0,
+                    zoom,
+                    inline_images: HashMap::new(),
+                    remote: None,
+                    appearance: Appearance::default(),
+                    quote_only: false,
+                });
+                let [link] = mail.links.as_slice() else {
+                    panic!("expected one clickable button")
+                };
+                assert_eq!(link.href, "https://example.org/view");
+                let label = text_line(&mail, "View details");
+                let width: f32 = label.cells.iter().map(|cell| cell.width).sum();
+                assert!(
+                    link.width >= width + 30.0 * zoom,
+                    "{link:?} text width {width}"
+                );
+                assert!(link.height >= 35.0 * zoom, "{link:?}");
+                let left = (link.x + 5.0 * zoom).to_usize().expect("left");
+                let right = (link.x + link.width - 5.0 * zoom)
+                    .to_usize()
+                    .expect("right");
+                let middle = (link.y + link.height * 0.5).to_usize().expect("middle");
+                for x in [left, right] {
+                    assert_eq!(pixel(&mail, x, middle), [26, 115, 232], "{link:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reversed_gradient_stops_do_not_flood_the_message_gutters() {
+        let html = r#"<style>.frame {background-image:linear-gradient(#304ffe,#304ffe 70px,white 5px,white)}</style>
+            <body style="margin:0"><table width="100%" cellspacing="0" cellpadding="0"><tr>
+            <td class="frame" style="background-color:#f5f5f5">
+            <table width="240" align="center" bgcolor="white"><tr><td style="height:600px">Content</td></tr></table>
+            </td></tr></table></body>"#;
+        let mail = render_html(html);
+        for y in [2, 60, 75, 300, 590] {
+            for x in [2, 598] {
+                assert_eq!(pixel(&mail, x, y), [245; 3]);
+            }
+        }
+    }
+
+    #[test]
+    fn normal_gradients_and_plain_inline_links_keep_their_layout() {
+        let html = r#"<body style="margin:0"><table width="100%" cellspacing="0" cellpadding="0"><tr>
+            <td style="height:180px;background-image:linear-gradient(#cc0000,#cc0000 40px,white 120px,white)">
+            <a href="https://example.org/inline" style="line-height:20px">Simple link</a>
+            </td></tr></table></body>"#;
+        let mail = render_html(html);
+        let [red, green, _] = pixel(&mail, 10, 5);
+        assert!(
+            red > 150 && green < 40,
+            "expected the coloured top of the gradient"
+        );
+        assert_eq!(pixel(&mail, 10, 170), [255; 3]);
+        assert_eq!(mail.links.len(), 1);
+        assert!(mail.links[0].height < 25.0);
     }
 
     // A black page table, a white inner page and individually wrapped

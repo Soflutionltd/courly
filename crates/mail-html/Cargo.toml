@@ -25,6 +25,7 @@ memmap2 = "0.9"
 num-traits = "0.2"
 parley = { version = "0.12", default-features = false, features = ["std"] }
 peniko = "0.6"
+style = { package = "stylo", version = "0.22.0" }
 taffy = { version = "0.15", default-features = false }
 # Not called directly: turns on PNG glyphs in the CPU painter that
 # anyrender_vello_cpu pulls in without them. Apple Color Emoji stores each
