@@ -173,6 +173,7 @@ fn account_label(account: &Account) -> &str {
 fn issue_mark<'a>(issue: crate::ui::status_bar::AccountIssue) -> Element<'a, SidebarMessage> {
     use crate::ui::status_bar::AccountIssue;
     let reason = match issue {
+        AccountIssue::MailboxRefused => t!("main.sidebar.mailbox_refused"),
         AccountIssue::SubscriptionLapsed => t!("main.sidebar.subscription_lapsed"),
         AccountIssue::NeedsReauth => t!("main.sidebar.account_needs_reauth"),
         AccountIssue::Paused => t!("main.sidebar.account_paused"),

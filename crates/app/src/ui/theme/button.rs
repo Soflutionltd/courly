@@ -24,6 +24,7 @@ pub enum ButtonClass {
     ThreadCard { selected: bool, starred: bool },
     /// Invisible button - no background in any state.
     Ghost,
+    MailboxAlert,
     /// Icon-only button on a weakest-background surface.
     BareIcon,
     /// Icon-only toggle of a formatting toolbar (bold, italic...): bare
@@ -117,6 +118,27 @@ impl ButtonClass {
                 style_thread_card_button(theme, status, selected, starred)
             }
             Self::Ghost => style_ghost_button(theme, status),
+            Self::MailboxAlert => {
+                let palette = theme.palette();
+                let tint = if status == button::Status::Hovered {
+                    0.19
+                } else {
+                    0.13
+                };
+                button::Style {
+                    background: Some(
+                        mix(
+                            palette.background.base.color,
+                            palette.danger.base.color,
+                            tint,
+                        )
+                        .into(),
+                    ),
+                    text_color: palette.background.base.text,
+                    border: border::rounded(RADIUS_LG),
+                    ..Default::default()
+                }
+            }
             Self::BareIcon => style_bare_icon_button(theme, status),
             Self::ToggleIcon { active } => style_toggle_icon_button(theme, status, active),
             Self::BareTransparent => style_bare_transparent_button(),

@@ -231,18 +231,20 @@ impl WithGeneration for AccountPausedNotification {
     }
 }
 
-/// Emitted when the subscription behind an account's mailbox lapses, and
-/// again when it is back in order. Sync keeps working through a lapse, so
-/// this is the only sign that the provider may delete the mailbox.
+/// Emitted on a subscription warning, loss of mailbox access or recovery.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubscriptionStateNotification {
     pub account_id: String,
-    /// Whether the provider may delete the mailbox unless the subscription
-    /// is put back in order.
+    /// Whether the mailbox needs attention.
     pub at_risk: bool,
     /// The state as the provider names it, for the log and for support.
     pub state: String,
     pub service_generation: u32,
+}
+
+impl SubscriptionStateNotification {
+    /// A concrete mailbox refusal, distinct from an early plan warning.
+    pub const MAILBOX_REFUSED: &'static str = "MailboxNotEnabledForRESTAPI";
 }
 
 impl WithGeneration for SubscriptionStateNotification {

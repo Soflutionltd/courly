@@ -362,7 +362,10 @@ impl ResidentEngine {
             .engine()
             .attach(account.clone(), factory)
             .await
-            .map_err(|error| format!("{error:?}"))?;
+            .map_err(|error| {
+                super::subscription_watch::attach_error(account_id, &error)
+                    .unwrap_or_else(|| format!("{error:?}"))
+            })?;
         let containers = match self.prepare_containers(account_id, provider).await {
             Ok(index) => Arc::new(index),
             Err(error) => {
@@ -688,6 +691,7 @@ impl ResidentEngine {
             None => None,
         };
         let slot = self.inner.slots.lock().await.remove(account_id);
+        super::subscription_watch::unwatch(account_id);
         // Intentionally do NOT remove the per-account guard from the map. A
         // concurrent attach_account may already hold a clone of this guard
         // (it cloned under the map lock and is now blocked on the guard lock);

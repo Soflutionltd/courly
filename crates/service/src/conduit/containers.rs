@@ -45,7 +45,10 @@ pub(crate) async fn sync_containers(
     let list = engine
         .containers_list(&account)
         .await
-        .map_err(|error| format!("containers_list: {error:?}"))?;
+        .map_err(|error| {
+            super::subscription_watch::attach_error(account_id, &error)
+                .unwrap_or_else(|| format!("containers_list: {error:?}"))
+        })?;
     // `containers_list` returns an envelope now: a namespace the enumeration
     // could not bring up (a shared mailbox whose folder walk errored, a revoked
     // delegate grant) lands on `skipped_scopes` instead of failing the whole

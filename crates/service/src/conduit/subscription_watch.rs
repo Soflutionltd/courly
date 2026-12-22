@@ -1,16 +1,7 @@
-//! Watch the subscription behind each Exchange account.
-//!
-//! A mailbox whose subscription lapsed keeps syncing without any error, so
-//! nothing in a sync says Microsoft is about to delete it. Graph does say
-//! it, in the state of the account's Exchange plan. This asks once after
-//! the Service starts, then every hour, and tells the app when an account
-//! is at risk and when it no longer is.
-//!
-//! Which state a lapsed subscription takes was read in Microsoft's
-//! documentation of `assignedPlan.capabilityStatus`, not seen on a live
-//! mailbox: every check logs the state it got, so a real case confirms or
-//! corrects it. The log holds the account id, the HTTP status and the
-//! names and states of the plans. No address, name or token is written.
+//! Keep early Exchange plan warnings separate from a real mailbox refusal.
+//! A plan can be deleted while the directory account remains enabled. Old
+//! plans also survive licence changes, so verify mailbox access before
+//! raising an outage from directory data alone.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -18,12 +9,15 @@ use std::time::Duration;
 
 use conduit_net::TokenSource;
 use service_api::{Notification, SubscriptionStateNotification};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::boot_progress::NotificationSender;
 
 const PLANS_URL: &str =
     "https://graph.microsoft.com/v1.0/me?$select=accountEnabled,assignedLicenses,assignedPlans";
+const INBOX_URL: &str = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox?$select=id";
+const REFUSED: &str = SubscriptionStateNotification::MAILBOX_REFUSED;
 /// The engine refreshes an expired token as it starts syncing; the watch
 /// waits for that instead of refreshing on its own.
 const START_DELAY: Duration = Duration::from_secs(45);
@@ -41,7 +35,12 @@ const ENABLED: &str = "Enabled";
 /// period, then disabled, then locked.
 const LAPSED: &[&str] = &["Warning", "Suspended", "LockedOut"];
 
-type Sources = Mutex<HashMap<String, Arc<dyn TokenSource>>>;
+struct Watch {
+    source: Arc<dyn TokenSource>,
+    refused: mpsc::Sender<()>,
+}
+
+type Sources = Mutex<HashMap<String, Watch>>;
 
 fn sources() -> &'static Sources {
     static SOURCES: OnceLock<Sources> = OnceLock::new();
@@ -80,69 +79,139 @@ pub(crate) fn shutdown() {
         .clear();
 }
 
-/// Watch the account. Called each time its client is built: the first call
-/// starts the watch, later ones hand it the token source now in use.
-pub(crate) fn watch(account_id: String, source: Arc<dyn TokenSource>) {
-    if stopped().is_cancelled() {
+/// A terminal mail sync error is evidence in its own right. Coalesce
+/// concurrent folder failures without blocking the change-stream consumer.
+pub(crate) fn observe_error(account_id: &str, error: &conduit_types::AccountError) {
+    use conduit_types::{AccessErrorKind, AccountErrorKind};
+    if !matches!(
+        error.kind(),
+        AccountErrorKind::Authorization(AccessErrorKind::MailboxNotLicensed)
+    ) {
         return;
     }
-    let already_watched = sources()
+    if let Some(watch) = sources()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert(account_id.clone(), source)
-        .is_some();
-    if already_watched {
+        .get(account_id)
+    {
+        let _ = watch.refused.try_send(());
+    }
+}
+
+/// Startup can fail before the stream consumer is attached. Keep the
+/// stable message key instead of handing a debug dump to the UI.
+pub(crate) fn attach_error(account_id: &str, error: &conduit_sync::Error) -> Option<String> {
+    if let conduit_sync::Error::Account(cause) = error {
+        observe_error(account_id, cause);
+        return Some(cause.message_key().to_string());
+    }
+    None
+}
+
+pub(crate) fn unwatch(account_id: &str) {
+    sources()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(account_id);
+}
+
+pub(crate) fn watch(account_id: String, source: Arc<dyn TokenSource>) {
+    if stopped().is_cancelled() {
         return;
     }
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         log::warn!("[subscription] {account_id}: no runtime, not watched");
         return;
     };
+    let (refused, mut signals) = mpsc::channel(1);
+    {
+        let mut watches = sources().lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(watch) = watches.get_mut(&account_id) {
+            watch.source = source;
+            return;
+        }
+        watches.insert(account_id.clone(), Watch { source, refused });
+    }
     runtime.spawn(async move {
-        let mut wait = START_DELAY;
-        let mut reported_at_risk = false;
-        let mut suspected = false;
-        let mut token_refused = false;
+        let mut state = WatchState::default();
+        let mut due = tokio::time::Instant::now() + START_DELAY;
         loop {
-            // The wait ends at once when the Service shuts down, and so
-            // does a check in flight: nothing of the watch outlives it.
-            tokio::select! {
-                () = stopped().cancelled() => return,
-                () = tokio::time::sleep(wait) => {}
-            }
             let checked = tokio::select! {
                 () = stopped().cancelled() => return,
-                checked = check(&account_id) => checked,
-            };
-            wait = match checked {
-                Check::TokenRefused if !token_refused => {
-                    token_refused = true;
-                    TOKEN_RETRY_DELAY
+                signal = signals.recv() => {
+                    if signal.is_none() { return; }
+                    if state.blocked { continue; }
+                    Check::Refused
                 }
-                Check::TokenRefused | Check::Unknown => CHECK_EVERY,
-                Check::Exchange(state) => {
-                    token_refused = false;
-                    let at_risk = LAPSED.contains(&state.as_str());
-                    if at_risk && !suspected && !reported_at_risk {
-                        suspected = true;
-                        CONFIRM_DELAY
-                    } else {
-                        suspected = false;
-                        // A lapse is reported again at every check: the
-                        // app may have started, or restarted, since.
-                        if at_risk || reported_at_risk {
-                            report(&account_id, at_risk, &state).await;
-                            reported_at_risk = at_risk;
-                        }
-                        CHECK_EVERY
-                    }
-                }
+                () = tokio::time::sleep_until(due) => tokio::select! {
+                    () = stopped().cancelled() => return,
+                    checked = check(&account_id, state.blocked) => checked,
+                },
             };
+            if signals.is_closed() {
+                return;
+            }
+            let (wait, update) = state.observe(checked);
+            if let Some(status) = update {
+                report(&account_id, status != ENABLED, &status).await;
+            }
+            due = tokio::time::Instant::now() + wait;
         }
     });
 }
 
+#[derive(Default)]
+struct WatchState {
+    blocked: bool,
+    reported_at_risk: bool,
+    suspected: bool,
+    token_refused: bool,
+}
+
+impl WatchState {
+    fn observe(&mut self, checked: Check) -> (Duration, Option<String>) {
+        match checked {
+            Check::Refused => {
+                // Repeat after startup in case the first event reached the splash screen.
+                let wait = if self.blocked {
+                    CONFIRM_DELAY
+                } else {
+                    START_DELAY
+                };
+                self.blocked = true;
+                self.reported_at_risk = true;
+                self.suspected = false;
+                (wait, Some(REFUSED.to_owned()))
+            }
+            Check::TokenRefused if !self.token_refused => {
+                self.token_refused = true;
+                (TOKEN_RETRY_DELAY, None)
+            }
+            Check::Removed | Check::TokenRefused | Check::Unknown if self.blocked => {
+                (CONFIRM_DELAY, Some(REFUSED.to_owned()))
+            }
+            Check::Removed | Check::TokenRefused | Check::Unknown => (CHECK_EVERY, None),
+            Check::Exchange(state) => {
+                self.token_refused = false;
+                self.blocked = false;
+                let at_risk = LAPSED.contains(&state.as_str());
+                if at_risk && !self.suspected && !self.reported_at_risk {
+                    self.suspected = true;
+                    return (CONFIRM_DELAY, None);
+                }
+                self.suspected = false;
+                self.reported_at_risk = at_risk;
+                // Replay healthy state too: a service restart loses local watch state.
+                (CHECK_EVERY, Some(state))
+            }
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
 enum Check {
+    Refused,
+    Removed,
     /// The state of the account's Exchange plan.
     Exchange(String),
     /// The token was refused: the engine has not refreshed it yet, or the
@@ -152,12 +221,12 @@ enum Check {
     Unknown,
 }
 
-async fn check(account_id: &str) -> Check {
+async fn check(account_id: &str, blocked: bool) -> Check {
     let source = sources()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get(account_id)
-        .cloned();
+        .map(|watch| Arc::clone(&watch.source));
     let Some(source) = source else {
         return Check::Unknown;
     };
@@ -175,7 +244,25 @@ async fn check(account_id: &str) -> Check {
             return Check::Unknown;
         }
     };
-    let response = match http.get(PLANS_URL).bearer_auth(token.as_str()).send().await {
+    let plan = query(account_id, &http, PLANS_URL, token.as_str()).await;
+    if matches!(plan, Check::TokenRefused) {
+        return plan;
+    }
+    if blocked || matches!(plan, Check::Removed) {
+        // Only a successful mailbox read can clear an actual sync refusal.
+        return match query(account_id, &http, INBOX_URL, token.as_str()).await {
+            Check::Exchange(_) => match plan {
+                Check::Exchange(_) => plan,
+                _ => Check::Exchange(ENABLED.to_owned()),
+            },
+            other => other,
+        };
+    }
+    plan
+}
+
+async fn query(account_id: &str, http: &reqwest::Client, url: &str, token: &str) -> Check {
+    let response = match http.get(url).bearer_auth(token).send().await {
         Ok(response) => response,
         Err(error) => {
             log::warn!("[subscription] {account_id}: request failed: {error}");
@@ -184,10 +271,14 @@ async fn check(account_id: &str) -> Check {
     };
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED {
-        log::info!("[subscription] {account_id}: HTTP 401, token refused");
         return Check::TokenRefused;
     }
-    let body: serde_json::Value = response.json().await.unwrap_or_default();
+    let Ok(body) = response.json::<serde_json::Value>().await else {
+        return Check::Unknown;
+    };
+    if url == INBOX_URL {
+        return inbox_state(status, &body);
+    }
     log::info!(
         "[subscription] {account_id}: HTTP {} {}",
         status.as_u16(),
@@ -196,7 +287,38 @@ async fn check(account_id: &str) -> Check {
     if !status.is_success() {
         return Check::Unknown;
     }
-    exchange_state(&body).map_or(Check::Unknown, Check::Exchange)
+    plan_state(&body)
+}
+
+fn inbox_state(status: reqwest::StatusCode, body: &serde_json::Value) -> Check {
+    if status.is_success() && body["id"].as_str().is_some_and(|id| !id.is_empty()) {
+        Check::Exchange(ENABLED.to_owned())
+    } else if status.is_client_error()
+        && body["error"]["code"].as_str().is_some_and(|code| {
+            code.eq_ignore_ascii_case(REFUSED) || code.eq_ignore_ascii_case("MailboxNotLicensed")
+        })
+    {
+        Check::Refused
+    } else {
+        Check::Unknown
+    }
+}
+
+fn plan_state(body: &serde_json::Value) -> Check {
+    if let Some(state) = exchange_state(body) {
+        return Check::Exchange(state);
+    }
+    if body["assignedPlans"].as_array().is_some_and(|plans| {
+        plans.iter().any(|plan| {
+            plan["service"]
+                .as_str()
+                .is_some_and(|service| service.eq_ignore_ascii_case("exchange"))
+                && plan["capabilityStatus"] == "Deleted"
+        })
+    }) {
+        return Check::Removed;
+    }
+    Check::Unknown
 }
 
 /// The state of the account's Exchange service: `Enabled` when one of its
@@ -254,7 +376,7 @@ fn summary(body: &serde_json::Value) -> String {
 }
 
 async fn report(account_id: &str, at_risk: bool, state: &str) {
-    log::warn!("[subscription] {account_id}: at_risk={at_risk} exchange={state}");
+    log::info!("[subscription] {account_id}: at_risk={at_risk} exchange={state}");
     let target = notifier()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -276,7 +398,96 @@ async fn report(account_id: &str, at_risk: bool, state: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{exchange_state, summary};
+    use super::{
+        CONFIRM_DELAY, Check, ENABLED, REFUSED, START_DELAY, WatchState, exchange_state,
+        inbox_state, plan_state, summary,
+    };
+    use reqwest::StatusCode;
+    use serde_json::json;
+
+    #[test]
+    fn startup_refusal_keeps_the_mailbox_error_key() {
+        use conduit_types::{
+            AccessCause, AccessErrorKind, AccountErrorBuilder, AccountErrorKind, Cause,
+        };
+        let error = AccountErrorBuilder::new(
+            AccountErrorKind::Authorization(AccessErrorKind::MailboxNotLicensed),
+            Cause::Access(AccessCause::MailboxNotLicensed),
+        )
+        .try_build()
+        .expect("valid mailbox refusal");
+        assert_eq!(
+            super::attach_error("test", &conduit_sync::Error::Account(error)).as_deref(),
+            Some("authz.mailbox-not-licensed")
+        );
+    }
+
+    #[test]
+    fn deleted_exchange_plan_requires_confirmation_from_the_mailbox() {
+        let body = json!({"accountEnabled":true, "assignedLicenses":[], "assignedPlans":[
+            {"service":"To-Do","capabilityStatus":"Deleted"},
+            {"service":"exchange","capabilityStatus":"Deleted"}]});
+        assert_eq!(plan_state(&body), Check::Removed);
+        assert_eq!(
+            plan_state(&plans(&[("Exchange", "Deleted"), ("exchange", "Enabled")])),
+            Check::Exchange(ENABLED.into())
+        );
+        assert_eq!(plan_state(&plans(&[])), Check::Unknown);
+        assert_eq!(
+            inbox_state(StatusCode::OK, &json!({"id":"folder"})),
+            Check::Exchange(ENABLED.into())
+        );
+        for code in [REFUSED, "MailboxNotLicensed"] {
+            assert_eq!(
+                inbox_state(StatusCode::FORBIDDEN, &json!({"error":{"code":code}})),
+                Check::Refused
+            );
+        }
+        assert_eq!(
+            inbox_state(
+                StatusCode::FORBIDDEN,
+                &json!({"error":{"code":"AccessDenied"}})
+            ),
+            Check::Unknown
+        );
+        assert_eq!(inbox_state(StatusCode::OK, &json!({})), Check::Unknown);
+    }
+
+    #[test]
+    fn a_mailbox_refusal_is_immediate_sticky_and_reversible() {
+        let mut state = WatchState::default();
+        assert_eq!(
+            state.observe(Check::Refused),
+            (START_DELAY, Some(REFUSED.into()))
+        );
+        assert_eq!(
+            state.observe(Check::Unknown),
+            (CONFIRM_DELAY, Some(REFUSED.into()))
+        );
+        assert!(state.blocked);
+        assert_eq!(
+            state.observe(Check::Exchange(ENABLED.into())).1.as_deref(),
+            Some(ENABLED)
+        );
+        assert!(!state.blocked);
+        assert_eq!(state.observe(Check::Unknown).1, None);
+    }
+
+    #[test]
+    fn a_plan_warning_still_requires_two_checks() {
+        let mut state = WatchState::default();
+        assert_eq!(
+            state.observe(Check::Exchange("Warning".into())),
+            (CONFIRM_DELAY, None)
+        );
+        assert_eq!(
+            state
+                .observe(Check::Exchange("Warning".into()))
+                .1
+                .as_deref(),
+            Some("Warning")
+        );
+    }
 
     fn plans(plans: &[(&str, &str)]) -> serde_json::Value {
         let plans: Vec<serde_json::Value> = plans

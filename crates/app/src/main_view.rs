@@ -185,6 +185,8 @@ impl ReadyApp {
                 .height(Length::Fill)
                 .align_y(iced::Alignment::End);
             stack![main_layout, indicator_positioned].into()
+        } else if let Some(alert) = self.status_bar.mailbox_alert(&self.sidebar.accounts) {
+            stack![main_layout, alert.map(Message::StatusBar)].into()
         } else {
             stack![main_layout].into()
         }

@@ -884,6 +884,14 @@ impl ChangeStreamConsumer {
                 self.observed_scopes.remove(&event.scope);
             }
             SyncEvent::Terminated(error) => {
+                if self.containers.as_ref().is_none_or(|index| {
+                    matches!(
+                        index.attribution_for_scope(&event.scope),
+                        Some(common::types::NamespaceAttribution::Personal)
+                    )
+                }) {
+                    super::subscription_watch::observe_error(&self.account_id.0, error);
+                }
                 log::warn!(
                     "conduit consumer stream terminated for account {}: {}",
                     self.account_id.0,

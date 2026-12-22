@@ -2554,7 +2554,9 @@ impl ReadyApp {
         crate::ui::mail_body::set_reader_addresses(
             accounts.iter().map(|account| account.email.clone()),
         );
+        self.status_bar.retain_mailboxes(&accounts);
         self.sidebar.accounts = accounts;
+        self.refresh_account_marks();
         self.reading_pane.own_domains = rtsk::phishing::own_domains(
             self.sidebar
                 .accounts

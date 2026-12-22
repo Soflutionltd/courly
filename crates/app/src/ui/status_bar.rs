@@ -75,6 +75,7 @@ pub fn domain_expiry_label(domain: &str, days_left: i64) -> String {
 pub enum AccountIssue {
     /// The subscription behind the mailbox lapsed.
     SubscriptionLapsed,
+    MailboxRefused,
     /// The server refuses the saved sign-in.
     NeedsReauth,
     /// The sync engine parked the account.
@@ -298,6 +299,7 @@ pub enum StatusBarMessage {
     CycleTick(iced::time::Instant),
     /// User clicked a clickable warning.
     WarningClicked,
+    DismissMailboxAlert(String),
     /// User cancelled the message waiting out its undo delay.
     UndoSendClicked,
     HoverSend(bool),
@@ -322,6 +324,8 @@ pub struct StatusBar {
     /// apart from `warnings` so signing an account in again does not hide
     /// that its mailbox is still at risk.
     lapsed: BTreeMap<String, String>,
+    /// Account ID to dismissal state. Closing the alert keeps its sidebar mark.
+    refused: BTreeMap<String, bool>,
     /// Domains of the accounts that expire soon, with the days left.
     expiring_domains: BTreeMap<String, i64>,
     sync_progress: HashMap<String, SyncAccountProgress>,
@@ -349,6 +353,7 @@ impl StatusBar {
         Self {
             warnings: BTreeMap::new(),
             lapsed: BTreeMap::new(),
+            refused: BTreeMap::new(),
             expiring_domains: BTreeMap::new(),
             sync_progress: HashMap::new(),
             confirmation: None,
@@ -476,6 +481,11 @@ impl StatusBar {
 
     /// Set a warning for an account. Replaces any existing warning.
     pub fn set_warning(&mut self, warning: AccountWarning) {
+        if matches!(warning.kind, WarningKind::Paused)
+            && self.refused.contains_key(&warning.account_id)
+        {
+            return;
+        }
         self.warnings.insert(warning.account_id.clone(), warning);
     }
 
@@ -500,7 +510,11 @@ impl StatusBar {
             .lapsed
             .keys()
             .map(|account_id| (account_id.clone(), AccountIssue::SubscriptionLapsed));
-        standing.chain(lapsed).collect()
+        let blocked = self
+            .refused
+            .keys()
+            .map(|id| (id.clone(), AccountIssue::MailboxRefused));
+        standing.chain(lapsed).chain(blocked).collect()
     }
 
     /// Replace the domains that expire soon, with the days left for each.
@@ -508,14 +522,62 @@ impl StatusBar {
         self.expiring_domains = domains;
     }
 
-    /// Record that the subscription behind a mailbox lapsed, or that it is
-    /// back in order.
-    pub fn set_subscription_lapsed(&mut self, account_id: &str, email: String, lapsed: bool) {
-        if lapsed {
-            self.lapsed.insert(account_id.to_owned(), email);
+    pub fn set_subscription_state(
+        &mut self,
+        state: &service_api::SubscriptionStateNotification,
+        email: String,
+    ) {
+        let id = &state.account_id;
+        if state.at_risk
+            && state.state == service_api::SubscriptionStateNotification::MAILBOX_REFUSED
+        {
+            self.lapsed.remove(id);
+            if self
+                .warnings
+                .get(id)
+                .is_some_and(|warning| matches!(warning.kind, WarningKind::Paused))
+            {
+                self.clear_warning(id);
+            }
+            self.refused.entry(id.clone()).or_insert(false);
         } else {
-            self.lapsed.remove(account_id);
+            self.refused.remove(id);
+            if state.at_risk {
+                self.lapsed.insert(id.clone(), email);
+            } else {
+                self.lapsed.remove(id);
+            }
         }
+    }
+
+    pub fn retain_mailboxes(&mut self, accounts: &[crate::db::Account]) {
+        let active = |id: &str| {
+            accounts
+                .iter()
+                .any(|a| a.id == id && a.is_active && !a.is_deleting)
+        };
+        self.refused.retain(|id, _| active(id));
+        self.lapsed.retain(|id, _| active(id));
+    }
+
+    /// Show one account at a time, independently of the optional sync progress bar.
+    pub fn mailbox_alert(
+        &self,
+        accounts: &[crate::db::Account],
+    ) -> Option<Element<'static, StatusBarMessage>> {
+        if self.has_pending_send() || self.refused.is_empty() {
+            return None;
+        }
+        let account = accounts
+            .iter()
+            .find(|a| a.is_active && !a.is_deleting && self.refused.get(&a.id) == Some(&false))?;
+        let label = account
+            .account_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&account.email);
+        Some(build_mailbox_alert(account.id.clone(), label))
     }
 
     /// Show a transient confirmation message (~3s).
@@ -830,6 +892,12 @@ impl Component for StatusBar {
 
                 (iced::Task::none(), None)
             }
+            StatusBarMessage::DismissMailboxAlert(id) => {
+                if let Some(dismissed) = self.refused.get_mut(&id) {
+                    *dismissed = true;
+                }
+                (iced::Task::none(), None)
+            }
             StatusBarMessage::WarningClicked => {
                 // The lapse warning is the one on screen, and it has no
                 // action: a click must not reach the warning it hides.
@@ -879,6 +947,29 @@ impl Component for StatusBar {
 }
 
 // ── View helpers ────────────────────────────────────────
+
+fn build_mailbox_alert(id: String, label: &str) -> Element<'static, StatusBarMessage> {
+    let message = t!("main.status.mailbox_refused", account = label).into_owned();
+    let content = row![
+        icon::alert_triangle().size(ICON_XL).style(text::danger),
+        text(message).size(TEXT_MD).width(Length::Fill),
+        icon::x().size(ICON_MD),
+    ]
+    .spacing(SPACE_SM)
+    .align_y(Alignment::Center);
+    let dismiss = button(content)
+        .on_press(StatusBarMessage::DismissMailboxAlert(id))
+        .padding(SPACE_SM)
+        .width(MAILBOX_ALERT_WIDTH)
+        .style(crate::ui::theme::ButtonClass::MailboxAlert.style());
+    container(dismiss)
+        .padding(SPACE_SM)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Alignment::End)
+        .align_y(Alignment::End)
+        .into()
+}
 
 fn build_status_row<'a>(
     icon_el: iced::widget::Text<'a>,
@@ -954,4 +1045,47 @@ fn resolve_rebuild_progress(rebuild: &RebuildProgressState) -> ResolvedContent {
     }
     .into_owned();
     ResolvedContent::RebuildProgress { text }
+}
+
+#[cfg(test)]
+mod mailbox_alert_tests {
+    use super::*;
+    use service_api::SubscriptionStateNotification;
+
+    fn notice(id: &str, state: &str) -> SubscriptionStateNotification {
+        SubscriptionStateNotification {
+            account_id: id.into(),
+            state: state.into(),
+            at_risk: state != "Enabled",
+            service_generation: 1,
+        }
+    }
+
+    #[test]
+    fn closing_a_mailbox_alert_keeps_the_mark_until_access_returns() {
+        let mut bar = StatusBar::new();
+        let refusal = notice("one", SubscriptionStateNotification::MAILBOX_REFUSED);
+        bar.set_subscription_state(&refusal, "one@example.org".into());
+        bar.set_subscription_state(
+            &notice("two", SubscriptionStateNotification::MAILBOX_REFUSED),
+            "two@example.org".into(),
+        );
+        assert_eq!(bar.refused.get("one"), Some(&false));
+        let _ = bar.update(StatusBarMessage::DismissMailboxAlert("one".into()));
+        bar.clear_warning("one");
+        bar.set_subscription_state(&refusal, "one@example.org".into());
+        assert_eq!(
+            bar.account_issues().get("one"),
+            Some(&AccountIssue::MailboxRefused)
+        );
+        assert_eq!(bar.refused.get("one"), Some(&true));
+        assert_eq!(bar.refused.get("two"), Some(&false));
+        bar.set_subscription_state(&notice("one", "Enabled"), "one@example.org".into());
+        assert!(!bar.account_issues().contains_key("one"));
+        assert!(bar.account_issues().contains_key("two"));
+        bar.set_subscription_state(&refusal, "one@example.org".into());
+        assert_eq!(bar.refused.get("one"), Some(&false));
+        bar.retain_mailboxes(&[]);
+        assert!(bar.account_issues().is_empty());
+    }
 }

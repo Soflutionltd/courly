@@ -721,6 +721,8 @@ pub const COLOR_SWATCH_DIMMED_ALPHA: f32 = 0.35;
 /// Proportional factor for check-mark size relative to swatch radius.
 pub const COLOR_SWATCH_CHECK_SCALE: f32 = 0.35;
 
+pub const MAILBOX_ALERT_WIDTH: f32 = 404.0;
+
 /// Status bar fixed height (one line of text + padding).
 pub const STATUS_BAR_HEIGHT: f32 = 28.0;
 

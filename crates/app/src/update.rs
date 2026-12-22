@@ -484,18 +484,14 @@ impl ReadyApp {
                         Task::none()
                     }
                     service_api::Notification::SubscriptionState(state) => {
-                        log::warn!(
+                        log::info!(
                             "subscription of {}: at_risk={} state={}",
                             state.account_id,
                             state.at_risk,
                             state.state
                         );
                         let email = self.email_for_account(&state.account_id);
-                        self.status_bar.set_subscription_lapsed(
-                            &state.account_id,
-                            email,
-                            state.at_risk,
-                        );
+                        self.status_bar.set_subscription_state(&state, email);
                         self.refresh_account_marks();
                         Task::none()
                     }
