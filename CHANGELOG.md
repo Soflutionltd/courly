@@ -1,0 +1,7 @@
+# Courly release notes
+
+## 0.2.31 (2026-12-22)
+
+- Restore button padding and prevent background colors from spilling into the margins of HTML messages. Keep table rows visible in narrow reading panes.
+- Show a warning for each Exchange mailbox that refuses access because of its license. Keep the account indicator visible until access returns, including in single-account view.
+- Use the application version for both version fields in private macOS builds.

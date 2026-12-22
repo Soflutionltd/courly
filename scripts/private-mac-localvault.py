@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import plistlib
 import resource
 import socket
 import subprocess as sp
@@ -107,6 +108,15 @@ def build(credentials, folder):
         sp.run(["/usr/bin/ditto", APP / entry, stage / entry], check=True)
     (stage / "Contents/Resources/NOTICE").write_bytes(Path("NOTICE").read_bytes())
     sp.run(["/usr/bin/ditto", executable, stage / BINARY], check=True)
+    metadata = json.loads(sp.check_output(
+        ["cargo", "+1.99.0", "metadata", "--locked", "--offline", "--no-deps", "--format-version", "1"],
+        env=env,
+    ))
+    version = next(package["version"] for package in metadata["packages"] if package["name"] == "runner")
+    info = stage / "Contents/Info.plist"
+    config = plistlib.loads(info.read_bytes())
+    config["CFBundleShortVersionString"] = config["CFBundleVersion"] = version
+    info.write_bytes(plistlib.dumps(config, sort_keys=False))
     google_mac.configure(stage)
     sp.run(["/usr/bin/codesign", "--force", "--options", "runtime", "--timestamp",
             "--entitlements", "assets/macos/Courly.entitlements", "--sign",
