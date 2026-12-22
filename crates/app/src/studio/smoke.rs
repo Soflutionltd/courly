@@ -452,6 +452,10 @@ const SCREENS: &[&str] = &[
     "font-sent",
     "tab-quotes-folded",
     "tab-quotes-expanded",
+    "assistant-permissions",
+    "assistant-trust-confirmation",
+    "assistant-connections",
+    "assistant-requests",
 ];
 
 fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
@@ -1243,11 +1247,62 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     assert!(!reader.open_quotes.contains(&1));
                     assert_eq!(reader.open_quotes.contains(&0), state.step == 71);
                     if state.step == 72 {
-                        return window::close(id).chain(iced::exit());
+                        let settings = &mut state.settings;
+                        settings.active_tab = crate::ui::settings::Tab::Ai;
+                        settings.agents.page = crate::ui::settings::AssistantPage::Permissions;
+                        settings.agents.access = Some("individual".into());
+                        settings.agents.ack.policies = vec![service_api::AgentPolicyRow {
+                            account_id: "team".into(),
+                            email: "team@example.com".into(),
+                            level: service_api::AgentLevel::Drafts,
+                            rights: service_api::AgentRights::default(),
+                            assistants: Default::default(),
+                        }];
+                        settings.agent_server = Some(service_api::McpStatusAck {
+                            enabled: true,
+                            state: service_api::McpServerState::Running,
+                            port: 47831,
+                            url: "http://127.0.0.1:47831/mcp".into(),
+                            accesses: vec![service_api::McpAccess {
+                                id: "individual".into(),
+                                name: "Claude Desktop".into(),
+                                client: Some("claude-desktop".into()),
+                                created_at: 1700000000000,
+                                last_used_at: None,
+                            }],
+                            shared_token: false,
+                            new_token: None,
+                            last_call_at: None,
+                            last_client: None,
+                        });
+                        use crate::agent_connect::{AgentApp, AgentLink};
+                        settings.agent_links = vec![
+                            (AgentApp::ClaudeDesktop, AgentLink::Connected, true),
+                            (AgentApp::Codex, AgentLink::ViaHub, true),
+                            (AgentApp::Cursor, AgentLink::Available, false),
+                            (AgentApp::ClaudeCode, AgentLink::Missing, false),
+                        ];
                     }
                     state.step += 1;
                     return Task::done(Tick::CaptureTab);
                 }
+                73..=75 => {
+                    use crate::ui::settings::{AgentsMsg, AssistantPage, SettingsMessage};
+                    let action = match state.step {
+                        73 => AgentsMsg::Trust("team".into(), true),
+                        74 => {
+                            state.settings.theme = "Dark".into();
+                            AgentsMsg::Page(AssistantPage::Connections)
+                        }
+                        _ => AgentsMsg::Page(AssistantPage::Requests),
+                    };
+                    let (_, event) = state.settings.update(SettingsMessage::Agents(action));
+                    assert!(event.is_none());
+                    assert_eq!(state.settings.agents.confirming.is_some(), state.step == 73);
+                    state.step += 1;
+                    return Task::done(Tick::CaptureTab);
+                }
+                76 => return window::close(id).chain(iced::exit()),
                 18 => {
                     state
                         .toolbar
@@ -1333,7 +1388,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
             .width(720)
             .into();
     }
-    if matches!(state.step, 20 | 58 | 62 | 64 | 65 | 66 | 68) {
+    if matches!(state.step, 20 | 58 | 62 | 64 | 65 | 66 | 68 | 73..=76) {
         return state.settings.view().map(|_| Tick::Ready);
     }
     if matches!(state.step, 18 | 19) {

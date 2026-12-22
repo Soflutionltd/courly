@@ -235,6 +235,7 @@ pub(crate) async fn call(
     name: &str,
     args: Map<String, Value>,
     client: &str,
+    access_id: Option<&str>,
 ) -> CallToolResult {
     let started = Instant::now();
     let runtime = boot_state.mcp();
@@ -286,7 +287,7 @@ pub(crate) async fn call(
         return failure(&message);
     }
 
-    let access = match policy::load(boot_state).await {
+    let access = match policy::load(boot_state, access_id).await {
         Ok(access) => access,
         Err(message) => {
             audit::record(
@@ -308,9 +309,8 @@ pub(crate) async fn call(
     let account_id = args.get("account_id").and_then(Value::as_str);
     let mut hold_reason = None;
     let held = match access.gate(spec.capability, account_id) {
-        // Standing changes wait for the user whatever the grant says.
+        Gate::Run if access.is_trusted(account_id) => false,
         Gate::Run if spec.always_asks() => true,
-        // Some sends wait for the user whatever the grant says.
         Gate::Run if spec.capability == AgentCapability::Send => {
             match send::must_hold(boot_state, spec.name, &args).await {
                 Ok(reason) => {
@@ -357,7 +357,7 @@ pub(crate) async fn call(
 
     let (result, undo) = super::undo::track(async {
         if held {
-            approvals::hold(boot_state, spec.name, &args, client)
+            approvals::hold(boot_state, spec.name, &args, client, access_id)
                 .await
                 .map(|mut answer| {
                     if let (Some(reason), Some(object)) = (hold_reason, answer.as_object_mut()) {

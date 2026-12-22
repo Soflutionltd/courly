@@ -146,7 +146,7 @@ impl Component for Settings {
             SettingsMessage::PairingReady(digest) => {
                 if let Some(value) = digest.filter(|value| value.len() == 80 && value.bytes().all(|byte| byte.is_ascii_hexdigit())) {
                     self.pairing_code = Some(value[74..].to_uppercase());
-                    crate::ui::reading_pane::open_url_in_browser(&format!("https://courly-web.antoinep-templates.workers.dev/#pair/Mac/{}", &value[..74]));
+                    crate::ui::reading_pane::open_url_in_browser(&format!("https://courly-web.antoinep-templates.workers.dev/#mailboxes/Mac/{}", &value[..74]));
                 } else {
                     self.pairing_code = Some(String::new());
                 }
@@ -1894,7 +1894,8 @@ fn opening_the_assistant_log_refreshes_it_and_preserves_account_details_on_retur
         active_tab: Tab::Ai,
         ..Settings::default()
     };
-    settings.agents.expanded = Some("demo".into());
+    settings.agents.mailbox = Some("demo".into());
+    settings.agents.access = Some("individual".into());
     settings.agents.menu = Some(AgentMenu::Level("demo".into()));
 
     let (_, event) = settings.update(SettingsMessage::SelectTab(Tab::AssistantLog));
@@ -1907,6 +1908,7 @@ fn opening_the_assistant_log_refreshes_it_and_preserves_account_details_on_retur
 
     let (_, event) = settings.update(SettingsMessage::SelectTab(Tab::Ai));
     assert_eq!(settings.active_tab, Tab::Ai);
-    assert_eq!(settings.agents.expanded.as_deref(), Some("demo"));
+    assert_eq!(settings.agents.mailbox.as_deref(), Some("demo"));
+    assert_eq!(settings.agents.access.as_deref(), Some("individual"));
     assert!(event.is_none());
 }

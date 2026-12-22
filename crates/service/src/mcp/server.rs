@@ -91,10 +91,6 @@ fn gate(
         })
 }
 
-/// The access a request came in with, for the action log.
-#[derive(Clone)]
-struct AccessName(Option<String>);
-
 #[derive(Clone)]
 struct CourlyMcp {
     /// Weak so a running listener never keeps the Service state alive past
@@ -127,15 +123,23 @@ impl ServerHandler for CourlyMcp {
                 tools::failure("Courly is shutting down. Retry once it is open again.").into(),
             );
         };
-        let client = context
+        let holder = context
             .extensions
             .get::<hyper::http::request::Parts>()
-            .and_then(|parts| parts.extensions.get::<AccessName>())
-            .and_then(|access| access.0.clone())
-            .unwrap_or_else(|| client_name(&context));
+            .and_then(|parts| parts.extensions.get::<Holder>());
+        let (client, access_id) = match holder {
+            Some(Holder::Access { id, name }) => (name.clone(), Some(id.as_str())),
+            Some(Holder::Shared) => (client_name(&context), None),
+            None => {
+                return Ok(tools::failure(
+                    "Assistant authentication is missing. Reconnect to Courly.",
+                )
+                .into());
+            }
+        };
         let args = request.arguments.unwrap_or_default();
         Ok(
-            tools::call(&boot_state, request.name.as_ref(), args, &client)
+            tools::call(&boot_state, request.name.as_ref(), args, &client, access_id)
                 .await
                 .into(),
         )
@@ -218,11 +222,7 @@ pub(crate) async fn serve(
                     if stale && let Some(boot_state) = boot_state.upgrade() {
                         tokio::spawn(async move { super::note_access_use(&boot_state).await });
                     }
-                    let name = match holder {
-                        Holder::Access { name, .. } => Some(name),
-                        Holder::Shared => None,
-                    };
-                    request.extensions_mut().insert(AccessName(name));
+                    request.extensions_mut().insert(holder);
                     mcp.call(request).await
                 }
             });

@@ -75,6 +75,15 @@ pub struct McpAccess {
     pub last_used_at: Option<i64>,
 }
 
+impl McpAccess {
+    pub fn is_individual(&self) -> bool {
+        matches!(
+            self.client.as_deref(),
+            Some("claude-desktop" | "claude-code" | "cursor" | "codex")
+        )
+    }
+}
+
 /// Answer to every `mcp.*` request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpStatusAck {

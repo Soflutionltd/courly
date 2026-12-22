@@ -15,8 +15,11 @@ pub struct AgentsState {
     pub loaded: bool,
     pub error: Option<String>,
     pub menu: Option<AgentMenu>,
-    /// Account whose grants are shown one by one.
-    pub expanded: Option<String>,
+    pub page: AssistantPage,
+    pub mailbox: Option<String>,
+    pub access: Option<String>,
+    pub confirming: Option<(String, String)>,
+    pub saving: bool,
     /// Approval being carried out, so its buttons wait.
     pub deciding: Option<i64>,
     /// Number of the last `agent.call` sent. Every answer carries the
@@ -56,6 +59,17 @@ impl AgentsState {
             .find(|policy| policy.account_id == account_id)
     }
 
+    pub fn scoped(&self, row: &AgentPolicyRow) -> service_api::AssistantPolicy {
+        self.access
+            .as_ref()
+            .and_then(|id| row.assistants.get(id))
+            .copied()
+            .unwrap_or(service_api::AssistantPolicy {
+                rights: row.rights,
+                trusted: false,
+            })
+    }
+
     pub fn waiting(&self) -> impl Iterator<Item = &AgentApprovalRow> {
         self.ack.approvals.iter().filter(|row| {
             matches!(
@@ -79,11 +93,29 @@ impl AgentsState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentMenu {
     Level(String),
-    Grant(String, AgentCapability),
+    Mailbox,
+    Assistant,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum AssistantPage {
+    #[default]
+    Permissions,
+    Connections,
+    Requests,
+    Activity,
 }
 
 #[derive(Debug, Clone)]
 pub enum AgentsMsg {
+    Page(AssistantPage),
+    Mailbox(String),
+    Assistant(String),
+    Trust(String, bool),
+    ConfirmTrust(String, String),
+    CancelTrust,
+    AllowAll(String),
+    Inherit(String),
     SetLevel {
         account_id: String,
         level: AgentLevel,
@@ -94,8 +126,6 @@ pub enum AgentsMsg {
         grant: AgentGrant,
     },
     ToggleMenu(AgentMenu),
-    /// Show or hide one account's grants.
-    Expand(String),
     Decide {
         approval_id: i64,
         approve: bool,
@@ -118,7 +148,9 @@ impl AgentOp {
         match params {
             AgentParams::Undo { .. } => Self::Undo,
             AgentParams::Overview => Self::Overview,
-            AgentParams::SetPolicy { .. } => Self::SetPolicy,
+            AgentParams::SetPolicy { .. } | AgentParams::SetAssistantPolicy { .. } => {
+                Self::SetPolicy
+            }
             AgentParams::Decide { approve, .. } => Self::Decide { approve: *approve },
         }
     }

@@ -50,7 +50,7 @@ pub(crate) async fn device(boot: &Arc<BootSharedState>) -> Result<Value, Service
     use sha2::{Digest, Sha256};
     let key = boot.encryption_key().ok_or_else(|| ServiceError::Internal("Device unavailable".into()))?;
     boot.write_db_state()?.with_write(move |conn| {
-        let name = "courly.device.v1";
+        let name = "courly.device.mailboxes.v2";
         let bearer = if let Some(raw) = db::db::queries::get_setting(&conn.as_read(),name)? {
             common::crypto::decrypt_value(&key,&raw)?
         } else {

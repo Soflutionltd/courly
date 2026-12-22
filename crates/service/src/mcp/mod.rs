@@ -38,7 +38,7 @@ mod token;
 mod tools;
 pub(crate) mod undo;
 
-pub(crate) use approvals::{decide, overview, set_policy};
+pub(crate) use approvals::{PolicyChange, decide, overview, set_policy};
 pub use stdio_bridge::run_stdio_bridge;
 pub(crate) use tools::notify_mailbox_changed;
 
