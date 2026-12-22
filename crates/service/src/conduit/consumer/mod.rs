@@ -265,6 +265,9 @@ pub struct ChangeStreamConsumer {
     /// live scopes go back to their acknowledged cursors once the new
     /// receiver is subscribed.
     rewind_after_subscribe: bool,
+    health: Option<super::sync_health::Monitor>,
+    // IMAP acknowledges checkpoints only after threading and the final disk flush.
+    completed_imap_mail: HashSet<CursorScope>,
 }
 
 #[derive(Default)]
@@ -344,12 +347,20 @@ impl ChangeStreamConsumer {
             crash_before_drive_end_threading: false,
             mutation_signal: None,
             rewind_after_subscribe: false,
+            health: None,
+            completed_imap_mail: HashSet::new(),
         }
     }
 
     #[must_use]
     pub fn with_mutation_signal(mut self, signal: Arc<tokio::sync::Notify>) -> Self {
         self.mutation_signal = Some(signal);
+        self
+    }
+
+    #[must_use]
+    pub(super) fn with_health(mut self, health: super::sync_health::Monitor) -> Self {
+        self.health = Some(health);
         self
     }
 
@@ -500,9 +511,20 @@ impl ChangeStreamConsumer {
                     } else {
                         hook
                     };
+                    let mail_scope = self.health.as_ref().and_then(|_| {
+                        self.is_mail_scope(&event.scope)
+                            .then(|| event.scope.clone())
+                    });
                     if self
                         .handle_event(event, hook, &mut report, &mut pending)
-                        .await?
+                        .await
+                        .inspect_err(|_| {
+                            if let Some(health) = &self.health
+                                && let Some(scope) = &mail_scope
+                            {
+                                health.failed(&self.account_id.0, Some(scope));
+                            }
+                        })?
                     {
                         self.flush_drive_end(&pending, &mut report, false).await?;
                         return Ok(report);
@@ -695,6 +717,26 @@ impl ChangeStreamConsumer {
         report: &mut ConsumerDriveReport,
         pending: &mut PendingDeletions,
     ) -> Result<bool, Error> {
+        if let Some(health) = &self.health
+            && self.is_mail_scope(&event.scope)
+            && let SyncEvent::Terminated(error) = &*event.event
+        {
+            let id = &self.account_id.0;
+            self.completed_imap_mail.remove(&event.scope);
+            if terminates_account(&event.scope, error) {
+                health.failed(id, None);
+            } else if matches!(
+                error.kind(),
+                conduit_types::AccountErrorKind::NotFound(conduit_types::ResourceKind::Mailbox)
+            ) && matches!(
+                event.scope,
+                CursorScope::Folder(_) | CursorScope::FolderType { .. }
+            ) {
+                health.retain_folders(id, |scope| scope != &event.scope);
+            } else {
+                health.failed(id, Some(&event.scope));
+            }
+        }
         match &*event.event {
             SyncEvent::Batch(batch) => {
                 let attribution = self.resolve_attribution(&event.scope).await;
@@ -968,6 +1010,28 @@ impl ChangeStreamConsumer {
             SyncEvent::Progress(_) | SyncEvent::Warning(_) => {}
             _ => {}
         }
+        if let Some(health) = &self.health
+            && self.is_mail_scope(&event.scope)
+        {
+            let id = &self.account_id.0;
+            match &*event.event {
+                SyncEvent::Done(_) if self.provider == ConduitProviderKind::Imap => {
+                    self.completed_imap_mail.insert(event.scope.clone());
+                }
+                SyncEvent::Done(_) => health.complete(id, &event.scope),
+                SyncEvent::Batch(batch) => health.progress(
+                    id,
+                    &event.scope,
+                    matches!(batch.checkpoint, Some(Checkpoint::Backfill(_))),
+                ),
+                SyncEvent::Progress(progress)
+                    if progress.items_done > 0 || progress.bytes_in > 0 =>
+                {
+                    health.progress(id, &event.scope, true);
+                }
+                _ => {}
+            }
+        }
         Ok(false)
     }
 
@@ -1184,6 +1248,11 @@ impl ChangeStreamConsumer {
                 .await
                 .map_err(Error::Other)?;
             report.batches_acked = report.batches_acked.saturating_add(1);
+        }
+        if let Some(health) = &self.health {
+            for scope in self.completed_imap_mail.drain() {
+                health.complete(&self.account_id.0, &scope);
+            }
         }
         self.imap_threading.clear();
         self.imap_seen_by_scope.clear();

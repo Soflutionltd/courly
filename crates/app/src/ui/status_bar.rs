@@ -59,24 +59,16 @@ impl WarningKind {
         if error == "authz.mailbox-not-licensed" {
             return None;
         }
-        let lower = error.to_lowercase();
-        if !lower.starts_with("authz.")
-            && [
-                "401",
-                "unauthorized",
-                "token",
-                "auth",
-                "expired",
-                "invalid_grant",
-                "refresh",
-            ]
-            .iter()
-            .any(|term| lower.contains(term))
-        {
+        // A timeout refreshing a token or an authorization error does not
+        // establish that interactive sign-in is necessary.
+        if matches!(
+            error,
+            "auth.revoked" | "auth.reauthorization-required" | "invalid_grant"
+        ) {
             Some(Self::TokenExpiry)
         } else {
             Some(Self::ConnectionFailure {
-                message: error.to_owned(),
+                message: t!("main.sidebar.sync_interrupted").into_owned(),
             })
         }
     }
@@ -106,13 +98,17 @@ pub enum AccountIssue {
     /// The subscription behind the mailbox lapsed.
     SubscriptionLapsed,
     MailboxRefused,
+    SyncInterrupted,
+    FolderInterrupted,
     /// The server refuses the saved sign-in.
     NeedsReauth,
     /// The sync engine parked the account.
     Paused,
     /// The domain name of the address expires within the warning period,
     /// or has: its addresses stop working once it has.
-    DomainExpiring { days_left: i64 },
+    DomainExpiring {
+        days_left: i64,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -356,6 +352,9 @@ pub struct StatusBar {
     lapsed: BTreeMap<String, String>,
     /// Account ID to dismissal state. Closing the alert keeps its sidebar mark.
     refused: BTreeMap<String, bool>,
+    delivery: BTreeMap<String, AccountIssue>,
+    dismissed: HashMap<String, AccountIssue>,
+    first_failure: HashMap<String, std::time::Instant>,
     /// Domains of the accounts that expire soon, with the days left.
     expiring_domains: BTreeMap<String, i64>,
     sync_progress: HashMap<String, SyncAccountProgress>,
@@ -384,6 +383,9 @@ impl StatusBar {
             warnings: BTreeMap::new(),
             lapsed: BTreeMap::new(),
             refused: BTreeMap::new(),
+            delivery: BTreeMap::new(),
+            dismissed: HashMap::new(),
+            first_failure: HashMap::new(),
             expiring_domains: BTreeMap::new(),
             sync_progress: HashMap::new(),
             confirmation: None,
@@ -509,42 +511,85 @@ impl StatusBar {
         self.sync_generations.get(account_id).copied().unwrap_or(0)
     }
 
-    /// Set a warning for an account. Replaces any existing warning.
     pub fn set_warning(&mut self, warning: AccountWarning) {
-        if matches!(warning.kind, WarningKind::Paused)
-            && self.refused.contains_key(&warning.account_id)
-        {
+        let id = &warning.account_id;
+        if matches!(warning.kind, WarningKind::ConnectionFailure { .. }) {
+            // Covers failures before a provider run could start, including IPC.
+            let since = self
+                .first_failure
+                .entry(id.clone())
+                .or_insert_with(std::time::Instant::now);
+            if since.elapsed() < std::time::Duration::from_secs(90)
+                || self.warnings.contains_key(id)
+            {
+                return;
+            }
+        }
+        if self.refused.contains_key(id) {
             return;
         }
-        self.warnings.insert(warning.account_id.clone(), warning);
+        self.warnings.insert(id.clone(), warning);
     }
 
-    /// Clear the warning for an account.
+    /// A completed run can be an idle pass or have failed folders.
+    /// Only confirmed delivery may clear a standing pause or sign-in alert.
+    pub fn finish_run(&mut self, account_id: &str) {
+        self.first_failure.remove(account_id);
+        if self
+            .warnings
+            .get(account_id)
+            .is_some_and(|warning| matches!(warning.kind, WarningKind::ConnectionFailure { .. }))
+        {
+            self.clear_warning(account_id);
+        }
+    }
+
     pub fn clear_warning(&mut self, account_id: &str) {
         self.warnings.remove(account_id);
+        self.first_failure.remove(account_id);
+        if !self.delivery.contains_key(account_id) {
+            self.dismissed.remove(account_id);
+        }
     }
 
-    /// The accounts in a standing state that needs the user, for their mark
-    /// in the folder column. A lapsed subscription comes first: it is the
-    /// one that can cost the mailbox.
-    pub fn account_issues(&self) -> std::collections::HashMap<String, AccountIssue> {
-        let standing = self.warnings.values().filter_map(|warning| {
-            let issue = match warning.kind {
-                WarningKind::TokenExpiry => AccountIssue::NeedsReauth,
-                WarningKind::Paused => AccountIssue::Paused,
-                WarningKind::ConnectionFailure { .. } => return None,
-            };
-            Some((warning.account_id.clone(), issue))
-        });
-        let lapsed = self
-            .lapsed
+    pub fn set_mail_health(&mut self, id: &str, state: service_api::MailSyncState) {
+        use service_api::MailSyncState;
+        let issue = match state {
+            MailSyncState::Healthy => {
+                self.delivery.remove(id);
+                self.clear_warning(id);
+                return;
+            }
+            MailSyncState::Interrupted => AccountIssue::SyncInterrupted,
+            MailSyncState::FolderInterrupted => AccountIssue::FolderInterrupted,
+        };
+        self.delivery.insert(id.to_owned(), issue);
+    }
+
+    fn delivery_issue(&self, id: &str) -> Option<AccountIssue> {
+        if self.refused.contains_key(id) {
+            return Some(AccountIssue::MailboxRefused);
+        }
+        match self.warnings.get(id).map(|warning| &warning.kind) {
+            Some(WarningKind::TokenExpiry) => Some(AccountIssue::NeedsReauth),
+            Some(WarningKind::Paused) => Some(AccountIssue::Paused),
+            Some(WarningKind::ConnectionFailure { .. }) => Some(AccountIssue::SyncInterrupted),
+            None => self.delivery.get(id).copied(),
+        }
+    }
+
+    pub fn account_issues(&self) -> HashMap<String, AccountIssue> {
+        self.lapsed
             .keys()
-            .map(|account_id| (account_id.clone(), AccountIssue::SubscriptionLapsed));
-        let blocked = self
-            .refused
-            .keys()
-            .map(|id| (id.clone(), AccountIssue::MailboxRefused));
-        standing.chain(lapsed).chain(blocked).collect()
+            .map(|id| (id.clone(), AccountIssue::SubscriptionLapsed))
+            .chain(
+                self.warnings
+                    .keys()
+                    .chain(self.delivery.keys())
+                    .chain(self.refused.keys())
+                    .filter_map(|id| self.delivery_issue(id).map(|issue| (id.clone(), issue))),
+            )
+            .collect()
     }
 
     /// Replace the domains that expire soon, with the days left for each.
@@ -587,6 +632,10 @@ impl StatusBar {
                 .any(|a| a.id == id && a.is_active && !a.is_deleting)
         };
         self.refused.retain(|id, _| active(id));
+        self.delivery.retain(|id, _| active(id));
+        self.dismissed.retain(|id, _| active(id));
+        self.warnings.retain(|id, _| active(id));
+        self.first_failure.retain(|id, _| active(id));
         self.lapsed.retain(|id, _| active(id));
     }
 
@@ -595,19 +644,25 @@ impl StatusBar {
         &self,
         accounts: &[crate::db::Account],
     ) -> Option<Element<'static, StatusBarMessage>> {
-        if self.has_pending_send() || self.refused.is_empty() {
+        if self.has_pending_send() {
             return None;
         }
-        let account = accounts
+        accounts
             .iter()
-            .find(|a| a.is_active && !a.is_deleting && self.refused.get(&a.id) == Some(&false))?;
-        let label = account
-            .account_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .unwrap_or(&account.email);
-        Some(build_mailbox_alert(account.id.clone(), label))
+            .filter(|account| account.is_active && !account.is_deleting)
+            .find_map(|account| {
+                let id = &account.id;
+                let issue = self.delivery_issue(id)?;
+                if self.refused.get(id) == Some(&true) || self.dismissed.get(id) == Some(&issue) {
+                    return None;
+                }
+                let label = account
+                    .account_name
+                    .as_deref()
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or(&account.email);
+                Some(build_mailbox_alert(id.clone(), label, issue))
+            })
     }
 
     /// Show a transient confirmation message (~3s).
@@ -925,6 +980,8 @@ impl Component for StatusBar {
             StatusBarMessage::DismissMailboxAlert(id) => {
                 if let Some(dismissed) = self.refused.get_mut(&id) {
                     *dismissed = true;
+                } else if let Some(issue) = self.delivery_issue(&id) {
+                    self.dismissed.insert(id, issue);
                 }
                 (iced::Task::none(), None)
             }
@@ -978,8 +1035,19 @@ impl Component for StatusBar {
 
 // ── View helpers ────────────────────────────────────────
 
-fn build_mailbox_alert(id: String, label: &str) -> Element<'static, StatusBarMessage> {
-    let message = t!("main.status.mailbox_refused", account = label).into_owned();
+fn build_mailbox_alert(
+    id: String,
+    label: &str,
+    issue: AccountIssue,
+) -> Element<'static, StatusBarMessage> {
+    let message = match issue {
+        AccountIssue::MailboxRefused => t!("main.status.mailbox_refused", account = label),
+        AccountIssue::NeedsReauth => t!("main.status.sync_sign_in", account = label),
+        AccountIssue::Paused => t!("main.status.sync_paused", account = label),
+        AccountIssue::FolderInterrupted => t!("main.status.folder_interrupted", account = label),
+        _ => t!("main.status.sync_interrupted", account = label),
+    }
+    .into_owned();
     let content = row![
         icon::alert_triangle().size(ICON_XL).style(text::danger),
         text(message).size(TEXT_MD).width(Length::Fill),
@@ -1081,6 +1149,84 @@ fn resolve_rebuild_progress(rebuild: &RebuildProgressState) -> ResolvedContent {
 mod mailbox_alert_tests {
     use super::*;
     use service_api::SubscriptionStateNotification;
+
+    fn account(id: &str, provider: &str) -> crate::db::Account {
+        crate::db::Account {
+            id: id.into(),
+            email: format!("{id}@example.org"),
+            display_name: None,
+            provider: provider.into(),
+            account_name: None,
+            account_color: None,
+            last_sync_at: None,
+            token_expires_at: None,
+            is_active: true,
+            sort_order: 0,
+            is_deleting: false,
+        }
+    }
+
+    #[test]
+    fn all_providers_keep_the_mark_after_dismissal_and_rearm_on_recovery() {
+        use service_api::MailSyncState;
+        for provider in ["imap", "graph", "gmail_api", "jmap"] {
+            let accounts = [account("one", provider), account("two", provider)];
+            let mut bar = StatusBar::new();
+            bar.set_mail_health("one", MailSyncState::FolderInterrupted);
+            assert!(bar.mailbox_alert(&accounts).is_some());
+            let _ = bar.update(StatusBarMessage::DismissMailboxAlert("one".into()));
+            bar.finish_run("one");
+            assert!(bar.mailbox_alert(&accounts).is_none());
+            assert_eq!(bar.account_issues()["one"], AccountIssue::FolderInterrupted);
+            bar.set_mail_health("two", MailSyncState::Interrupted);
+            assert!(bar.mailbox_alert(&accounts).is_some());
+            bar.set_mail_health("one", MailSyncState::Healthy);
+            assert_eq!(bar.account_issues().len(), 1);
+            bar.set_mail_health("two", MailSyncState::Healthy);
+            assert!(bar.account_issues().is_empty());
+            bar.set_mail_health("one", MailSyncState::FolderInterrupted);
+            assert!(bar.mailbox_alert(&accounts).is_some());
+        }
+    }
+
+    #[test]
+    fn temporary_errors_are_not_a_sign_in_prompt_or_an_outage() {
+        let mut bar = StatusBar::new();
+        for error in [
+            "auth.refresh-transient",
+            "transport.timeout",
+            "auth.expired",
+        ] {
+            let kind = WarningKind::from_sync_failure(error).expect("temporary failure");
+            assert!(matches!(kind, WarningKind::ConnectionFailure { .. }));
+            bar.set_warning(AccountWarning {
+                account_id: "one".into(),
+                email: "one@example.org".into(),
+                kind,
+            });
+        }
+        assert!(bar.account_issues().is_empty());
+        bar.finish_run("one");
+        assert!(bar.first_failure.is_empty());
+    }
+
+    #[test]
+    fn pauses_and_refusals_do_not_disappear_on_idle_or_unrelated_success() {
+        let mut bar = StatusBar::new();
+        let mut accounts = [account("one", "imap")];
+        bar.set_warning(AccountWarning {
+            account_id: "one".into(),
+            email: "one@example.org".into(),
+            kind: WarningKind::Paused,
+        });
+        bar.finish_run("one");
+        assert_eq!(bar.account_issues()["one"], AccountIssue::Paused);
+        assert!(bar.mailbox_alert(&accounts).is_some());
+        accounts[0].is_active = false;
+        assert!(bar.mailbox_alert(&accounts).is_none());
+        bar.retain_mailboxes(&accounts);
+        assert!(bar.account_issues().is_empty());
+    }
 
     fn notice(id: &str, state: &str) -> SubscriptionStateNotification {
         SubscriptionStateNotification {

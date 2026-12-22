@@ -72,6 +72,8 @@ struct ResidentEngineInner {
     ingress: Arc<PushIngress>,
     notification_tx: NotificationSender,
     service_generation: u32,
+    health: super::sync_health::Monitor,
+    health_started: AtomicBool,
     slots: Mutex<HashMap<String, Arc<ResidentSlot>>>,
     attach_guards: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     shutting_down: AtomicBool,
@@ -188,6 +190,8 @@ impl ResidentEngine {
                 ingress,
                 notification_tx,
                 service_generation,
+                health: super::sync_health::Monitor::default(),
+                health_started: AtomicBool::new(false),
                 slots: Mutex::new(HashMap::new()),
                 attach_guards: Mutex::new(HashMap::new()),
                 shutting_down: AtomicBool::new(false),
@@ -217,6 +221,9 @@ impl ResidentEngine {
 
     pub async fn start_ingress(&self) {
         self.inner.ingress.spawn().await;
+        if !self.inner.health_started.swap(true, Ordering::Relaxed) {
+            tokio::spawn(monitor_delivery(Arc::downgrade(&self.inner)));
+        }
     }
 
     /// Harness-only synchronous counterpart to the resident auxiliary timer.
@@ -284,7 +291,7 @@ impl ResidentEngine {
             }
         };
         if refresh_imap_containers {
-            self.detach_account(account_id).await?;
+            self.detach_slot(account_id).await?;
         }
         self.attach_account(account_id).await?;
         let slot = {
@@ -294,6 +301,7 @@ impl ResidentEngine {
                 .cloned()
                 .ok_or_else(|| format!("resident slot missing after attach for {account_id}"))?
         };
+        self.inner.health.start(account_id);
         let target = slot
             .run_seq
             .fetch_add(1, Ordering::SeqCst)
@@ -319,7 +327,10 @@ impl ResidentEngine {
                         return Err("resident terminal channel closed".to_string());
                     }
                 }
-                () = cancellation_token.cancelled() => return Err("sync cancelled".to_string()),
+                () = cancellation_token.cancelled() => {
+                    self.inner.health.cancel(account_id);
+                    return Err("sync cancelled".to_string());
+                },
             }
         }
     }
@@ -341,6 +352,15 @@ impl ResidentEngine {
             return Ok(());
         }
 
+        self.inner.health.start(account_id);
+        let outcome = self.attach_new_slot(account_id).await;
+        if outcome.is_err() && !self.is_shutting_down() {
+            self.inner.health.failed(account_id, None);
+        }
+        outcome
+    }
+
+    async fn attach_new_slot(&self, account_id: &str) -> Result<(), String> {
         let provider = self.provider_for_account(account_id).await?;
         let factory = build_account_factory(
             &self.inner.read_db,
@@ -682,6 +702,13 @@ impl ResidentEngine {
     }
 
     pub async fn detach_account(&self, account_id: &str) -> Result<(), String> {
+        self.detach_slot(account_id).await?;
+        self.inner.health.remove(account_id);
+        Ok(())
+    }
+
+    // Rediscovering IMAP namespaces must not forget a failed folder.
+    async fn detach_slot(&self, account_id: &str) -> Result<(), String> {
         let attach_guard = {
             let guards = self.inner.attach_guards.lock().await;
             guards.get(account_id).cloned()
@@ -857,12 +884,16 @@ impl ResidentEngine {
         account_id: &str,
         _provider: ConduitProviderKind,
     ) -> Result<ContainerIndex, String> {
-        containers::sync_containers(
+        let containers = containers::sync_containers(
             &self.inner.engine.engine(),
             account_id,
             &self.inner.write_db,
         )
-        .await
+        .await?;
+        self.inner.health.retain_folders(account_id, |scope| {
+            containers.attribution_for_scope(scope).is_some()
+        });
+        Ok(containers)
     }
 
     async fn register_routing_keys(
@@ -998,6 +1029,55 @@ fn push_subscribe_scopes(
     }
 }
 
+// Only re-check an outstanding attempt. No additional polling of healthy mailboxes.
+async fn monitor_delivery(engine: std::sync::Weak<ResidentEngineInner>) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let Some(inner) = engine.upgrade() else {
+            return;
+        };
+        if inner.shutting_down.load(Ordering::SeqCst) {
+            return;
+        }
+        let mut retries = Vec::new();
+        let updates = inner.health.check(
+            inner.service_generation,
+            |id| {
+                inner
+                    .engine
+                    .engine()
+                    .account_throttle_wait(&AccountId(id.to_owned()))
+                    .is_some()
+            },
+            |id, scope| {
+                retries.push((id.to_owned(), scope));
+            },
+        );
+        for (id, scope) in retries {
+            let account = AccountId(id);
+            inner.engine.engine().invalidation_sink().push(
+                account,
+                WatchEvent::Invalidated {
+                    hint: InvalidationHint {
+                        source: PushSource::Coalesced,
+                        payload: scope
+                            .map_or(HintPayload::Unknown, HintPayload::SpecificCursorScope),
+                    },
+                },
+            );
+        }
+        for state in updates {
+            if let Err(error) = inner
+                .notification_tx
+                .send(Notification::MailSyncHealth(state))
+                .await
+            {
+                log::debug!("mail health notification failed: {error}");
+            }
+        }
+    }
+}
+
 async fn resident_control_loop(
     inner: Arc<ResidentEngineInner>,
     slot: Arc<ResidentSlot>,
@@ -1107,6 +1187,7 @@ async fn emit_account_paused(
     account_id: &str,
     reason: SyncPauseReason,
 ) {
+    inner.health.pause(account_id);
     let notif = Notification::AccountPaused(AccountPausedNotification {
         account_id: account_id.to_string(),
         reason,
@@ -1135,6 +1216,7 @@ async fn resident_consumer_loop(
             slot.provider,
             inner.stores.clone(),
         )
+        .with_health(inner.health.clone())
         .with_containers(containers.clone())
         .with_checkpoint_store(inner.engine.checkpoints())
         .with_hooks(crate::handlers::test_helpers::conduit_hooks())
@@ -1255,6 +1337,7 @@ async fn resident_consumer_loop(
                 if slot.cancel.is_cancelled() {
                     return;
                 }
+                inner.health.failed(&account_id, None);
                 log::warn!("resident consumer for {account_id} failed: {error:?}");
                 perform_redrive_backoff(&slot, &account_id).await;
             }
@@ -1518,8 +1601,20 @@ async fn hot_poll_loop(
         }
         backoff.calm();
         if !per_folder {
+            inner.health.start(&account.0);
             invalidate_account(&inner, &account, account_mail_scope(slot.provider));
             continue;
+        }
+        // Graph can stall before its first inbox page while other folders
+        // continue to report success. The inbox has a dedicated mail cursor.
+        if let Some(native) = &inbox {
+            inner.health.start_folder(
+                &account.0,
+                CursorScope::FolderType {
+                    folder: FolderId(native.clone()),
+                    ty: ObjectType::Email,
+                },
+            );
         }
         tick = tick.wrapping_add(1);
         let focused = slot

@@ -1362,7 +1362,7 @@ impl ReadyApp {
                 log::info!("Sync complete: account={account_id}");
                 self.status_bar.report_sync_complete(&account_id);
                 // Clear connection failure warnings on successful sync.
-                self.status_bar.clear_warning(&account_id);
+                self.status_bar.finish_run(&account_id);
             }
             SyncEvent::Error { account_id, error } => {
                 log::warn!("Sync error: account={account_id} error={error}");
@@ -1370,7 +1370,9 @@ impl ReadyApp {
                 self.status_bar.set_warning(AccountWarning {
                     account_id,
                     email,
-                    kind: WarningKind::ConnectionFailure { message: error },
+                    kind: WarningKind::ConnectionFailure {
+                        message: rust_i18n::t!("main.sidebar.sync_interrupted").into_owned(),
+                    },
                 });
             }
         }

@@ -10,8 +10,8 @@ use crate::extract::{
 };
 use crate::push::PushEvent;
 use crate::sync::{
-    AccountPausedNotification, IndexCommitted, MailboxChanged, SubscriptionStateNotification,
-    SyncCompleted,
+    AccountPausedNotification, IndexCommitted, MailSyncHealth, MailboxChanged,
+    SubscriptionStateNotification, SyncCompleted,
 };
 use serde::{Deserialize, Serialize};
 
@@ -154,6 +154,9 @@ pub enum Notification {
     /// remain parked until the UI or a re-auth flow clears it.
     #[serde(rename = "sync.account_paused")]
     AccountPaused(AccountPausedNotification),
+    /// A confirmed change in mail delivery health, including recovery.
+    #[serde(rename = "sync.mail_health")]
+    MailSyncHealth(MailSyncHealth),
     /// The subscription behind an account's mailbox lapsed, or is back in
     /// order. `MustDeliver`: it sets and clears a standing warning, and a
     /// dropped one would leave the wrong state on screen for an hour.
@@ -273,6 +276,7 @@ impl Notification {
             },
             Self::SyncCompleted(_) => NotificationClass::MustDeliver,
             Self::AccountPaused(_) => NotificationClass::MustDeliver,
+            Self::MailSyncHealth(_) => NotificationClass::MustDeliver,
             Self::SubscriptionState(_) => NotificationClass::MustDeliver,
             Self::MailboxChanged(changed) => NotificationClass::Coalesce {
                 key: CoalesceKey::MailboxChanged(changed.account_id.clone()),
@@ -323,6 +327,7 @@ impl Notification {
             Self::SyncProgress(_) => "sync.progress",
             Self::SyncCompleted(_) => "sync.completed",
             Self::AccountPaused(_) => "sync.account_paused",
+            Self::MailSyncHealth(_) => "sync.mail_health",
             Self::SubscriptionState(_) => "account.subscription_state",
             Self::MailboxChanged(_) => "sync.mailbox_changed",
             Self::IndexCommitted(_) => "index.committed",
@@ -380,6 +385,7 @@ impl Notification {
             Self::SyncProgress(progress) => Some(progress.generation()),
             Self::SyncCompleted(completed) => Some(completed.generation()),
             Self::AccountPaused(paused) => Some(paused.generation()),
+            Self::MailSyncHealth(health) => Some(health.generation()),
             Self::SubscriptionState(state) => Some(state.generation()),
             Self::MailboxChanged(changed) => Some(changed.generation()),
             Self::IndexCommitted(committed) => Some(committed.generation()),
@@ -419,6 +425,7 @@ impl Notification {
             Self::SyncProgress(progress) => progress.set_generation(generation),
             Self::SyncCompleted(completed) => completed.set_generation(generation),
             Self::AccountPaused(paused) => paused.set_generation(generation),
+            Self::MailSyncHealth(health) => health.set_generation(generation),
             Self::SubscriptionState(state) => state.set_generation(generation),
             Self::MailboxChanged(changed) => changed.set_generation(generation),
             Self::IndexCommitted(committed) => committed.set_generation(generation),
@@ -484,6 +491,21 @@ mod tests {
             NotificationClass::Coalesce { key } => assert_eq!(key, CoalesceKey::test("test.echo")),
             other => panic!("expected Coalesce, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn delivery_state_reaches_the_correct_service_generation() {
+        let line = r#"{"jsonrpc":"2.0","method":"sync.mail_health","params":{"account_id":"acc-1","state":"folder_interrupted","service_generation":7}}"#;
+        let ParsedServiceMessage::Notification(mut notice) =
+            parse_service_message(line).expect("parse")
+        else {
+            panic!("expected notification")
+        };
+        assert_eq!(notice.method_name(), "sync.mail_health");
+        assert!(matches!(notice.class(), NotificationClass::MustDeliver));
+        assert_eq!(notice.service_generation(), Some(7));
+        notice.set_service_generation(9);
+        assert_eq!(notice.service_generation(), Some(9));
     }
 
     #[test]

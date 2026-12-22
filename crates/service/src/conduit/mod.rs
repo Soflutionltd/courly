@@ -22,6 +22,7 @@ pub mod server_filters;
 pub mod server_search;
 pub mod settings;
 pub(crate) mod subscription_watch;
+mod sync_health;
 pub mod token_source;
 
 pub use checkpoint_store::SqliteCheckpointStore;

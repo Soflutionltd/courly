@@ -1,5 +1,9 @@
 # Courly release notes
 
+## 0.2.32 (2026-12-22)
+
+- Show persistent mailbox and folder sync problems across providers in the existing account indicator and dismissible alert. Verify recovery per account and folder, without treating quiet inboxes or canceled checks as failures.
+
 ## 0.2.31 (2026-12-22)
 
 - Restore button padding and prevent background colors from spilling into the margins of HTML messages. Keep table rows visible in narrow reading panes.

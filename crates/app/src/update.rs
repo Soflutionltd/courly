@@ -378,6 +378,20 @@ impl ReadyApp {
             // resolve back to Healthy on the next successful BootReady.
             Message::ServiceHealthChanged(health) => {
                 log::info!("service health: {health:?}");
+                if matches!(
+                    health,
+                    crate::service_client::ServiceHealth::PersistentlyFailing { .. }
+                ) {
+                    for account in &self.sidebar.accounts {
+                        if account.is_active && !account.is_deleting {
+                            self.status_bar.set_mail_health(
+                                &account.id,
+                                service_api::MailSyncState::Interrupted,
+                            );
+                        }
+                    }
+                    self.refresh_account_marks();
+                }
                 self.service_health = health;
                 Task::none()
             }
@@ -480,6 +494,12 @@ impl ReadyApp {
                             email,
                             kind,
                         });
+                        self.refresh_account_marks();
+                        Task::none()
+                    }
+                    service_api::Notification::MailSyncHealth(health) => {
+                        self.status_bar
+                            .set_mail_health(&health.account_id, health.state);
                         self.refresh_account_marks();
                         Task::none()
                     }
@@ -901,8 +921,7 @@ impl ReadyApp {
                         }
                     }
                     Ok(()) => {
-                        // Sync succeeded - clear any previous warning for this account
-                        self.status_bar.clear_warning(&account_id);
+                        self.status_bar.finish_run(&account_id);
                     }
                 }
                 self.refresh_account_marks();

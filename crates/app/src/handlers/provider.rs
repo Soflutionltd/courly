@@ -33,13 +33,16 @@ impl ReadyApp {
         Task::perform(
             async move {
                 match client.start_sync(account_id).await {
-                    Ok(service_api::SyncResult::Completed)
-                    | Ok(service_api::SyncResult::Cancelled) => Ok(()),
-                    Ok(service_api::SyncResult::Failed(e)) => Err(e),
-                    Err(e) => Err(e.to_string()),
+                    Ok(service_api::SyncResult::Completed) => Some(Ok(())),
+                    Ok(service_api::SyncResult::Cancelled) => None,
+                    Ok(service_api::SyncResult::Failed(e)) => Some(Err(e)),
+                    Err(e) => Some(Err(e.to_string())),
                 }
             },
-            move |result| Message::SyncComplete(aid_for_msg.clone(), result),
+            move |outcome| match outcome {
+                Some(outcome) => Message::SyncComplete(aid_for_msg.clone(), outcome),
+                None => Message::Noop,
+            },
         )
     }
 
@@ -49,7 +52,7 @@ impl ReadyApp {
             .sidebar
             .accounts
             .iter()
-            .filter(|a| !a.is_deleting)
+            .filter(|a| a.is_active && !a.is_deleting)
             .map(|a| a.id.clone())
             .collect();
         let tasks: Vec<Task<Message>> = account_ids

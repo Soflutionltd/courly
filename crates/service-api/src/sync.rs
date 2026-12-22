@@ -231,6 +231,31 @@ impl WithGeneration for AccountPausedNotification {
     }
 }
 
+/// Only the local delivery status crosses IPC, never folder names or provider errors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MailSyncState {
+    Healthy,
+    Interrupted,
+    FolderInterrupted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailSyncHealth {
+    pub account_id: String,
+    pub state: MailSyncState,
+    pub service_generation: u32,
+}
+
+impl WithGeneration for MailSyncHealth {
+    fn generation(&self) -> u32 {
+        self.service_generation
+    }
+    fn set_generation(&mut self, generation: u32) {
+        self.service_generation = generation;
+    }
+}
+
 /// Emitted on a subscription warning, loss of mailbox access or recovery.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubscriptionStateNotification {

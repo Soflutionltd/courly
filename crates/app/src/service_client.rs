@@ -4457,6 +4457,11 @@ mod tests {
             reason: SyncPauseReason::NeedsAttention,
             service_generation: 0,
         }));
+        catalog.push(Notification::MailSyncHealth(service_api::MailSyncHealth {
+            account_id: "acc-1".into(),
+            state: service_api::MailSyncState::FolderInterrupted,
+            service_generation: 0,
+        }));
         catalog.push(Notification::MailboxChanged(service_api::MailboxChanged {
             account_id: "acc-1".into(),
             service_generation: 0,
