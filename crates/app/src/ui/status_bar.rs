@@ -52,6 +52,36 @@ pub enum WarningKind {
     Paused,
 }
 
+impl WarningKind {
+    pub fn from_sync_failure(error: &str) -> Option<Self> {
+        // The mailbox watch owns this alert. A licence refusal does not
+        // invalidate credentials and signing in again cannot fix it.
+        if error == "authz.mailbox-not-licensed" {
+            return None;
+        }
+        let lower = error.to_lowercase();
+        if !lower.starts_with("authz.")
+            && [
+                "401",
+                "unauthorized",
+                "token",
+                "auth",
+                "expired",
+                "invalid_grant",
+                "refresh",
+            ]
+            .iter()
+            .any(|term| lower.contains(term))
+        {
+            Some(Self::TokenExpiry)
+        } else {
+            Some(Self::ConnectionFailure {
+                message: error.to_owned(),
+            })
+        }
+    }
+}
+
 /// A domain and when it expires, as one item of a list: "monapp.com in 12
 /// days", "monapp.com today", "monapp.com has expired".
 pub fn domain_expiry_label(domain: &str, days_left: i64) -> String {
@@ -1059,6 +1089,19 @@ mod mailbox_alert_tests {
             at_risk: state != "Enabled",
             service_generation: 1,
         }
+    }
+
+    #[test]
+    fn a_mailbox_refusal_is_not_an_expired_sign_in() {
+        assert!(WarningKind::from_sync_failure("authz.mailbox-not-licensed").is_none());
+        assert!(matches!(
+            WarningKind::from_sync_failure("authz.permission-denied"),
+            Some(WarningKind::ConnectionFailure { .. })
+        ));
+        assert!(matches!(
+            WarningKind::from_sync_failure("auth.revoked"),
+            Some(WarningKind::TokenExpiry)
+        ));
     }
 
     #[test]

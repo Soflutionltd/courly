@@ -892,28 +892,11 @@ impl ReadyApp {
                 match result {
                     Err(ref e) => {
                         log::error!("Sync failed for {account_id}: {e}");
-                        let lower = e.to_lowercase();
-                        let is_auth_error = lower.contains("401")
-                            || lower.contains("unauthorized")
-                            || lower.contains("token")
-                            || lower.contains("auth")
-                            || lower.contains("expired")
-                            || lower.contains("invalid_grant")
-                            || lower.contains("refresh");
-                        let email = self.email_for_account(&account_id);
-                        if is_auth_error {
+                        if let Some(kind) = ui::status_bar::WarningKind::from_sync_failure(e) {
                             self.status_bar.set_warning(ui::status_bar::AccountWarning {
                                 account_id: account_id.clone(),
-                                email,
-                                kind: ui::status_bar::WarningKind::TokenExpiry,
-                            });
-                        } else {
-                            self.status_bar.set_warning(ui::status_bar::AccountWarning {
-                                account_id: account_id.clone(),
-                                email,
-                                kind: ui::status_bar::WarningKind::ConnectionFailure {
-                                    message: e.clone(),
-                                },
+                                email: self.email_for_account(&account_id),
+                                kind,
                             });
                         }
                     }
