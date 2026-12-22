@@ -123,6 +123,9 @@ pub(super) fn sole_scope_section(sidebar: &Sidebar) -> Element<'_, SidebarMessag
         sidebar.folders_expanded,
         label,
         sidebar.text_size,
+        account
+            .and_then(|account| sidebar.account_issues.get(&account.id))
+            .copied(),
         SidebarMessage::ToggleFolders,
     );
     let mut section = column![header].spacing(SPACE_XXS);
@@ -140,9 +143,10 @@ fn top_title_row<'a>(
     expanded: bool,
     label: impl text::IntoFragment<'a>,
     text_size: SidebarTextSize,
+    issue: Option<crate::ui::status_bar::AccountIssue>,
     on_toggle: SidebarMessage,
 ) -> Element<'a, SidebarMessage> {
-    button(title_row(expanded, label, text_size))
+    button(title_row(expanded, label, text_size, issue))
         .on_press(on_toggle)
         .padding(PAD_SIDEBAR_SECTION_TITLE)
         .style(theme::ButtonClass::Ghost.style())
@@ -268,6 +272,7 @@ fn title_row<'a>(
     expanded: bool,
     label: impl text::IntoFragment<'a>,
     text_size: SidebarTextSize,
+    issue: Option<crate::ui::status_bar::AccountIssue>,
 ) -> Element<'a, SidebarMessage> {
     row![
         text(label)
@@ -277,6 +282,7 @@ fn title_row<'a>(
             .width(Length::Fill)
             .wrapping(text::Wrapping::None)
             .ellipsis(text::Ellipsis::End),
+        issue.map(issue_mark),
         section_chevron(expanded).style(theme::TextClass::Tertiary.style())
     ]
     .align_y(Alignment::Center)
