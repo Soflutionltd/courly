@@ -753,6 +753,19 @@ impl HtmlBodyState {
         true
     }
 
+    /// A locally restored fold may have deferred pictures allowed by the
+    /// reader. Fetch only after a card actually opens.
+    pub(crate) fn has_deferred_pictures(&self) -> bool {
+        self.allow_remote
+            && !self.failed
+            && self.in_flight.is_none()
+            && self.displayed.is_some_and(|inputs| !inputs.allow_remote)
+            && self
+                .rendered
+                .as_ref()
+                .is_some_and(|body| body.blocked_remote > 0)
+    }
+
     /// Mark a render as started and return its inputs.
     pub fn start(&mut self) -> Option<RenderInputs> {
         let width = self.desired_width?;

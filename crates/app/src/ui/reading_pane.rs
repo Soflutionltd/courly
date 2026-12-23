@@ -387,6 +387,8 @@ pub struct ReadingPane {
     pub thread_messages: Vec<ThreadMessage>,
     fold_motion: super::motion::Motion<(String, Option<usize>)>,
     folded_messages: std::collections::HashSet<String>,
+    // An empty entry remembers an explicitly folded card: restore its
+    // history even after a new reply moves it down the conversation.
     open_quotes: std::collections::HashMap<String, std::collections::HashSet<usize>>,
     pub thread_attachments: Vec<ThreadAttachment>,
     /// The attachments of messages quoted at the end of the conversation's
@@ -862,7 +864,20 @@ impl ReadingPane {
     /// Start a background render of the HTML body at `index` when `start`
     /// is set and the body has a known width.
     fn start_html_render(&mut self, index: usize, start: bool) -> Task<ReadingPaneMessage> {
-        if !start {
+        let folded = self.thread_messages.get(index).is_some_and(|msg| {
+            self.folded_messages.contains(&msg.id)
+                && self
+                    .open_quotes
+                    .get(&msg.id)
+                    .is_none_or(std::collections::HashSet::is_empty)
+        });
+        if !start
+            && (folded
+                || !self
+                    .html_bodies
+                    .get(index)
+                    .is_some_and(mail_body::HtmlBodyState::has_deferred_pictures))
+        {
             return Task::none();
         }
         let Some(html) = self.thread_messages.get(index).and_then(|msg| {
@@ -880,9 +895,14 @@ impl ReadingPane {
             return Task::none();
         };
         let nothing_shown = state.awaits_first_render();
-        let Some(inputs) = state.start() else {
+        let Some(mut inputs) = state.start() else {
             return Task::none();
         };
+        // Measuring a saved fold to recover its history must not fetch
+        // remote images while every card is closed.
+        if folded {
+            inputs.allow_remote = false;
+        }
         let inline_images = self.inline_image_bytes.clone();
         // A render waits for every remote image, up to ten seconds when a
         // host is slow, and the mail stayed blank meanwhile. With nothing
@@ -1561,6 +1581,7 @@ impl ReadingPane {
                     self.folded_messages.remove(&message.id);
                 }
                 Some(false) => {
+                    self.open_quotes.entry(message.id.clone()).or_default();
                     self.folded_messages.insert(message.id.clone());
                 }
                 None => {}
@@ -2103,8 +2124,14 @@ impl Component for ReadingPane {
                 if !open.remove(&position) {
                     open.insert(position);
                 }
+                let opening = open.contains(&position);
                 self.fold_motion
-                    .start((id, Some(position)), open.contains(&position));
+                    .start((id.clone(), Some(position)), opening);
+                if opening
+                    && let Some(index) = self.thread_messages.iter().position(|msg| msg.id == id)
+                {
+                    return (self.start_html_render(index, false), None);
+                }
                 (Task::none(), None)
             }
             ReadingPaneMessage::ToggleMessage(id) => {
@@ -2119,6 +2146,7 @@ impl Component for ReadingPane {
                     if opening {
                         self.focused_message = Some(index);
                     } else {
+                        self.open_quotes.entry(id.clone()).or_default();
                         self.folded_messages.insert(id);
                         if self.focused_message == Some(index) {
                             self.focused_message = self
@@ -2989,11 +3017,42 @@ fn message_list<'a>(
                 .and_then(|((id, part), slide)| (id == &msg.id && *part == quote).then_some(slide))
         };
         let slide = moving(None);
-        if slide.is_none() && pane.folded_messages.contains(&msg.id) {
-            let card = widgets::folded_message_card(msg, toggle);
-            msg_col = msg_col.push(container(card).id(message_card_id(i)));
-            continue;
-        }
+        let folded = if slide.is_none() && pane.folded_messages.contains(&msg.id) {
+            let mut card = widgets::folded_message_card(msg, toggle.clone());
+            let has_quotes = pane
+                .html_bodies
+                .get(i)
+                .is_some_and(|body| body.quote_count() > 0);
+            // The body normally measures the HTML. Keep the same width for
+            // independently open quotes and restore history on a saved fold.
+            if layout.stable
+                && msg.body_html.is_some()
+                && (i == 0 || has_quotes || pane.open_quotes.contains_key(&msg.id))
+            {
+                let measure = move |size: iced::Size| {
+                    ReadingPaneMessage::HtmlBodyResized(
+                        i,
+                        size.width - PAD_CONVERSATION.left - PAD_CONVERSATION.right,
+                    )
+                };
+                let sensor = iced::widget::sensor(card)
+                    .key_ref(&msg.id)
+                    .on_resize(measure);
+                card = if has_quotes {
+                    sensor
+                } else {
+                    sensor.on_show(measure)
+                }
+                .into();
+            }
+            if !has_quotes {
+                msg_col = msg_col.push(container(card).id(message_card_id(i)));
+                continue;
+            }
+            Some(card)
+        } else {
+            None
+        };
         let html_body = msg.body_html.as_ref().map(|_| {
             super::mail_body::view_with_commitments(
                 pane.html_bodies.get(i),
@@ -3089,7 +3148,8 @@ fn message_list<'a>(
                     .and_then(|original| message_attachments(pane, original))
             })
             .collect();
-        let card = widgets::expanded_message_card(
+        let card = widgets::conversation_cards(
+            folded,
             msg,
             super::recipients::receiving_address(accounts, &msg.account_id, msg.is_own_message),
             i,
@@ -3398,6 +3458,205 @@ mod tests {
         assert!(pane.folded_messages.is_empty());
         let _ = pane.update(ReadingPaneMessage::PrevMessage);
         assert_eq!(pane.focused_message, Some(0));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn folded_reply_keeps_quoted_cards_interactive() {
+        use iced::advanced::{Layout, layout, mouse, renderer, shell, widget};
+        use iced::{Event, Point, Rectangle, Renderer, Size};
+        let mut pane = pane_with_one_message();
+        let html = r#"<body><p>Thank you.</p>
+            <div id="m_-42mail-editor-reference-message-container">
+            <div><b>From:</b> Pat from the customer relations department &lt;pat@example.org&gt;<br>
+            <b>Sent:</b> Monday, May 4, 2026 10:00<br>
+            <b>To:</b> Alex &lt;alex@example.org&gt;<br><b>Subject:</b> Hello<br></div>
+            <div id="m_-42mail-editor-reference-message-body"><div>Here is the update.</div>
+            <div class="gmail_attr">On Monday, Sam wrote:</div>
+            <blockquote><div class="gmail_quote">The first message</div></blockquote>
+            </div></div></body>"#;
+        pane.thread_messages[0].from_name = Some("Alex".into());
+        pane.thread_messages[0].body_html = Some(html.into());
+        pane.thread_messages[0].to_addresses = Some("Pat <pat@example.org>".into());
+        let mut state = mail_body::HtmlBodyState::default();
+        assert!(state.set_width(792.));
+        let inputs = state.start().expect("render");
+        let body = mail_body::render(html.into(), inputs, HashMap::new()).await;
+        state.finish(inputs, body);
+        assert_eq!(state.quote_count(), 2);
+        pane.html_bodies.push(state);
+        for font in crate::font::load() {
+            iced::advanced::graphics::text::font_system()
+                .write()
+                .expect("fonts")
+                .load_font(font);
+        }
+        let renderer = <Renderer as renderer::Headless>::new(
+            renderer::Settings {
+                font: crate::font::text(),
+                ..Default::default()
+            },
+            Some("wgpu"),
+        )
+        .await
+        .expect("headless renderer");
+        let dispatch = |pane: &ReadingPane, width: f32, cursor: mouse::Cursor, events: &[Event]| {
+            let bounds = Rectangle::with_size(Size::new(width, 520.));
+            let mut view = message_list(
+                pane,
+                &[],
+                super::super::mail_layout::ReaderLayout {
+                    stable: true,
+                    compact: width < 620.,
+                },
+            );
+            let mut tree = widget::Tree::empty();
+            tree.diff(view.as_widget_mut());
+            view.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, bounds.size()),
+            );
+            let mut bus = shell::Bus::new();
+            for event in events {
+                let layout = Layout::new(tree.size);
+                view.as_widget_mut().update(
+                    &mut tree,
+                    event,
+                    layout,
+                    cursor,
+                    &renderer,
+                    &mut shell::Shell::new(&iced::window::Headless, shell::Waker::noop(), &mut bus),
+                    &bounds,
+                );
+            }
+            let mut messages = bus.drain().map(|(message, _)| message);
+            let first = messages.next();
+            assert!(messages.next().is_none(), "multiple actions for one click");
+            first
+        };
+        let click_at_width = |pane: &ReadingPane, width, x, y| {
+            dispatch(
+                pane,
+                width,
+                mouse::Cursor::Available(Point::new(x, y)),
+                &[
+                    Event::Mouse(mouse::Event::ButtonPressed {
+                        button: mouse::Button::Left,
+                        modifiers: Default::default(),
+                    }),
+                    Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+                ],
+            )
+        };
+        let click = |pane: &ReadingPane, x, y| click_at_width(pane, 880., x, y);
+        let toggle = click(&pane, 340., 36.).expect("header");
+        assert!(matches!(&toggle, ReadingPaneMessage::ToggleMessage(id) if id == "m1"));
+        assert!(matches!(
+            click(&pane, 100., 54.),
+            Some(ReadingPaneMessage::BodyLink(
+                0,
+                mail_body::LinkAction::Compose(_)
+            ))
+        ));
+        assert!(matches!(
+            click(&pane, 636., 36.),
+            Some(ReadingPaneMessage::Reply(0))
+        ));
+        assert!(matches!(
+            click(&pane, 666., 36.),
+            Some(ReadingPaneMessage::ReplyAll(0))
+        ));
+        assert!(matches!(
+            click(&pane, 444., 54.),
+            Some(ReadingPaneMessage::BodyLink(
+                0,
+                mail_body::LinkAction::Compose(_)
+            ))
+        ));
+        assert!(matches!(
+            click(&pane, 822., 36.),
+            Some(ReadingPaneMessage::ToggleMessage(_))
+        ));
+        assert!(click(&pane, 340., 103.).is_none());
+        let _ = pane.update(toggle);
+        pane.fold_motion = Default::default();
+        let second = click(&pane, 340., 120.).expect("first quote");
+        assert!(matches!(&second, ReadingPaneMessage::ToggleQuote(id, 0) if id == "m1"));
+        assert!(matches!(
+            click(&pane, 340., 203.),
+            Some(ReadingPaneMessage::ToggleQuote(_, 1))
+        ));
+        let _ = pane.update(second);
+        pane.fold_motion = Default::default();
+        assert!(matches!(
+            click(&pane, 340., 120.),
+            Some(ReadingPaneMessage::ToggleQuote(_, 0))
+        ));
+        assert!(matches!(
+            click(&pane, 820., 120.),
+            Some(ReadingPaneMessage::ToggleQuote(_, 0))
+        ));
+        assert!(matches!(
+            click(&pane, 101., 138.),
+            Some(ReadingPaneMessage::BodyLink(
+                0,
+                mail_body::LinkAction::Compose(_)
+            ))
+        ));
+        assert!(matches!(
+            click(&pane, 636., 120.),
+            Some(ReadingPaneMessage::ActOnQuote(
+                0,
+                0,
+                widgets::QuoteAction::Reply
+            ))
+        ));
+        assert!(matches!(
+            click(&pane, 666., 120.),
+            Some(ReadingPaneMessage::ActOnQuote(
+                0,
+                0,
+                widgets::QuoteAction::ReplyAll
+            ))
+        ));
+        assert!(matches!(
+            click_at_width(&pane, 454., 396., 120.),
+            Some(ReadingPaneMessage::ToggleQuote(_, 0))
+        ));
+        assert!(pane.folded_messages.contains("m1"));
+        let _ = pane.update(ReadingPaneMessage::ToggleMessage("m1".into()));
+        assert!(pane.open_quotes["m1"].contains(&0));
+
+        let prior = pane.thread_messages[0].clone();
+        let latest = ThreadMessage {
+            id: "new".into(),
+            body_html: None,
+            ..prior.clone()
+        };
+        let mut refreshed = AppThreadDetail {
+            card_states: Default::default(),
+            thread_id: prior.thread_id.clone(),
+            account_id: prior.account_id.clone(),
+            subject: None,
+            is_starred: false,
+            messages: vec![latest, prior.clone()],
+            labels: vec![],
+            attachments: vec![],
+            inline_images: HashMap::new(),
+        };
+        refreshed
+            .card_states
+            .set(&prior.id, prior.message_id_header.as_deref(), false, 1);
+        let mut restored = pane_with_one_message();
+        restored.load_thread_detail(refreshed);
+        assert!(restored.folded_messages.contains("m1"));
+        assert!(matches!(
+            dispatch(&restored, 880., mouse::Cursor::Unavailable, &[
+                Event::Window(iced::window::Event::RedrawRequested(iced::time::Instant::now())),
+            ]),
+            Some(ReadingPaneMessage::HtmlBodyResized(1, width)) if (width - 792.).abs() < 1.
+        ));
     }
 
     #[test]

@@ -11,10 +11,10 @@ use crate::font;
 use crate::icon;
 use crate::ui::label_paint::LabelPaint;
 use crate::ui::layout::{
-    AVATAR_MESSAGE_CARD, CONVERSATION_GAP, Density, ICON_SM, ICON_XS, MESSAGE_ACTION_LABEL_WIDTH,
-    PAD_BADGE, PAD_BODY, PAD_CONVERSATION, PAD_HTML_BODY, PAD_ICON_BTN, PAD_REMOTE_BANNER,
-    SPACE_SM, SPACE_XS, SPACE_XXS, SPACE_XXXS, TEXT_LG, TEXT_MD, TEXT_SM, TEXT_XS,
-    THREAD_GROUP_CHEVRON_SLOT, UNREAD_DOT_GAP, UNREAD_DOT_SIZE,
+    AVATAR_MESSAGE_CARD, CONVERSATION_DATE_MAX_WIDTH, CONVERSATION_GAP, Density, ICON_SM, ICON_XS,
+    MESSAGE_ACTION_LABEL_WIDTH, PAD_BADGE, PAD_BODY, PAD_CONVERSATION, PAD_HTML_BODY, PAD_ICON_BTN,
+    PAD_REMOTE_BANNER, SPACE_SM, SPACE_XS, SPACE_XXS, SPACE_XXXS, TEXT_LG, TEXT_MD, TEXT_SM,
+    TEXT_XS, THREAD_GROUP_CHEVRON_SLOT, UNREAD_DOT_GAP, UNREAD_DOT_SIZE,
 };
 use crate::ui::theme::{self, RowActionTone};
 
@@ -719,22 +719,49 @@ fn row_action<'a, M: Clone + 'a>(
 pub fn folded_message_card<'a, M: Clone + 'a>(msg: &'a ThreadMessage, toggle: M) -> Element<'a, M> {
     let sender = sender_or_unknown(msg.from_name.as_deref(), msg.from_address.as_deref());
     let avatar = sender_avatar(&sender, msg.from_address.as_deref(), AVATAR_MESSAGE_CARD);
-    let line = row![
+    folded_card(
         avatar,
+        sender,
+        msg.snippet.as_deref(),
+        list_date(msg.date),
+        toggle,
+    )
+}
+
+fn folded_card<'a, M: Clone + 'a>(
+    avatar: Element<'a, M>,
+    sender: Cow<'a, str>,
+    snippet: Option<&'a str>,
+    date: String,
+    toggle: M,
+) -> Element<'a, M> {
+    // Let long names and dates compete for the summary, never the chevron.
+    let summary = row![
         text(sender)
             .size(TEXT_LG)
             .font(font::text_semibold())
             .width(Length::Shrink.max(180))
             .wrapping(text::Wrapping::None)
             .ellipsis(text::Ellipsis::End),
-        text(msg.snippet.as_deref().unwrap_or_default())
+        text(snippet.unwrap_or_default())
             .size(TEXT_LG)
             .style(text::secondary)
             .width(Length::Fill)
             .wrapping(text::Wrapping::None)
             .ellipsis(text::Ellipsis::End),
-        text(list_date(msg.date)).size(TEXT_MD),
-        icon::chevron_down().size(ICON_SM),
+        text(date)
+            .width(Length::Shrink.max(CONVERSATION_DATE_MAX_WIDTH))
+            .wrapping(text::Wrapping::None)
+            .ellipsis(text::Ellipsis::End)
+            .size(TEXT_MD)
+            .style(text::secondary),
+    ]
+    .spacing(SPACE_SM)
+    .align_y(Alignment::Center);
+    let line = row![
+        avatar,
+        container(summary).width(Length::Fill).clip(true),
+        container(icon::chevron_down().size(ICON_SM)).padding(PAD_ICON_BTN),
     ]
     .spacing(SPACE_SM)
     .align_y(Alignment::Center);
@@ -804,7 +831,8 @@ pub fn message_card<'a, M: 'a>(thread: &'a Thread) -> Element<'a, M> {
 
 #[cfg_attr(feature = "hotpath", hotpath::measure)]
 #[allow(clippy::too_many_arguments)]
-pub fn expanded_message_card<'a, M: Clone + 'a>(
+pub fn conversation_cards<'a, M: Clone + 'a>(
+    folded: Option<Element<'a, M>>,
     msg: &'a ThreadMessage,
     mailbox: Option<&str>,
     index: usize,
@@ -841,6 +869,65 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     motion: Option<crate::ui::motion::Slide>,
     toggle: M,
 ) -> Element<'a, M> {
+    let (html_message, quoted) = match html_body {
+        Some(cards) => (Some(cards.message), cards.quoted),
+        None => (None, Vec::new()),
+    };
+    let showing_original = body_tone.as_ref().is_some_and(|(original, _)| *original);
+    let body_class = if showing_original {
+        theme::ContainerClass::EmailBodyOriginal
+    } else {
+        theme::ContainerClass::EmailBody
+    };
+    // Only the first card changes height. History is still present when
+    // the message containing its HTML is folded.
+    let with_history = |card: Element<'a, M>| {
+        let shown = quotes_shown(&quoted_senders, quoted.len());
+        if shown == 0 {
+            return card;
+        }
+        // Each earlier message quoted at the end of this one is a card of its
+        // own under it: same width, same frame, a gap between them. A quoted
+        // message the conversation holds is left out: it has its own card
+        // further down, with its attachments and the buttons that answer it,
+        // and shown here too it would be read twice.
+        let mut cards = column![card].spacing(CONVERSATION_GAP);
+        let mut senders = quoted_senders.into_iter();
+        let mut quoted_attachments = quoted_attachments.into_iter();
+        for (position, quoted_message) in quoted.into_iter().enumerate().take(shown) {
+            let sender = senders.next().flatten();
+            let attachments = quoted_attachments.next().flatten();
+            cards = cards.push(foldable_quote(
+                sender,
+                attachments,
+                quoted_message,
+                body_class,
+                quote_state(position),
+                &on_write,
+                || {
+                    let actions = QuoteActions {
+                        compact,
+                        reply: on_quote_action(index, position, QuoteAction::Reply),
+                        reply_all: on_quote_action(index, position, QuoteAction::ReplyAll),
+                        forward: on_quote_action(index, position, QuoteAction::Forward),
+                        create_event: on_quote_action(index, position, QuoteAction::CreateEvent),
+                        note_commitment: on_quote_action(
+                            index,
+                            position,
+                            QuoteAction::NoteCommitment,
+                        ),
+                        pop_out: on_quote_action(index, position, QuoteAction::PopOut),
+                    };
+                    (Some(on_recipients(index, Some(position))), Some(actions))
+                },
+            ));
+        }
+        cards.width(Length::Fill).into()
+    };
+    if let Some(card) = folded {
+        return with_history(card);
+    }
+
     let sender_name = sender_or_unknown(msg.from_name.as_deref(), msg.from_address.as_deref());
     let sender_email_str = msg.from_address.as_deref().unwrap_or("");
 
@@ -861,7 +948,6 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
         text(sender_name)
             .wrapping(text::Wrapping::None)
             .ellipsis(text::Ellipsis::End)
-            .width(Length::Fill)
             .size(TEXT_LG)
             .font(font::text_semibold())
             .style(text::base),
@@ -871,7 +957,6 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     .style(theme::ButtonClass::BareTransparent.style())
     .into();
 
-    let showing_original = body_tone.as_ref().is_some_and(|(original, _)| *original);
     let tone_button = body_tone.map(|(original, on_press)| {
         let ico = if original { icon::moon() } else { icon::sun() };
         header_icon_button(ico, on_press)
@@ -954,6 +1039,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
         &on_write,
     );
     let date = text(date_str)
+        .width(Length::Shrink.max(CONVERSATION_DATE_MAX_WIDTH))
         .wrapping(text::Wrapping::None)
         .ellipsis(text::Ellipsis::End)
         .size(TEXT_SM)
@@ -978,7 +1064,7 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     };
     let name_row = name_row
         .push(pop_out_btn)
-        .push(header_icon_button(icon::chevron_up(), toggle));
+        .push(header_icon_button(icon::chevron_up(), toggle.clone()));
     let avatar_rows = row![
         avatar,
         column![
@@ -992,10 +1078,6 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     .align_y(Alignment::Start);
     let header = column![avatar_rows, below].spacing(SPACE_XXXS);
 
-    let (html_message, quoted) = match html_body {
-        Some(cards) => (Some(cards.message), cards.quoted),
-        None => (None, Vec::new()),
-    };
     let body_inner: Element<'_, M> = if let Some(rendered) = html_message {
         container(rendered).padding(PAD_HTML_BODY).into()
     } else if let Some(display) = msg.body_text.as_deref().or(msg.snippet.as_deref()) {
@@ -1014,17 +1096,12 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
             .into()
     };
 
-    let body_class = if showing_original {
-        theme::ContainerClass::EmailBodyOriginal
-    } else {
-        theme::ContainerClass::EmailBody
-    };
     let body: Element<'_, M> = container(body_inner)
         .width(Length::Fill)
         .style(body_class.style())
         .into();
 
-    let mut card_content = column![header].spacing(SPACE_XS);
+    let mut card_content = column![].spacing(SPACE_XS);
     for banner in security {
         card_content = card_content.push(banner);
     }
@@ -1042,49 +1119,12 @@ pub fn expanded_message_card<'a, M: Clone + 'a>(
     }
     card_content = card_content.push(body);
 
-    let shown = quotes_shown(&quoted_senders, quoted.len());
-    if shown == 0 {
-        return sliding_frame(card_content.into(), motion);
-    }
-    let card = message_card_frame(card_content.into());
-    // Each earlier message quoted at the end of this one is a card of its
-    // own under it: same width, same frame, a gap between them. A quoted
-    // message the conversation holds is left out: it has its own card
-    // further down, with its attachments and the buttons that answer it,
-    // and shown here too it would be read twice.
-    let mut cards = column![card].spacing(CONVERSATION_GAP);
-    let mut senders = quoted_senders.into_iter();
-    let mut quoted_attachments = quoted_attachments.into_iter();
-    for (position, quoted_message) in quoted.into_iter().enumerate().take(shown) {
-        let sender = senders.next().flatten();
-        let attachments = quoted_attachments.next().flatten();
-        cards = cards.push(foldable_quote(
-            sender,
-            attachments,
-            quoted_message,
-            body_class,
-            quote_state(position),
-            &on_write,
-            || {
-                let actions = QuoteActions {
-                    reply: on_quote_action(index, position, QuoteAction::Reply),
-                    reply_all: on_quote_action(index, position, QuoteAction::ReplyAll),
-                    forward: on_quote_action(index, position, QuoteAction::Forward),
-                    create_event: on_quote_action(index, position, QuoteAction::CreateEvent),
-                    note_commitment: on_quote_action(index, position, QuoteAction::NoteCommitment),
-                    pop_out: on_quote_action(index, position, QuoteAction::PopOut),
-                };
-                (Some(on_recipients(index, Some(position))), Some(actions))
-            },
-        ));
-    }
-    match motion {
-        Some(slide) => slide.vertical(
-            cards.into(),
-            AVATAR_MESSAGE_CARD + PAD_CONVERSATION.top + PAD_CONVERSATION.bottom,
-        ),
-        None => container(cards).width(Length::Fill).into(),
-    }
+    with_history(sliding_frame(
+        header.into(),
+        toggle,
+        card_content.into(),
+        motion,
+    ))
 }
 
 /// The same foldable quote in a conversation, a reader tab or a separate window.
@@ -1103,64 +1143,76 @@ pub(crate) fn foldable_quote<'a, M: Clone + 'a>(
             .map(|s| s.name.clone())
             .unwrap_or_else(|| sender_or_unknown(None, None).into_owned());
         let address = sender.as_ref().and_then(|s| s.address.as_deref());
-        let line = row![
+        return folded_card(
             sender_avatar(&name, address, AVATAR_MESSAGE_CARD),
-            text(name)
-                .font(font::text_semibold())
-                .size(TEXT_LG)
-                .width(Length::Shrink.max(180))
-                .wrapping(text::Wrapping::None)
-                .ellipsis(text::Ellipsis::End),
-            text(quoted_message.snippet.unwrap_or_default())
-                .size(TEXT_LG)
-                .style(text::secondary)
-                .width(Length::Fill)
-                .wrapping(text::Wrapping::None)
-                .ellipsis(text::Ellipsis::End),
-            text(sender.and_then(|s| s.date).unwrap_or_default())
-                .size(TEXT_MD)
-                .style(text::secondary),
-            icon::chevron_down().size(ICON_SM),
-        ]
-        .spacing(SPACE_SM)
-        .align_y(Alignment::Center);
-        return button(message_card_frame(line.into()))
-            .padding(0)
-            .width(Length::Fill)
-            .style(theme::ButtonClass::BareTransparent.style())
-            .on_press(toggle_quote)
-            .into();
+            name.into(),
+            quoted_message.snippet,
+            sender.and_then(|s| s.date).unwrap_or_default(),
+            toggle_quote,
+        );
     }
     let header: Element<'a, M> = match sender {
         Some(author) => {
             let (recipients, actions) = controls();
-            quoted_header(author, recipients, on_write, actions)
+            quoted_header(
+                author,
+                recipients,
+                on_write,
+                actions,
+                Some(toggle_quote.clone()),
+            )
         }
-        None => text(sender_or_unknown(None, None))
-            .width(Length::Fill)
-            .size(TEXT_LG)
-            .into(),
+        None => row![
+            text(sender_or_unknown(None, None))
+                .width(Length::Fill)
+                .size(TEXT_LG),
+            header_icon_button(icon::chevron_up(), toggle_quote.clone()),
+        ]
+        .align_y(Alignment::Center)
+        .into(),
     };
-    let header = row![header, header_icon_button(icon::chevron_up(), toggle_quote)]
-        .align_y(Alignment::Center);
     let body = container(container(quoted_message.body).padding(PAD_HTML_BODY))
         .width(Length::Fill)
         .style(body_class.style());
     sliding_frame(
-        column![header, attachments, body].spacing(SPACE_XS).into(),
+        header,
+        toggle_quote,
+        column![attachments, body].spacing(SPACE_XS).into(),
         slide,
     )
 }
 
-// Let the rounded frame follow the visible height throughout the fold.
-fn sliding_frame<'a, M: 'a>(
+// Buttons inside the header consume their own clicks first. The remaining
+// surface, including its padding, toggles this card only.
+fn sliding_frame<'a, M: Clone + 'a>(
+    header: Element<'a, M>,
+    toggle: M,
     content: Element<'a, M>,
     slide: Option<crate::ui::motion::Slide>,
 ) -> Element<'a, M> {
-    message_card_frame(match slide {
-        Some(slide) => slide.vertical(content, AVATAR_MESSAGE_CARD),
-        None => container(content).width(Length::Fill).into(),
+    let header = button(header)
+        .on_press(toggle)
+        .width(Length::Fill)
+        .padding(iced::Padding {
+            bottom: SPACE_XS,
+            ..PAD_CONVERSATION
+        })
+        .style(theme::ButtonClass::BareTransparent.style());
+    let body = container(content)
+        .width(Length::Fill)
+        .padding(iced::Padding {
+            top: 0.,
+            ..PAD_CONVERSATION
+        });
+    let content = column![header, body].width(Length::Fill).into();
+    let height = AVATAR_MESSAGE_CARD + PAD_CONVERSATION.top + PAD_CONVERSATION.bottom;
+    container(match slide {
+        Some(slide) => slide.vertical(content, height),
+        None => content,
     })
+    .width(Length::Fill)
+    .style(theme::ContainerClass::MessageCard.style())
+    .into()
 }
 
 /// How many of a message's quotes get a card under it: the ones before the
@@ -1265,7 +1317,7 @@ pub fn quoted_message_card<'a, M: Clone + 'a>(
     let body = container(container(body).padding(PAD_HTML_BODY))
         .width(Length::Fill)
         .style(body_class.style());
-    let header = sender.map(|sender| quoted_header(sender, on_recipients, on_write, actions));
+    let header = sender.map(|sender| quoted_header(sender, on_recipients, on_write, actions, None));
     message_card_frame(column![header, attachments, body].spacing(SPACE_XS).into())
 }
 
@@ -1285,6 +1337,7 @@ pub enum QuoteAction {
 
 /// What each button of a quoted message's card sends.
 pub struct QuoteActions<M> {
+    pub compact: bool,
     pub reply: M,
     pub reply_all: M,
     pub forward: M,
@@ -1480,27 +1533,32 @@ fn quoted_header<'a, M: Clone + 'a>(
     on_recipients: Option<M>,
     on_write: &dyn Fn(String) -> M,
     actions: Option<QuoteActions<M>>,
+    toggle: Option<M>,
 ) -> Element<'a, M> {
-    let actions = actions.map(|actions| {
-        row![
-            row![
-                header_icon_button(icon::reply(), actions.reply),
-                header_icon_button(icon::reply_all(), actions.reply_all),
-                header_icon_button(icon::forward(), actions.forward),
-                header_icon_button(icon::calendar(), actions.create_event),
-                header_icon_button(icon::check(), actions.note_commitment),
-            ]
-            .spacing(SPACE_XXXS)
-            .align_y(Alignment::Center),
-            header_icon_button(icon::external_link(), actions.pop_out),
-        ]
-        .spacing(SPACE_XS)
-        .align_y(Alignment::Center)
-    });
+    let compact = actions.as_ref().is_some_and(|group| group.compact);
+    let (actions, pop_out) = actions
+        .map(|actions| {
+            (
+                row![
+                    header_icon_button(icon::reply(), actions.reply),
+                    header_icon_button(icon::reply_all(), actions.reply_all),
+                    header_icon_button(icon::forward(), actions.forward),
+                    header_icon_button(icon::calendar(), actions.create_event),
+                    header_icon_button(icon::check(), actions.note_commitment),
+                ]
+                .spacing(SPACE_XXXS)
+                .align_y(Alignment::Center),
+                header_icon_button(icon::external_link(), actions.pop_out),
+            )
+        })
+        .unzip();
     let avatar = sender_avatar(&sender.name, sender.address.as_deref(), AVATAR_MESSAGE_CARD);
     let date = sender.date.map(|date| {
         container(
             text(date)
+                .width(Length::Shrink.max(CONVERSATION_DATE_MAX_WIDTH))
+                .wrapping(text::Wrapping::None)
+                .ellipsis(text::Ellipsis::End)
                 .size(TEXT_SM)
                 .style(theme::TextClass::Tertiary.style()),
         )
@@ -1508,26 +1566,49 @@ fn quoted_header<'a, M: Clone + 'a>(
     });
     let address = sender
         .address
+        .as_deref()
         .filter(|address| *address != sender.name)
-        .map(|address| sender_address(&address, on_write));
+        .map(|address| sender_address(address, on_write));
+    let name = text(sender.name.clone())
+        .wrapping(text::Wrapping::None)
+        .ellipsis(text::Ellipsis::End)
+        .size(TEXT_LG)
+        .font(font::text_semibold())
+        .style(text::base);
+    let name: Element<'a, M> = if sender.address.as_deref() == Some(sender.name.as_str()) {
+        button(name)
+            .on_press(on_write(sender.name))
+            .padding(0)
+            .style(theme::ButtonClass::BareTransparent.style())
+            .into()
+    } else {
+        name.into()
+    };
+    let mut top = row![container(name).width(Length::Fill).clip(true)]
+        .align_y(Alignment::Center)
+        .spacing(SPACE_XS);
+    let mut below = None;
+    let details: Element<'a, M> = if compact {
+        below = actions;
+        row![
+            container(column![address]).width(Length::Fill).clip(true),
+            date
+        ]
+        .align_y(Alignment::Center)
+        .spacing(SPACE_XS)
+        .into()
+    } else {
+        top = top.push(date).push(actions);
+        column![address].into()
+    };
+    top = top
+        .push(pop_out)
+        .push(toggle.map(|toggle| header_icon_button(icon::chevron_up(), toggle)));
     let identity = row![
         avatar,
-        column![
-            row![
-                text(sender.name)
-                    .size(TEXT_LG)
-                    .font(font::text_semibold())
-                    .style(text::base),
-                Space::new().width(Length::Fill),
-                date,
-                actions,
-            ]
-            .align_y(Alignment::Center)
-            .spacing(SPACE_XS),
-            address,
-        ]
-        .spacing(SPACE_XXXS)
-        .width(Length::Fill),
+        column![top, details]
+            .spacing(SPACE_XXXS)
+            .width(Length::Fill),
     ]
     .spacing(SPACE_SM)
     .align_y(Alignment::Start);
@@ -1540,7 +1621,9 @@ fn quoted_header<'a, M: Clone + 'a>(
         on_write,
     );
 
-    column![identity, recipients].spacing(SPACE_XXS).into()
+    column![identity, recipients, below]
+        .spacing(SPACE_XXS)
+        .into()
 }
 
 pub struct UnsubscribeButton<M> {

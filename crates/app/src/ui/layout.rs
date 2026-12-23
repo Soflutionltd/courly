@@ -401,6 +401,8 @@ pub const PAD_CONVERSATION: Padding = Padding {
     bottom: 18.,
     left: 20.,
 };
+/// Keep long quoted dates from pushing the action buttons out of the card.
+pub const CONVERSATION_DATE_MAX_WIDTH: f32 = 192.;
 pub const CONVERSATION_GAP: f32 = 15.;
 pub const CONVERSATION_RADIUS: f32 = 13.;
 

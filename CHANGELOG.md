@@ -1,5 +1,9 @@
 # Courly release notes
 
+## 0.2.33 (2026-12-23)
+
+- Fold each conversation card independently, including quoted history. Align the chevron with message actions and let empty header space toggle the card without intercepting addresses or buttons.
+
 ## 0.2.32 (2026-12-22)
 
 - Show persistent mailbox and folder sync problems across providers in the existing account indicator and dismissible alert. Verify recovery per account and folder, without treating quiet inboxes or canceled checks as failures.
