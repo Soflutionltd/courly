@@ -1,5 +1,9 @@
 # Courly release notes
 
+## 0.2.34 (2026-12-23)
+
+- Keep sender details together and expand recipients in place. Show forwarded messages under the accompanying note and open them automatically when there is no note.
+
 ## 0.2.33 (2026-12-23)
 
 - Fold each conversation card independently, including quoted history. Align the chevron with message actions and let empty header space toggle the card without intercepting addresses or buttons.

@@ -1,11 +1,6 @@
-//! Who a message was sent to, on one line however many they are, and the
-//! dialog that lists them all.
-//!
-//! A message to a mailing list of thousands would otherwise open with
-//! screens of addresses before its first word. The card names the first
-//! recipients and counts the rest. A click on a recipient writes to them; a
-//! click on the count opens the full list, To then Cc, with a field to find
-//! someone in it.
+//! Keep the receiving address and the count together under the sender.
+//! Small lists expand in the card. The conversation reader keeps the
+//! searchable dialog for large mailing lists.
 
 use iced::widget::{Space, button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Length};
@@ -231,14 +226,85 @@ fn name_on_line<'a, M: Clone + 'a>(
     row![name, text(",").size(TEXT_SM).style(text::base)].into()
 }
 
-/// The recipients of a message on one line. A press on a recipient writes to
-/// them through `on_write`; with `on_open` the count of the others opens the
-/// full list. Nothing when there is no recipient.
+/// Keep large lists searchable instead of rebuilding thousands of buttons.
+pub(crate) fn needs_dialog(to: Option<&str>, cc: Option<&str>) -> bool {
+    to.into_iter().chain(cc).flat_map(entries).nth(12).is_some()
+}
+
+fn label<'a>(copy: bool) -> iced::widget::Text<'a> {
+    text(if copy {
+        t!("main.recipients.cc")
+    } else {
+        t!("main.reading_pane.to")
+    })
+    .size(TEXT_SM)
+    .style(theme::TextClass::Tertiary.style())
+}
+
+fn details<'a, M: Clone + 'a>(
+    to: Option<&str>,
+    cc: Option<&str>,
+    toggle: M,
+    on_write: &dyn Fn(String) -> M,
+) -> Element<'a, M> {
+    let mut content = column![
+        button(
+            row![
+                text(t!("main.recipients.hide"))
+                    .size(TEXT_SM)
+                    .style(theme::TextClass::Accent.style()),
+                crate::icon::chevron_up().size(crate::ui::layout::ICON_XS)
+            ]
+            .spacing(SPACE_XXS)
+            .align_y(Alignment::Center)
+        )
+        .on_press(toggle)
+        .padding(0)
+        .style(theme::ButtonClass::BareTransparent.style())
+    ]
+    .spacing(SPACE_XXS);
+    for (copy, raw) in [(false, to), (true, cc)] {
+        let recipients = people(raw);
+        if recipients.is_empty() {
+            continue;
+        }
+        let mut addresses = row![].spacing(SPACE_SM);
+        for recipient in recipients {
+            let display = recipient.address.as_ref().map_or_else(
+                || recipient.name.clone(),
+                |address| format!("{} <{}>", recipient.name, address),
+            );
+            let entry = text(display).size(TEXT_SM);
+            let item: Element<'a, M> = if let Some(address) = recipient.write_address() {
+                button(entry.style(theme::TextClass::Accent.style()))
+                    .on_press(on_write(address.to_owned()))
+                    .padding(0)
+                    .style(theme::ButtonClass::BareTransparent.style())
+                    .into()
+            } else {
+                entry.into()
+            };
+            addresses = addresses.push(item);
+        }
+        content = content.push(
+            row![label(copy), container(addresses.wrap()).width(Length::Fill)].spacing(SPACE_XS),
+        );
+    }
+    if needs_dialog(to, cc) {
+        scrollable(content)
+            .height(Length::Shrink.max(TYPEAHEAD_MAX_HEIGHT))
+            .into()
+    } else {
+        content.into()
+    }
+}
+
+/// The count stays next to the first address. Each header owns its disclosure.
 pub fn line<'a, M: Clone + 'a>(
     to: Option<&str>,
     cc: Option<&str>,
     mailbox: Option<&str>,
-    on_open: Option<M>,
+    disclosure: Option<(bool, M)>,
     on_write: &dyn Fn(String) -> M,
 ) -> Option<Element<'a, M>> {
     let summary = summary(to, cc, mailbox);
@@ -246,49 +312,59 @@ pub fn line<'a, M: Clone + 'a>(
         return None;
     }
     let mut parts = row![].spacing(SPACE_XXS).align_y(Alignment::Center);
-    // Keep interactive cards one line high throughout a panel slide. Prefer
-    // the receiving mailbox even when it occurs only in Cc.
-    if let Some(open) = on_open {
+    if let Some((expanded, toggle)) = disclosure {
         let copy = summary.cc.first().filter(|person| {
             summary.to.is_empty()
                 || mailbox.is_some_and(|address| person.name.eq_ignore_ascii_case(address))
         });
-        if copy.is_some() {
-            parts = parts.push(
-                text(t!("main.recipients.cc"))
-                    .size(TEXT_SM)
-                    .style(theme::TextClass::Tertiary.style()),
-            );
-        }
         let first = copy.or_else(|| summary.to.first())?;
         let hidden = summary.to.len() + summary.cc.len() + summary.hidden - 1;
-        let name = name_on_line(first, true, on_write);
-        parts = parts.push(container(name).width(Length::Fill).clip(true));
-        if hidden > 0 {
-            parts = parts.push(
-                button(
-                    text(more_label(hidden))
-                        .wrapping(text::Wrapping::None)
-                        .size(TEXT_SM)
-                        .style(theme::TextClass::Accent.style()),
-                )
-                .on_press(open)
-                .padding(0)
-                .style(theme::ButtonClass::BareTransparent.style()),
-            );
+        if expanded && hidden > 0 {
+            return Some(details(to, cc, toggle, on_write));
         }
-        return Some(parts.into());
+        let name = name_on_line(first, true, on_write);
+        parts = parts.push(label(copy.is_some()));
+        if hidden == 0 {
+            return Some(parts.push(name).into());
+        }
+        let more = button(
+            row![
+                text(more_label(hidden))
+                    .wrapping(text::Wrapping::None)
+                    .size(TEXT_SM)
+                    .style(theme::TextClass::Accent.style()),
+                crate::icon::chevron_down()
+                    .size(crate::ui::layout::ICON_XS)
+                    .style(theme::TextClass::Accent.style())
+            ]
+            .align_y(Alignment::Center),
+        )
+        .on_press(toggle)
+        .padding(0)
+        .style(theme::ButtonClass::BareTransparent.style());
+        return Some(
+            parts
+                .push(
+                    container(name)
+                        .width(
+                            Length::Shrink.max(crate::ui::layout::CONVERSATION_RECIPIENT_MAX_WIDTH),
+                        )
+                        .clip(true),
+                )
+                .push(more)
+                .wrap()
+                .into(),
+        );
+    }
+    if !summary.to.is_empty() {
+        parts = parts.push(label(false));
     }
     for (place, person) in summary.to.iter().enumerate() {
         let last = place + 1 == summary.to.len();
         parts = parts.push(name_on_line(person, last, on_write));
     }
     if !summary.cc.is_empty() {
-        parts = parts.push(
-            text(t!("main.recipients.cc"))
-                .size(TEXT_SM)
-                .style(theme::TextClass::Tertiary.style()),
-        );
+        parts = parts.push(label(true));
         for (place, person) in summary.cc.iter().enumerate() {
             let last = place + 1 == summary.cc.len();
             parts = parts.push(name_on_line(person, last, on_write));

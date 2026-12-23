@@ -65,12 +65,23 @@ const ATTRIBUTIONS: &str = ".gmail_attr";
 pub(crate) fn frame_quotes(
     document: &mut BaseDocument,
     quote_only: bool,
+    forwarded: bool,
 ) -> (Vec<QuoteCard>, Option<QuoteHeader>) {
     join_split_quotes(document);
+    join_split_forwards(document);
     wrap_gmail_quotes(document);
     let marked = marked_quotes(document);
     let (wrapped, quoted_text) = wrap_text_quotes(document, &marked);
-    let quotes = find_quotes(document, marked, wrapped, quoted_text);
+    let mut quotes = find_quotes(document, marked, wrapped, quoted_text);
+    // A standalone forward still needs a disclosure row. Keep unrecognised
+    // and ordinary leading quotes intact, including their original headers.
+    if !quote_only
+        && let Some(first) = quotes.leading
+        && quote_header::find_message(document, first, forwarded)
+            .is_some_and(|found| found.header.forwarded_subject.is_some())
+    {
+        quotes.whole.push(first);
+    }
     let lead = quotes
         .leading
         .filter(|_| quote_only)
@@ -116,8 +127,10 @@ pub(crate) fn frame_quotes(
     let card_set: HashSet<NodeId> = cards.iter().copied().collect();
     let headers: Vec<Option<quote_header::Found>> = cards
         .iter()
-        .map(|&card| {
-            quote_header::find(document, card).or_else(|| quote_header::find_above(document, card))
+        .enumerate()
+        .map(|(index, &card)| {
+            quote_header::find_message(document, card, forwarded && index == 0 && !quote_only)
+                .or_else(|| quote_header::find_above(document, card))
         })
         .collect();
 
@@ -161,6 +174,61 @@ pub(crate) fn frame_quotes(
         })
         .collect();
     (cards, lead.map(|found| found.header))
+}
+
+/// Some Gmail messages put the attribution alone in a gmail_quote, then
+/// resume the message in a second gmail_quote under different wrappers.
+/// Only join adjacent parts with no visible intervening content.
+fn join_split_forwards(document: &mut BaseDocument) {
+    let Ok(headers) = document.query_selector_all("div.gmail_quote > .gmail_attr") else {
+        return;
+    };
+    let pairs: Vec<_> = headers
+        .into_iter()
+        .filter_map(|attr| {
+            let frame = document.get_node(attr)?.parent?;
+            if !opens(document, attr, frame)
+                || next_shown_sibling(document, attr).is_some()
+                || quote_header::find(document, frame)?
+                    .header
+                    .forwarded_subject
+                    .is_none()
+            {
+                return None;
+            }
+            let mut current = frame;
+            let mut next = loop {
+                if let Some(sibling) = next_shown_sibling(document, current) {
+                    break sibling;
+                }
+                current = document.get_node(current)?.parent?;
+                if !is_tag(document, current, &local_name!("div")) {
+                    return None;
+                }
+            };
+            while is_tag(document, next, &local_name!("div")) {
+                if document
+                    .get_node(next)?
+                    .attr(local_name!("class"))
+                    .is_some_and(|classes| {
+                        classes.split_whitespace().any(|name| name == "gmail_quote")
+                    })
+                {
+                    if quote_header::find(document, next).is_none() {
+                        return Some((frame, next));
+                    }
+                    return None;
+                }
+                next = children_of(document, next)
+                    .into_iter()
+                    .find(|&child| shows_something(document, child))?;
+            }
+            None
+        })
+        .collect();
+    for (frame, continuation) in pairs {
+        document.mutate().append_children(frame, &[continuation]);
+    }
 }
 
 /// Apple Mail writes one quoted message as several `blockquote`s in a row.

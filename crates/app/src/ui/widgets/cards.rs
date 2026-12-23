@@ -863,7 +863,7 @@ pub fn conversation_cards<'a, M: Clone + 'a>(
     on_edit_contact: impl Fn(String) -> M + 'a,
     on_create_event: impl Fn(usize) -> M,
     on_note_commitment: impl Fn(usize) -> M,
-    on_recipients: impl Fn(usize, Option<usize>) -> M,
+    on_recipients: impl Fn(usize, Option<usize>) -> (bool, M),
     on_quote_action: impl Fn(usize, usize, QuoteAction) -> M,
     quote_state: impl Fn(usize) -> (bool, M, Option<crate::ui::motion::Slide>),
     motion: Option<crate::ui::motion::Slide>,
@@ -879,50 +879,59 @@ pub fn conversation_cards<'a, M: Clone + 'a>(
     } else {
         theme::ContainerClass::EmailBody
     };
-    // Only the first card changes height. History is still present when
-    // the message containing its HTML is folded.
-    let with_history = |card: Element<'a, M>| {
-        let shown = quotes_shown(&quoted_senders, quoted.len());
-        if shown == 0 {
-            return card;
+    // A transfer belongs to the message that carried it. Earlier replies
+    // are independent cards even when this message is folded.
+    let shown = quotes_shown(&quoted_senders, quoted.len());
+    let mut forwards = Vec::new();
+    let mut history = Vec::new();
+    let mut senders = quoted_senders.into_iter();
+    let mut quoted_attachments = quoted_attachments.into_iter();
+    for (position, quoted_message) in quoted.into_iter().enumerate().take(shown) {
+        let sender = senders.next().flatten();
+        let attachments = quoted_attachments.next().flatten();
+        let forwarded = quoted_message
+            .header
+            .is_some_and(|header| header.forwarded_subject.is_some());
+        let view = foldable_quote(
+            sender,
+            attachments,
+            quoted_message,
+            body_class,
+            quote_state(position),
+            &on_write,
+            || {
+                let actions = QuoteActions {
+                    compact,
+                    reply: on_quote_action(index, position, QuoteAction::Reply),
+                    reply_all: on_quote_action(index, position, QuoteAction::ReplyAll),
+                    forward: on_quote_action(index, position, QuoteAction::Forward),
+                    create_event: on_quote_action(index, position, QuoteAction::CreateEvent),
+                    note_commitment: on_quote_action(index, position, QuoteAction::NoteCommitment),
+                    pop_out: on_quote_action(index, position, QuoteAction::PopOut),
+                };
+                (Some(on_recipients(index, Some(position))), Some(actions))
+            },
+        );
+        if forwarded && history.is_empty() {
+            forwards.push(view);
+        } else {
+            history.push(if forwarded {
+                message_card_frame(view)
+            } else {
+                view
+            });
         }
-        // Each earlier message quoted at the end of this one is a card of its
-        // own under it: same width, same frame, a gap between them. A quoted
-        // message the conversation holds is left out: it has its own card
-        // further down, with its attachments and the buttons that answer it,
-        // and shown here too it would be read twice.
-        let mut cards = column![card].spacing(CONVERSATION_GAP);
-        let mut senders = quoted_senders.into_iter();
-        let mut quoted_attachments = quoted_attachments.into_iter();
-        for (position, quoted_message) in quoted.into_iter().enumerate().take(shown) {
-            let sender = senders.next().flatten();
-            let attachments = quoted_attachments.next().flatten();
-            cards = cards.push(foldable_quote(
-                sender,
-                attachments,
-                quoted_message,
-                body_class,
-                quote_state(position),
-                &on_write,
-                || {
-                    let actions = QuoteActions {
-                        compact,
-                        reply: on_quote_action(index, position, QuoteAction::Reply),
-                        reply_all: on_quote_action(index, position, QuoteAction::ReplyAll),
-                        forward: on_quote_action(index, position, QuoteAction::Forward),
-                        create_event: on_quote_action(index, position, QuoteAction::CreateEvent),
-                        note_commitment: on_quote_action(
-                            index,
-                            position,
-                            QuoteAction::NoteCommitment,
-                        ),
-                        pop_out: on_quote_action(index, position, QuoteAction::PopOut),
-                    };
-                    (Some(on_recipients(index, Some(position))), Some(actions))
-                },
-            ));
+    }
+    let with_history = |card: Element<'a, M>| -> Element<'a, M> {
+        if history.is_empty() {
+            card
+        } else {
+            column![card]
+                .extend(history)
+                .spacing(CONVERSATION_GAP)
+                .width(Length::Fill)
+                .into()
         }
-        cards.width(Length::Fill).into()
     };
     if let Some(card) = folded {
         return with_history(card);
@@ -943,20 +952,12 @@ pub fn conversation_cards<'a, M: Clone + 'a>(
         .padding(PAD_ICON_BTN)
         .style(theme::ButtonClass::Ghost.style());
 
-    let sender_email_owned = msg.from_address.clone().unwrap_or_default();
-    let sender_element: Element<'a, M> = button(
-        text(sender_name)
-            .wrapping(text::Wrapping::None)
-            .ellipsis(text::Ellipsis::End)
-            .size(TEXT_LG)
-            .font(font::text_semibold())
-            .style(text::base),
-    )
-    .on_press(on_edit_contact(sender_email_owned))
-    .padding(0)
-    .style(theme::ButtonClass::BareTransparent.style())
-    .into();
-
+    let sender_element = sender_identity(
+        sender_name,
+        sender_email_str,
+        Some(on_edit_contact(sender_email_str.to_owned())),
+        &on_write,
+    );
     let tone_button = body_tone.map(|(original, on_press)| {
         let ico = if original { icon::moon() } else { icon::sun() };
         header_icon_button(ico, on_press)
@@ -1031,7 +1032,7 @@ pub fn conversation_cards<'a, M: Clone + 'a>(
         );
     }
 
-    let to_row = recipients_row(
+    let to_row = crate::ui::recipients::line(
         msg.to_addresses.as_deref(),
         msg.cc_addresses.as_deref(),
         mailbox,
@@ -1044,39 +1045,34 @@ pub fn conversation_cards<'a, M: Clone + 'a>(
         .ellipsis(text::Ellipsis::End)
         .size(TEXT_SM)
         .style(theme::TextClass::Tertiary.style());
-    let address = sender_address(sender_email_str, &on_write);
     let mut name_row = row![
         container(sender_element).width(Length::Fill).clip(true),
         state_indicators
     ]
     .align_y(Alignment::Center)
     .spacing(SPACE_XS);
-    let mut below = column![].spacing(SPACE_XXXS);
-    let details = if compact {
-        below = below.push(to_row).push(message_actions);
-        row![container(address).width(Length::Fill), date]
+    let mut below = None;
+    if compact {
+        below = Some(
+            row![date, message_actions]
+                .spacing(SPACE_XS)
+                .align_y(Alignment::Center)
+                .wrap(),
+        );
     } else {
         name_row = name_row.push(date).push(message_actions);
-        row![
-            container(address).width(Length::FillPortion(2)),
-            container(to_row).width(Length::FillPortion(3))
-        ]
-    };
+    }
     let name_row = name_row
         .push(pop_out_btn)
         .push(header_icon_button(icon::chevron_up(), toggle.clone()));
-    let avatar_rows = row![
+    let header = row![
         avatar,
-        column![
-            name_row,
-            details.align_y(Alignment::Center).spacing(SPACE_XS)
-        ]
-        .spacing(SPACE_XXXS)
-        .width(Length::Fill),
+        column![name_row, to_row, below]
+            .spacing(SPACE_XXXS)
+            .width(Length::Fill)
     ]
     .spacing(SPACE_SM)
     .align_y(Alignment::Start);
-    let header = column![avatar_rows, below].spacing(SPACE_XXXS);
 
     let body_inner: Element<'_, M> = if let Some(rendered) = html_message {
         container(rendered).padding(PAD_HTML_BODY).into()
@@ -1117,7 +1113,7 @@ pub fn conversation_cards<'a, M: Clone + 'a>(
     if let Some(attachments) = attachments {
         card_content = card_content.push(attachments);
     }
-    card_content = card_content.push(body);
+    card_content = card_content.push(body).extend(forwards);
 
     with_history(sliding_frame(
         header.into(),
@@ -1135,8 +1131,94 @@ pub(crate) fn foldable_quote<'a, M: Clone + 'a>(
     body_class: theme::ContainerClass,
     (open, toggle_quote, slide): (bool, M, Option<crate::ui::motion::Slide>),
     on_write: &dyn Fn(String) -> M,
-    controls: impl FnOnce() -> (Option<M>, Option<QuoteActions<M>>),
+    controls: impl FnOnce() -> (Option<(bool, M)>, Option<QuoteActions<M>>),
 ) -> Element<'a, M> {
+    if let Some(subject) = quoted_message
+        .header
+        .and_then(|header| header.forwarded_subject.as_deref())
+        && let Some(author) = sender.as_ref()
+    {
+        let summary = if subject.is_empty() {
+            author.name.clone()
+        } else {
+            format!("{} · {subject}", author.name)
+        };
+        let full_header = match &author.date {
+            Some(date) => format!("{summary}\n{date}"),
+            None => summary.clone(),
+        };
+        let chevron = if open {
+            icon::chevron_up()
+        } else {
+            icon::chevron_down()
+        };
+        let bar = button(
+            row![
+                icon::forward()
+                    .size(ICON_SM)
+                    .style(theme::TextClass::Accent.style()),
+                text(t!("main.reading_pane.forwarded"))
+                    .size(TEXT_MD)
+                    .style(theme::TextClass::Accent.style()),
+                text(summary)
+                    .style(text::base)
+                    .width(Length::FillPortion(3))
+                    .size(TEXT_MD)
+                    .wrapping(text::Wrapping::None)
+                    .ellipsis(text::Ellipsis::End),
+                author.date.clone().map(|date| text(date)
+                    .align_x(Alignment::End)
+                    .width(Length::FillPortion(1))
+                    .size(TEXT_SM)
+                    .wrapping(text::Wrapping::None)
+                    .ellipsis(text::Ellipsis::End)
+                    .style(text::secondary)),
+                chevron.size(ICON_SM).style(text::secondary),
+            ]
+            .align_y(Alignment::Center)
+            .spacing(SPACE_XS),
+        )
+        .width(Length::Fill)
+        .padding(SPACE_XS)
+        .on_press(toggle_quote)
+        .style(theme::ButtonClass::Nav { active: open }.style());
+        let bar = iced::widget::tooltip(
+            bar,
+            container(text(full_header).size(TEXT_SM))
+                .width(Length::Shrink.max(crate::ui::layout::HELP_TOOLTIP_WIDTH))
+                .padding(PAD_BADGE)
+                .style(theme::ContainerClass::MessageCard.style()),
+            iced::widget::tooltip::Position::Bottom,
+        );
+        let mut content = column![
+            iced::widget::rule::horizontal(1).style(theme::RuleClass::Subtle.style()),
+            bar
+        ]
+        .spacing(SPACE_XS);
+        if open {
+            let identity = sender_identity(
+                author.name.clone().into(),
+                author.address.as_deref().unwrap_or_default(),
+                None,
+                on_write,
+            );
+            let recipients = crate::ui::recipients::line(
+                author.recipients.as_deref(),
+                author.copies.as_deref(),
+                None,
+                controls().0,
+                on_write,
+            );
+            let body = container(container(quoted_message.body).padding(PAD_HTML_BODY))
+                .width(Length::Fill)
+                .style(body_class.style());
+            content = content
+                .push(column![identity, recipients].spacing(SPACE_XXXS))
+                .push(attachments)
+                .push(body);
+        }
+        return content.into();
+    }
     if !open && slide.is_none() {
         let name = sender
             .as_ref()
@@ -1230,7 +1312,7 @@ fn quotes_shown(senders: &[Option<QuotedSender>], quotes: usize) -> usize {
         .unwrap_or(quotes)
 }
 
-/// The address under a sender's name: a press writes to it.
+/// A click on the sender address starts a message to it.
 pub fn sender_address<'a, M: Clone + 'a>(
     address: &str,
     on_write: &dyn Fn(String) -> M,
@@ -1256,37 +1338,42 @@ pub fn sender_address<'a, M: Clone + 'a>(
     .into()
 }
 
-/// The "To" line under a card's sender: the first recipients and a count
-/// of the others, opening the full list through `on_open`. A press on a
-/// recipient writes to them. Nothing for a message without a recipient.
-fn recipients_row<'a, M: Clone + 'a>(
-    to: Option<&str>,
-    cc: Option<&str>,
-    mailbox: Option<&str>,
-    on_open: Option<M>,
+pub fn sender_identity<'a, M: Clone + 'a>(
+    name: Cow<'a, str>,
+    address: &str,
+    contact: Option<M>,
     on_write: &dyn Fn(String) -> M,
-) -> Option<Element<'a, M>> {
-    let line = crate::ui::recipients::line(to, cc, mailbox, on_open, on_write)?;
-    Some(
-        row![
-            container(
-                text(t!("main.reading_pane.to"))
-                    .size(TEXT_SM)
-                    .style(theme::TextClass::Tertiary.style()),
-            )
-            .width(AVATAR_MESSAGE_CARD + SPACE_SM)
-            .padding(iced::Padding {
-                top: 0.0,
-                right: SPACE_XS,
-                bottom: 0.0,
-                left: 0.0,
-            })
-            .align_x(Alignment::End),
-            line,
-        ]
-        .align_y(Alignment::Start)
-        .into(),
-    )
+) -> Element<'a, M> {
+    let repeated = name.eq_ignore_ascii_case(address);
+    let action = if repeated && !address.is_empty() {
+        Some(on_write(address.to_owned()))
+    } else {
+        contact
+    };
+    let label = text(name)
+        .wrapping(text::Wrapping::None)
+        .ellipsis(text::Ellipsis::End)
+        .size(TEXT_LG)
+        .font(font::text_semibold())
+        .style(text::base);
+    let name: Element<'a, M> = match action {
+        Some(action) => button(label)
+            .on_press(action)
+            .padding(0)
+            .style(theme::ButtonClass::BareTransparent.style())
+            .into(),
+        None => label.into(),
+    };
+    if repeated || address.is_empty() {
+        return name;
+    }
+    row![
+        container(name).width(Length::Shrink.max(crate::ui::layout::CONVERSATION_NAME_MAX_WIDTH)),
+        sender_address(address, on_write)
+    ]
+    .spacing(SPACE_XS)
+    .align_y(Alignment::Center)
+    .into()
 }
 
 /// The frame and padding every message of a conversation is shown in.
@@ -1310,7 +1397,7 @@ pub fn quoted_message_card<'a, M: Clone + 'a>(
     attachments: Option<Element<'a, M>>,
     body: Element<'a, M>,
     body_class: theme::ContainerClass,
-    on_recipients: Option<M>,
+    on_recipients: Option<(bool, M)>,
     on_write: &dyn Fn(String) -> M,
     actions: Option<QuoteActions<M>>,
 ) -> Element<'a, M> {
@@ -1410,6 +1497,9 @@ pub fn quoted_sender(
     header: &mail_html::QuoteHeader,
     date_display: DateDisplay,
 ) -> QuotedSender {
+    if header.forwarded_subject.is_some() {
+        return QuotedSender::from_header(header);
+    }
     let next = index + position + 1;
     // The message the quote most likely is, one place down per quote. When
     // the conversation holds other messages in between (the reader's own
@@ -1530,7 +1620,7 @@ fn same_name(left: &str, right: &str) -> bool {
 /// itself when it is gone.
 fn quoted_header<'a, M: Clone + 'a>(
     sender: QuotedSender,
-    on_recipients: Option<M>,
+    on_recipients: Option<(bool, M)>,
     on_write: &dyn Fn(String) -> M,
     actions: Option<QuoteActions<M>>,
     toggle: Option<M>,
@@ -1564,66 +1654,45 @@ fn quoted_header<'a, M: Clone + 'a>(
         )
         .align_y(Alignment::Center)
     });
-    let address = sender
-        .address
-        .as_deref()
-        .filter(|address| *address != sender.name)
-        .map(|address| sender_address(address, on_write));
-    let name = text(sender.name.clone())
-        .wrapping(text::Wrapping::None)
-        .ellipsis(text::Ellipsis::End)
-        .size(TEXT_LG)
-        .font(font::text_semibold())
-        .style(text::base);
-    let name: Element<'a, M> = if sender.address.as_deref() == Some(sender.name.as_str()) {
-        button(name)
-            .on_press(on_write(sender.name))
-            .padding(0)
-            .style(theme::ButtonClass::BareTransparent.style())
-            .into()
-    } else {
-        name.into()
-    };
-    let mut top = row![container(name).width(Length::Fill).clip(true)]
+    let identity = sender_identity(
+        sender.name.into(),
+        sender.address.as_deref().unwrap_or_default(),
+        None,
+        on_write,
+    );
+    let mut top = row![container(identity).width(Length::Fill).clip(true)]
         .align_y(Alignment::Center)
         .spacing(SPACE_XS);
     let mut below = None;
-    let details: Element<'a, M> = if compact {
-        below = actions;
-        row![
-            container(column![address]).width(Length::Fill).clip(true),
-            date
-        ]
-        .align_y(Alignment::Center)
-        .spacing(SPACE_XS)
-        .into()
+    if compact {
+        below = Some(
+            row![date, actions]
+                .align_y(Alignment::Center)
+                .spacing(SPACE_XS)
+                .wrap(),
+        );
     } else {
         top = top.push(date).push(actions);
-        column![address].into()
-    };
+    }
     top = top
         .push(pop_out)
         .push(toggle.map(|toggle| header_icon_button(icon::chevron_up(), toggle)));
-    let identity = row![
-        avatar,
-        column![top, details]
-            .spacing(SPACE_XXXS)
-            .width(Length::Fill),
-    ]
-    .spacing(SPACE_SM)
-    .align_y(Alignment::Start);
-
-    let recipients = recipients_row(
+    let recipients = crate::ui::recipients::line(
         sender.recipients.as_deref(),
         sender.copies.as_deref(),
         None,
         on_recipients,
         on_write,
     );
-
-    column![identity, recipients, below]
-        .spacing(SPACE_XXS)
-        .into()
+    row![
+        avatar,
+        column![top, recipients, below]
+            .spacing(SPACE_XXXS)
+            .width(Length::Fill)
+    ]
+    .spacing(SPACE_SM)
+    .align_y(Alignment::Start)
+    .into()
 }
 
 pub struct UnsubscribeButton<M> {
@@ -1953,6 +2022,7 @@ mod tests {
             address: Some(address.to_owned()),
             date: Some("Monday at 10:02".to_owned()),
             to: None,
+            forwarded_subject: None,
             cc: None,
         }
     }
@@ -2019,6 +2089,7 @@ mod tests {
             address: None,
             date: Some("Monday at 10:02".to_owned()),
             to: None,
+            forwarded_subject: None,
             cc: None,
         };
         let conversation = [
@@ -2085,6 +2156,7 @@ mod tests {
                 when.hour()
             )),
             to: None,
+            forwarded_subject: None,
             cc: None,
         };
 

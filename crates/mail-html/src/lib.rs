@@ -655,25 +655,30 @@ fn content_size(document: &BaseDocument, width: f32, zoom: f32) -> (f32, f32) {
 /// Lay out and rasterise one HTML email. CPU only; call from a blocking
 /// worker, never from the UI thread.
 pub fn render(request: RenderRequest) -> RenderedMail {
-    render_measured(request, None, &[])
+    render_measured(request, None, &[], false)
 }
 
 /// Match the editor's size for the reader's own cards inside incoming mail.
 /// The addresses are used only for layout, never inserted into the HTML.
-pub fn render_for_reader(request: RenderRequest, addresses: &[String]) -> RenderedMail {
-    render_measured(request, None, addresses)
+pub fn render_for_reader(
+    request: RenderRequest,
+    addresses: &[String],
+    forwarded: bool,
+) -> RenderedMail {
+    render_measured(request, None, addresses, forwarded)
 }
 
 /// Studio supplies temporary markers only for layout. No markers are sent or saved.
 pub fn render_studio(request: RenderRequest) -> (RenderedMail, Vec<(usize, [f32; 4])>) {
     let mut boxes = Vec::new();
-    let mail = render_measured(request, Some(&mut boxes), &[]);
+    let mail = render_measured(request, Some(&mut boxes), &[], false);
     (mail, boxes)
 }
 fn render_measured(
     request: RenderRequest,
     boxes: Option<&mut Vec<(usize, [f32; 4])>>,
     addresses: &[String],
+    forwarded: bool,
 ) -> RenderedMail {
     let _rendering = RenderingGuard::enter();
     let zoom = if request.zoom.is_finite() {
@@ -712,7 +717,8 @@ fn render_measured(
             ..Default::default()
         },
     );
-    let (quote_cards, lead_header) = quotes::frame_quotes(&mut document, request.quote_only);
+    let (quote_cards, lead_header) =
+        quotes::frame_quotes(&mut document, request.quote_only, forwarded);
     if zoom < 1.0 && !addresses.is_empty() {
         // After flattening the thread each card has its own element. Undo
         // compact zoom before layout so wrapping, links and selection agree.
@@ -992,6 +998,18 @@ fn quote_rows(
         };
         let Some(row) = (top * px_per_css).round().to_u32() else {
             continue;
+        };
+        // Keep a measurable first tile even for a forward at y=0.
+        let row = if row == 0
+            && rows.is_empty()
+            && card
+                .header
+                .as_ref()
+                .is_some_and(|h| h.forwarded_subject.is_some())
+        {
+            1
+        } else {
+            row
         };
         if row > rows.last().copied().unwrap_or(0) && row < px_height {
             rows.push(row);
@@ -2099,6 +2117,7 @@ mod tests {
                 date: Some("lun. 26 oct. 2026 à 22:48".to_owned()),
                 to: None,
                 cc: None,
+                forwarded_subject: None,
             })]
         );
     }
@@ -2220,6 +2239,7 @@ mod tests {
                 date: Some("jeudi, 3 décembre 2026, 14:03".to_owned()),
                 to: Some("\"bob@example.com\" <bob@example.com>".to_owned()),
                 cc: None,
+                forwarded_subject: None,
             })]
         );
         assert!(mail.text.iter().all(|line| !line.text.contains("Objet")));
@@ -2302,6 +2322,52 @@ mod tests {
                <p>A last line</p></body>"#,
         );
         assert!(mail.quote_starts.is_empty());
+    }
+
+    #[test]
+    fn separate_gmail_forward_header_and_body_are_one_disclosure() {
+        let mail = render_html(
+            r#"<body><div>My note<br><div><br><div class="gmail_quote"><div class="gmail_attr">---------- Message transféré ---------<br>De : Alex &lt;alex@example.org&gt;<br>Date : Monday<br>Objet : The estimate<br>À : Pat &lt;pat@example.org&gt;<br></div></div></div></div>
+        <div><div><div class="gmail_quote"><br><div>EXTERNAL SENDER</div><div>Original content</div></div></div></div></body>"#,
+        );
+        assert_quote_cards(&mail, "My note", &["Original content"]);
+        assert_eq!(
+            mail.quote_headers[0]
+                .as_ref()
+                .expect("forward header")
+                .forwarded_subject
+                .as_deref(),
+            Some("The estimate")
+        );
+        assert!(
+            mail.text
+                .iter()
+                .any(|line| line.text.contains("EXTERNAL SENDER"))
+        );
+    }
+
+    #[test]
+    fn ordinary_gmail_forward_keeps_its_own_subject_and_content() {
+        let mail = render_html(
+            r#"<body style="margin:0"><div class="gmail_quote">
+          <div class="gmail_attr">---------- Forwarded message ---------<br>
+          From: Alex &lt;alex@example.org&gt;<br>Subject: Estimate<br>To: Pat</div>
+          <div>Original content</div></div></body>"#,
+        );
+        assert_eq!(mail.quote_starts.len(), 1);
+        assert_eq!(
+            mail.quote_headers[0]
+                .as_ref()
+                .expect("forward header")
+                .forwarded_subject
+                .as_deref(),
+            Some("Estimate")
+        );
+        assert!(
+            mail.text
+                .iter()
+                .any(|line| line.text.contains("Original content"))
+        );
     }
 
     #[test]
@@ -2566,6 +2632,7 @@ mod tests {
                     quote_only: false,
                 },
                 addresses,
+                false,
             )
         };
         let own = ["alex@example.org".to_owned()];

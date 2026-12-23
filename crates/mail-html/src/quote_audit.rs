@@ -64,7 +64,7 @@ fn framed(html: &str) -> Framed {
             ..DocumentConfig::default()
         },
     );
-    let (cards, _) = quotes::frame_quotes(&mut document, false);
+    let (cards, _) = quotes::frame_quotes(&mut document, false, false);
     let lines = quote_lines::collect(&document, document.root_node().id);
     let frame = LocalName::from(FRAME_ATTRIBUTE);
     let header = LocalName::from(HEADER_ATTRIBUTE);

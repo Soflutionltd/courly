@@ -15,6 +15,8 @@ pub struct QuoteHeader {
     pub date: Option<String>,
     pub to: Option<String>,
     pub cc: Option<String>,
+    /// Present only on an explicit forward. An empty string means no subject.
+    pub forwarded_subject: Option<String>,
 }
 
 /// A header that was read, with the nodes that spelled it out: the caller
@@ -42,13 +44,15 @@ const CC: [&str; 1] = ["cc"];
 const DATE_LEADS: [&str; 6] = ["Le ", "On ", "Am ", "El ", "Op ", "Il giorno "];
 
 /// Labels of lines a header block holds besides the ones that are read.
-const OTHER: [&str; 16] = [
+const SUBJECT: [&str; 6] = [
     "subject",
     "objet",
     "betreff",
     "oggetto",
     "asunto",
     "onderwerp",
+];
+const OTHER: [&str; 10] = [
     "bcc",
     "cci",
     "reply-to",
@@ -70,8 +74,17 @@ const HEADER_SEARCH: usize = 60;
 /// The nodes returned are the first children of `card`, in a row, up to the
 /// end of the header: the rule above it, the separator line, the lines.
 pub(crate) fn find(document: &BaseDocument, card: NodeId) -> Option<Found> {
+    find_message(document, card, false)
+}
+
+pub(crate) fn find_message(
+    document: &BaseDocument,
+    card: NodeId,
+    forwarded: bool,
+) -> Option<Found> {
     let children = &document.get_node(card)?.children;
-    attributed(document, children).or_else(|| labelled_block(document, children, WRAPPERS))
+    attributed(document, children)
+        .or_else(|| labelled_block(document, children, WRAPPERS, forwarded))
 }
 
 /// Read the attribution line written just above the quoted text `card`,
@@ -132,7 +145,12 @@ fn attributed(document: &BaseDocument, children: &[NodeId]) -> Option<Found> {
 /// The header is given as children of one element, in a row. When the
 /// child that holds it also holds the start of the message, the header is
 /// looked for among the children of that child, `wrappers` levels down.
-fn labelled_block(document: &BaseDocument, children: &[NodeId], wrappers: usize) -> Option<Found> {
+fn labelled_block(
+    document: &BaseDocument,
+    children: &[NodeId],
+    wrappers: usize,
+    forwarded: bool,
+) -> Option<Found> {
     let mut lines = vec![String::new()];
     // For each line, the last child that put text on it.
     let mut last_child: Vec<usize> = vec![0];
@@ -176,6 +194,7 @@ fn labelled_block(document: &BaseDocument, children: &[NodeId], wrappers: usize)
                 || DATE.contains(&label)
                 || TO.contains(&label)
                 || CC.contains(&label)
+                || SUBJECT.contains(&label)
                 || OTHER.contains(&label)
         })
     };
@@ -198,7 +217,22 @@ fn labelled_block(document: &BaseDocument, children: &[NodeId], wrappers: usize)
         }
         last = index;
     }
-    let header = labelled(&lines[first..=last])?;
+    let mut header = labelled(&lines[first..=last])?;
+    // Outlook uses the same labelled block for replies and forwards.
+    // Only the first block may inherit an explicit FW / TR subject prefix.
+    if lines[..first]
+        .iter()
+        .any(|line| quote_lines::is_forward(line))
+        || (forwarded && header.date.is_some() && header.to.is_some())
+    {
+        let subject = lines[first..=last].iter().find_map(|line| {
+            let (label, value) = line.split_once(':')?;
+            SUBJECT
+                .contains(&label.trim().to_lowercase().as_str())
+                .then(|| single_spaced(value))
+        });
+        header.forwarded_subject = Some(subject.unwrap_or_default());
+    }
     let end = last_child[last];
     let shared =
         (last + 1..lines.len()).any(|line| shown(&lines[line]) && first_child[line] <= end);
@@ -213,7 +247,7 @@ fn labelled_block(document: &BaseDocument, children: &[NodeId], wrappers: usize)
     // header is all in that child, it is one of its children instead.
     let inside = document.get_node(children[end])?;
     (first_child[first] == end && wrappers > 0 && inside.is_element())
-        .then(|| labelled_block(document, &inside.children, wrappers - 1))
+        .then(|| labelled_block(document, &inside.children, wrappers - 1, forwarded))
         .flatten()
 }
 
@@ -328,6 +362,7 @@ fn attribution(line: &str) -> Option<QuoteHeader> {
         date: Some(date.to_owned()),
         to: None,
         cc: None,
+        forwarded_subject: None,
     })
 }
 

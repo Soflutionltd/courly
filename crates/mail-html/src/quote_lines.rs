@@ -68,17 +68,23 @@ const FOLLOWING: [&str; 22] = [
 ];
 
 /// What a separator line says between its dashes.
-const SEPARATORS: [&str; 10] = [
+const SEPARATORS: [&str; 6] = [
     "original message",
     "message d'origine",
     "message d\u{2019}origine",
+    "ursprüngliche nachricht",
+    "mensaje original",
+    "messaggio originale",
+];
+
+const FORWARDS: [&str; 7] = [
     "forwarded message",
     "message transféré",
     "message transmis",
-    "ursprüngliche nachricht",
     "weitergeleitete nachricht",
-    "mensaje original",
-    "messaggio originale",
+    "mensaje reenviado",
+    "messaggio inoltrato",
+    "doorgestuurd bericht",
 ];
 
 /// Separators Apple Mail writes without dashes, before a colon.
@@ -206,8 +212,17 @@ pub(crate) fn label(text: &str) -> Option<String> {
 pub(crate) fn is_separator(text: &str) -> bool {
     let text = clean(text);
     let bare = text.trim_matches(|c: char| "-_=*: ".contains(c));
-    (bare != text && SEPARATORS.contains(&bare))
+    (bare != text && SEPARATORS.contains(&bare)) || forward_marker(&text, bare)
+}
+
+fn forward_marker(text: &str, bare: &str) -> bool {
+    (bare != text && FORWARDS.contains(&bare))
         || SPOKEN_SEPARATORS.contains(&text.trim_end_matches([':', ' ']))
+}
+
+pub(crate) fn is_forward(text: &str) -> bool {
+    let text = clean(text);
+    forward_marker(&text, text.trim_matches(|c: char| "-_=*: ".contains(c)))
 }
 
 /// An attribution line without the words that end it: "On Monday, Ann" for

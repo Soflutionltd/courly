@@ -387,7 +387,9 @@ pub struct ReadingPane {
     pub thread_messages: Vec<ThreadMessage>,
     fold_motion: super::motion::Motion<(String, Option<usize>)>,
     folded_messages: std::collections::HashSet<String>,
-    // An empty entry remembers an explicitly folded card: restore its
+    expanded_recipients: std::collections::HashSet<(String, Option<usize>)>,
+    // A position flips its default, so an automatically opened transfer
+    // stays closed after a click. An empty entry remembers a folded card: restore its
     // history even after a new reply moves it down the conversation.
     open_quotes: std::collections::HashMap<String, std::collections::HashSet<usize>>,
     pub thread_attachments: Vec<ThreadAttachment>,
@@ -866,10 +868,13 @@ impl ReadingPane {
     fn start_html_render(&mut self, index: usize, start: bool) -> Task<ReadingPaneMessage> {
         let folded = self.thread_messages.get(index).is_some_and(|msg| {
             self.folded_messages.contains(&msg.id)
-                && self
-                    .open_quotes
-                    .get(&msg.id)
-                    .is_none_or(std::collections::HashSet::is_empty)
+                && self.open_quotes.get(&msg.id).is_none_or(|positions| {
+                    positions.iter().all(|&position| {
+                        self.html_bodies
+                            .get(index)
+                            .is_some_and(|body| body.quote_opens_by_default(position))
+                    })
+                })
         });
         if !start
             && (folded
@@ -898,6 +903,7 @@ impl ReadingPane {
         let Some(mut inputs) = state.start() else {
             return Task::none();
         };
+        inputs.set_subject(self.thread_messages[index].subject.as_deref());
         // Measuring a saved fold to recover its history must not fetch
         // remote images while every card is closed.
         if folded {
@@ -1214,6 +1220,7 @@ impl ReadingPane {
             thread_messages: Vec::new(),
             fold_motion: Default::default(),
             folded_messages: Default::default(),
+            expanded_recipients: Default::default(),
             open_quotes: Default::default(),
             thread_attachments: Vec::new(),
             quote_attachments: Vec::new(),
@@ -1369,6 +1376,7 @@ impl ReadingPane {
         self.thread_messages.clear();
         self.fold_motion = Default::default();
         self.folded_messages.clear();
+        self.expanded_recipients.clear();
         self.open_quotes.clear();
         self.thread_attachments.clear();
         self.forget_quote_originals();
@@ -1448,6 +1456,7 @@ impl ReadingPane {
         if changed {
             self.forget_quote_originals();
             self.folded_messages.clear();
+            self.expanded_recipients.clear();
             self.open_quotes.clear();
         }
         self.focused_message = self
@@ -1479,6 +1488,8 @@ impl ReadingPane {
             incoming.iter().map(|message| message.id.as_str()).collect();
         self.open_quotes
             .retain(|id, _| remaining.contains(id.as_str()));
+        self.expanded_recipients
+            .retain(|(id, _)| remaining.contains(id.as_str()));
         self.folded_messages
             .retain(|id| remaining.contains(id.as_str()));
         for message in incoming {
@@ -1992,10 +2003,21 @@ impl Component for ReadingPane {
                 }),
             ),
             ReadingPaneMessage::ShowRecipients(index, quoted) => {
-                let event = self
-                    .recipients_of(index, quoted)
-                    .map(|(to, cc)| ReadingPaneEvent::ShowRecipients { to, cc });
-                (Task::none(), event)
+                if let Some((to, cc)) = self.recipients_of(index, quoted)
+                    && let Some(message) = self.thread_messages.get(index)
+                {
+                    if super::recipients::needs_dialog(to.as_deref(), cc.as_deref()) {
+                        return (
+                            Task::none(),
+                            Some(ReadingPaneEvent::ShowRecipients { to, cc }),
+                        );
+                    }
+                    let key = (message.id.clone(), quoted);
+                    if !self.expanded_recipients.remove(&key) {
+                        self.expanded_recipients.insert(key);
+                    }
+                }
+                (Task::none(), None)
             }
             ReadingPaneMessage::EditContact(email) => {
                 (Task::none(), Some(ReadingPaneEvent::EditContact { email }))
@@ -2124,12 +2146,14 @@ impl Component for ReadingPane {
                 if !open.remove(&position) {
                     open.insert(position);
                 }
-                let opening = open.contains(&position);
+                let index = self.thread_messages.iter().position(|msg| msg.id == id);
+                let opening = open.contains(&position)
+                    ^ index
+                        .and_then(|i| self.html_bodies.get(i))
+                        .is_some_and(|body| body.quote_opens_by_default(position));
                 self.fold_motion
                     .start((id.clone(), Some(position)), opening);
-                if opening
-                    && let Some(index) = self.thread_messages.iter().position(|msg| msg.id == id)
-                {
+                if opening && let Some(index) = index {
                     return (self.start_html_render(index, false), None);
                 }
                 (Task::none(), None)
@@ -3182,13 +3206,23 @@ fn message_list<'a>(
             ReadingPaneMessage::EditContact,
             ReadingPaneMessage::CreateEventFromEmail,
             ReadingPaneMessage::NoteCommitment,
-            ReadingPaneMessage::ShowRecipients,
+            |index, position| {
+                (
+                    pane.expanded_recipients
+                        .contains(&(msg.id.clone(), position)),
+                    ReadingPaneMessage::ShowRecipients(index, position),
+                )
+            },
             ReadingPaneMessage::ActOnQuote,
             |position| {
                 (
                     pane.open_quotes
                         .get(&msg.id)
-                        .is_some_and(|open| open.contains(&position)),
+                        .is_some_and(|open| open.contains(&position))
+                        ^ pane
+                            .html_bodies
+                            .get(i)
+                            .is_some_and(|body| body.quote_opens_by_default(position)),
                     ReadingPaneMessage::ToggleQuote(msg.id.clone(), position),
                     moving(Some(position)),
                 )
@@ -3461,6 +3495,28 @@ mod tests {
     }
 
     #[cfg(target_os = "macos")]
+    async fn forward_pane(note: &str, width: f32) -> ReadingPane {
+        let mut pane = pane_with_one_message();
+        let html = format!(
+            r#"<body>{note}<div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message ---------<br>From: Alex Robin &lt;alex.robin@example.net&gt;<br>Date: Mon, 4 May 2026 16:38<br>Subject: Frame estimate<br>To: Camille &lt;camille.martin@example.org&gt;<br></div></div>
+        <div><div class="gmail_quote"><br><div style="background:#fff1f0;color:#912f24;padding:10px">External sender</div><p>Hello Camille,<br>Here is the estimate for three oak frames.</p></div></div></body>"#
+        );
+        let message = &mut pane.thread_messages[0];
+        message.from_name = Some("Camille Martin".into());
+        message.from_address = Some("camille.martin@example.org".into());
+        message.to_addresses = Some("Atelier <atelier@example.org>".into());
+        message.cc_addresses = Some("Lee <lee@example.org>, Noa <noa@example.org>".into());
+        message.body_html = Some(html.clone());
+        let mut state = mail_body::HtmlBodyState::default();
+        assert!(state.set_width(width));
+        let inputs = state.start().expect("render");
+        let body = mail_body::render(html, inputs, HashMap::new()).await;
+        state.finish(inputs, body);
+        pane.html_bodies.push(state);
+        pane
+    }
+
+    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn folded_reply_keeps_quoted_cards_interactive() {
         use iced::advanced::{Layout, layout, mouse, renderer, shell, widget};
@@ -3550,10 +3606,67 @@ mod tests {
             )
         };
         let click = |pane: &ReadingPane, x, y| click_at_width(pane, 880., x, y);
+        for (note, automatic) in [
+            ("", true),
+            ("<br>&nbsp;<br>", true),
+            ("Please read this", false),
+        ] {
+            let mut forward = forward_pane(note, 792.).await;
+            assert_eq!(forward.html_bodies[0].quote_count(), 1);
+            assert_eq!(forward.html_bodies[0].quote_opens_by_default(0), automatic);
+            let toggle = click(&forward, 206., 54.).expect("recipient count");
+            assert!(matches!(
+                toggle,
+                ReadingPaneMessage::ShowRecipients(0, None)
+            ));
+            let _ = forward.update(toggle);
+            assert!(forward.expanded_recipients.contains(&("m1".into(), None)));
+            let hide = click(&forward, 110., 54.).expect("hide details");
+            let _ = forward.update(hide);
+            assert!(forward.expanded_recipients.is_empty());
+            let find_bar = |view: &ReadingPane| {
+                (75..180)
+                    .step_by(5)
+                    .find_map(|y| {
+                        click(view, 300., y as f32).filter(|action| {
+                            matches!(action, ReadingPaneMessage::ToggleQuote(_, 0))
+                        })
+                    })
+                    .expect("transfer disclosure")
+            };
+            for expected in [automatic, !automatic, automatic] {
+                let shows_address = (110..270).step_by(4).any(|y|matches!(click(&forward, 170.,y as f32),Some(ReadingPaneMessage::BodyLink(0,mail_body::LinkAction::Compose(address))) if address=="alex.robin@example.net"));
+                assert_eq!(shows_address, expected, "note: {note}");
+                let _ = forward.update(find_bar(&forward));
+                forward.fold_motion = Default::default();
+            }
+        }
+        let outlook = r#"<div id="mail-editor-reference-message-container">
+            <div><b>From:</b> Pat &lt;pat@example.org&gt;<br>
+            <b>Sent:</b> Monday, May 4, 2026 10:00<br>
+            <b>To:</b> Alex &lt;alex@example.org&gt;<br><b>Subject:</b> Update</div>
+            <div id="mail-editor-reference-message-body">The estimate</div></div>"#;
+        for (prefix, automatic) in [
+            ("TR: Update", true),
+            ("FW: Update", true),
+            ("RE: FW: Update", false),
+        ] {
+            let mut state = mail_body::HtmlBodyState::default();
+            assert!(state.set_width(792.));
+            let mut inputs = state.start().expect("render");
+            inputs.set_subject(Some(prefix));
+            let body = mail_body::render(outlook.into(), inputs, HashMap::new()).await;
+            state.finish(inputs, body);
+            assert_eq!(
+                state.quote_opens_by_default(0),
+                automatic,
+                "subject: {prefix}"
+            );
+        }
         let toggle = click(&pane, 340., 36.).expect("header");
         assert!(matches!(&toggle, ReadingPaneMessage::ToggleMessage(id) if id == "m1"));
         assert!(matches!(
-            click(&pane, 100., 54.),
+            click(&pane, 161., 36.),
             Some(ReadingPaneMessage::BodyLink(
                 0,
                 mail_body::LinkAction::Compose(_)
@@ -3568,7 +3681,7 @@ mod tests {
             Some(ReadingPaneMessage::ReplyAll(0))
         ));
         assert!(matches!(
-            click(&pane, 444., 54.),
+            click(&pane, 110., 54.),
             Some(ReadingPaneMessage::BodyLink(
                 0,
                 mail_body::LinkAction::Compose(_)
@@ -3591,6 +3704,10 @@ mod tests {
         pane.fold_motion = Default::default();
         assert!(matches!(
             click(&pane, 340., 120.),
+            Some(ReadingPaneMessage::BodyLink(0,mail_body::LinkAction::Compose(address))) if address == "pat@example.org"
+        ));
+        assert!(matches!(
+            click(&pane, 460., 120.),
             Some(ReadingPaneMessage::ToggleQuote(_, 0))
         ));
         assert!(matches!(
@@ -3598,7 +3715,7 @@ mod tests {
             Some(ReadingPaneMessage::ToggleQuote(_, 0))
         ));
         assert!(matches!(
-            click(&pane, 101., 138.),
+            click(&pane, 110., 138.),
             Some(ReadingPaneMessage::BodyLink(
                 0,
                 mail_body::LinkAction::Compose(_)

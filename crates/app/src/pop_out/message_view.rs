@@ -61,6 +61,7 @@ pub enum MessageViewMessage {
     /// The HTML body was laid out at a new width.
     HtmlBodyResized(f32),
     ToggleQuote(usize),
+    ToggleRecipients(Option<usize>),
     /// A background HTML render finished.
     HtmlBodyRendered {
         inputs: crate::ui::mail_body::RenderInputs,
@@ -145,6 +146,7 @@ pub struct MessageViewState {
     pub context_menu_open: bool,
     /// Render state of the HTML body.
     pub html_body: crate::ui::mail_body::HtmlBodyState,
+    pub(crate) expanded_recipients: std::collections::HashSet<Option<usize>>,
     pub(crate) open_quotes: std::collections::HashSet<usize>,
     pub error_banner: Option<String>,
 
@@ -201,6 +203,7 @@ impl MessageViewState {
             rendering_mode: default_rendering_mode,
 
             context_menu_open: false,
+            expanded_recipients: Default::default(),
             open_quotes: Default::default(),
             html_body: crate::ui::mail_body::HtmlBodyState::with_original(
                 default_rendering_mode == RenderingMode::OriginalHtml,
@@ -253,6 +256,7 @@ impl MessageViewState {
             rendering_mode: default_rendering_mode,
 
             context_menu_open: false,
+            expanded_recipients: Default::default(),
             open_quotes: Default::default(),
             html_body: crate::ui::mail_body::HtmlBodyState::with_original(
                 default_rendering_mode == RenderingMode::OriginalHtml,
@@ -300,6 +304,7 @@ impl MessageViewState {
             rendering_mode: default_rendering_mode,
 
             context_menu_open: false,
+            expanded_recipients: Default::default(),
             open_quotes: Default::default(),
             html_body: crate::ui::mail_body::HtmlBodyState::with_original(
                 default_rendering_mode == RenderingMode::OriginalHtml,
@@ -406,42 +411,30 @@ fn message_view_header<'a>(
         AVATAR_MESSAGE_CARD,
     );
 
-    // From row: avatar + (name + email) + actions
-    let from_row = row![
-        avatar,
-        column![
-            text(sender_name)
-                .size(TEXT_LG)
-                .font(font::text_semibold())
-                .style(text::base),
-            widgets::sender_address(sender_email, &write),
-        ]
-        .spacing(SPACE_XXXS)
-        .width(Length::Fill),
-        actions,
-    ]
-    .spacing(SPACE_SM)
-    .align_y(Alignment::Start);
-
-    // To and Cc on one line: the first recipients, then a count of the rest.
-    let mut header_fields = column![from_row].spacing(SPACE_XS);
-    if let Some(recipients) = crate::ui::recipients::line(
+    let recipients = crate::ui::recipients::line(
         state.to_addresses.as_deref(),
         state.cc_addresses.as_deref(),
         crate::ui::recipients::receiving_address(accounts, &state.account_id, state.is_own_message),
-        None,
+        Some((
+            state.expanded_recipients.contains(&None),
+            Message::PopOut(
+                window_id,
+                PopOutMessage::MessageView(MessageViewMessage::ToggleRecipients(None)),
+            ),
+        )),
         &write,
-    ) {
-        header_fields = header_fields.push(
-            row![
-                text(t!("compose.to_header"))
-                    .size(TEXT_SM)
-                    .style(theme::TextClass::Tertiary.style()),
-                recipients,
-            ]
-            .spacing(SPACE_XXS),
-        );
-    }
+    );
+    let identity = widgets::sender_identity(sender_name, sender_email, None, &write);
+    let from_row = row![
+        avatar,
+        column![identity, recipients]
+            .spacing(SPACE_XXXS)
+            .width(Length::Fill),
+        actions
+    ]
+    .spacing(SPACE_SM)
+    .align_y(Alignment::Start);
+    let mut header_fields = column![from_row].spacing(SPACE_XS);
 
     // Subject + date row
     let date_str = format_date(state.date).trim().to_string();
@@ -813,16 +806,14 @@ fn message_view_body<'a>(
             .style(body_class.style())
             .into()
     } else {
-        let mut cards = column![
-            container(body_content)
-                .padding(PAD_CONTENT)
-                .width(Length::Fill)
-                .style(body_class.style())
-        ]
-        .spacing(CONVERSATION_GAP);
+        let mut primary = column![body_content].spacing(SPACE_XS);
+        let mut history = Vec::new();
         for (position, quote) in quotes.into_iter().enumerate() {
             let sender = quote.header.map(widgets::QuotedSender::from_header);
-            cards = cards.push(widgets::foldable_quote(
+            let forwarded = quote
+                .header
+                .is_some_and(|header| header.forwarded_subject.is_some());
+            let view = widgets::foldable_quote(
                 sender,
                 state
                     .quote_files
@@ -831,7 +822,8 @@ fn message_view_body<'a>(
                 quote,
                 body_class,
                 (
-                    state.open_quotes.contains(&position),
+                    state.open_quotes.contains(&position)
+                        ^ state.html_body.quote_opens_by_default(position),
                     view_msg(MessageViewMessage::ToggleQuote(position)),
                     None,
                 ),
@@ -840,9 +832,34 @@ fn message_view_body<'a>(
                         crate::ui::mail_body::LinkAction::Compose(address),
                     ))
                 },
-                || (None, None),
-            ));
+                || {
+                    (
+                        Some((
+                            state.expanded_recipients.contains(&Some(position)),
+                            view_msg(MessageViewMessage::ToggleRecipients(Some(position))),
+                        )),
+                        None,
+                    )
+                },
+            );
+            if forwarded && history.is_empty() {
+                primary = primary.push(view);
+            } else {
+                history.push(if forwarded {
+                    widgets::message_card_frame(view)
+                } else {
+                    view
+                });
+            }
         }
+        let cards = column![
+            container(primary)
+                .padding(PAD_CONTENT)
+                .width(Length::Fill)
+                .style(body_class.style())
+        ]
+        .extend(history)
+        .spacing(CONVERSATION_GAP);
         scroll(cards.into()).into()
     };
 

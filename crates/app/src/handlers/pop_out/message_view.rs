@@ -28,6 +28,7 @@ pub(crate) fn handle_message_view_update(
             });
             state.code_copied = Default::default();
             state.open_quotes.clear();
+            state.expanded_recipients.clear();
             state.quote_files.clear();
             state.attachment_menu = None;
             state.body_text = body_text;
@@ -77,6 +78,12 @@ pub(crate) fn handle_message_view_update(
         MessageViewMessage::LoadRemoteContent => {
             let start = state.html_body.allow_remote();
             start_html_render(window_id, state, start)
+        }
+        MessageViewMessage::ToggleRecipients(position) => {
+            if !state.expanded_recipients.remove(&position) {
+                state.expanded_recipients.insert(position);
+            }
+            Task::none()
         }
         MessageViewMessage::ToggleQuote(position) => {
             if !state.open_quotes.remove(&position) {
@@ -244,9 +251,10 @@ pub(crate) fn start_html_render(
     let Some(html) = state.body_html.clone() else {
         return Task::none();
     };
-    let Some(inputs) = state.html_body.start() else {
+    let Some(mut inputs) = state.html_body.start() else {
         return Task::none();
     };
+    inputs.set_subject(state.subject.as_deref());
     let inline_images = crate::ui::mail_body::inline_image_bytes(&state.inline_images);
     Task::perform(
         state

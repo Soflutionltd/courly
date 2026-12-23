@@ -96,6 +96,22 @@ impl std::fmt::Debug for RenderedBody {
 }
 
 impl RenderedBody {
+    // A transfer without a cover note is the message itself. Derive this
+    // from visible text, not the HTML tags or the generated quote header.
+    fn quote_opens_by_default(&self, position: usize) -> bool {
+        self.cards
+            .get(position + 1)
+            .and_then(|card| card.header.as_ref())
+            .is_some_and(|header| header.forwarded_subject.is_some())
+            && self.cards.get(position).is_some_and(|above| {
+                self.text[above.lines.clone()].iter().all(|line| {
+                    line.text.chars().all(|ch| {
+                        ch.is_whitespace() || matches!(ch, '\u{200B}' | '\u{FEFF}' | '\u{2060}')
+                    })
+                })
+            })
+    }
+
     /// Approximate heap bytes held by rendered image tiles and layout buffers.
     pub fn byte_size(&self) -> usize {
         let tile_bytes: usize = self
@@ -257,7 +273,10 @@ pub(super) fn prepare_body(
         .cards
         .iter()
         .enumerate()
-        .filter(|(index, _)| *index == 0 || open_quotes.contains(&(index - 1)))
+        .filter(|(index, _)| {
+            *index == 0
+                || (open_quotes.contains(&(index - 1)) ^ body.quote_opens_by_default(index - 1))
+        })
         .flat_map(|(_, card)| card.tiles.iter())
         .map(|(handle, _)| image::allocate(handle.clone()));
     iced::Task::batch(uploads).collect().map(move |tiles| {
@@ -284,6 +303,15 @@ pub struct RenderInputs {
     pub appearance: Appearance,
     /// The body is a quoted message on its own: see `HtmlBodyState::quoted`.
     pub quote_only: bool,
+    pub(crate) forwarded: bool,
+}
+
+impl RenderInputs {
+    pub(crate) fn set_subject(&mut self, subject: Option<&str>) {
+        self.forwarded = subject.is_some_and(|subject| {
+            crate::subject::split(subject).0 == crate::subject::SubjectKind::Forward
+        });
+    }
 }
 
 // Separate budgets for downloaded assets and the last alternate column layout.
@@ -402,6 +430,12 @@ impl Default for HtmlBodyState {
 }
 
 impl HtmlBodyState {
+    pub(crate) fn quote_opens_by_default(&self, position: usize) -> bool {
+        self.rendered
+            .as_ref()
+            .is_some_and(|body| body.quote_opens_by_default(position))
+    }
+
     /// Keep a compact inbox from shrinking the writer's copy after delivery.
     /// A larger reading zoom still applies for accessibility.
     pub fn for_message(is_own_message: bool) -> Self {
@@ -778,6 +812,7 @@ impl HtmlBodyState {
             allow_remote: self.allow_remote,
             appearance: self.effective_appearance(),
             quote_only: self.quote_only,
+            forwarded: false,
         })
     }
 }
@@ -830,6 +865,7 @@ async fn render_with_pictures(
                 quote_only: inputs.quote_only,
             },
             &addresses,
+            inputs.forwarded,
         );
         let mut body = RenderedBody::from_mail(mail);
         body.fit_to_width(inputs.width);
