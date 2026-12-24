@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use super::consumer::ConduitProviderKind;
 use conduit_types::CursorScope;
 use service_api::{MailSyncHealth, MailSyncState};
 
@@ -72,6 +73,8 @@ struct Mailbox {
     folders: HashMap<CursorScope, Attempt>,
     reported: Option<MailSyncState>,
     recovered: bool,
+    network_failure: Option<(ConduitProviderKind, Instant)>,
+    last_success: Option<Instant>,
 }
 
 impl Mailbox {
@@ -105,6 +108,8 @@ impl Mailbox {
     }
 
     fn complete(&mut self, scope: &CursorScope) {
+        self.last_success = Some(Instant::now());
+        self.network_failure = None;
         self.delivery = Attempt::default();
         self.folders.remove(scope);
         self.recovered = true;
@@ -141,6 +146,7 @@ impl Monitor {
     pub(super) fn pause(&self, id: &str) {
         self.with(id, |mailbox| {
             mailbox.recovered = false;
+            mailbox.network_failure = None;
             mailbox.reported = None;
         });
     }
@@ -159,8 +165,73 @@ impl Monitor {
         }
     }
 
+    pub(super) fn provider_failure(
+        &self,
+        id: &str,
+        provider: ConduitProviderKind,
+        scope: Option<&CursorScope>,
+        key: &str,
+    ) {
+        self.record_failure(
+            id,
+            scope,
+            matches!(key, "transport.network" | "transport.timeout").then_some(provider),
+        );
+    }
+
+    // A route may exist even when the upstream connection is down. Require
+    // different providers, never a burst across accounts on the same service.
+    // Expiry alone cannot prove recovery. Once interrupted, rely on a new
+    // sync result, a route change, or removal of the affected accounts.
+    pub(super) fn shared_interruption(&self, now: Instant, interrupted: bool) -> bool {
+        let accounts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let last_success = accounts
+            .values()
+            .filter_map(|mailbox| mailbox.last_success)
+            .max();
+        let mut providers = accounts
+            .values()
+            .filter_map(|mailbox| mailbox.network_failure)
+            .filter(|(_, at)| {
+                Some(*at) > last_success && (interrupted || now.duration_since(*at) < RETRY_AFTER)
+            })
+            .map(|(provider, _)| provider);
+        providers
+            .next()
+            .is_some_and(|first| providers.any(|provider| provider != first))
+    }
+
+    // No failure or unacknowledged probe from the outage counts towards
+    // confirmation. Give each outstanding scope a fresh attempt.
+    pub(super) fn reconnect(&self, mut retry: impl FnMut(&str, Option<CursorScope>)) {
+        let mut accounts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = Instant::now();
+        for (id, mailbox) in accounts.iter_mut() {
+            mailbox.network_failure = None;
+            mailbox.reported = None;
+            mailbox.recovered = false;
+            mailbox.delivery = Attempt::default();
+            for (scope, attempt) in &mut mailbox.folders {
+                *attempt = Attempt::default();
+                attempt.start(now);
+                retry(id, Some(scope.clone()));
+            }
+        }
+    }
+
     pub(super) fn failed(&self, id: &str, scope: Option<&CursorScope>) {
+        self.record_failure(id, scope, None);
+    }
+
+    fn record_failure(
+        &self,
+        id: &str,
+        scope: Option<&CursorScope>,
+        transport: Option<ConduitProviderKind>,
+    ) {
         self.with(id, |mailbox| {
+            let now = Instant::now();
+            mailbox.network_failure = transport.map(|provider| (provider, now));
             let attempt = match scope {
                 Some(scope @ (CursorScope::Folder(_) | CursorScope::FolderType { .. })) => {
                     mailbox.folders.entry(scope.clone()).or_default()
@@ -173,7 +244,7 @@ impl Monitor {
                     &mut mailbox.delivery
                 }
             };
-            attempt.fail(Instant::now());
+            attempt.fail(now);
         });
     }
 
@@ -268,6 +339,74 @@ mod tests {
             folder: FolderId(id.into()),
             ty: ObjectType::Email,
         }
+    }
+
+    #[test]
+    fn multiple_folders_are_not_an_outage_but_independent_network_failures_are() {
+        let monitor = Monitor::default();
+        for name in ["sent", "inbox"] {
+            monitor.provider_failure(
+                "one",
+                ConduitProviderKind::Graph,
+                Some(&folder(name)),
+                "transport.network",
+            );
+        }
+        monitor.provider_failure(
+            "other",
+            ConduitProviderKind::Graph,
+            None,
+            "transport.timeout",
+        );
+        monitor.provider_failure("two", ConduitProviderKind::Gmail, None, "transport.tls");
+        assert!(!monitor.shared_interruption(Instant::now(), false));
+        monitor.provider_failure("two", ConduitProviderKind::Gmail, None, "transport.timeout");
+        assert!(monitor.shared_interruption(Instant::now(), false));
+        assert!(!monitor.shared_interruption(Instant::now() + RETRY_AFTER, false));
+        assert!(monitor.shared_interruption(Instant::now() + NO_PROGRESS, true));
+        monitor.complete("two", &folder("inbox"));
+        assert!(!monitor.shared_interruption(Instant::now(), true));
+    }
+
+    #[test]
+    fn reconnect_discards_old_probes_and_checks_each_affected_folder_again() {
+        let monitor = Monitor::default();
+        let inbox = folder("inbox");
+        monitor.provider_failure(
+            "one",
+            ConduitProviderKind::Graph,
+            Some(&inbox),
+            "transport.network",
+        );
+        monitor.with("one", |mailbox| {
+            mailbox.delivery.blocked = true;
+            mailbox
+                .folders
+                .get_mut(&inbox)
+                .expect("pending inbox")
+                .probe = Some(Instant::now() - NO_PROGRESS);
+        });
+        let mut probes = Vec::new();
+        monitor.reconnect(|id, scope| probes.push((id.to_owned(), scope)));
+        assert_eq!(probes, [("one".to_owned(), Some(inbox.clone()))]);
+        assert!(monitor.check(1, |_| false, |_, _| panic!()).is_empty());
+        monitor.with("one", |mailbox| {
+            mailbox
+                .folders
+                .get_mut(&inbox)
+                .expect("pending inbox")
+                .failed = Some(Instant::now() - RETRY_AFTER);
+        });
+        monitor.provider_failure(
+            "one",
+            ConduitProviderKind::Graph,
+            Some(&inbox),
+            "transport.timeout",
+        );
+        assert_eq!(
+            monitor.check(1, |_| false, |_, _| {})[0].state,
+            MailSyncState::FolderInterrupted
+        );
     }
 
     #[test]

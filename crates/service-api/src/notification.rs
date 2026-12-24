@@ -10,7 +10,7 @@ use crate::extract::{
 };
 use crate::push::PushEvent;
 use crate::sync::{
-    AccountPausedNotification, IndexCommitted, MailSyncHealth, MailboxChanged,
+    AccountPausedNotification, IndexCommitted, MailSyncHealth, MailboxChanged, NetworkStatus,
     SubscriptionStateNotification, SyncCompleted,
 };
 use serde::{Deserialize, Serialize};
@@ -157,6 +157,8 @@ pub enum Notification {
     /// A confirmed change in mail delivery health, including recovery.
     #[serde(rename = "sync.mail_health")]
     MailSyncHealth(MailSyncHealth),
+    #[serde(rename = "sync.network_status")]
+    NetworkStatus(NetworkStatus),
     /// The subscription behind an account's mailbox lapsed, or is back in
     /// order. `MustDeliver`: it sets and clears a standing warning, and a
     /// dropped one would leave the wrong state on screen for an hour.
@@ -277,6 +279,7 @@ impl Notification {
             Self::SyncCompleted(_) => NotificationClass::MustDeliver,
             Self::AccountPaused(_) => NotificationClass::MustDeliver,
             Self::MailSyncHealth(_) => NotificationClass::MustDeliver,
+            Self::NetworkStatus(_) => NotificationClass::MustDeliver,
             Self::SubscriptionState(_) => NotificationClass::MustDeliver,
             Self::MailboxChanged(changed) => NotificationClass::Coalesce {
                 key: CoalesceKey::MailboxChanged(changed.account_id.clone()),
@@ -328,6 +331,7 @@ impl Notification {
             Self::SyncCompleted(_) => "sync.completed",
             Self::AccountPaused(_) => "sync.account_paused",
             Self::MailSyncHealth(_) => "sync.mail_health",
+            Self::NetworkStatus(_) => "sync.network_status",
             Self::SubscriptionState(_) => "account.subscription_state",
             Self::MailboxChanged(_) => "sync.mailbox_changed",
             Self::IndexCommitted(_) => "index.committed",
@@ -386,6 +390,7 @@ impl Notification {
             Self::SyncCompleted(completed) => Some(completed.generation()),
             Self::AccountPaused(paused) => Some(paused.generation()),
             Self::MailSyncHealth(health) => Some(health.generation()),
+            Self::NetworkStatus(status) => Some(status.generation()),
             Self::SubscriptionState(state) => Some(state.generation()),
             Self::MailboxChanged(changed) => Some(changed.generation()),
             Self::IndexCommitted(committed) => Some(committed.generation()),
@@ -426,6 +431,7 @@ impl Notification {
             Self::SyncCompleted(completed) => completed.set_generation(generation),
             Self::AccountPaused(paused) => paused.set_generation(generation),
             Self::MailSyncHealth(health) => health.set_generation(generation),
+            Self::NetworkStatus(status) => status.set_generation(generation),
             Self::SubscriptionState(state) => state.set_generation(generation),
             Self::MailboxChanged(changed) => changed.set_generation(generation),
             Self::IndexCommitted(committed) => committed.set_generation(generation),
@@ -494,6 +500,28 @@ mod tests {
     }
 
     #[test]
+    fn connectivity_is_delivered_in_both_directions_and_scoped_to_the_service() {
+        for disconnected in [true, false] {
+            let frame = serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "sync.network_status",
+                "params": {"disconnected": disconnected, "service_generation": 7}
+            });
+            let ParsedServiceMessage::Notification(mut notice) =
+                parse_service_message(&frame.to_string()).expect("parse")
+            else {
+                panic!("expected notification")
+            };
+            assert_eq!(notice.method_name(), "sync.network_status");
+            assert!(matches!(notice.class(), NotificationClass::MustDeliver));
+            assert_eq!(notice.service_generation(), Some(7));
+            notice.set_service_generation(9);
+            assert!(matches!(notice, Notification::NetworkStatus(status)
+                if status.service_generation == 9 && status.disconnected == disconnected));
+        }
+    }
+
+    #[test]
     fn delivery_state_reaches_the_correct_service_generation() {
         let line = r#"{"jsonrpc":"2.0","method":"sync.mail_health","params":{"account_id":"acc-1","state":"folder_interrupted","service_generation":7}}"#;
         let ParsedServiceMessage::Notification(mut notice) =
@@ -552,10 +580,19 @@ mod tests {
     }
 
     #[test]
+    fn retry_exhaustion_is_distinct_from_an_operator_pause() {
+        let line = r#"{"jsonrpc":"2.0","method":"sync.account_paused","params":{"account_id":"acc-1","reason":"needs_attention","retry_exhausted":true,"service_generation":7}}"#;
+        assert!(matches!(parse_service_message(line).expect("parse"),
+            ParsedServiceMessage::Notification(Notification::AccountPaused(pause))
+                if pause.retry_exhausted));
+    }
+
+    #[test]
     fn account_paused_classifies_as_must_deliver() {
         let notification = Notification::AccountPaused(crate::sync::AccountPausedNotification {
             account_id: "acc-1".to_string(),
             reason: crate::sync::SyncPauseReason::NeedsAttention,
+            retry_exhausted: false,
             service_generation: 0,
         });
         assert_eq!(notification.class(), NotificationClass::MustDeliver);
@@ -567,6 +604,7 @@ mod tests {
             Notification::AccountPaused(crate::sync::AccountPausedNotification {
                 account_id: "acc-1".to_string(),
                 reason: crate::sync::SyncPauseReason::NeedsAttention,
+                retry_exhausted: false,
                 service_generation: 0,
             });
         assert_eq!(notification.service_generation(), Some(0));

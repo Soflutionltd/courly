@@ -179,8 +179,8 @@ pub use signature::{
 pub use smart_folder::{SmartFolderCreateAck, SmartFolderCreateParams};
 pub use sync::{
     AccountPausedNotification, IndexCommitted, MailSyncHealth, MailSyncState, MailboxChanged,
-    SubscriptionStateNotification, SyncCancelAccountParams, SyncCancelAck, SyncCompleted,
-    SyncFocusFolderAck, SyncFocusFolderParams, SyncPauseReason, SyncResult,
+    NetworkStatus, SubscriptionStateNotification, SyncCancelAccountParams, SyncCancelAck,
+    SyncCompleted, SyncFocusFolderAck, SyncFocusFolderParams, SyncPauseReason, SyncResult,
     SyncResumeAccountParams, SyncResumeAck, SyncResyncAccountParams, SyncResyncAck, SyncRunId,
     SyncServerSearchAck, SyncServerSearchParams, SyncStartAccountParams, SyncStartAck,
 };

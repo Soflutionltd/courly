@@ -4455,6 +4455,11 @@ mod tests {
         catalog.push(Notification::AccountPaused(AccountPausedNotification {
             account_id: "acc-1".into(),
             reason: SyncPauseReason::NeedsAttention,
+            retry_exhausted: false,
+            service_generation: 0,
+        }));
+        catalog.push(Notification::NetworkStatus(service_api::NetworkStatus {
+            disconnected: true,
             service_generation: 0,
         }));
         catalog.push(Notification::MailSyncHealth(service_api::MailSyncHealth {

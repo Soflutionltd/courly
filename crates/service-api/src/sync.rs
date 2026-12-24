@@ -219,6 +219,9 @@ pub enum SyncPauseReason {
 pub struct AccountPausedNotification {
     pub account_id: String,
     pub reason: SyncPauseReason,
+    /// Automatic retries are covered by the delivery monitor, not an operator pause.
+    #[serde(default)]
+    pub retry_exhausted: bool,
     pub service_generation: u32,
 }
 
@@ -248,6 +251,22 @@ pub struct MailSyncHealth {
 }
 
 impl WithGeneration for MailSyncHealth {
+    fn generation(&self) -> u32 {
+        self.service_generation
+    }
+    fn set_generation(&mut self, generation: u32) {
+        self.service_generation = generation;
+    }
+}
+
+/// Global connectivity, independent of any mailbox's authorization state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkStatus {
+    pub disconnected: bool,
+    pub service_generation: u32,
+}
+
+impl WithGeneration for NetworkStatus {
     fn generation(&self) -> u32 {
         self.service_generation
     }

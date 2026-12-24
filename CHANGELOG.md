@@ -1,5 +1,9 @@
 # Courly release notes
 
+## 0.2.35 (2026-12-24)
+
+- Separate connection interruptions from mailbox and folder alerts on Mac. Retry sync after reconnecting and keep sign-in and subscription warnings visible.
+
 ## 0.2.34 (2026-12-23)
 
 - Keep sender details together and expand recipients in place. Show forwarded messages under the accompanying note and open them automatically when there is no note.

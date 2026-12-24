@@ -345,6 +345,7 @@ pub enum StatusBarEvent {
 // ── State ───────────────────────────────────────────────
 
 pub struct StatusBar {
+    pub(crate) disconnected: bool,
     warnings: BTreeMap<String, AccountWarning>,
     /// Mailboxes whose subscription lapsed, account id to address. Kept
     /// apart from `warnings` so signing an account in again does not hide
@@ -383,6 +384,7 @@ impl StatusBar {
             warnings: BTreeMap::new(),
             lapsed: BTreeMap::new(),
             refused: BTreeMap::new(),
+            disconnected: false,
             delivery: BTreeMap::new(),
             dismissed: HashMap::new(),
             first_failure: HashMap::new(),
@@ -511,9 +513,29 @@ impl StatusBar {
         self.sync_generations.get(account_id).copied().unwrap_or(0)
     }
 
+    pub(crate) fn set_disconnected(&mut self, disconnected: bool) {
+        self.disconnected = disconnected;
+        if disconnected {
+            self.first_failure.clear();
+            self.delivery.clear();
+            self.warnings.retain(|_, warning| {
+                !matches!(warning.kind, WarningKind::ConnectionFailure { .. })
+            });
+            self.dismissed.retain(|_, issue| {
+                !matches!(
+                    issue,
+                    AccountIssue::SyncInterrupted | AccountIssue::FolderInterrupted
+                )
+            });
+        }
+    }
+
     pub fn set_warning(&mut self, warning: AccountWarning) {
         let id = &warning.account_id;
         if matches!(warning.kind, WarningKind::ConnectionFailure { .. }) {
+            if self.disconnected {
+                return;
+            }
             // Covers failures before a provider run could start, including IPC.
             let since = self
                 .first_failure
@@ -554,6 +576,9 @@ impl StatusBar {
 
     pub fn set_mail_health(&mut self, id: &str, state: service_api::MailSyncState) {
         use service_api::MailSyncState;
+        if self.disconnected && state != MailSyncState::Healthy {
+            return;
+        }
         let issue = match state {
             MailSyncState::Healthy => {
                 self.delivery.remove(id);
@@ -1164,6 +1189,40 @@ mod mailbox_alert_tests {
             sort_order: 0,
             is_deleting: false,
         }
+    }
+
+    #[test]
+    fn connectivity_is_global_but_access_problems_stay_visible() {
+        use service_api::MailSyncState;
+        let mut bar = StatusBar::new();
+        let accounts = [account("one", "imap")];
+        let failure = || AccountWarning {
+            account_id: "one".into(),
+            email: "one@example.org".into(),
+            kind: WarningKind::ConnectionFailure {
+                message: "timeout".into(),
+            },
+        };
+        bar.set_warning(failure());
+        bar.set_mail_health("one", MailSyncState::FolderInterrupted);
+        assert!(bar.mailbox_alert(&accounts).is_some());
+        bar.set_disconnected(true);
+        bar.set_warning(failure());
+        bar.set_mail_health("one", MailSyncState::Interrupted);
+        assert!(bar.first_failure.is_empty());
+        assert!(bar.mailbox_alert(&accounts).is_none());
+        assert!(bar.account_issues().is_empty());
+        bar.set_warning(AccountWarning {
+            kind: WarningKind::TokenExpiry,
+            ..failure()
+        });
+        bar.set_disconnected(true);
+        assert_eq!(bar.account_issues()["one"], AccountIssue::NeedsReauth);
+        bar.set_disconnected(false);
+        assert_eq!(bar.account_issues()["one"], AccountIssue::NeedsReauth);
+        bar.set_mail_health("one", MailSyncState::Healthy);
+        bar.set_mail_health("one", MailSyncState::Interrupted);
+        assert!(bar.mailbox_alert(&accounts).is_some());
     }
 
     #[test]

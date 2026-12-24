@@ -15,6 +15,8 @@ pub(crate) mod import;
 mod mailbox_cards;
 pub(crate) mod mailbox_signatures;
 pub(crate) mod mailbox_sync;
+#[cfg(target_os = "macos")]
+mod network_path;
 pub mod push_ingress;
 pub mod reconcile;
 pub mod resident;

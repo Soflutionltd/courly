@@ -485,6 +485,13 @@ impl ReadyApp {
                             service_api::SyncPauseReason::NeedsReauth => {
                                 ui::status_bar::WarningKind::TokenExpiry
                             }
+                            // Automatic retries may be caused by connectivity. The
+                            // delivery monitor confirms isolated failures separately.
+                            service_api::SyncPauseReason::NeedsAttention
+                                if paused.retry_exhausted =>
+                            {
+                                return Task::none();
+                            }
                             service_api::SyncPauseReason::NeedsAttention => {
                                 ui::status_bar::WarningKind::Paused
                             }
@@ -496,6 +503,16 @@ impl ReadyApp {
                         });
                         self.refresh_account_marks();
                         Task::none()
+                    }
+                    service_api::Notification::NetworkStatus(status) => {
+                        let reconnect = self.status_bar.disconnected && !status.disconnected;
+                        self.status_bar.set_disconnected(status.disconnected);
+                        self.refresh_account_marks();
+                        if reconnect {
+                            self.sync_all_accounts()
+                        } else {
+                            Task::none()
+                        }
                     }
                     service_api::Notification::MailSyncHealth(health) => {
                         self.status_bar

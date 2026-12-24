@@ -920,10 +920,10 @@ impl SplashState {
 /// `crates/app/src/message.rs`.
 ///
 /// Transitions to `App::Ready` on `Message::ServiceBootReady` via
-/// `ReadyApp::from_boot_ready`. The user's deferred preferences (the only
-/// non-default state we care about during Booting) carry over via the
-/// stashed `appearance_mode`.
+/// `ReadyApp::from_boot_ready`. Carry the latest system appearance and
+/// network status across the transition, even if neither changes again.
 pub struct BootingApp {
+    disconnected: bool,
     #[cfg(target_os = "macos")]
     pending_mailto: Vec<crate::mailto::Draft>,
     pub(crate) main_window_id: iced::window::Id,
@@ -965,12 +965,13 @@ impl BootingApp {
                 let notifications = self.service_notifications.take().unwrap_or_else(|| {
                     Arc::new(crate::notification_queue::NotificationQueue::new(1024))
                 });
-                let (ready, task) = ReadyApp::from_boot_ready(
+                let (mut ready, task) = ReadyApp::from_boot_ready(
                     &response,
                     self.main_window_id,
                     client,
                     notifications,
                 );
+                ready.status_bar.set_disconnected(self.disconnected);
                 BootingUpdate::Transition(Box::new(ready), task)
             }
             Message::ServiceBootFailed(reason) => {
@@ -988,6 +989,9 @@ impl BootingApp {
                     return BootingUpdate::Stay(Task::none());
                 }
                 match notification {
+                    service_api::Notification::NetworkStatus(status) => {
+                        self.disconnected = status.disconnected;
+                    }
                     service_api::Notification::BootProgress(progress) => {
                         self.splash.apply(progress);
                     }
@@ -1170,6 +1174,7 @@ impl App {
         let (main_window_id, open_task) = iced::window::open(window.to_window_settings());
 
         let booting = BootingApp {
+            disconnected: false,
             main_window_id,
             splash: SplashState::default(),
             service_client: None,
@@ -1311,6 +1316,7 @@ mod booting_update_tests {
 
     fn make_booting() -> BootingApp {
         BootingApp {
+            disconnected: false,
             main_window_id: iced::window::Id::unique(),
             splash: SplashState::default(),
             service_client: None,
@@ -1327,6 +1333,21 @@ mod booting_update_tests {
             BootingUpdate::Transition(_, _) => {
                 panic!("expected Stay; got Transition - whitelisted variants must not transition")
             }
+        }
+    }
+
+    #[test]
+    fn network_changes_during_startup_survive_the_splash() {
+        let mut booting = make_booting();
+        for disconnected in [true, false] {
+            let status = service_api::NetworkStatus {
+                disconnected,
+                service_generation: 0,
+            };
+            assert_stay_noop(&booting.update(Message::ServiceNotification(
+                service_api::Notification::NetworkStatus(status),
+            )));
+            assert_eq!(booting.disconnected, disconnected);
         }
     }
 

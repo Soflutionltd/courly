@@ -724,7 +724,7 @@ impl ChangeStreamConsumer {
             let id = &self.account_id.0;
             self.completed_imap_mail.remove(&event.scope);
             if terminates_account(&event.scope, error) {
-                health.failed(id, None);
+                health.provider_failure(id, self.provider, None, error.message_key());
             } else if matches!(
                 error.kind(),
                 conduit_types::AccountErrorKind::NotFound(conduit_types::ResourceKind::Mailbox)
@@ -734,7 +734,7 @@ impl ChangeStreamConsumer {
             ) {
                 health.retain_folders(id, |scope| scope != &event.scope);
             } else {
-                health.failed(id, Some(&event.scope));
+                health.provider_failure(id, self.provider, Some(&event.scope), error.message_key());
             }
         }
         match &*event.event {

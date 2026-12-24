@@ -353,15 +353,30 @@ impl ResidentEngine {
         }
 
         self.inner.health.start(account_id);
-        let outcome = self.attach_new_slot(account_id).await;
-        if outcome.is_err() && !self.is_shutting_down() {
-            self.inner.health.failed(account_id, None);
+        let provider = self
+            .provider_for_account(account_id)
+            .await
+            .inspect_err(|_| {
+                if !self.is_shutting_down() {
+                    self.inner.health.failed(account_id, None);
+                }
+            })?;
+        let outcome = self.attach_new_slot(account_id, provider).await;
+        if let Err(key) = &outcome
+            && !self.is_shutting_down()
+        {
+            self.inner
+                .health
+                .provider_failure(account_id, provider, None, key);
         }
         outcome
     }
 
-    async fn attach_new_slot(&self, account_id: &str) -> Result<(), String> {
-        let provider = self.provider_for_account(account_id).await?;
+    async fn attach_new_slot(
+        &self,
+        account_id: &str,
+        provider: ConduitProviderKind,
+    ) -> Result<(), String> {
         let factory = build_account_factory(
             &self.inner.read_db,
             self.inner.write_db.writer_pool(),
@@ -1031,8 +1046,15 @@ fn push_subscribe_scopes(
 
 // Only re-check an outstanding attempt. No additional polling of healthy mailboxes.
 async fn monitor_delivery(engine: std::sync::Weak<ResidentEngineInner>) {
+    let (_sender, mut route) = watch::channel(None::<bool>);
+    #[cfg(target_os = "macos")]
+    let _monitor = super::network_path::start(_sender.clone());
+    let mut previous = None;
     loop {
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        let path_changed = tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(10)) => false,
+            Ok(()) = route.changed() => true,
+        };
         let Some(inner) = engine.upgrade() else {
             return;
         };
@@ -1040,6 +1062,35 @@ async fn monitor_delivery(engine: std::sync::Weak<ResidentEngineInner>) {
             return;
         }
         let mut retries = Vec::new();
+        // A restored system route takes precedence over stale provider errors.
+        let disconnected = route.borrow().unwrap_or(false)
+            || (!path_changed
+                && inner
+                    .health
+                    .shared_interruption(std::time::Instant::now(), previous == Some(true)));
+        if previous != Some(disconnected) {
+            if previous == Some(true) {
+                inner
+                    .health
+                    .reconnect(|id, scope| retries.push((id.to_owned(), scope)));
+            }
+            let status = service_api::NetworkStatus {
+                disconnected,
+                service_generation: inner.service_generation,
+            };
+            if let Err(error) = inner
+                .notification_tx
+                .send(Notification::NetworkStatus(status))
+                .await
+            {
+                log::debug!("network status notification failed: {error}");
+                return;
+            }
+            previous = Some(disconnected);
+        }
+        if disconnected {
+            continue;
+        }
         let updates = inner.health.check(
             inner.service_generation,
             |id| {
@@ -1110,6 +1161,7 @@ async fn resident_control_loop(
                         &inner,
                         &account_id,
                         SyncPauseReason::NeedsAttention,
+                        false,
                     ).await;
                 }
                 Err(broadcast::error::RecvError::Closed) => return,
@@ -1131,7 +1183,9 @@ async fn handle_account_pause(
         PauseReason::RetryBudgetExhausted | PauseReason::OperatorOverrideRequired => {
             let pause = pause_reason_for_latched_outcome(slot);
             latch_pause_outcome(slot, pause.clone());
-            emit_account_paused(inner, account_id, pause).await;
+            let retry_exhausted = matches!(reason, PauseReason::RetryBudgetExhausted)
+                && matches!(pause, SyncPauseReason::NeedsAttention);
+            emit_account_paused(inner, account_id, pause, retry_exhausted).await;
         }
         PauseReason::TenantThrottle => {
             log::debug!("account {account_id} paused for tenant throttle; engine will resume");
@@ -1186,9 +1240,17 @@ async fn emit_account_paused(
     inner: &ResidentEngineInner,
     account_id: &str,
     reason: SyncPauseReason,
+    retry_exhausted: bool,
 ) {
-    inner.health.pause(account_id);
+    if retry_exhausted {
+        // The control and terminal streams can arrive in either order. Keep
+        // the typed transport evidence and let the delivery check confirm it.
+        inner.health.start(account_id);
+    } else {
+        inner.health.pause(account_id);
+    }
     let notif = Notification::AccountPaused(AccountPausedNotification {
+        retry_exhausted,
         account_id: account_id.to_string(),
         reason,
         service_generation: inner.service_generation,
@@ -1292,7 +1354,7 @@ async fn resident_consumer_loop(
                             .and_then(|outcome| outcome.pause.as_ref())
                             .is_some()
                     {
-                        emit_account_paused(&inner, &account_id, pause.clone()).await;
+                        emit_account_paused(&inner, &account_id, pause.clone(), false).await;
                     }
                     if matches!(pause, SyncPauseReason::NeedsReauth) {
                         wait_for_terminal_clear(&slot).await;
