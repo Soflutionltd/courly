@@ -180,6 +180,9 @@ impl Settings {
                     (AgentOp::Decide { .. }, Some(ApprovalStatus::Expired)) => {
                         Some(t!("settings.assistants.expired_note").into_owned())
                     }
+                    (AgentOp::Decide { approve: true }, Some(ApprovalStatus::Pending)) => {
+                        Some(t!("settings.assistants.changed_note").into_owned())
+                    }
                     (AgentOp::Undo, _) => Some(t!("settings.assistants.undone").into_owned()),
                     (AgentOp::SetPolicy, _) => Some(t!("settings.assistants.saved").into_owned()),
                     _ => None,

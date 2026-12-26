@@ -334,6 +334,9 @@ pub struct AgentApprovalRow {
     /// what is meant.
     #[serde(default)]
     pub items: Vec<String>,
+    /// The whole text of a mail or automatic reply that would go out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
     /// The tool's own option, such as `move`, `archive` or `trash`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant: Option<String>,

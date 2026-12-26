@@ -170,6 +170,7 @@ mod tests {
             count: None,
             target: None,
             items: Vec::new(),
+            body: None,
             variant: None,
             status,
             decided_at: None,

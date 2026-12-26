@@ -832,7 +832,8 @@ pub fn count_pending_agent_approvals(conn: &ReadConn<'_>, since_ms: i64) -> Resu
 /// drop their arguments. Returns how many expired.
 pub fn expire_agent_approvals(conn: &WriteConn<'_>, cutoff_ms: i64) -> Result<usize, String> {
     conn.execute(
-        "UPDATE agent_approvals SET status = 'expired', args = NULL, decided_at = ?2
+        "UPDATE agent_approvals SET status = 'expired', args = NULL, decided_at = ?2,
+                detail = json_remove(detail, '$.body')
          WHERE status = 'pending' AND created_at < ?1",
         params![cutoff_ms, cutoff_ms],
     )
@@ -847,6 +848,44 @@ pub fn prune_agent_approvals(conn: &WriteConn<'_>, cutoff_ms: i64) -> Result<usi
         params![cutoff_ms],
     )
     .map_err(|e| format!("prune agent approvals: {e}"))
+}
+
+/// A waiting call, with the arguments it would run with and what the user
+/// was shown, so both can be compared before it runs.
+pub fn pending_agent_approval(
+    conn: &ReadConn<'_>,
+    id: i64,
+) -> Result<Option<(AgentApprovalClaim, String)>, String> {
+    optional(conn.query_row(
+        "SELECT client, tool, args, detail FROM agent_approvals
+         WHERE id = ?1 AND status = 'pending' AND args IS NOT NULL",
+        params![id],
+        |row| {
+            Ok((
+                AgentApprovalClaim {
+                    client: row.get(0)?,
+                    tool: row.get(1)?,
+                    args_json: row.get(2)?,
+                },
+                row.get(3)?,
+            ))
+        },
+    ))
+}
+
+/// Replace what the user is shown about a call that still waits. Returns
+/// whether it was waiting.
+pub fn redescribe_agent_approval(
+    conn: &WriteConn<'_>,
+    id: i64,
+    detail_json: &str,
+) -> Result<bool, String> {
+    conn.execute(
+        "UPDATE agent_approvals SET detail = ?2 WHERE id = ?1 AND status = 'pending'",
+        params![id, detail_json],
+    )
+    .map(|changed| changed > 0)
+    .map_err(|e| format!("redescribe agent approval: {e}"))
 }
 
 /// Move a waiting call to `running` and hand back what it needs. `None`
@@ -884,7 +923,8 @@ pub fn claim_agent_approval(
 /// Refuse a waiting call. Returns whether it was waiting.
 pub fn deny_agent_approval(conn: &WriteConn<'_>, id: i64, now_ms: i64) -> Result<bool, String> {
     conn.execute(
-        "UPDATE agent_approvals SET status = 'denied', args = NULL, decided_at = ?2
+        "UPDATE agent_approvals SET status = 'denied', args = NULL, decided_at = ?2,
+                detail = json_remove(detail, '$.body')
          WHERE id = ?1 AND status = 'pending'",
         params![id, now_ms],
     )
@@ -901,7 +941,8 @@ pub fn finish_agent_approval(
 ) -> Result<(), String> {
     let status = if error.is_some() { "failed" } else { "done" };
     conn.execute(
-        "UPDATE agent_approvals SET status = ?2, args = NULL, error = ?3, result = ?4
+        "UPDATE agent_approvals SET status = ?2, args = NULL, error = ?3, result = ?4,
+                detail = json_remove(detail, '$.body')
          WHERE id = ?1",
         params![id, status, error, result],
     )
@@ -913,7 +954,7 @@ pub fn finish_agent_approval(
 /// unknown, so it ends as failed rather than being run a second time.
 pub fn fail_interrupted_agent_approvals(conn: &WriteConn<'_>) -> Result<usize, String> {
     conn.execute(
-        "UPDATE agent_approvals SET status = 'failed', args = NULL,
+        "UPDATE agent_approvals SET status = 'failed', args = NULL, detail = json_remove(detail, '$.body'),
                 error = 'Courly stopped while carrying it out.'
          WHERE status = 'running'",
         [],

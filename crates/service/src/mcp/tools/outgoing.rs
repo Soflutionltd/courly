@@ -97,6 +97,17 @@ fn outgoing_text(sections: &DraftSections<'_>, signature: Option<&str>) -> Strin
     text
 }
 
+/// The text of a stored draft, signature and quoted original included, as
+/// its recipients would read it.
+pub(crate) fn draft_text(stored_html: &str) -> String {
+    let (_, html) = service_api::actions::DraftPreferences::split(stored_html);
+    let sections = split_draft(html);
+    let signature = sections
+        .signature
+        .filter(|signature| shows_something(signature));
+    outgoing_text(&sections, signature)
+}
+
 /// Lay out the stored HTML of a draft as the Send button would, and stage
 /// the images it moves into inline parts for `action.send` to take.
 pub(super) async fn outgoing_body(

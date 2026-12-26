@@ -11,9 +11,9 @@ mod automate;
 mod calendar;
 pub(super) mod drafts;
 pub(super) mod mail;
-mod outgoing;
+pub(super) mod outgoing;
 mod read;
-mod send;
+pub(super) mod send;
 mod templates;
 mod unsubscribe;
 

@@ -1,5 +1,9 @@
 # Courly release notes
 
+## 0.2.36 (2026-12-26)
+
+- Show the full text and every recipient of a message an assistant asks to send, and ask again when the draft, its recipients or its attachments change before approval. A reply stays tied to the message it answers.
+
 ## 0.2.35 (2026-12-24)
 
 - Separate connection interruptions from mailbox and folder alerts on Mac. Retry sync after reconnecting and keep sign-in and subscription warnings visible.

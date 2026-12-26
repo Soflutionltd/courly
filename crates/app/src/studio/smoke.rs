@@ -1155,6 +1155,7 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                                     count: Some(1),
                                     target: None,
                                     items: vec!["LongSubject".repeat(18)],
+                                    body: None,
                                     variant: Some("archive".into()),
                                     status: service_api::ApprovalStatus::Pending,
                                     decided_at: None,

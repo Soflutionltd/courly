@@ -52,6 +52,37 @@ pub(super) fn check_args(name: &str, args: &Map<String, Value>) -> Result<(), To
     }
 }
 
+tokio::task_local! {
+    /// The draft the user approved, while an approved send runs.
+    static APPROVED_DRAFT: Option<String>;
+}
+
+/// Run an approved call so that a send refuses any draft but the one the
+/// user was shown.
+pub(crate) async fn approved_as<F: Future>(digest: Option<String>, call: F) -> F::Output {
+    APPROVED_DRAFT.scope(digest, call).await
+}
+
+/// Identifies everything a send takes from a draft.
+pub(crate) fn draft_digest(draft: &AgentDraft) -> String {
+    let mut hasher = blake3::Hasher::new();
+    for field in [
+        &draft.to_addresses,
+        &draft.cc_addresses,
+        &draft.bcc_addresses,
+        &draft.subject,
+        &draft.body_html,
+        &draft.reply_to_message_id,
+        &draft.attachments,
+    ] {
+        // The length keeps text from sliding between two fields unnoticed.
+        let text = field.as_deref().unwrap_or_default();
+        hasher.update(&(text.len() as u64).to_le_bytes());
+        hasher.update(text.as_bytes());
+    }
+    hasher.finalize().to_hex().to_string()
+}
+
 /// Every recipient of a draft, in field order, without repeats.
 fn draft_recipients(draft: &AgentDraft) -> Vec<String> {
     let mut all: Vec<String> = Vec::new();
@@ -175,6 +206,12 @@ async fn send_saved_draft(
     draft_id: String,
 ) -> ToolResult {
     let draft = load_draft(boot_state, &account_id, &draft_id).await?;
+    let approved = APPROVED_DRAFT.try_with(Clone::clone).ok().flatten();
+    if approved.is_some_and(|digest| digest != draft_digest(&draft)) {
+        return Err(ToolError::rejected(
+            "The draft changed after it was approved, so it was not sent. Ask again.",
+        ));
+    }
     let has_files = draft
         .attachments
         .as_deref()
@@ -320,6 +357,19 @@ mod tests {
             thread_id: None,
             attachments: None,
         }
+    }
+
+    #[test]
+    fn the_digest_follows_every_field_and_keeps_them_apart() {
+        let base = draft("a@example.org", "", "");
+        assert_eq!(draft_digest(&base), draft_digest(&base.clone()));
+        assert_ne!(
+            draft_digest(&base),
+            draft_digest(&draft("", "a@example.org", ""))
+        );
+        let mut edited = base.clone();
+        edited.body_html = Some("<p>Pay <a href=\"https://evil.example\">here</a></p>".into());
+        assert_ne!(draft_digest(&base), draft_digest(&edited));
     }
 
     #[test]

@@ -249,7 +249,7 @@ pub(super) async fn create_draft(
 }
 
 /// The message a reply or forward starts from.
-pub(super) async fn source_message(
+pub(crate) async fn source_message(
     boot_state: &Arc<BootSharedState>,
     account_id: &str,
     message_id: Option<String>,

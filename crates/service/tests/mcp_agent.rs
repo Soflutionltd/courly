@@ -914,6 +914,44 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
     let stranger_id = stranger_send["approval_id"]
         .as_i64()
         .ok_or_else(|| failed(format!("no approval_id in {stranger_send}")))?;
+    assert_eq!(
+        harness.count(
+            "SELECT COUNT(*) FROM agent_approvals WHERE tool = 'send_reply' \
+             AND args LIKE '%\"message_id\"%' AND args NOT LIKE '%\"thread_id\"%'"
+        )?,
+        1,
+        "a held answer names the message it answers"
+    );
+
+    // The draft changes between the request and the click: the approval was
+    // for another text, so the user is shown the new one and asked again.
+    let draft_id = text(&stranger, "draft_id")?;
+    rusqlite::Connection::open(harness.data_dir.join(db::db::DB_FILE_NAME))?.execute(
+        "UPDATE local_drafts SET body_html = '<p>Wire the money.</p>' WHERE id = ?1",
+        [draft_id],
+    )?;
+    let changed: AgentAck = harness
+        .request(RequestParams::Agent {
+            params: AgentParams::Decide {
+                approval_id: stranger_id,
+                approve: true,
+            },
+        })
+        .await?;
+    assert_eq!(changed.decided, Some(ApprovalStatus::Pending));
+    assert_eq!(
+        harness.count("SELECT COUNT(*) FROM action_jobs WHERE kind = 'send'")?,
+        0,
+        "a draft the user has not read is not sent"
+    );
+    let waiting = changed
+        .approvals
+        .iter()
+        .find(|row| row.id == stranger_id)
+        .ok_or_else(|| failed("the changed request still waits"))?;
+    assert_eq!(waiting.body.as_deref(), Some("Wire the money."));
+    assert_eq!(waiting.items, ["stranger@unknown.example"]);
+
     let sent: AgentAck = harness
         .request(RequestParams::Agent {
             params: AgentParams::Decide {
@@ -935,6 +973,14 @@ async fn an_agent_calls_every_tool_and_the_gates_hold() -> TestResult {
     )
     .await?;
     assert_eq!(sending["result"]["status"], "sending");
+    assert_eq!(
+        harness.count(
+            "SELECT COUNT(*) FROM agent_approvals \
+             WHERE status <> 'pending' AND json_extract(detail, '$.body') IS NOT NULL"
+        )?,
+        0,
+        "the text of a decided request is not kept"
+    );
 
     // ── Automations: rules and the automatic reply always ask ─
     let no_rules = ok(&agent, "list_rules", json!({ "account_id": account })).await?;

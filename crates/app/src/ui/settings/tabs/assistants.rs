@@ -23,6 +23,9 @@ use crate::ui::sidebar::format_relative_time;
 use crate::ui::theme;
 use crate::ui::widgets;
 
+/// An outgoing text longer than this scrolls inside its request.
+const APPROVAL_BODY_MAX_HEIGHT: f32 = 260.0;
+
 fn msg(message: AgentsMsg) -> SettingsMessage {
     SettingsMessage::Agents(message)
 }
@@ -501,6 +504,22 @@ fn approval_row(approval: &AgentApprovalRow, deciding: Option<i64>) -> RowBuilde
                     .wrapping(text::Wrapping::WordOrGlyph),
             );
         }
+        if let Some(outgoing) = approval.body.as_deref() {
+            body = body.push(
+                container(
+                    scrollable(
+                        text(outgoing)
+                            .size(TEXT_MD)
+                            .style(text::base)
+                            .width(Length::Fill)
+                            .wrapping(text::Wrapping::WordOrGlyph),
+                    )
+                    .width(Length::Fill),
+                )
+                .height(Length::Shrink.max(APPROVAL_BODY_MAX_HEIGHT))
+                .padding([SPACE_XS, 0.0]),
+            );
+        }
         let decide = |approve| {
             (!busy).then_some(msg(AgentsMsg::Decide {
                 approval_id: approval.id,
@@ -959,6 +978,7 @@ mod tests {
             count: Some(count),
             target: Some(target.into()),
             items: Vec::new(),
+            body: None,
             variant: variant.map(str::to_string),
             status: ApprovalStatus::Pending,
             decided_at: None,

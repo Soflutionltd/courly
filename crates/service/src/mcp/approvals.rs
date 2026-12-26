@@ -36,6 +36,9 @@ const EXPIRY_MS: i64 = 24 * 60 * 60 * 1000;
 /// Subjects, recipients or labels shown per held call.
 const MAX_ITEMS: usize = 5;
 const MAX_ITEM_CHARS: usize = 120;
+/// Characters of an outgoing text shown whole. Past this the user is told
+/// how much is left out; `Detail::digest` still covers all of it.
+const MAX_BODY_CHARS: usize = 50_000;
 const MAX_ERROR_CHARS: usize = 300;
 /// The agent picks its own name; this much of it is stored and shown.
 const MAX_CLIENT_CHARS: usize = 80;
@@ -77,6 +80,13 @@ struct Detail {
     target: Option<String>,
     #[serde(default)]
     items: Vec<String>,
+    /// The text that would go out. Dropped once the call is decided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    body: Option<String>,
+    /// Hash of the whole draft a send would take, markup included, so a
+    /// change the shown text does not reveal is caught too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     variant: Option<String>,
 }
@@ -87,6 +97,48 @@ fn now_ms() -> i64 {
 
 fn clip(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
+}
+
+/// An outgoing text as shown for approval.
+fn shown_body(text: &str) -> Option<String> {
+    let text = text.trim();
+    let total = text.chars().count();
+    match total {
+        0 => None,
+        1..=MAX_BODY_CHARS => Some(text.to_string()),
+        _ => Some(format!(
+            "{}\n\n[... +{}]",
+            clip(text, MAX_BODY_CHARS),
+            total - MAX_BODY_CHARS
+        )),
+    }
+}
+
+/// Every recipient of a mail, none left out: the copies are named as such.
+fn all_recipients(to: Vec<String>, cc: Vec<String>, bcc: Vec<String>) -> Vec<String> {
+    to.into_iter()
+        .chain(cc.into_iter().map(|address| format!("Cc: {address}")))
+        .chain(bcc.into_iter().map(|address| format!("Bcc: {address}")))
+        .collect()
+}
+
+/// Characters that reorder or hide text are written out, so what the user
+/// reads is what would run.
+fn reveal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\u{061C}'
+            | '\u{200B}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{FEFF}' => out.push_str(&format!("[U+{:04X}]", u32::from(c))),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 fn text_arg(args: &Map<String, Value>, key: &str) -> Option<String> {
@@ -254,23 +306,29 @@ async fn describe(
                     Some(id) => agent::get_agent_draft(conn, account, &id)?,
                     None => None,
                 };
+                let field = |list: &Option<String>| {
+                    tools::bare_addresses(list.as_deref().unwrap_or_default())
+                };
                 let recipients: Vec<String> = draft
                     .as_ref()
                     .map(|draft| {
-                        [
-                            &draft.to_addresses,
-                            &draft.cc_addresses,
-                            &draft.bcc_addresses,
-                        ]
-                        .into_iter()
-                        .flat_map(|list| tools::bare_addresses(list.as_deref().unwrap_or_default()))
-                        .collect()
+                        all_recipients(
+                            field(&draft.to_addresses),
+                            field(&draft.cc_addresses),
+                            field(&draft.bcc_addresses),
+                        )
                     })
                     .unwrap_or_default();
                 Detail {
                     count: count_of(&recipients),
+                    body: draft.as_ref().and_then(|draft| {
+                        shown_body(&tools::outgoing::draft_text(
+                            draft.body_html.as_deref().unwrap_or_default(),
+                        ))
+                    }),
+                    digest: draft.as_ref().map(tools::send::draft_digest),
                     target: draft.and_then(|draft| draft.subject),
-                    items: shown(recipients),
+                    items: recipients,
                     ..Detail::default()
                 }
             }
@@ -291,13 +349,14 @@ async fn describe(
                     .as_ref()
                     .map(|message| {
                         let (to, cc) = tools::drafts::reply_recipients(message, &own, reply_all);
-                        to.into_iter().chain(cc).collect()
+                        all_recipients(to, cc, Vec::new())
                     })
                     .unwrap_or_default();
                 Detail {
                     count: count_of(&recipients),
                     target: message.and_then(|message| message.subject),
-                    items: shown(recipients),
+                    items: recipients,
+                    body: text_arg(&args, "body").and_then(|body| shown_body(&body)),
                     variant: reply_all.then(|| "reply_all".to_string()),
                     ..Detail::default()
                 }
@@ -406,6 +465,9 @@ async fn describe(
                         .filter(|_| enabled)
                         .map(|body| clip(body.trim(), MAX_ITEM_CHARS)),
                     items: shown(window),
+                    body: text_arg(&args, "body")
+                        .filter(|_| enabled)
+                        .and_then(|body| shown_body(&body)),
                     variant: Some(if enabled { "on" } else { "off" }.to_string()),
                     ..Detail::default()
                 }
@@ -515,6 +577,27 @@ async fn announce(boot_state: &Arc<BootSharedState>, client: &str, tool: &str) {
     }
 }
 
+/// An answer to "the newest message of a conversation" is held as an answer
+/// to the message that is newest now: a mail arriving before the user
+/// decides must not change whom the approved answer goes to.
+async fn pin_answered_message(
+    boot_state: &Arc<BootSharedState>,
+    tool: &str,
+    args: &Map<String, Value>,
+) -> Result<Map<String, Value>, ToolError> {
+    let mut args = args.clone();
+    if !matches!(tool, "send_reply" | "draft_reply") || text_arg(&args, "message_id").is_some() {
+        return Ok(args);
+    }
+    let account_id = text_arg(&args, "account_id").unwrap_or_default();
+    let message =
+        tools::drafts::source_message(boot_state, &account_id, None, text_arg(&args, "thread_id"))
+            .await?;
+    args.remove("thread_id");
+    args.insert("message_id".into(), Value::String(message.id));
+    Ok(args)
+}
+
 /// Hold a call for the user's approval and tell the agent how to follow it.
 pub(crate) async fn hold(
     boot_state: &Arc<BootSharedState>,
@@ -524,6 +607,7 @@ pub(crate) async fn hold(
     access_id: Option<&str>,
 ) -> ToolResult {
     tools::check_args(tool, args)?;
+    let args = &pin_answered_message(boot_state, tool, args).await?;
     // A tuple is unambiguous: old calls stored a bare object. No tool parameter
     // can provide or overwrite the authenticated installation.
     let args_json = match access_id {
@@ -687,8 +771,9 @@ fn approval_row(row: AgentApprovalDbRow) -> AgentApprovalRow {
         tool: row.tool,
         account_email: detail.account_email,
         count: detail.count,
-        target: detail.target,
-        items: detail.items,
+        target: detail.target.as_deref().map(reveal),
+        items: detail.items.iter().map(|item| reveal(item)).collect(),
+        body: detail.body.as_deref().map(reveal),
         variant: detail.variant,
         status: status_of(&row.status),
         decided_at: row.decided_at,
@@ -835,18 +920,31 @@ pub(crate) async fn decide(
         )
         .await;
     }
+    if redescribe_if_changed(boot_state, approval_id).await? {
+        // Still waiting, with the new description: the user reads it and
+        // decides again.
+        return Ok(ApprovalStatus::Pending);
+    }
     let claim = write_db
-        .with_write(move |conn| agent::claim_agent_approval(conn, approval_id, now_ms()))
+        .with_write(move |conn| {
+            let Some(claim) = agent::claim_agent_approval(conn, approval_id, now_ms())? else {
+                return Ok(None);
+            };
+            let digest = agent::get_agent_approval(&conn.as_read(), approval_id)?
+                .and_then(|row| serde_json::from_str::<Detail>(&row.detail_json).ok())
+                .and_then(|detail| detail.digest);
+            Ok(Some((claim, digest)))
+        })
         .await
         .map_err(internal)?;
-    let Some(claim) = claim else {
+    let Some((claim, digest)) = claim else {
         // Already decided, expired, or decided from another window.
         return current_status(boot_state, approval_id, None).await;
     };
 
     // From here on the row is `running`: every path ends in `finish`, so a
     // failure never leaves it stuck until the next start.
-    let Carried { error, result } = carry_out(boot_state, &claim).await;
+    let Carried { error, result } = carry_out(boot_state, &claim, digest).await;
     let error = error.map(|text| clip(&text, MAX_ERROR_CHARS));
     let stored_error = error.clone();
     let finished = write_db
@@ -872,6 +970,58 @@ pub(crate) async fn decide(
     })
 }
 
+/// The installation that asked, if any, and its arguments, as `hold` stored
+/// them.
+fn stored_call(args_json: &str) -> Result<(Option<String>, Map<String, Value>), String> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum PendingCall {
+        Scoped(String, Map<String, Value>),
+        Legacy(Map<String, Value>),
+    }
+    match serde_json::from_str(args_json) {
+        Ok(PendingCall::Scoped(id, args)) => Ok((Some(id), args)),
+        Ok(PendingCall::Legacy(args)) => Ok((None, args)),
+        Err(error) => Err(format!("stored arguments unreadable: {error}")),
+    }
+}
+
+/// Describe a waiting call again. When what it touches is no longer what
+/// the user was shown (a draft edited, a rule renamed), store the new
+/// description and answer `true`: that approval was for something else.
+async fn redescribe_if_changed(
+    boot_state: &Arc<BootSharedState>,
+    approval_id: i64,
+) -> Result<bool, ServiceError> {
+    let write_db = boot_state.write_db_state()?;
+    let Some((call, detail_json)) = write_db
+        .with_read(move |conn| agent::pending_agent_approval(conn, approval_id))
+        .await
+        .map_err(internal)?
+    else {
+        return Ok(false);
+    };
+    // Unreadable arguments fail in `carry_out`, which reports them.
+    let Ok((_, args)) = stored_call(&call.args_json) else {
+        return Ok(false);
+    };
+    let shown: Detail = serde_json::from_str(&detail_json).unwrap_or_default();
+    let account_id = text_arg(&args, "account_id");
+    let mut current = describe(boot_state, &call.tool, &args, account_id)
+        .await
+        .map_err(|error| internal(error.message))?;
+    current.origin = shown.origin.clone();
+    current.account_email = shown.account_email.clone();
+    if current == shown {
+        return Ok(false);
+    }
+    let detail_json = serde_json::to_string(&current).map_err(internal)?;
+    write_db
+        .with_write(move |conn| agent::redescribe_agent_approval(conn, approval_id, &detail_json))
+        .await
+        .map_err(internal)
+}
+
 /// How an approved call ended: the error to show the user, or the tool's
 /// answer to hand the agent.
 struct Carried {
@@ -891,21 +1041,18 @@ impl Carried {
 /// Run an approved call. Nothing here returns early with `?`: whatever
 /// happens is reported in the returned value so the caller can finish the
 /// row.
-async fn carry_out(boot_state: &Arc<BootSharedState>, claim: &AgentApprovalClaim) -> Carried {
+async fn carry_out(
+    boot_state: &Arc<BootSharedState>,
+    claim: &AgentApprovalClaim,
+    digest: Option<String>,
+) -> Carried {
     let started = Instant::now();
     let Some(spec) = catalog::find(&claim.tool) else {
         return Carried::failed(format!("unknown tool {}", claim.tool));
     };
-    #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum PendingCall {
-        Scoped(String, Map<String, Value>),
-        Legacy(Map<String, Value>),
-    }
-    let (access_id, args) = match serde_json::from_str(&claim.args_json) {
-        Ok(PendingCall::Scoped(id, args)) => (Some(id), args),
-        Ok(PendingCall::Legacy(args)) => (None, args),
-        Err(error) => return Carried::failed(format!("stored arguments unreadable: {error}")),
+    let (access_id, args) = match stored_call(&claim.args_json) {
+        Ok(call) => call,
+        Err(message) => return Carried::failed(message),
     };
     let access = match policy::load(boot_state, access_id.as_deref()).await {
         Ok(access) => access,
@@ -920,12 +1067,9 @@ async fn carry_out(boot_state: &Arc<BootSharedState>, claim: &AgentApprovalClaim
         Gate::Run | Gate::Hold => {
             // Boxed: a write tool goes back through `handlers::dispatch`,
             // which is what called this function.
-            let (ran, receipt) = super::undo::track(Box::pin(tools::run(
-                boot_state,
-                spec.name,
-                &args,
-                &access,
-                &claim.client,
+            let (ran, receipt) = super::undo::track(Box::pin(tools::send::approved_as(
+                digest,
+                tools::run(boot_state, spec.name, &args, &access, &claim.client),
             )))
             .await;
             undo = receipt;
@@ -1003,6 +1147,31 @@ mod tests {
             Some("read,unstarred")
         );
         assert_eq!(flag_changes(&Map::new()), None);
+    }
+
+    #[test]
+    fn a_long_text_says_how_much_is_left_out_and_hidden_characters_show() {
+        assert_eq!(shown_body("  "), None);
+        assert_eq!(shown_body(" Hi \n").as_deref(), Some("Hi"));
+        let long = shown_body(&"x".repeat(MAX_BODY_CHARS + 7)).expect("shown");
+        assert!(long.ends_with("[... +7]"));
+        assert_eq!(reveal("a\u{202E}b\u{200B}"), "a[U+202E]b[U+200B]");
+        assert_eq!(reveal("h\u{e9} \u{1F600}\nok"), "h\u{e9} \u{1F600}\nok");
+    }
+
+    #[test]
+    fn every_recipient_is_listed_and_copies_are_named() {
+        let to: Vec<String> = (0..9)
+            .map(|index| format!("p{index}@example.org"))
+            .collect();
+        let all = all_recipients(
+            to,
+            vec!["c@example.org".into()],
+            vec!["b@example.org".into()],
+        );
+        assert_eq!(all.len(), 11);
+        assert_eq!(all[9], "Cc: c@example.org");
+        assert_eq!(all[10], "Bcc: b@example.org");
     }
 
     #[test]
