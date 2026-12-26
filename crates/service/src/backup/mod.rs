@@ -8,36 +8,45 @@
 //! incremental ones that follow them, and deletes older archives.
 //!
 //! Messages are read from the server through the same IMAP session the
-//! mailbox migration uses, not from the local cache, so a backup holds
-//! every message whatever the cache keeps. Gmail API and JMAP accounts are
-//! not reached over IMAP and fail with a clear error.
+//! mailbox migration uses, or the Gmail API ([`gmail`]), not from the local
+//! cache, so a backup holds every message whatever the cache keeps. JMAP
+//! accounts are reached by neither and fail with a clear error.
+//!
+//! Archives are restored by the migration engine (`migration.import`); this
+//! module lists the restore points of a folder and checks their archives.
 //!
 //! The schedule runs only while the service does: the Service checks every
 //! few minutes, so a run missed while the computer was off happens shortly
 //! after the next launch.
 
 mod archive;
+mod gmail;
 mod journal;
 mod password;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use conduit_imap::{FetchedRaw, TransferMailbox, TransferSession, TransferUids};
+use conduit_imap::{FetchedRaw, TransferInventory, TransferMailbox, TransferRole, TransferSession};
 use conduit_types::AccountError;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use mail_files::Role;
+use mail_files::archive::{self as archives, Manifest, ManifestFolder, ManifestMessage, OpenError};
 use service_api::{
-    BackupConfig, BackupKind, BackupPasswordAck, BackupStatusAck, RedactedString, ServiceError,
+    BackupCheck, BackupConfig, BackupInspectAck, BackupKind, BackupPasswordAck, BackupPoint,
+    BackupStatusAck, ImportRefusal, RedactedString, ServiceError,
 };
 use tokio::task::JoinHandle;
 
 use crate::conduit::ResidentEngine;
+use crate::conduit::factory::MailboxTransferAccess;
 
 use archive::{ArchiveWriter, FolderNames, safe_name};
-use journal::{AccountHistory, FolderPosition, Journal};
+use journal::{AccountHistory, FolderPosition, Journal, Reached};
 use password::PasswordStore;
 
 /// After a failed run, the schedule waits this long before trying again.
@@ -58,11 +67,11 @@ pub(crate) trait BackupSource: Send {
     fn mailboxes(
         &mut self,
     ) -> impl Future<Output = Result<Vec<TransferMailbox>, AccountError>> + Send;
-    fn uids_after(
+    fn inventory_after(
         &mut self,
         mailbox: &str,
         after_uid: u32,
-    ) -> impl Future<Output = Result<TransferUids, AccountError>> + Send;
+    ) -> impl Future<Output = Result<TransferInventory, AccountError>> + Send;
     fn fetch_raw(
         &mut self,
         mailbox: &str,
@@ -78,12 +87,12 @@ impl BackupSource for TransferSession {
         TransferSession::mailboxes(self)
     }
 
-    fn uids_after(
+    fn inventory_after(
         &mut self,
         mailbox: &str,
         after_uid: u32,
-    ) -> impl Future<Output = Result<TransferUids, AccountError>> + Send {
-        TransferSession::uids_after(self, mailbox, after_uid)
+    ) -> impl Future<Output = Result<TransferInventory, AccountError>> + Send {
+        TransferSession::inventory_after(self, mailbox, after_uid)
     }
 
     fn fetch_raw(
@@ -125,14 +134,27 @@ fn due(history: AccountHistory, now: i64, tz: &TimeZone, forced: bool) -> Option
     if backing_off { None } else { owed }
 }
 
+fn archived_role(role: TransferRole) -> Role {
+    match role {
+        TransferRole::Inbox => Role::Inbox,
+        TransferRole::Sent => Role::Sent,
+        TransferRole::Drafts => Role::Drafts,
+        TransferRole::Trash => Role::Trash,
+        TransferRole::Junk => Role::Junk,
+        TransferRole::Archive => Role::Archive,
+    }
+}
+
 /// Read what `kind` asks of every folder into `writer`, and return the
-/// folder positions to record once the archive is complete.
+/// folder positions to record once the archive is complete, with the list
+/// of what went in.
 async fn archive_account<S: BackupSource>(
     source: &mut S,
     kind: BackupKind,
     positions: &HashMap<String, FolderPosition>,
     writer: &ArchiveWriter,
-) -> Result<HashMap<String, FolderPosition>, String> {
+) -> Result<(HashMap<String, FolderPosition>, Manifest), String> {
+    let mut manifest = Manifest::default();
     let mut names = FolderNames::default();
     let mut next = HashMap::new();
     let listed = source
@@ -148,7 +170,7 @@ async fn archive_account<S: BackupSource>(
             BackupKind::Incremental => positions.get(&mailbox.name).copied(),
         };
         let mut found = source
-            .uids_after(&mailbox.name, stored.map_or(0, |p| p.last_uid))
+            .inventory_after(&mailbox.name, stored.map_or(0, |p| p.last_uid))
             .await
             .map_err(|error| error.to_string())?;
         // A renumbered folder: its old UIDs mean nothing now, so all of it
@@ -156,18 +178,40 @@ async fn archive_account<S: BackupSource>(
         let previous = stored.filter(|p| p.uid_validity == found.uid_validity);
         if stored.is_some() && previous.is_none() {
             found = source
-                .uids_after(&mailbox.name, 0)
+                .inventory_after(&mailbox.name, 0)
                 .await
                 .map_err(|error| error.to_string())?;
         }
         let folder = names.name(&mailbox.path);
-        for uid in &found.uids {
+        let last_uid = found
+            .entries
+            .last()
+            .map(|entry| entry.uid)
+            .unwrap_or_else(|| previous.map_or(0, |p| p.last_uid));
+        let place = manifest.folders.len();
+        manifest.folders.push(ManifestFolder {
+            path: mailbox.path.clone(),
+            role: mailbox.role.map(archived_role),
+        });
+        for message in found.entries {
+            let uid = message.uid;
             match source
-                .fetch_raw(&mailbox.name, found.uid_validity, *uid)
+                .fetch_raw(&mailbox.name, found.uid_validity, uid)
                 .await
                 .map_err(|error| error.to_string())?
             {
-                FetchedRaw::Message(raw) => writer.add(format!("{folder}/{uid}.eml"), raw).await?,
+                FetchedRaw::Message(raw) => {
+                    let entry = format!("{folder}/{uid}.eml");
+                    writer.add(entry.clone(), raw).await?;
+                    manifest.messages.push(ManifestMessage {
+                        entry,
+                        folder: place,
+                        received_at: message.internal_date,
+                        seen: message.seen,
+                        message_id: message.message_id,
+                        labels: Vec::new(),
+                    });
+                }
                 FetchedRaw::Gone => {}
                 FetchedRaw::UidValidityChanged => {
                     return Err(format!(
@@ -177,11 +221,6 @@ async fn archive_account<S: BackupSource>(
                 }
             }
         }
-        let last_uid = found
-            .uids
-            .last()
-            .copied()
-            .unwrap_or_else(|| previous.map_or(0, |p| p.last_uid));
         next.insert(
             mailbox.name.clone(),
             FolderPosition {
@@ -190,7 +229,7 @@ async fn archive_account<S: BackupSource>(
             },
         );
     }
-    Ok(next)
+    Ok((next, manifest))
 }
 
 /// Delete the `.part` files a run cut short left behind.
@@ -233,6 +272,10 @@ struct Inner {
     passwords: PasswordStore,
     resident: ResidentEngine,
     task: Mutex<Option<JoinHandle<()>>>,
+    /// The archives being checked, or the last ones that were.
+    check: Mutex<Option<BackupCheck>>,
+    /// The service is closing: a check stops at its next message.
+    stopping: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -257,6 +300,8 @@ impl BackupService {
                 passwords: PasswordStore::new(app_data_dir, password_in_memory),
                 resident,
                 task: Mutex::new(None),
+                check: Mutex::new(None),
+                stopping: AtomicBool::new(false),
             }),
         })
     }
@@ -284,6 +329,7 @@ impl BackupService {
                 .journal
                 .last_runs()
                 .map_err(ServiceError::Internal)?,
+            check: self.inner.check().clone(),
         })
     }
 
@@ -298,7 +344,7 @@ impl BackupService {
                 format!("keep between 1 and {MAX_KEEP_FULL} full backups"),
             ));
         }
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         for account in &config.accounts {
             if account.account_id.is_empty() || account.label.trim().is_empty() {
                 return Err(invalid(METHOD, "every account needs an id and a name"));
@@ -323,6 +369,74 @@ impl BackupService {
         Ok(BackupPasswordAck {
             password: RedactedString::new(password),
         })
+    }
+
+    /// `typed`, or the password this computer's own backups use; `None` when
+    /// there is neither.
+    pub(crate) async fn password_for(
+        &self,
+        typed: Option<RedactedString>,
+    ) -> Result<Option<String>, ServiceError> {
+        if let Some(typed) = typed {
+            return Ok(Some(typed.into_inner()));
+        }
+        let inner = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || inner.passwords.existing())
+            .await
+            .map_err(|error| ServiceError::Internal(format!("backup password: {error}")))?
+            .map_err(ServiceError::Internal)
+    }
+
+    /// The restore points in `dir`, newest first.
+    pub(crate) async fn inspect(&self, dir: String) -> Result<BackupInspectAck, ServiceError> {
+        let points = tokio::task::spawn_blocking(move || archives::restore_points(Path::new(&dir)))
+            .await
+            .map_err(|error| ServiceError::Internal(format!("list the backups: {error}")))?
+            .map_err(|message| invalid("backup.inspect", message))?;
+        Ok(BackupInspectAck {
+            points: points
+                .into_iter()
+                .map(|point| BackupPoint {
+                    label: point.label,
+                    archives: point
+                        .archives
+                        .iter()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .collect(),
+                    from: point.from,
+                    to: point.to,
+                    complete: point.complete,
+                    bytes: point.bytes,
+                })
+                .collect(),
+        })
+    }
+
+    /// Start reading every message of `archives`. Ignored while a check is
+    /// under way.
+    pub(crate) async fn verify(
+        &self,
+        archives: Vec<String>,
+        typed: Option<RedactedString>,
+    ) -> Result<(), ServiceError> {
+        let password = self.password_for(typed).await?;
+        {
+            let mut check = self.inner.check();
+            if check.as_ref().is_some_and(|check| check.running) {
+                return Ok(());
+            }
+            *check = Some(BackupCheck {
+                archives: archives.clone(),
+                running: password.is_some(),
+                refused: password.is_none().then_some(ImportRefusal::WrongPassword),
+                ..BackupCheck::default()
+            });
+        }
+        if let Some(password) = password {
+            let inner = Arc::clone(&self.inner);
+            tokio::task::spawn_blocking(move || inner.run_check(&archives, &password));
+        }
+        Ok(())
     }
 
     /// Back every chosen account up now. Ignored while a run is under way.
@@ -354,6 +468,7 @@ impl BackupService {
     /// had not finished stay owed a backup, which the schedule runs again
     /// after the next launch.
     pub(crate) async fn shutdown(&self) {
+        self.inner.stopping.store(true, Ordering::Relaxed);
         let handle = match self.inner.task.lock() {
             Ok(mut slot) => slot.take(),
             Err(_) => {
@@ -388,6 +503,35 @@ impl BackupService {
 }
 
 impl Inner {
+    fn check(&self) -> MutexGuard<'_, Option<BackupCheck>> {
+        // It only holds counts: what a panic left there is still readable.
+        self.check.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn run_check(&self, paths: &[String], password: &str) {
+        let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+        let outcome = archives::check(&paths, password, &mut |done, total| {
+            if self.stopping.load(Ordering::Relaxed) {
+                return false;
+            }
+            if let Some(check) = self.check().as_mut() {
+                check.done = done;
+                check.total = total;
+            }
+            true
+        });
+        if let Some(check) = self.check().as_mut() {
+            check.running = false;
+            match outcome {
+                Ok(checked) => check.damaged = checked.damaged,
+                Err(OpenError::WrongPassword) => check.refused = Some(ImportRefusal::WrongPassword),
+                Err(OpenError::Unreadable(detail)) => {
+                    check.refused = Some(ImportRefusal::Unreadable(detail));
+                }
+            }
+        }
+    }
+
     async fn run_all(self: Arc<Self>, forced: bool) {
         let config = match self.journal.config() {
             Ok(Some(config)) => config,
@@ -428,14 +572,14 @@ impl Inner {
             };
             let finished_at = Timestamp::now().as_second();
             let recorded = match outcome {
-                Ok((archive, written, positions)) => self
+                Ok((archive, written, reached)) => self
                     .journal
                     .finish_run(
                         run_id,
                         finished_at,
                         (written.messages, written.bytes),
                         archive.as_ref().and_then(|path| path.to_str()),
-                        &positions,
+                        &reached,
                     )
                     .and_then(|()| self.prune(&account.account_id, config.keep_full)),
                 Err(error) => {
@@ -455,28 +599,16 @@ impl Inner {
         account: &service_api::BackupAccount,
         kind: BackupKind,
         password: String,
-    ) -> Result<
-        (
-            Option<PathBuf>,
-            archive::Written,
-            HashMap<String, FolderPosition>,
-        ),
-        String,
-    > {
+    ) -> Result<(Option<PathBuf>, archive::Written, Reached), String> {
         let dir = Path::new(&config.destination).join(safe_name(&account.label));
         std::fs::create_dir_all(&dir)
             .map_err(|error| format!("create {}: {error}", dir.display()))?;
         remove_unfinished(&dir);
-        let positions = self.journal.positions(&account.account_id)?;
         let access = self
             .resident
             .mailbox_transfer_access(&account.account_id)
             .await
             .map_err(|error| error.to_string())?;
-        let mut session =
-            TransferSession::open(&access.config, &access.credentials, &access.auth_policy)
-                .await
-                .map_err(|error| error.to_string())?;
         let now = jiff::Zoned::now();
         let label = match kind {
             BackupKind::Full => "full",
@@ -484,16 +616,15 @@ impl Inner {
         };
         let path = dir.join(format!("{}-{label}.zip", now.strftime("%Y-%m-%d-%H%M%S")));
         let writer = ArchiveWriter::create(path, password, zip_time(&now));
-        let outcome = archive_account(&mut session, kind, &positions, &writer).await;
-        session.close().await;
-        let next = match outcome {
-            Ok(next) => next,
+        let (reached, manifest) = match self.read(&account.account_id, kind, access, &writer).await
+        {
+            Ok(read) => read,
             Err(error) => {
                 writer.abandon().await;
                 return Err(error);
             }
         };
-        let kept = writer.finish(kind == BackupKind::Full).await?;
+        let kept = writer.finish(kind == BackupKind::Full, &manifest).await?;
         let (archive, written) = match kept {
             Some((path, written)) => (Some(path), written),
             None => (
@@ -504,7 +635,36 @@ impl Inner {
                 },
             ),
         };
-        Ok((archive, written, next))
+        Ok((archive, written, reached))
+    }
+
+    /// Read the account into `writer`.
+    async fn read(
+        &self,
+        account_id: &str,
+        kind: BackupKind,
+        access: MailboxTransferAccess,
+        writer: &ArchiveWriter,
+    ) -> Result<(Reached, Manifest), String> {
+        match access {
+            MailboxTransferAccess::Imap(access) => {
+                let positions = self.journal.positions(account_id)?;
+                let mut session = access.open().await.map_err(|error| error.to_string())?;
+                let outcome = archive_account(&mut session, kind, &positions, writer).await;
+                session.close().await;
+                outcome.map(|(next, manifest)| (Reached::Folders(next), manifest))
+            }
+            MailboxTransferAccess::Gmail(factory) => {
+                let archived = match kind {
+                    BackupKind::Full => HashSet::new(),
+                    BackupKind::Incremental => self.journal.archived_ids(account_id)?,
+                };
+                let transfer = factory.transfer(account_id);
+                let outcome = gmail::archive_account(&transfer, &archived, writer).await;
+                transfer.close();
+                outcome.map(|(ids, manifest)| (Reached::Messages(ids), manifest))
+            }
+        }
     }
 
     /// Delete the archives retention no longer keeps.
@@ -529,7 +689,9 @@ mod tests {
     use std::collections::BTreeMap;
     use std::io::Read as _;
 
-    use conduit_imap::TransferRole;
+    use conduit_imap::TransferEntry;
+    use mail_files::archive::{BackupArchives, MANIFEST};
+    use mail_files::{MailSource as _, Octets};
 
     use super::*;
 
@@ -574,18 +736,24 @@ mod tests {
             Ok(listed)
         }
 
-        async fn uids_after(
+        async fn inventory_after(
             &mut self,
             mailbox: &str,
             after_uid: u32,
-        ) -> Result<TransferUids, AccountError> {
+        ) -> Result<TransferInventory, AccountError> {
             let (uid_validity, messages) = &self.folders[mailbox];
-            Ok(TransferUids {
+            Ok(TransferInventory {
                 uid_validity: *uid_validity,
-                uids: messages
-                    .keys()
-                    .copied()
-                    .filter(|uid| *uid > after_uid)
+                entries: messages
+                    .iter()
+                    .filter(|(uid, _)| **uid > after_uid)
+                    .map(|(uid, raw)| TransferEntry {
+                        uid: *uid,
+                        internal_date: Some(i64::from(*uid) * 1000),
+                        seen: *uid != 2,
+                        size: raw.len() as u64,
+                        message_id: Some(format!("<{uid}@{mailbox}>")),
+                    })
                     .collect(),
             })
         }
@@ -612,8 +780,11 @@ mod tests {
         let names: Vec<String> = archive
             .file_names()
             .map(|name| name.map(std::borrow::Cow::into_owned))
-            .collect::<Result<_, _>>()
-            .expect("names");
+            .collect::<Result<Vec<_>, _>>()
+            .expect("names")
+            .into_iter()
+            .filter(|name| name != MANIFEST)
+            .collect();
         let mut out: Vec<(String, String)> = names
             .into_iter()
             .map(|name| {
@@ -636,11 +807,11 @@ mod tests {
         path: PathBuf,
     ) -> (Option<PathBuf>, HashMap<String, FolderPosition>) {
         let writer = ArchiveWriter::create(path, "pw".into(), zip::DateTime::default());
-        let next = archive_account(server, kind, positions, &writer)
+        let (next, manifest) = archive_account(server, kind, positions, &writer)
             .await
             .expect("archive");
         let kept = writer
-            .finish(kind == BackupKind::Full)
+            .finish(kind == BackupKind::Full, &manifest)
             .await
             .expect("finish")
             .map(|(path, _)| path);
@@ -692,9 +863,24 @@ mod tests {
             dir.path().join("incr.zip"),
         )
         .await;
+        let incremental = incremental.expect("kept");
         assert_eq!(
-            entries(&incremental.expect("kept"), "pw"),
+            entries(&incremental, "pw"),
             [("INBOX/3.eml".to_owned(), "three".to_owned())]
+        );
+
+        let archives = [dir.path().join("full.zip"), incremental];
+        let mut restored = BackupArchives::open(&archives, "pw").expect("open");
+        let folders = restored.folders().expect("folders");
+        assert_eq!(folders[0].role, Some(Role::Inbox));
+        assert_eq!(folders[1].path, ["Work", "2026"]);
+        let inbox = restored.scan(&folders[0].key).expect("scan");
+        let seen: Vec<bool> = inbox.iter().map(|message| message.seen).collect();
+        assert_eq!(seen, [true, false, true]);
+        assert_eq!(inbox[2].received_at, Some(3000));
+        assert_eq!(
+            restored.read(&folders[0].key, inbox[2].id).expect("read"),
+            Octets::Message(b"three".to_vec())
         );
     }
 
@@ -800,6 +986,99 @@ mod tests {
             ),
             None,
             "a run that just failed waits an hour"
+        );
+    }
+
+    /// See `migration::real_server` for the server it needs.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a real IMAP server, named by COURLY_REAL_IMAP"]
+    async fn a_backup_of_a_real_mailbox_restores_into_another_without_duplicates() {
+        use crate::migration::real_server::{import_into, log_in};
+        use crate::migration::{ImportFiles, ImportSpec};
+
+        let run_id = uuid::Uuid::new_v4().simple().to_string();
+        let from = format!("from-{run_id}@example.test");
+        let to = format!("to-{run_id}@example.test");
+        let mut old = log_in(&from).await;
+        let inbox = old.ensure_mailbox(&["INBOX".into()]).await.expect("inbox");
+        let nested = old
+            .ensure_mailbox(&["Clients".into(), "Été 2026".into()])
+            .await
+            .expect("nested");
+        for (folder, id, date, seen) in [
+            (&inbox, "1", 1_700_000_000, true),
+            (&inbox, "2", 1_700_100_000, false),
+            (&nested, "3", 1_600_000_000, true),
+        ] {
+            let raw = format!("Message-ID: <{id}@old>\r\nSubject: {id}\r\n\r\nbody {id}\r\n");
+            old.append(folder, raw.as_bytes(), Some(date), seen)
+                .await
+                .expect("append");
+        }
+        let plain = b"Subject: no id\r\n\r\nbody\r\n";
+        old.append(&inbox, plain, Some(1_700_200_000), true)
+            .await
+            .expect("append");
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let full = dir.path().join("2026-12-01-090000-full.zip");
+        let writer = ArchiveWriter::create(full.clone(), "pw".into(), zip::DateTime::default());
+        let (_, manifest) = archive_account(&mut old, BackupKind::Full, &HashMap::new(), &writer)
+            .await
+            .expect("back up");
+        writer.finish(true, &manifest).await.expect("finish");
+        old.close().await;
+
+        let spec = |under: Option<&str>| ImportSpec {
+            files: ImportFiles::Backup {
+                archives: vec![full.clone()],
+                password: "pw".into(),
+            },
+            label: "backup".into(),
+            under: under.map(str::to_owned),
+        };
+        let first = import_into(&to, &spec(None)).await;
+        assert_eq!(first.iter().map(|folder| folder.filed).sum::<u64>(), 4);
+        assert!(
+            first
+                .iter()
+                .all(service_api::MigrationFolderSummary::settled)
+        );
+
+        let mut new = log_in(&to).await;
+        let found = new.inventory(&inbox).await.expect("inventory").entries;
+        let shown: Vec<(Option<&str>, Option<i64>, bool)> = found
+            .iter()
+            .map(|entry| (entry.message_id.as_deref(), entry.internal_date, entry.seen))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (Some("<1@old>"), Some(1_700_000_000), true),
+                (Some("<2@old>"), Some(1_700_100_000), false),
+                (None, Some(1_700_200_000), true),
+            ]
+        );
+        assert_eq!(new.message_count(&nested).await.expect("count"), 1);
+        new.close().await;
+
+        for under in [None, Some("Imported")] {
+            let again = import_into(&to, &spec(under)).await;
+            assert_eq!(again.iter().map(|folder| folder.filed).sum::<u64>(), 0);
+            let known: u64 = again.iter().map(|folder| folder.already_there).sum();
+            assert_eq!(known, 4, "everything was there already");
+        }
+        let new = log_in(&to).await;
+        let folders = new.mailboxes().await.expect("folders");
+        assert!(folders.iter().all(|folder| folder.path[0] != "Imported"));
+        new.close().await;
+
+        let apart = import_into(&from.replace("from", "apart"), &spec(Some("Q1/Q2"))).await;
+        assert_eq!(apart.iter().map(|folder| folder.filed).sum::<u64>(), 4);
+        assert!(
+            apart
+                .iter()
+                .all(service_api::MigrationFolderSummary::settled)
         );
     }
 }

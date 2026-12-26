@@ -8,9 +8,9 @@ pub const BACKUP_KEEP_CHOICES: [u32; 4] = [1, 3, 6, 12];
 /// Full backups kept until the user picks otherwise.
 pub const BACKUP_KEEP_DEFAULT: u32 = 3;
 
-/// Providers the backup reads over IMAP: an IMAP account's own server, or
-/// Exchange's IMAP endpoint for a Microsoft mailbox.
-pub const BACKUP_PROVIDERS: [&str; 2] = ["imap", "graph"];
+/// Providers whose mailboxes are read or filled whole: an IMAP account's own
+/// server, Exchange's IMAP endpoint for a Microsoft mailbox, the Gmail API.
+pub const WHOLE_MAILBOX_PROVIDERS: [&str; 3] = ["imap", "graph", "gmail_api"];
 
 /// Clicks on the backup section.
 #[derive(Debug, Clone)]
@@ -37,6 +37,11 @@ pub enum BackupCall {
     SetConfig(BackupConfig),
     RunNow,
     CopyPassword,
+    /// Read every message of these archives to its end.
+    Check {
+        archives: Vec<String>,
+        password: Option<service_api::RedactedString>,
+    },
 }
 
 #[derive(Debug, Clone, Default)]
@@ -55,6 +60,15 @@ impl BackupState {
     #[must_use]
     pub fn running(&self) -> bool {
         self.status.as_ref().is_some_and(|status| status.running)
+    }
+
+    /// Archives are being checked, so the tab keeps reading the progress.
+    #[must_use]
+    pub fn checking(&self) -> bool {
+        self.status
+            .as_ref()
+            .and_then(|status| status.check.as_ref())
+            .is_some_and(|check| check.running)
     }
 
     /// The settings to change: the shown ones, or `default_destination`

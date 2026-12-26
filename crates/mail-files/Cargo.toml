@@ -1,0 +1,25 @@
+[package]
+name = "mail-files"
+description = "Mail kept in files: mbox, .eml, Apple Mail, Thunderbird, Maildir, Outlook .pst and Courly's own backup archives"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+blake3 = "1"
+jiff.workspace = true
+log = "0.4"
+mail-parser = "0.11.3"
+pst = { path = "../pst" }
+serde.workspace = true
+serde_json.workspace = true
+zip = { version = "9.8.2", default-features = false, features = ["deflate", "aes-crypto"] }
+
+[dev-dependencies]
+tempfile = "3"

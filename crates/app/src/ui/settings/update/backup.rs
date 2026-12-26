@@ -97,6 +97,12 @@ impl Settings {
                 if status.config.is_some() {
                     self.backup.config.clone_from(&status.config);
                 }
+                let refused = status
+                    .check
+                    .as_ref()
+                    .and_then(|check| check.refused.as_ref());
+                self.migration.import.ask_password |=
+                    refused == Some(&service_api::ImportRefusal::WrongPassword);
                 self.backup.status = Some(status);
             }
             Err(error) => self.backup.error = Some(error),
@@ -167,6 +173,7 @@ mod tests {
             config: settings.backup.config.clone(),
             running: true,
             runs: Vec::new(),
+            check: None,
         }));
         let (_, busy) = settings.update(backup(BackupMsg::RunNow));
         assert!(busy.is_none(), "a run is under way");

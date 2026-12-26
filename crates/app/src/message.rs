@@ -215,12 +215,15 @@ pub enum Message {
         window_id: iced::window::Id,
         result: Result<String, String>,
     },
-    MailArchivePathPicked {
-        account_id: String,
-        folder_id: String,
+    /// The picker of mail to import, or of backups to restore, closed.
+    ImportPicked {
+        pick: crate::ui::settings::ImportPick,
         path: Option<std::path::PathBuf>,
     },
-    MailArchiveImportDone(Result<service_api::MailArchiveImportAck, String>),
+    /// The restore points of the folder picked.
+    RestorePointsLoaded(Result<Vec<service_api::BackupPoint>, String>),
+    /// An import or a restore started, or was refused.
+    ImportStarted(Result<service_api::MigrationImportAck, String>),
     /// Every mailbox migration as the Service reported them.
     MigrationsLoaded(Result<Vec<service_api::MigrationSummary>, String>),
     /// The answer to a mailbox migration start, restore, pause, resume or

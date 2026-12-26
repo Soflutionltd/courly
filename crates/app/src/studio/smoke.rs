@@ -456,6 +456,7 @@ const SCREENS: &[&str] = &[
     "assistant-trust-confirmation",
     "assistant-connections",
     "assistant-requests",
+    "restore-backup",
 ];
 
 fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
@@ -1303,7 +1304,60 @@ fn update(state: &mut Preview, event: Tick) -> Task<Tick> {
                     state.step += 1;
                     return Task::done(Tick::CaptureTab);
                 }
-                76 => return window::close(id).chain(iced::exit()),
+                76 => {
+                    let settings = &mut state.settings;
+                    settings.theme = "Light".into();
+                    settings.active_tab = crate::ui::settings::Tab::Migration;
+                    for account in &mut settings.managed_accounts {
+                        account.provider = "imap".into();
+                    }
+                    let point = |date: &str, complete| service_api::BackupPoint {
+                        label: "team@example.com".into(),
+                        archives: vec![format!("/backups/{date}.zip")],
+                        from: format!("{date} 09:00"),
+                        to: format!("{date} 09:00"),
+                        complete,
+                        bytes: 1_288_490_188,
+                    };
+                    settings.apply_restore_points(Ok(vec![
+                        point("2026-12-20", false),
+                        point("2026-11-30", true),
+                    ]));
+                    settings.apply_import(Ok(service_api::MigrationImportAck {
+                        migration_id: None,
+                        refused: Some(service_api::ImportRefusal::WrongPassword),
+                    }));
+                    let folder = |name: &str, filed, known| service_api::MigrationFolderSummary {
+                        name: name.into(),
+                        messages: 1200,
+                        saved: 0,
+                        filed,
+                        skipped: 2,
+                        already_there: known,
+                        target_count_before: None,
+                        target_count_after: None,
+                    };
+                    settings.apply_migrations(Ok(vec![service_api::MigrationSummary {
+                        migration_id: "import".into(),
+                        source_account_id: String::new(),
+                        imported_from: Some("Archive.pst".into()),
+                        target_account_id: settings.managed_accounts.first().map(|a| a.id.clone()),
+                        direct: true,
+                        phase: service_api::MigrationPhase::Restoring,
+                        running: true,
+                        error_kind: None,
+                        error: None,
+                        created_at: 1_700_000_000,
+                        total_bytes: 0,
+                        saved_bytes: 0,
+                        disk_free_bytes: None,
+                        folders: vec![folder("INBOX", 640, 310), folder("Clients/2026", 0, 1200)],
+                    }]));
+                    state.step += 1;
+                    return window::resize(id, Size::new(1500., 2400.))
+                        .chain(Task::done(Tick::CaptureTab));
+                }
+                77 => return window::close(id).chain(iced::exit()),
                 18 => {
                     state
                         .toolbar
@@ -1389,7 +1443,7 @@ fn view(state: &Preview, _: window::Id) -> Element<'_, Tick> {
             .width(720)
             .into();
     }
-    if matches!(state.step, 20 | 58 | 62 | 64 | 65 | 66 | 68 | 73..=76) {
+    if matches!(state.step, 20 | 58 | 62 | 64 | 65 | 66 | 68 | 73..=77) {
         return state.settings.view().map(|_| Tick::Ready);
     }
     if matches!(state.step, 18 | 19) {

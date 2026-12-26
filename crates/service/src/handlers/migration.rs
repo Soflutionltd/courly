@@ -1,13 +1,15 @@
-//! `migration.*` requests: the mailbox migration's start, restore, pause,
-//! resume, discard and status.
+//! `migration.*` requests: the mailbox migration's start, import, restore,
+//! pause, resume, discard and status.
 
 use serde_json::Value;
 use service_api::{
-    MigrationAck, MigrationIdParams, MigrationRestoreParams, MigrationStartAck,
-    MigrationStartParams, MigrationStatusAck, ServiceError,
+    ImportRefusal, ImportSource, MigrationAck, MigrationIdParams, MigrationImportAck,
+    MigrationImportParams, MigrationRestoreParams, MigrationStartAck, MigrationStartParams,
+    MigrationStatusAck, ServiceError,
 };
 
 use crate::boot::BootSharedState;
+use crate::migration::{ImportFiles, ImportSpec};
 
 fn to_value<T: serde::Serialize>(ack: &T) -> Result<Value, ServiceError> {
     serde_json::to_value(ack).map_err(|error| ServiceError::Internal(error.to_string()))
@@ -22,6 +24,38 @@ pub(crate) async fn handle_start(
         params.target_account_id.as_deref(),
     )?;
     to_value(&MigrationStartAck { migration_id })
+}
+
+pub(crate) async fn handle_import(
+    boot_state: &BootSharedState,
+    params: MigrationImportParams,
+) -> Result<Value, ServiceError> {
+    let files = match params.source {
+        ImportSource::Files { path } => ImportFiles::Mail(path.into()),
+        ImportSource::Backup { archives, password } => {
+            let password = boot_state.backup_service()?.password_for(password).await?;
+            let Some(password) = password else {
+                return to_value(&MigrationImportAck {
+                    migration_id: None,
+                    refused: Some(ImportRefusal::WrongPassword),
+                });
+            };
+            ImportFiles::Backup {
+                archives: archives.into_iter().map(Into::into).collect(),
+                password,
+            }
+        }
+    };
+    let spec = ImportSpec {
+        files,
+        label: params.label,
+        under: params.under,
+    };
+    let ack = boot_state
+        .migration_service()?
+        .import(&spec, &params.target_account_id)
+        .await?;
+    to_value(&ack)
 }
 
 pub(crate) async fn handle_restore(

@@ -590,7 +590,7 @@ async fn apply_label_patch_bisected(
     }
 }
 
-fn is_not_found(error: &GmailError) -> bool {
+pub(super) fn is_not_found(error: &GmailError) -> bool {
     matches!(error, GmailError::Response(response) if response.status == 404)
         || matches!(error, GmailError::Net(conduit_net::Error::Status { code, .. }) if *code == reqwest::StatusCode::NOT_FOUND)
 }

@@ -1706,16 +1706,6 @@ impl ServiceClient {
             .await
     }
 
-    /// Import local mail archives (`.eml`, `.emlx`, `mbox`, Apple Mail,
-    /// Thunderbird, Maildir) into an account folder via `mail_import.archive`.
-    pub async fn mail_import_archive(
-        &self,
-        params: service_api::MailArchiveImportParams,
-    ) -> Result<service_api::MailArchiveImportAck, ClientError> {
-        self.request(RequestParams::MailImportArchive { params })
-            .await
-    }
-
     /// Read standalone cloud storage accounts and default large-file host.
     pub async fn cloud_storage_get_config(
         &self,
@@ -1798,6 +1788,15 @@ impl ServiceClient {
         self.request(RequestParams::MigrationStart { params }).await
     }
 
+    /// File mail files or a backup into an account via `migration.import`.
+    pub async fn migration_import(
+        &self,
+        params: service_api::MigrationImportParams,
+    ) -> Result<service_api::MigrationImportAck, ClientError> {
+        self.request(RequestParams::MigrationImport { params })
+            .await
+    }
+
     /// File a finished backup into an account via `migration.restore`.
     pub async fn migration_restore(
         &self,
@@ -1864,6 +1863,29 @@ impl ServiceClient {
     pub async fn backup_run_now(&self) -> Result<service_api::BackupAck, ClientError> {
         self.request(RequestParams::BackupRunNow {
             params: service_api::BackupRunNowParams {},
+        })
+        .await
+    }
+
+    /// The restore points in a folder via `backup.inspect`.
+    pub async fn backup_inspect(
+        &self,
+        dir: String,
+    ) -> Result<service_api::BackupInspectAck, ClientError> {
+        self.request(RequestParams::BackupInspect {
+            params: service_api::BackupInspectParams { dir },
+        })
+        .await
+    }
+
+    /// Check archives via `backup.verify`; the progress is in the status.
+    pub async fn backup_verify(
+        &self,
+        archives: Vec<String>,
+        password: Option<service_api::RedactedString>,
+    ) -> Result<service_api::BackupAck, ClientError> {
+        self.request(RequestParams::BackupVerify {
+            params: service_api::BackupVerifyParams { archives, password },
         })
         .await
     }

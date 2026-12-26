@@ -60,7 +60,7 @@ mod submission;
 mod targets;
 mod transfer;
 pub use transfer::{
-    FetchedRaw, TransferEntry, TransferInventory, TransferMailbox, TransferProbe, TransferRole, TransferSession, TransferUids,
+    FetchedRaw, TransferEntry, TransferInventory, TransferMailbox, TransferProbe, TransferRole, TransferSession,
 };
 #[cfg(test)]
 mod test_support;

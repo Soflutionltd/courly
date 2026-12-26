@@ -4,14 +4,15 @@ use std::sync::Arc;
 use common::crypto::StoredSecret;
 use conduit_caldav::{CalDavAccountFactory, CalDavConfig, CalDavCredentials};
 use conduit_carddav::{CardDavConfig, CardDavCredentials};
+use conduit_google::account::GoogleAccountFactory;
 use conduit_graph::account::{GraphAccountFactory, GraphClient, PublicFolderScope};
 use conduit_imap::{
     AuthPolicy, Credentials, ImapAccountConfig, ImapAccountFactory, ImapConfig,
-    SmtpSubmissionConfig, SubmissionCredentials, SubmissionTls,
+    SmtpSubmissionConfig, SubmissionCredentials, SubmissionTls, TransferSession,
 };
 use conduit_jmap::sync::{JmapAccountFactory, JmapCredentials};
 use conduit_net::{OAuthRefresher, StaticTokenSource, TokenSource};
-use conduit_types::FolderId;
+use conduit_types::{AccountError, FolderId};
 use conduit_types::{AccountFactory, ProtocolKind};
 use db::db::{ReadConn, ReadDbState, WriterPool, params};
 use service_api::VerifyAccountParams;
@@ -242,12 +243,23 @@ pub(crate) async fn exchange_imap_access(
     })
 }
 
-/// How the mailbox migration reaches an account over IMAP for one long
-/// session: the server, the credentials and the auth policy.
-pub(crate) struct MailboxTransferAccess {
-    pub(crate) config: ImapConfig,
-    pub(crate) credentials: Credentials,
-    pub(crate) auth_policy: AuthPolicy,
+/// How a migration or a backup reaches an account for one long session.
+pub(crate) enum MailboxTransferAccess {
+    Imap(ImapTransferAccess),
+    Gmail(GoogleAccountFactory),
+}
+
+/// The server, the credentials and the auth policy.
+pub(crate) struct ImapTransferAccess {
+    config: ImapConfig,
+    credentials: Credentials,
+    auth_policy: AuthPolicy,
+}
+
+impl ImapTransferAccess {
+    pub(crate) async fn open(&self) -> Result<TransferSession, AccountError> {
+        TransferSession::open(&self.config, &self.credentials, &self.auth_policy).await
+    }
 }
 
 #[derive(Debug)]
@@ -258,7 +270,7 @@ pub(crate) enum MailboxTransferAccessError {
     NotGranted(String),
     /// The token endpoint could not be reached.
     Unreachable(String),
-    /// A kind of account the migration does not move over IMAP.
+    /// A kind of account that cannot be read or filled whole.
     Unsupported(String),
 }
 
@@ -269,15 +281,14 @@ impl std::fmt::Display for MailboxTransferAccessError {
             Self::NotGranted(detail) => write!(f, "IMAP access not granted: {detail}"),
             Self::Unreachable(detail) => write!(f, "token endpoint: {detail}"),
             Self::Unsupported(provider) => {
-                write!(f, "a {provider} account cannot be migrated over IMAP")
+                write!(f, "a {provider} account cannot be moved whole")
             }
         }
     }
 }
 
-/// The IMAP access of an account for the mailbox migration: an IMAP
-/// account's own server, or Exchange's IMAP endpoint for a Graph-synced
-/// Microsoft mailbox.
+/// The access to a whole mailbox: an IMAP account's own server, Exchange's
+/// IMAP endpoint for a Graph-synced Microsoft mailbox, or the Gmail API.
 pub(crate) async fn mailbox_transfer_access(
     db: &ReadDbState,
     writer: WriterPool,
@@ -303,11 +314,11 @@ pub(crate) async fn mailbox_transfer_access(
             let settings =
                 imap_connection_settings(&decrypted, provider, &TokenMode::WriteBack(writer))
                     .map_err(MailboxTransferAccessError::Account)?;
-            Ok(MailboxTransferAccess {
+            Ok(MailboxTransferAccess::Imap(ImapTransferAccess {
                 config: settings.imap,
                 credentials: settings.credentials,
                 auth_policy: settings.auth_policy,
-            })
+            }))
         }
         MailProviderKind::Graph => {
             let access = exchange_imap_access(db, account_id, encryption_key)
@@ -323,12 +334,17 @@ pub(crate) async fn mailbox_transfer_access(
                         MailboxTransferAccessError::Unreachable(detail)
                     }
                 })?;
-            Ok(MailboxTransferAccess {
+            Ok(MailboxTransferAccess::Imap(ImapTransferAccess {
                 config: access.config,
                 credentials: access.credentials,
                 auth_policy: AuthPolicy::default(),
-            })
+            }))
         }
+        MailProviderKind::Gmail => row
+            .decrypt(encryption_key)
+            .and_then(|account| google_factory(&account, &TokenMode::WriteBack(writer)))
+            .map(MailboxTransferAccess::Gmail)
+            .map_err(MailboxTransferAccessError::Account),
         other => Err(MailboxTransferAccessError::Unsupported(format!(
             "{other:?}"
         ))),
@@ -353,6 +369,33 @@ pub(crate) enum TokenMode {
     Static(String),
 }
 
+/// The Gmail account of `decrypted`, for mail alone.
+fn google_factory(
+    decrypted: &DecryptedAccountCredentials,
+    token_mode: &TokenMode,
+) -> Result<GoogleAccountFactory, ConduitBuildError> {
+    let test_api_base = std::env::var("COURLY_TEST_GMAIL_ENDPOINT")
+        .ok()
+        .and_then(|endpoint| gmail_api_base_from_test_endpoint(&endpoint));
+    let factory = if let Some(api_base) = test_api_base {
+        let access_token =
+            decrypted.required_plain("access_token", decrypted.access_token.as_deref())?;
+        GoogleAccountFactory::from_access_token_with_api_base(access_token, api_base)
+    } else if std::env::var("COURLY_TEST_GCAL_ENDPOINT").is_ok() {
+        let access_token =
+            decrypted.required_plain("access_token", decrypted.access_token.as_deref())?;
+        GoogleAccountFactory::from_access_token_with_api_base(
+            access_token,
+            "https://www.googleapis.com/gmail/v1/users/me",
+        )
+    } else {
+        GoogleAccountFactory::from_token_source(
+            decrypted.token_source(MailProviderKind::Gmail, token_mode)?,
+        )
+    };
+    Ok(factory)
+}
+
 pub(crate) fn factory_from_decrypted(
     decrypted: &DecryptedAccountCredentials,
     provider: MailProviderKind,
@@ -360,28 +403,7 @@ pub(crate) fn factory_from_decrypted(
 ) -> Result<Arc<dyn AccountFactory>, ConduitBuildError> {
     match provider {
         MailProviderKind::Gmail => {
-            let test_api_base = std::env::var("COURLY_TEST_GMAIL_ENDPOINT")
-                .ok()
-                .and_then(|endpoint| gmail_api_base_from_test_endpoint(&endpoint));
-            let mut factory = if let Some(api_base) = test_api_base {
-                let access_token =
-                    decrypted.required_plain("access_token", decrypted.access_token.as_deref())?;
-                conduit_google::account::GoogleAccountFactory::from_access_token_with_api_base(
-                    access_token,
-                    api_base,
-                )
-            } else if std::env::var("COURLY_TEST_GCAL_ENDPOINT").is_ok() {
-                let access_token =
-                    decrypted.required_plain("access_token", decrypted.access_token.as_deref())?;
-                conduit_google::account::GoogleAccountFactory::from_access_token_with_api_base(
-                    access_token,
-                    "https://www.googleapis.com/gmail/v1/users/me",
-                )
-            } else {
-                conduit_google::account::GoogleAccountFactory::from_token_source(
-                    decrypted.token_source(provider, token_mode)?,
-                )
-            };
+            let mut factory = google_factory(decrypted, token_mode)?;
             // Google's People (contacts + directory) API lives on a separate
             // host from Gmail mail, so it carries its own base override. The
             // harness redirects it to the saehrimnir People mock; conduit's

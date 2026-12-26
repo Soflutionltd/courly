@@ -63,8 +63,10 @@ pub use attachment::{
     MessageSourceAck, MessageSourceParams,
 };
 pub use backup::{
-    BackupAccount, BackupAck, BackupConfig, BackupKind, BackupPasswordAck, BackupPasswordParams,
-    BackupRun, BackupRunNowParams, BackupSetConfigParams, BackupStatusAck, BackupStatusParams,
+    BackupAccount, BackupAck, BackupCheck, BackupConfig, BackupInspectAck, BackupInspectParams,
+    BackupKind, BackupPasswordAck, BackupPasswordParams, BackupPoint, BackupRun,
+    BackupRunNowParams, BackupSetConfigParams, BackupStatusAck, BackupStatusParams,
+    BackupVerifyParams,
 };
 pub use boot::{
     BootClassification, BootExitCode, BootPhase, BootPhaseKind, BootProgress, BootReadyResponse,
@@ -125,7 +127,8 @@ pub use mcp::{
     McpAccess, McpAccessParams, McpServerState, McpSetEnabledParams, McpStatusAck, McpStatusParams,
 };
 pub use migration::{
-    MigrationAck, MigrationErrorKind, MigrationFolderSummary, MigrationIdParams, MigrationPhase,
+    ImportRefusal, ImportSource, MigrationAck, MigrationErrorKind, MigrationFolderSummary,
+    MigrationIdParams, MigrationImportAck, MigrationImportParams, MigrationPhase,
     MigrationRestoreParams, MigrationStartAck, MigrationStartParams, MigrationStatusAck,
     MigrationStatusParams, MigrationSummary,
 };
@@ -140,9 +143,9 @@ pub use push::PushEvent;
 pub use redacted::{RedactedBytes, RedactedString};
 pub use request::{
     AiConfigSummary, AiConfigUpdateParams, AiMessageItem, AiRepliesResult, AiTextResult,
-    AiTransformKind, DeleteDraftAck, DeleteDraftParams, MailArchiveImportAck,
-    MailArchiveImportParams, RequestParams, RequestTimeoutKind, RescheduleSendParams, SaveDraftAck,
-    SaveDraftParams, ScheduledSendAck, ScheduledSendHandleParams,
+    AiTransformKind, DeleteDraftAck, DeleteDraftParams, RequestParams, RequestTimeoutKind,
+    RescheduleSendParams, SaveDraftAck, SaveDraftParams, ScheduledSendAck,
+    ScheduledSendHandleParams,
 };
 pub use request::{
     TestConduitArmHookAck, TestConduitArmHookParams, TestConduitAttachAck, TestConduitAttachParams,

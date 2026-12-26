@@ -25,6 +25,8 @@ For shared-table persistence, providers normalize protocol payloads into `db` wr
 
 **`provider`** holds shared provider helpers: encryption (AES-256-GCM), email parsing, HTML sanitization.
 
+**`mail-files`** reads mail kept in files (mbox, `.eml`, Apple Mail, Thunderbird, Maildir, Outlook `.pst`/`.ost` through `pst`, and Courly's backup archives) behind one trait, `MailSource`: folders, then what identifies each message, then one message at a time. It never writes, and knows no account. The Service's migration engine is its only consumer: an import or a restore is a migration whose source is a file, compared once with what the target mailbox holds, then filed and journaled message by message like any other (`crates/service/src/migration/local.rs`). **`pst`** is third-party code under the MIT license (see `NOTICE`), kept close to its origin.
+
 **`app`** is the iced UI. Elm architecture (boot/update/view). It contains presentation logic only - no direct SQLite ownership, no provider calls, no business rules.
 
 ## Architectural Boundaries

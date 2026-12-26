@@ -15,6 +15,7 @@ mod mutation;
 mod pim;
 mod push;
 mod scopes;
+mod transfer;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -44,6 +45,7 @@ use crate::client::GmailClient;
 use crate::types::GmailProfile;
 
 pub use push::PubSubConfig;
+pub use transfer::{GmailTransfer, GmailTransferLabel, GmailTransferMessage};
 
 use self::capabilities::gmail_capabilities;
 use self::cursor::{

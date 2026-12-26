@@ -13,7 +13,8 @@ use crate::attachment::{
     MessageCopyToAccountParams, MessageSourceParams,
 };
 use crate::backup::{
-    BackupPasswordParams, BackupRunNowParams, BackupSetConfigParams, BackupStatusParams,
+    BackupInspectParams, BackupPasswordParams, BackupRunNowParams, BackupSetConfigParams,
+    BackupStatusParams, BackupVerifyParams,
 };
 use crate::cal_action::CalendarActionPlan;
 use crate::calendar::{
@@ -43,7 +44,8 @@ use crate::label::{
 };
 use crate::mcp::{McpAccessParams, McpSetEnabledParams, McpStatusParams};
 use crate::migration::{
-    MigrationIdParams, MigrationRestoreParams, MigrationStartParams, MigrationStatusParams,
+    MigrationIdParams, MigrationImportParams, MigrationRestoreParams, MigrationStartParams,
+    MigrationStatusParams,
 };
 use crate::oauth::OauthExchangeCodeParams;
 use crate::pinned_search::{
@@ -1113,26 +1115,6 @@ pub struct AiRepliesResult {
     pub replies: Vec<String>,
 }
 
-/// `mail_import.archive`: import local `.eml`, `.emlx`, `mbox`, Apple Mail
-/// `.mbox` bundles, Thunderbird folders, or Maildir directories into an
-/// account folder via the Service's `MessageImporter`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MailArchiveImportParams {
-    pub source_path: String,
-    pub account_id: String,
-    pub folder_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MailArchiveImportAck {
-    pub scanned: u64,
-    pub imported: u64,
-    pub skipped_duplicates: u64,
-    pub failed: u64,
-    pub needs_mailbox_access: bool,
-    pub first_error: Option<String>,
-}
-
 /// `action.delete_draft`: delete a saved draft from `local_drafts` and, when
 /// it already reached the server, its server copy (best effort).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1285,9 +1267,6 @@ pub enum RequestParams {
     },
     /// Import local mail archives (`.eml`, `.emlx`, `mbox`, Apple Mail,
     /// Thunderbird, Maildir) into an account folder.
-    MailImportArchive {
-        params: MailArchiveImportParams,
-    },
     /// Read standalone cloud storage accounts and default large-file host.
     CloudStorageGetConfig,
     /// Exchange a browser-captured OAuth code for a storage-only Drive/OneDrive
@@ -1789,6 +1768,9 @@ pub enum RequestParams {
     MigrationStart {
         params: MigrationStartParams,
     },
+    MigrationImport {
+        params: MigrationImportParams,
+    },
     MigrationRestore {
         params: MigrationRestoreParams,
     },
@@ -1809,6 +1791,12 @@ pub enum RequestParams {
     },
     BackupSetConfig {
         params: BackupSetConfigParams,
+    },
+    BackupInspect {
+        params: BackupInspectParams,
+    },
+    BackupVerify {
+        params: BackupVerifyParams,
     },
     BackupRunNow {
         params: BackupRunNowParams,
@@ -2033,7 +2021,6 @@ impl RequestParams {
             Self::AiSummarizeThread { .. } => "ai.summarize_thread",
             Self::AiSuggestReplies { .. } => "ai.suggest_replies",
             Self::AiTransformText { .. } => "ai.transform_text",
-            Self::MailImportArchive { .. } => "mail_import.archive",
             Self::CloudStorageGetConfig => "cloud_storage.get_config",
             Self::CloudStorageConnect { .. } => "cloud_storage.connect",
             Self::CloudStorageDisconnect { .. } => "cloud_storage.disconnect",
@@ -2098,6 +2085,7 @@ impl RequestParams {
             Self::MessageSource { .. } => "message.source",
             Self::MessageCopyToAccount { .. } => "message.copy_to_account",
             Self::MigrationStart { .. } => "migration.start",
+            Self::MigrationImport { .. } => "migration.import",
             Self::MigrationRestore { .. } => "migration.restore",
             Self::MigrationPause { .. } => "migration.pause",
             Self::MigrationResume { .. } => "migration.resume",
@@ -2105,6 +2093,8 @@ impl RequestParams {
             Self::MigrationStatus { .. } => "migration.status",
             Self::BackupStatus { .. } => "backup.status",
             Self::BackupSetConfig { .. } => "backup.set_config",
+            Self::BackupInspect { .. } => "backup.inspect",
+            Self::BackupVerify { .. } => "backup.verify",
             Self::BackupRunNow { .. } => "backup.run_now",
             Self::BackupPassword { .. } => "backup.password",
             Self::AttachmentCacheSize { .. } => "attachment.cache_size",
@@ -2211,7 +2201,7 @@ impl RequestParams {
             Self::AiSummarizeThread { .. }
             | Self::AiSuggestReplies { .. }
             | Self::AiTransformText { .. } => RequestTimeoutKind::Finite(Duration::from_secs(90)),
-            Self::MailImportArchive { .. } => RequestTimeoutKind::Finite(Duration::from_secs(600)),
+            Self::MigrationImport { .. } => RequestTimeoutKind::Finite(Duration::from_secs(600)),
             // Phase 6d-A: provider HTTPS round-trip dominates. Same
             // shape as ActionSend - the local DB leg is sub-ms; the
             // upstream call is the slow part.
@@ -2240,7 +2230,9 @@ impl RequestParams {
             Self::CalendarSetVisibility { .. } => {
                 RequestTimeoutKind::Finite(Duration::from_secs(5))
             }
-            Self::CourlyDevice | Self::ThreadUiStateSet { .. } => RequestTimeoutKind::Finite(Duration::from_secs(5)),
+            Self::CourlyDevice | Self::ThreadUiStateSet { .. } => {
+                RequestTimeoutKind::Finite(Duration::from_secs(5))
+            }
             Self::SettingsSet { .. } => RequestTimeoutKind::Finite(Duration::from_secs(5)),
             Self::SignatureCreate { .. }
             | Self::SignatureUpdate { .. }
@@ -2307,6 +2299,8 @@ impl RequestParams {
             // password may wait on the keychain asking the user.
             Self::BackupStatus { .. }
             | Self::BackupSetConfig { .. }
+            | Self::BackupInspect { .. }
+            | Self::BackupVerify { .. }
             | Self::BackupRunNow { .. }
             | Self::BackupPassword { .. } => RequestTimeoutKind::Finite(Duration::from_secs(30)),
             // Single SQL aggregate over `attachment_blobs`; sub-second
@@ -2424,6 +2418,8 @@ impl RequestParams {
             // password is created once then read back.
             | Self::BackupStatus { .. }
             | Self::BackupSetConfig { .. }
+            | Self::BackupInspect { .. }
+            | Self::BackupVerify { .. }
             | Self::BackupRunNow { .. }
             | Self::BackupPassword { .. }
             | Self::ExtensionDataList { .. }
@@ -2436,6 +2432,7 @@ impl RequestParams {
             | Self::MessageCopyToAccount { .. }
             // A replayed start or restore opens a second migration.
             | Self::MigrationStart { .. }
+            | Self::MigrationImport { .. }
             | Self::MigrationRestore { .. }
             | Self::ActionExecutePlan { .. }
             | Self::CalActionExecutePlan { .. }
@@ -2502,7 +2499,6 @@ impl RequestParams {
             // Saving the same draft again writes the same row.
             | Self::ActionSaveDraft { .. }
             | Self::AiSaveConfig { .. }
-            | Self::MailImportArchive { .. }
             | Self::LabelGroupReorder { .. }
             | Self::PinnedSearchUpdate { .. }
             | Self::PinnedSearchDelete { .. }
@@ -2619,7 +2615,6 @@ impl RequestParams {
             Self::AiTransformText { text, kind } => {
                 serde_json::json!({ "text": text, "kind": kind })
             }
-            Self::MailImportArchive { params } => serde_json::json!({ "params": params }),
             Self::CloudStorageGetConfig => serde_json::json!({}),
             Self::CloudStorageConnect { params } => serde_json::json!({ "params": params }),
             Self::CloudStorageDisconnect { params } => serde_json::json!({ "params": params }),
@@ -2689,6 +2684,7 @@ impl RequestParams {
             Self::MessageSource { params } => serde_json::json!({ "params": params }),
             Self::MessageCopyToAccount { params } => serde_json::json!({ "params": params }),
             Self::MigrationStart { params } => serde_json::json!({ "params": params }),
+            Self::MigrationImport { params } => serde_json::json!({ "params": params }),
             Self::MigrationRestore { params } => serde_json::json!({ "params": params }),
             Self::MigrationPause { params } => serde_json::json!({ "params": params }),
             Self::MigrationResume { params } => serde_json::json!({ "params": params }),
@@ -2696,6 +2692,8 @@ impl RequestParams {
             Self::MigrationStatus { params } => serde_json::json!({ "params": params }),
             Self::BackupStatus { params } => serde_json::json!({ "params": params }),
             Self::BackupSetConfig { params } => serde_json::json!({ "params": params }),
+            Self::BackupInspect { params } => serde_json::json!({ "params": params }),
+            Self::BackupVerify { params } => serde_json::json!({ "params": params }),
             Self::BackupRunNow { params } => serde_json::json!({ "params": params }),
             Self::BackupPassword { params } => serde_json::json!({ "params": params }),
             Self::AttachmentCacheSize { params } => serde_json::json!({ "params": params }),
@@ -2951,15 +2949,6 @@ impl RequestParams {
                     text: p.text,
                     kind: p.kind,
                 })
-            }
-            "mail_import.archive" => {
-                #[derive(Deserialize)]
-                struct P {
-                    params: MailArchiveImportParams,
-                }
-                let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
-                    .map_err(|e| format!("mail_import.archive params: {e}"))?;
-                Ok(Self::MailImportArchive { params: p.params })
             }
             "sync.start_account" => {
                 #[derive(Deserialize)]
@@ -3500,6 +3489,15 @@ impl RequestParams {
                     .map_err(|e| format!("migration.start params: {e}"))?;
                 Ok(Self::MigrationStart { params: p.params })
             }
+            "migration.import" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: MigrationImportParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or_default())
+                    .map_err(|e| format!("migration.import params: {e}"))?;
+                Ok(Self::MigrationImport { params: p.params })
+            }
             "migration.restore" => {
                 #[derive(Deserialize)]
                 struct P {
@@ -3550,6 +3548,24 @@ impl RequestParams {
                 let p: P = serde_json::from_value(params.unwrap_or(Value::Null))
                     .map_err(|e| format!("backup.set_config params: {e}"))?;
                 Ok(Self::BackupSetConfig { params: p.params })
+            }
+            "backup.inspect" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: BackupInspectParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or_default())
+                    .map_err(|e| format!("backup.inspect params: {e}"))?;
+                Ok(Self::BackupInspect { params: p.params })
+            }
+            "backup.verify" => {
+                #[derive(Deserialize)]
+                struct P {
+                    params: BackupVerifyParams,
+                }
+                let p: P = serde_json::from_value(params.unwrap_or_default())
+                    .map_err(|e| format!("backup.verify params: {e}"))?;
+                Ok(Self::BackupVerify { params: p.params })
             }
             "backup.run_now" => Ok(Self::BackupRunNow {
                 params: BackupRunNowParams::default(),
@@ -6017,6 +6033,21 @@ mod tests {
                 Idempotency::Mutating,
             ),
             (
+                RequestParams::MigrationImport {
+                    params: MigrationImportParams {
+                        source: crate::ImportSource::Backup {
+                            archives: vec!["/b/1.zip".into()],
+                            password: Some(crate::RedactedString::new("p")),
+                        },
+                        label: "me@example.com".into(),
+                        target_account_id: "new".into(),
+                        under: Some("Imported".into()),
+                    },
+                },
+                "migration.import",
+                Idempotency::Mutating,
+            ),
+            (
                 RequestParams::MigrationRestore {
                     params: MigrationRestoreParams {
                         migration_id: "m-1".into(),
@@ -6085,6 +6116,23 @@ mod tests {
                     },
                 },
                 "backup.set_config",
+            ),
+            (
+                RequestParams::BackupInspect {
+                    params: BackupInspectParams {
+                        dir: "/backups".into(),
+                    },
+                },
+                "backup.inspect",
+            ),
+            (
+                RequestParams::BackupVerify {
+                    params: BackupVerifyParams {
+                        archives: vec!["/backups/1.zip".into()],
+                        password: None,
+                    },
+                },
+                "backup.verify",
             ),
             (
                 RequestParams::BackupRunNow {

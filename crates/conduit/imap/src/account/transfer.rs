@@ -85,16 +85,8 @@ pub struct TransferInventory {
     pub entries: Vec<TransferEntry>,
 }
 
-/// The UIDs a folder holds above a given one.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TransferUids {
-    pub uid_validity: u32,
-    /// Ascending.
-    pub uids: Vec<u32>,
-}
-
 /// How a message already filed at the destination is recognized.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TransferProbe {
     /// By its `Message-ID` header.
     MessageId(String),
@@ -174,6 +166,20 @@ impl TransferSession {
     /// The `EXAMINE`, `SEARCH` or `FETCH` failure, or a server that gives
     /// the folder no `UIDVALIDITY` (its UIDs could not be trusted later).
     pub async fn inventory(&mut self, mailbox: &str) -> Result<TransferInventory, AccountError> {
+        self.inventory_after(mailbox, 0).await
+    }
+
+    /// [`Self::inventory`] of the messages above `after_uid` only: what a
+    /// backup that already holds everything up to there still has to read.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::inventory`].
+    pub async fn inventory_after(
+        &mut self,
+        mailbox: &str,
+        after_uid: u32,
+    ) -> Result<TransferInventory, AccountError> {
         let operation = AccountOperation::SyncInventory;
         let selected = self
             .conn
@@ -190,12 +196,19 @@ impl TransferSession {
                 entries: Vec::new(),
             });
         }
+        // `UID n:*` always matches the highest UID, even below `n`: the
+        // filter below drops it.
+        let criteria = match after_uid {
+            0 => "ALL".to_owned(),
+            uid => format!("UID {}:*", uid.saturating_add(1)),
+        };
         let mut uids = self
             .conn
-            .uid_search("ALL", self.timeout)
+            .uid_search(&criteria, self.timeout)
             .await
             .map_err(|error| account_error_with(error, context(operation)))?
             .ids;
+        uids.retain(|uid| *uid > after_uid);
         uids.sort_unstable();
         uids.dedup();
         let items = [
@@ -224,53 +237,6 @@ impl TransferSession {
             uid_validity,
             entries,
         })
-    }
-
-    /// The UIDs of `mailbox` above `after_uid`, under the folder's current
-    /// `UIDVALIDITY`, with no other attribute: what a backup that already
-    /// holds everything up to `after_uid` still has to read. The folder is
-    /// opened read-only.
-    ///
-    /// # Errors
-    ///
-    /// The `EXAMINE` or `SEARCH` failure, or a server that gives the folder
-    /// no `UIDVALIDITY`.
-    pub async fn uids_after(
-        &mut self,
-        mailbox: &str,
-        after_uid: u32,
-    ) -> Result<TransferUids, AccountError> {
-        let operation = AccountOperation::SyncInventory;
-        let selected = self
-            .conn
-            .examine(mailbox, self.timeout)
-            .await
-            .map_err(|error| account_error_with(error, context(operation)))?;
-        self.selected = Some(mailbox.to_owned());
-        let uid_validity = selected
-            .uid_validity
-            .ok_or_else(|| pim_malformed(operation, "the server gave the folder no UIDVALIDITY"))?;
-        if selected.exists == 0 {
-            return Ok(TransferUids {
-                uid_validity,
-                uids: Vec::new(),
-            });
-        }
-        // `UID n:*` always matches the highest UID, even below `n`: the
-        // filter below drops it.
-        let first = after_uid.saturating_add(1);
-        let mut uids: Vec<u32> = self
-            .conn
-            .uid_search(&format!("UID {first}:*"), self.timeout)
-            .await
-            .map_err(|error| account_error_with(error, context(operation)))?
-            .ids
-            .into_iter()
-            .filter(|uid| *uid > after_uid)
-            .collect();
-        uids.sort_unstable();
-        uids.dedup();
-        Ok(TransferUids { uid_validity, uids })
     }
 
     /// The whole message `uid` of `mailbox`, as the server stores it.
@@ -347,6 +313,7 @@ impl TransferSession {
             return Ok(found.name.clone());
         }
         let delimiter = infos.iter().find_map(|info| info.delimiter).unwrap_or('/');
+        let path = without_delimiter(path, delimiter);
         let mut created = String::new();
         for depth in 1..=path.len() {
             let prefix = &path[..depth];
@@ -538,6 +505,14 @@ pub(crate) fn parse_internal_date(value: &str) -> Option<i64> {
         .map(jiff::Timestamp::as_second)
 }
 
+/// `path` with the server's delimiter taken out of each folder's own name,
+/// where it would make one folder into two.
+fn without_delimiter(path: &[String], delimiter: char) -> Vec<String> {
+    path.iter()
+        .map(|part| part.replace(delimiter, "_"))
+        .collect()
+}
+
 /// The `Message-ID` of a `HEADER.FIELDS (MESSAGE-ID)` section, unfolded,
 /// with its angle brackets. Anything that would not survive as a quoted
 /// IMAP search string is treated as no Message-ID at all.
@@ -665,6 +640,13 @@ mod tests {
             Some(836_707_465)
         );
         assert_eq!(parse_internal_date("not a date"), None);
+    }
+
+    #[test]
+    fn a_folder_name_holding_the_delimiter_stays_one_folder() {
+        let path = ["Clients".to_owned(), "Q1.Q2/2026".to_owned()];
+        assert_eq!(without_delimiter(&path, '.'), ["Clients", "Q1_Q2/2026"]);
+        assert_eq!(without_delimiter(&path, '/'), ["Clients", "Q1.Q2_2026"]);
     }
 
     #[test]

@@ -6,12 +6,15 @@
 //! so a run cut short never leaves a truncated zip that looks finished.
 //!
 //! Entry names are `<folder>/<uid>.eml`. WinZip AES encrypts the contents,
-//! not the names, so a name never carries a subject or an address.
+//! not the names, so a name never carries a subject or an address. The last
+//! entry is the manifest a restore reads: each message's folder, arrival
+//! date, read state and labels.
 
 use std::collections::HashSet;
 use std::io::{BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 
+use mail_files::archive::{MANIFEST, Manifest};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use zip::write::SimpleFileOptions;
@@ -27,9 +30,9 @@ pub(crate) struct Written {
     pub(crate) bytes: u64,
 }
 
-struct Entry {
-    name: String,
-    raw: Vec<u8>,
+enum Entry {
+    Message { name: String, raw: Vec<u8> },
+    Manifest(Vec<u8>),
 }
 
 pub(crate) struct ArchiveWriter {
@@ -58,19 +61,29 @@ impl ArchiveWriter {
 
     /// Queue one message.
     pub(crate) async fn add(&self, name: String, raw: Vec<u8>) -> Result<(), String> {
-        if self.tx.send(Entry { name, raw }).await.is_ok() {
+        if self.tx.send(Entry::Message { name, raw }).await.is_ok() {
             return Ok(());
         }
         // The writer stopped: its own error says why.
         Err("the archive writer stopped".to_owned())
     }
 
-    /// Close the archive. With `keep_empty` false an archive holding no
+    /// Close the archive with its `manifest`. With `keep_empty` false an archive holding no
     /// message is deleted and `None` comes back.
     pub(crate) async fn finish(
         self,
         keep_empty: bool,
+        manifest: &Manifest,
     ) -> Result<Option<(PathBuf, Written)>, String> {
+        let list = match serde_json::to_vec(manifest) {
+            Ok(list) => list,
+            Err(error) => {
+                self.abandon().await;
+                return Err(format!("list the messages: {error}"));
+            }
+        };
+        // A writer that stopped says why below.
+        let _ = self.tx.send(Entry::Manifest(list)).await;
         drop(self.tx);
         let outcome = self
             .handle
@@ -123,17 +136,21 @@ fn write(
     let mut zip = ZipWriter::new(BufWriter::new(file));
     let mut messages = 0u64;
     while let Some(entry) = rx.blocking_recv() {
-        let large = u64::try_from(entry.raw.len()).unwrap_or(u64::MAX) >= u64::from(u32::MAX);
+        let (name, raw, counted) = match entry {
+            Entry::Message { name, raw } => (name, raw, 1),
+            Entry::Manifest(list) => (MANIFEST.to_owned(), list, 0),
+        };
+        let large = u64::try_from(raw.len()).unwrap_or(u64::MAX) >= u64::from(u32::MAX);
         let options = SimpleFileOptions::default()
             .compression_method(CompressionMethod::Deflated)
             .last_modified_time(modified)
             .large_file(large)
             .with_aes_encryption(AesMode::Aes256, password);
-        zip.start_file(entry.name.as_str(), options)
-            .map_err(|error| format!("archive entry {}: {error}", entry.name))?;
-        zip.write_all(&entry.raw)
-            .map_err(|error| format!("archive entry {}: {error}", entry.name))?;
-        messages += 1;
+        zip.start_file(name.as_str(), options)
+            .map_err(|error| format!("archive entry {name}: {error}"))?;
+        zip.write_all(&raw)
+            .map_err(|error| format!("archive entry {name}: {error}"))?;
+        messages += counted;
     }
     let file = zip
         .finish()
@@ -223,7 +240,11 @@ mod tests {
             .add("INBOX/1.eml".into(), b"Subject: hi\r\n\r\nbody".to_vec())
             .await
             .expect("add");
-        let (written_path, written) = writer.finish(false).await.expect("finish").expect("kept");
+        let (written_path, written) = writer
+            .finish(false, &Manifest::default())
+            .await
+            .expect("finish")
+            .expect("kept");
         assert_eq!(written_path, path);
         assert_eq!(written.messages, 1);
         assert!(!dir.path().join("a.zip.part").exists());
@@ -244,7 +265,13 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("a.zip");
         let writer = ArchiveWriter::create(path.clone(), "p".into(), DateTime::default());
-        assert_eq!(writer.finish(false).await.expect("finish"), None);
+        assert_eq!(
+            writer
+                .finish(false, &Manifest::default())
+                .await
+                .expect("finish"),
+            None
+        );
         assert!(!path.exists());
         assert!(!dir.path().join("a.zip.part").exists());
     }

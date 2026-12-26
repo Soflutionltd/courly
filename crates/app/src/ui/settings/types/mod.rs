@@ -230,6 +230,8 @@ pub enum InputField {
     AiModel,
     AiServerUrl,
     AiApiKey,
+    // Password of backup archives to restore
+    BackupPassword,
 }
 
 /// State for an active drag operation.

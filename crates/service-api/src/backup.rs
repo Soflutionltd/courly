@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::migration::ImportRefusal;
 use crate::redacted::RedactedString;
 
 /// An account the backup reads, with the name its archives are filed under.
@@ -66,6 +67,58 @@ pub struct BackupStatusAck {
     pub running: bool,
     /// The last run of each account, newest first.
     pub runs: Vec<BackupRun>,
+    /// The check under way, or the last one since the service started.
+    pub check: Option<BackupCheck>,
+}
+
+/// `backup.inspect`: the restore points in `dir`, a folder of archives or
+/// one holding such folders.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupInspectParams {
+    pub dir: String,
+}
+
+/// A full backup with the incremental ones that follow it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupPoint {
+    /// The address the archives are filed under.
+    pub label: String,
+    /// Paths, oldest first.
+    pub archives: Vec<String>,
+    /// When the first and the last were made, local time, `YYYY-MM-DD HH:MM`.
+    pub from: String,
+    pub to: String,
+    /// `false` when the full backup these ones follow is missing.
+    pub complete: bool,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct BackupInspectAck {
+    /// Newest first.
+    pub points: Vec<BackupPoint>,
+}
+
+/// `backup.verify`: read every message of a restore point to its end. The
+/// progress and the outcome are in `backup.status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupVerifyParams {
+    pub archives: Vec<String>,
+    /// Without one, the password of this computer's own backups.
+    pub password: Option<RedactedString>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct BackupCheck {
+    /// The archives it reads.
+    pub archives: Vec<String>,
+    pub running: bool,
+    /// Messages read so far, of `total`.
+    pub done: u64,
+    pub total: u64,
+    pub damaged: u64,
+    /// Why it could not be done.
+    pub refused: Option<ImportRefusal>,
 }
 
 /// `backup.set_config`: replace the backup's settings.

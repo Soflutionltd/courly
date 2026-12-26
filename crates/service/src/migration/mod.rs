@@ -14,6 +14,10 @@
 //! folder is backed up then filed at once, and each local copy is dropped
 //! as soon as it is filed.
 //!
+//! Mail in files goes the same way ([`local`]): a backup's archives to
+//! restore, or another program's mail to import, filed straight from the
+//! files and compared first with what the account holds.
+//!
 //! Each migration runs as one task. A dropped connection or a server asking
 //! to slow down pauses the task and starts it again; anything else stops it
 //! with an error the status screen shows. Every step is resumable from the
@@ -22,7 +26,9 @@
 
 mod engine;
 mod journal;
+mod local;
 mod store;
+mod target;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -30,15 +36,21 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use conduit_imap::TransferSession;
-use service_api::{MigrationErrorKind, MigrationPhase, MigrationSummary, ServiceError};
+use service_api::{
+    ImportRefusal, MigrationErrorKind, MigrationImportAck, MigrationPhase, MigrationSummary,
+    ServiceError,
+};
 use tokio::task::JoinHandle;
 
 use crate::conduit::ResidentEngine;
-use crate::conduit::factory::MailboxTransferAccessError;
+use crate::conduit::factory::{MailboxTransferAccess, MailboxTransferAccessError};
 
-use engine::{SourceMailbox, Step, StepError, TargetMailbox};
+use engine::{FromBackup, FromSource, SourceMailbox, Step, StepError, TargetMailbox};
 use journal::{Journal, MigrationRecord};
+use local::LocalMailbox;
+pub(crate) use local::{ImportFiles, ImportSpec};
 use store::BackupStore;
+use target::{GmailTarget, Target};
 
 /// Pauses between two attempts after a transient failure. Past the last
 /// one the task keeps waiting that long while it still makes progress, and
@@ -78,6 +90,7 @@ impl RunError {
         let kind = match (error, side) {
             (StepError::DiskFull { .. }, _) => MigrationErrorKind::DiskFull,
             (StepError::Local(_), _) => MigrationErrorKind::Local,
+            (StepError::Files(_), _) => MigrationErrorKind::Files,
             (StepError::Account(_), Side::Source) => MigrationErrorKind::Source,
             (StepError::Account(_), Side::Target) => MigrationErrorKind::Target,
         };
@@ -142,6 +155,7 @@ struct Runner {
     journal: Journal,
     store: BackupStore,
     resident: ResidentEngine,
+    key: [u8; 32],
 }
 
 pub(crate) struct MigrationService {
@@ -166,6 +180,7 @@ impl MigrationService {
                 journal,
                 store,
                 resident,
+                key,
             },
             tasks: Mutex::new(HashMap::new()),
         };
@@ -281,10 +296,48 @@ impl MigrationService {
                 error_kind: None,
                 error: None,
                 created_at: now_seconds(),
+                source: None,
             })
             .map_err(ServiceError::Internal)?;
         self.spawn(&id).map_err(ServiceError::Internal)?;
         Ok(id)
+    }
+
+    /// File the mail `spec` names into `target_account_id`. The files are
+    /// opened first, so a wrong password or an unreadable file is said at
+    /// once and leaves nothing behind.
+    pub(crate) async fn import(
+        &self,
+        spec: &ImportSpec,
+        target_account_id: &str,
+    ) -> Result<MigrationImportAck, ServiceError> {
+        if let Err(refused) = LocalMailbox::open(spec).await {
+            return Ok(MigrationImportAck {
+                migration_id: None,
+                refused: Some(refused),
+            });
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let source = self.runner.seal(spec).map_err(ServiceError::Internal)?;
+        self.runner
+            .journal
+            .create_migration(&MigrationRecord {
+                id: id.clone(),
+                source_account_id: String::new(),
+                target_account_id: Some(target_account_id.to_owned()),
+                direct: true,
+                phase: MigrationPhase::Restoring,
+                error_kind: None,
+                error: None,
+                created_at: now_seconds(),
+                source: Some(source),
+            })
+            .map_err(ServiceError::Internal)?;
+        self.spawn(&id).map_err(ServiceError::Internal)?;
+        Ok(MigrationImportAck {
+            migration_id: Some(id),
+            refused: None,
+        })
     }
 
     /// File a finished backup into `target_account_id`.
@@ -388,7 +441,17 @@ impl MigrationService {
             let running = self
                 .is_running(&record.id)
                 .map_err(ServiceError::Internal)?;
+            let imported_from = match record.source.as_deref() {
+                Some(sealed) => Some(
+                    self.runner
+                        .unseal(sealed)
+                        .map_err(ServiceError::Internal)?
+                        .label,
+                ),
+                None => None,
+            };
             summaries.push(MigrationSummary {
+                imported_from,
                 migration_id: record.id,
                 source_account_id: record.source_account_id,
                 target_account_id: record.target_account_id,
@@ -409,6 +472,16 @@ impl MigrationService {
 }
 
 impl Runner {
+    fn seal(&self, spec: &ImportSpec) -> Result<String, String> {
+        let text = serde_json::to_string(spec).map_err(|error| error.to_string())?;
+        common::crypto::encrypt_value(&self.key, &text)
+    }
+
+    fn unseal(&self, sealed: &str) -> Result<ImportSpec, String> {
+        let text = common::crypto::decrypt_value(&self.key, sealed)?;
+        serde_json::from_str(&text).map_err(|error| error.to_string())
+    }
+
     /// Run a migration to its next resting phase, retrying transient
     /// failures while they still let it progress.
     async fn run(&self, id: &str) {
@@ -472,19 +545,41 @@ impl Runner {
         )
     }
 
-    async fn open_session(
+    async fn access(
         &self,
         side: Side,
         account_id: &str,
-    ) -> Result<TransferSession, RunError> {
-        let access = self
-            .resident
+    ) -> Result<MailboxTransferAccess, RunError> {
+        self.resident
             .mailbox_transfer_access(account_id)
             .await
-            .map_err(|error| RunError::from_access(side, &error))?;
-        TransferSession::open(&access.config, &access.credentials, &access.auth_policy)
-            .await
-            .map_err(|error| RunError::from_step(side, &StepError::Account(error)))
+            .map_err(|error| RunError::from_access(side, &error))
+    }
+
+    async fn open_source(&self, account_id: &str) -> Result<TransferSession, RunError> {
+        match self.access(Side::Source, account_id).await? {
+            MailboxTransferAccess::Imap(access) => access
+                .open()
+                .await
+                .map_err(|error| RunError::from_step(Side::Source, &StepError::Account(error))),
+            MailboxTransferAccess::Gmail(_) => Err(RunError::from_access(
+                Side::Source,
+                &MailboxTransferAccessError::Unsupported("Gmail".into()),
+            )),
+        }
+    }
+
+    async fn open_target(&self, account_id: &str) -> Result<Target, RunError> {
+        match self.access(Side::Target, account_id).await? {
+            MailboxTransferAccess::Imap(access) => access
+                .open()
+                .await
+                .map(Target::Imap)
+                .map_err(|error| RunError::from_step(Side::Target, &StepError::Account(error))),
+            MailboxTransferAccess::Gmail(factory) => Ok(Target::Gmail(GmailTarget::new(
+                factory.transfer(account_id),
+            ))),
+        }
     }
 
     async fn run_once(&self, id: &str) -> Result<(), RunError> {
@@ -501,20 +596,16 @@ impl Runner {
         match record.phase {
             MigrationPhase::BackedUp | MigrationPhase::Restored => Ok(()),
             MigrationPhase::BackingUp => {
-                let mut source = self
-                    .open_session(Side::Source, &record.source_account_id)
-                    .await?;
+                let mut source = self.open_source(&record.source_account_id).await?;
                 let outcome = match (record.direct, record.target_account_id.as_deref()) {
-                    (true, Some(target_id)) => {
-                        match self.open_session(Side::Target, target_id).await {
-                            Ok(mut target) => {
-                                let outcome = direct(&step, &mut source, &mut target).await;
-                                target.close().await;
-                                outcome
-                            }
-                            Err(error) => Err(error),
+                    (true, Some(target_id)) => match self.open_target(target_id).await {
+                        Ok(mut target) => {
+                            let outcome = direct(&step, &mut source, &mut target).await;
+                            target.close().await;
+                            outcome
                         }
-                    }
+                        Err(error) => Err(error),
+                    },
                     (true, None) => Err(RunError::local("direct migration without a target")),
                     (false, _) => backup(&step, &mut source).await,
                 };
@@ -531,8 +622,18 @@ impl Runner {
                 let target_id = record
                     .target_account_id
                     .ok_or_else(|| RunError::local("restore without a target"))?;
-                let mut target = self.open_session(Side::Target, &target_id).await?;
-                let outcome = restore(&step, &mut target).await;
+                let mut files = match record.source.as_deref() {
+                    Some(sealed) => {
+                        let spec = self.unseal(sealed).map_err(RunError::local)?;
+                        Some(LocalMailbox::open(&spec).await.map_err(files_error)?)
+                    }
+                    None => None,
+                };
+                let mut target = self.open_target(&target_id).await?;
+                let outcome = match files.as_mut() {
+                    Some(files) => import(&step, files, &mut target).await,
+                    None => restore(&step, &mut target).await,
+                };
                 target.close().await;
                 outcome?;
                 self.journal
@@ -570,7 +671,47 @@ async fn restore<T: TargetMailbox>(step: &Step<'_>, target: &mut T) -> Result<()
         .folders(step.migration_id)
         .map_err(RunError::local)?
     {
-        step.restore_folder(target, folder.index, &listing, false)
+        let mut octets = FromBackup { drop_filed: false };
+        step.restore_folder(target, &mut octets, folder.index, &listing)
+            .await
+            .map_err(target_error)?;
+    }
+    Ok(())
+}
+
+fn files_error(refusal: ImportRefusal) -> RunError {
+    let detail = match refusal {
+        ImportRefusal::WrongPassword => "the password no longer opens the archives".to_owned(),
+        ImportRefusal::NoMail => "there is no mail in the files any more".to_owned(),
+        ImportRefusal::Unreadable(detail) => detail,
+    };
+    RunError::from_step(Side::Source, &StepError::Files(detail))
+}
+
+/// File the mail of `files` straight into `target`, leaving alone what it
+/// already holds.
+async fn import<S: SourceMailbox, T: TargetMailbox>(
+    step: &Step<'_>,
+    files: &mut S,
+    target: &mut T,
+) -> Result<(), RunError> {
+    let source_error = |error| RunError::from_step(Side::Source, &error);
+    let target_error = |error| RunError::from_step(Side::Target, &error);
+    step.inventory(files).await.map_err(source_error)?;
+    step.journal
+        .drop_empty_folders(step.migration_id)
+        .map_err(RunError::local)?;
+    step.compare(target).await.map_err(target_error)?;
+    let listing = target
+        .mailboxes()
+        .await
+        .map_err(|error| RunError::from_step(Side::Target, &StepError::Account(error)))?;
+    for folder in step
+        .journal
+        .folders(step.migration_id)
+        .map_err(RunError::local)?
+    {
+        step.restore_folder(target, &mut FromSource(files), folder.index, &listing)
             .await
             .map_err(target_error)?;
     }
@@ -599,9 +740,68 @@ async fn direct<S: SourceMailbox, T: TargetMailbox>(
         step.backup_folder(source, folder.index)
             .await
             .map_err(source_error)?;
-        step.restore_folder(target, folder.index, &listing, true)
+        let mut octets = FromBackup { drop_filed: true };
+        step.restore_folder(target, &mut octets, folder.index, &listing)
             .await
             .map_err(target_error)?;
     }
     Ok(())
+}
+
+/// What the tests against a real server share. They run only when asked for,
+/// with `COURLY_REAL_IMAP=host:port` naming a throwaway server that lets
+/// anyone in with the password `pw`.
+#[cfg(test)]
+pub(crate) mod real_server {
+    use conduit_imap::{AuthPolicy, Credentials, ImapConfig};
+    use service_api::MigrationFolderSummary;
+
+    use super::*;
+
+    pub(crate) async fn log_in(user: &str) -> TransferSession {
+        let server = std::env::var("COURLY_REAL_IMAP").expect("COURLY_REAL_IMAP");
+        let (host, port) = server.split_once(':').expect("host:port");
+        let config = ImapConfig::plaintext(host).with_port(port.parse().expect("port"));
+        let credentials = Credentials::password(user, "pw");
+        TransferSession::open(
+            &config,
+            &credentials,
+            &AuthPolicy::default().allow_cleartext_without_tls(),
+        )
+        .await
+        .expect("log in")
+    }
+
+    /// Import the files of `spec` as the service does, into `user`'s
+    /// mailbox.
+    pub(crate) async fn import_into(user: &str, spec: &ImportSpec) -> Vec<MigrationFolderSummary> {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let journal = Journal::in_memory().expect("journal");
+        let store = BackupStore::new(dir.path().to_owned(), [7; 32]);
+        journal
+            .create_migration(&MigrationRecord {
+                id: "m".into(),
+                source_account_id: String::new(),
+                target_account_id: Some(user.into()),
+                direct: true,
+                phase: MigrationPhase::Restoring,
+                error_kind: None,
+                error: None,
+                created_at: 0,
+                source: None,
+            })
+            .expect("create");
+        let step = Step {
+            journal: &journal,
+            store: &store,
+            migration_id: "m",
+        };
+        let mut files = LocalMailbox::open(spec).await.expect("open");
+        let mut target = Target::Imap(log_in(user).await);
+        if let Err(error) = import(&step, &mut files, &mut target).await {
+            panic!("import: {}", error.detail);
+        }
+        target.close().await;
+        journal.folder_summaries("m").expect("summaries")
+    }
 }

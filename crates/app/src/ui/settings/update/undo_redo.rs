@@ -78,7 +78,8 @@ impl Settings {
             | InputField::LabelColorFg
             | InputField::AiModel
             | InputField::AiServerUrl
-            | InputField::AiApiKey => {}
+            | InputField::AiApiKey
+            | InputField::BackupPassword => {}
         }
     }
 
@@ -157,7 +158,8 @@ impl Settings {
             | InputField::LabelColorFg
             | InputField::AiModel
             | InputField::AiServerUrl
-            | InputField::AiApiKey => {}
+            | InputField::AiApiKey
+            | InputField::BackupPassword => {}
         }
     }
 }

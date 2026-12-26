@@ -1,5 +1,12 @@
 # Courly release notes
 
+## 0.2.37 (2026-12-26)
+
+- Restore a Courly backup into an IMAP, Microsoft or Gmail account: choose a restore point, check that its archives are intact, then bring back every message the account no longer holds, with its folder, date and read state.
+- Import Outlook data files (.pst, .ost), mbox files, single messages, and Apple Mail, Thunderbird or Maildir folders with their folder tree. Imports pause, resume and never file a message the account already holds.
+- Back up Gmail accounts, and move a mailbox into one.
+- Backup archives now carry the list of their messages with folder, date, read state and labels. Older archives can still be restored.
+
 ## 0.2.36 (2026-12-26)
 
 - Show the full text and every recipient of a message an assistant asks to send, and ask again when the draft, its recipients or its attachments change before approval. A reply stays tied to the message it answers.

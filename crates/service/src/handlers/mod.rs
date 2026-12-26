@@ -23,7 +23,6 @@ mod gal;
 mod health;
 mod internal;
 mod label;
-mod mail_import;
 mod mcp;
 mod migration;
 mod oauth;
@@ -108,9 +107,6 @@ pub(crate) async fn dispatch(
         }
         RequestParams::AiTransformText { text, kind } => {
             ai::handle_transform_text(&boot_state, text, kind).await
-        }
-        RequestParams::MailImportArchive { params } => {
-            mail_import::handle_import_archive(&boot_state, params).await
         }
         RequestParams::CloudStorageGetConfig => cloud_storage::handle_get_config(&boot_state).await,
         RequestParams::CloudStorageConnect { params } => {
@@ -276,6 +272,9 @@ pub(crate) async fn dispatch(
         RequestParams::MigrationStart { params } => {
             migration::handle_start(&boot_state, params).await
         }
+        RequestParams::MigrationImport { params } => {
+            migration::handle_import(&boot_state, params).await
+        }
         RequestParams::MigrationRestore { params } => {
             migration::handle_restore(&boot_state, params).await
         }
@@ -293,6 +292,10 @@ pub(crate) async fn dispatch(
         RequestParams::BackupSetConfig { params } => {
             backup::handle_set_config(&boot_state, params).await
         }
+        RequestParams::BackupInspect { params } => {
+            backup::handle_inspect(&boot_state, params).await
+        }
+        RequestParams::BackupVerify { params } => backup::handle_verify(&boot_state, params).await,
         RequestParams::BackupRunNow { params: _ } => backup::handle_run_now(&boot_state).await,
         RequestParams::BackupPassword { params: _ } => backup::handle_password(&boot_state).await,
         RequestParams::McpStatus { params: _ } => mcp::handle_status(&boot_state).await,

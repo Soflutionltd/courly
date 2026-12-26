@@ -54,6 +54,16 @@ impl ReadyApp {
                 },
                 Message::BackupCallDone,
             ),
+            BackupCall::Check { archives, password } => Task::perform(
+                async move {
+                    client
+                        .backup_verify(archives, password)
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                },
+                Message::BackupCallDone,
+            ),
             BackupCall::CopyPassword => Task::perform(
                 async move {
                     client

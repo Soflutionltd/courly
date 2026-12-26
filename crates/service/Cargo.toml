@@ -24,6 +24,7 @@ process-lifetime = { path = "../process-lifetime" }
 common = { path = "../common" }
 service-state = { path = "../service-state" }
 store = { path = "../stores" }
+mail-files = { path = "../mail-files" }
 types = { path = "../types" }
 # Mail HTML laid out as the compose window sends it (`rte::mail_html`),
 # without the editor widget.

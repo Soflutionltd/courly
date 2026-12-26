@@ -19,6 +19,24 @@ impl GmailClient {
         Ok(resp.labels)
     }
 
+    /// How many messages carry `label_id`, or the whole mailbox holds.
+    pub(crate) async fn message_total(&self, label_id: Option<&str>) -> Result<u32> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Total {
+            #[serde(default)]
+            messages_total: u32,
+        }
+        let total: Total = match label_id {
+            Some(id) => {
+                let id = conduit_net::url::encode_path_component(id);
+                self.get(&format!("/labels/{id}")).await?
+            }
+            None => self.get("/profile").await?,
+        };
+        Ok(total.messages_total)
+    }
+
     pub(crate) async fn create_label(
         &self,
         name: &str,

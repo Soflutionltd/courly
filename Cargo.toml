@@ -34,6 +34,8 @@ members = [
 "crates/action-types",
 "crates/coverage",
 "crates/mail-html",
+"crates/pst",
+"crates/mail-files",
 ]
 
 exclude = [
@@ -43,7 +45,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.2.36"
+version = "0.2.37"
 edition = "2024"
 authors = ["Soflution Ltd"]
 license = "LicenseRef-PolyForm-Shield-1.0.0"

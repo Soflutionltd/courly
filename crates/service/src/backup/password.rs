@@ -27,6 +27,17 @@ impl PasswordStore {
         Self::System(system::Location::new(app_data_dir))
     }
 
+    /// The password if there is one. Blocking, like [`Self::get_or_create`].
+    pub(crate) fn existing(&self) -> Result<Option<String>, String> {
+        match self {
+            Self::Memory(slot) => slot
+                .lock()
+                .map(|slot| slot.clone())
+                .map_err(|_| "backup password slot poisoned".to_owned()),
+            Self::System(location) => location.read(),
+        }
+    }
+
     /// The password, created on the first call. Blocking: call from
     /// `spawn_blocking`.
     pub(crate) fn get_or_create(&self) -> Result<String, String> {
@@ -164,6 +175,7 @@ mod tests {
     #[test]
     fn a_password_is_long_unambiguous_and_kept() {
         let store = PasswordStore::new(Path::new("unused"), true);
+        assert_eq!(store.existing().expect("none yet"), None);
         let first = store.get_or_create().expect("create");
         assert_eq!(first.len(), LENGTH);
         assert!(first.bytes().all(|byte| ALPHABET.contains(&byte)));

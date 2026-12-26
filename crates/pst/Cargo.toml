@@ -1,0 +1,18 @@
+[package]
+name = "pst"
+description = "Outlook data files (.pst, .ost): read them, and write the ones the tests read"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# Taken from MailCraft; see README.md.
+license = "MIT"
+publish = false
+
+[dependencies]
+encoding_rs = "0.8"
+log = "0.4"
+# A 4 KiB-page file's blocks are zlib streams.
+miniz_oxide = "0.9"
+
+# Third-party code: kept close to MailCraft's, under clippy's own defaults.
+[lints]

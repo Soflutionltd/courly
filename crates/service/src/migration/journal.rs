@@ -27,7 +27,9 @@ CREATE TABLE IF NOT EXISTS migrations (
     phase TEXT NOT NULL,
     error_kind TEXT,
     error TEXT,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    source TEXT,
+    compared INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS migration_folders (
     migration_id TEXT NOT NULL,
@@ -53,11 +55,19 @@ CREATE TABLE IF NOT EXISTS migration_messages (
     message_id TEXT,
     state TEXT NOT NULL,
     error TEXT,
+    labels TEXT,
     PRIMARY KEY (migration_id, folder_index, uid)
 );
 CREATE INDEX IF NOT EXISTS migration_messages_state
     ON migration_messages (migration_id, folder_index, state);
 ";
+
+/// Columns a journal made by an earlier version lacks.
+const ADDED: [(&str, &str, &str); 3] = [
+    ("migrations", "source", "TEXT"),
+    ("migrations", "compared", "INTEGER NOT NULL DEFAULT 0"),
+    ("migration_messages", "labels", "TEXT"),
+];
 
 /// Where one message stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +82,8 @@ pub(crate) enum MessageState {
     Uploaded,
     /// Found already in the new mailbox, not filed again.
     Present,
+    /// In the new mailbox before anything was filed: left as it is there.
+    Known,
     /// Removed from the old mailbox before it could be read.
     Missing,
     /// The new mailbox refused it; `error` says why.
@@ -86,6 +98,7 @@ impl MessageState {
             Self::Uploading => "uploading",
             Self::Uploaded => "uploaded",
             Self::Present => "present",
+            Self::Known => "known",
             Self::Missing => "missing",
             Self::Failed => "failed",
         }
@@ -98,6 +111,7 @@ impl MessageState {
             "uploading" => Self::Uploading,
             "uploaded" => Self::Uploaded,
             "present" => Self::Present,
+            "known" => Self::Known,
             "missing" => Self::Missing,
             "failed" => Self::Failed,
             other => return Err(format!("unknown message state {other}")),
@@ -114,6 +128,7 @@ fn error_kind_str(kind: MigrationErrorKind) -> &'static str {
         MigrationErrorKind::DiskFull => "disk_full",
         MigrationErrorKind::Retrying => "retrying",
         MigrationErrorKind::Local => "local",
+        MigrationErrorKind::Files => "files",
     }
 }
 
@@ -126,6 +141,7 @@ fn parse_error_kind(value: &str) -> Result<MigrationErrorKind, String> {
         "disk_full" => MigrationErrorKind::DiskFull,
         "retrying" => MigrationErrorKind::Retrying,
         "local" => MigrationErrorKind::Local,
+        "files" => MigrationErrorKind::Files,
         other => return Err(format!("unknown migration error kind {other}")),
     })
 }
@@ -160,6 +176,9 @@ pub(crate) struct MigrationRecord {
     pub(crate) error_kind: Option<MigrationErrorKind>,
     pub(crate) error: Option<String>,
     pub(crate) created_at: i64,
+    /// For mail read from files and not from an account: which ones, as
+    /// the service sealed them.
+    pub(crate) source: Option<String>,
 }
 
 /// One folder of the old mailbox.
@@ -184,6 +203,7 @@ pub(crate) struct MessageRecord {
     pub(crate) seen: bool,
     pub(crate) size: u64,
     pub(crate) message_id: Option<String>,
+    pub(crate) labels: Vec<String>,
     pub(crate) state: MessageState,
 }
 
@@ -195,6 +215,8 @@ pub(crate) struct InventoriedMessage {
     pub(crate) seen: bool,
     pub(crate) size: u64,
     pub(crate) message_id: Option<String>,
+    /// The Gmail labels it had, for a message backed up from Gmail.
+    pub(crate) labels: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -232,6 +254,15 @@ impl Journal {
         conn.pragma_update(None, "synchronous", "FULL")
             .map_err(|error| sql(&error))?;
         conn.execute_batch(SCHEMA).map_err(|error| sql(&error))?;
+        for (table, column, kind) in ADDED {
+            if !conn
+                .column_exists(None, table, column)
+                .map_err(|error| sql(&error))?
+            {
+                conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))
+                    .map_err(|error| sql(&error))?;
+            }
+        }
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
@@ -247,7 +278,8 @@ impl Journal {
         self.lock()?
             .execute(
                 "INSERT INTO migrations (id, source_account_id, target_account_id, direct, \
-                 phase, error_kind, error, created_at) VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, ?6)",
+                 phase, error_kind, error, created_at, source) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, ?6, ?7)",
                 params![
                     record.id,
                     record.source_account_id,
@@ -255,6 +287,7 @@ impl Journal {
                     record.direct,
                     phase_str(record.phase),
                     record.created_at,
+                    record.source,
                 ],
             )
             .map_err(|error| sql(&error))?;
@@ -266,7 +299,7 @@ impl Journal {
         let mut statement = conn
             .prepare(
                 "SELECT id, source_account_id, target_account_id, direct, phase, error_kind, \
-                 error, created_at FROM migrations ORDER BY created_at DESC, id",
+                 error, created_at, source FROM migrations ORDER BY created_at DESC, id",
             )
             .map_err(|error| sql(&error))?;
         let rows = statement
@@ -280,22 +313,24 @@ impl Journal {
                     row.get::<_, Option<String>>(5)?,
                     row.get::<_, Option<String>>(6)?,
                     row.get::<_, i64>(7)?,
+                    row.get::<_, Option<String>>(8)?,
                 ))
             })
             .map_err(|error| sql(&error))?;
         let mut migrations = Vec::new();
         for row in rows {
-            let (id, source, target, direct, phase, error_kind, error, created_at) =
+            let (id, account, target, direct, phase, error_kind, error, created_at, source) =
                 row.map_err(|error| sql(&error))?;
             migrations.push(MigrationRecord {
                 id,
-                source_account_id: source,
+                source_account_id: account,
                 target_account_id: target,
                 direct,
                 phase: parse_phase(&phase)?,
                 error_kind: error_kind.as_deref().map(parse_error_kind).transpose()?,
                 error,
                 created_at,
+                source,
             });
         }
         Ok(migrations)
@@ -462,8 +497,8 @@ impl Journal {
             let mut insert = transaction
                 .prepare(
                     "INSERT OR IGNORE INTO migration_messages (migration_id, folder_index, uid, \
-                     internal_date, seen, size, message_id, state) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending')",
+                     internal_date, seen, size, message_id, labels, state) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending')",
                 )
                 .map_err(|error| sql(&error))?;
             for message in messages {
@@ -479,6 +514,11 @@ impl Journal {
                         continue;
                     }
                 }
+                let labels = if message.labels.is_empty() {
+                    None
+                } else {
+                    Some(serde_json::to_string(&message.labels).map_err(|e| e.to_string())?)
+                };
                 insert
                     .execute(params![
                         migration_id,
@@ -488,6 +528,7 @@ impl Journal {
                         message.seen,
                         to_i64(message.size),
                         message.message_id,
+                        labels,
                     ])
                     .map_err(|error| sql(&error))?;
             }
@@ -528,6 +569,58 @@ impl Journal {
         transaction.commit().map_err(|error| sql(&error))
     }
 
+    /// Forget the folders found empty: files name many that hold no mail,
+    /// and none of those is made in the new mailbox.
+    pub(crate) fn drop_empty_folders(&self, migration_id: &str) -> Result<(), String> {
+        self.lock()?
+            .execute(
+                "DELETE FROM migration_folders WHERE migration_id = ?1 AND inventoried = 1 \
+                 AND NOT EXISTS (SELECT 1 FROM migration_messages m \
+                 WHERE m.migration_id = ?1 AND m.folder_index = migration_folders.folder_index)",
+                [migration_id],
+            )
+            .map_err(|error| sql(&error))?;
+        Ok(())
+    }
+
+    /// Whether the messages were compared with the new mailbox already.
+    pub(crate) fn compared(&self, migration_id: &str) -> Result<bool, String> {
+        self.lock()?
+            .query_row(
+                "SELECT compared FROM migrations WHERE id = ?1",
+                [migration_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| sql(&error))
+    }
+
+    /// Record the comparison, with the messages it found in the new
+    /// mailbox, each by its folder and UID.
+    pub(crate) fn set_compared(
+        &self,
+        migration_id: &str,
+        known: &[(i64, u32)],
+    ) -> Result<(), String> {
+        let mut conn = self.lock()?;
+        let transaction = conn.transaction().map_err(|error| sql(&error))?;
+        for (folder_index, uid) in known {
+            transaction
+                .execute(
+                    "UPDATE migration_messages SET state = 'known' \
+                     WHERE migration_id = ?1 AND folder_index = ?2 AND uid = ?3",
+                    params![migration_id, folder_index, uid],
+                )
+                .map_err(|error| sql(&error))?;
+        }
+        transaction
+            .execute(
+                "UPDATE migrations SET compared = 1 WHERE id = ?1",
+                [migration_id],
+            )
+            .map_err(|error| sql(&error))?;
+        transaction.commit().map_err(|error| sql(&error))
+    }
+
     pub(crate) fn messages_in_state(
         &self,
         migration_id: &str,
@@ -537,7 +630,7 @@ impl Journal {
         let conn = self.lock()?;
         let mut statement = conn
             .prepare(
-                "SELECT uid, internal_date, seen, size, message_id, state \
+                "SELECT uid, internal_date, seen, size, message_id, state, labels \
                  FROM migration_messages WHERE migration_id = ?1 AND folder_index = ?2 \
                  ORDER BY uid",
             )
@@ -551,12 +644,13 @@ impl Journal {
                     row.get::<_, i64>(3)?,
                     row.get::<_, Option<String>>(4)?,
                     row.get::<_, String>(5)?,
+                    row.get::<_, Option<String>>(6)?,
                 ))
             })
             .map_err(|error| sql(&error))?;
         let mut messages = Vec::new();
         for row in rows {
-            let (uid, internal_date, seen, size, message_id, state) =
+            let (uid, internal_date, seen, size, message_id, state, labels) =
                 row.map_err(|error| sql(&error))?;
             let state = MessageState::parse(&state)?;
             if !states.contains(&state) {
@@ -568,6 +662,11 @@ impl Journal {
                 seen,
                 size: to_u64(size),
                 message_id,
+                labels: labels
+                    .map(|labels| serde_json::from_str(&labels))
+                    .transpose()
+                    .map_err(|error| error.to_string())?
+                    .unwrap_or_default(),
                 state,
             });
         }
@@ -688,19 +787,21 @@ impl Journal {
                 "SELECT COUNT(*), \
                  SUM(state IN ('saved', 'uploading', 'uploaded', 'present', 'failed')), \
                  SUM(state IN ('uploaded', 'present')), \
-                 SUM(state IN ('missing', 'failed')) \
+                 SUM(state IN ('missing', 'failed')), \
+                 SUM(state = 'known') \
                  FROM migration_messages WHERE migration_id = ?1 AND folder_index = ?2",
             )
             .map_err(|error| sql(&error))?;
         let mut summaries = Vec::with_capacity(folders.len());
         for folder in folders {
-            let (messages, saved, filed, skipped) = statement
+            let (messages, saved, filed, skipped, known) = statement
                 .query_row(params![migration_id, folder.index], |row| {
                     Ok((
                         row.get::<_, i64>(0)?,
                         row.get::<_, Option<i64>>(1)?.unwrap_or_default(),
                         row.get::<_, Option<i64>>(2)?.unwrap_or_default(),
                         row.get::<_, Option<i64>>(3)?.unwrap_or_default(),
+                        row.get::<_, Option<i64>>(4)?.unwrap_or_default(),
                     ))
                 })
                 .map_err(|error| sql(&error))?;
@@ -710,6 +811,7 @@ impl Journal {
                 saved: to_u64(saved),
                 filed: to_u64(filed),
                 skipped: to_u64(skipped),
+                already_there: to_u64(known),
                 target_count_before: folder.target_count_before,
                 target_count_after: folder.target_count_after,
             });
@@ -732,6 +834,7 @@ mod tests {
             error_kind: None,
             error: None,
             created_at: 1,
+            source: None,
         }
     }
 
@@ -742,6 +845,7 @@ mod tests {
             seen: uid.is_multiple_of(2),
             size,
             message_id: message_id.map(str::to_owned),
+            labels: Vec::new(),
         }
     }
 
@@ -875,5 +979,67 @@ mod tests {
         journal.delete_migration("m").expect("delete");
         assert!(journal.migrations().expect("migrations").is_empty());
         assert!(journal.folders("m").expect("folders").is_empty());
+    }
+
+    #[test]
+    fn a_journal_of_an_earlier_version_gains_what_it_lacks() {
+        let conn = Connection::open_in_memory().expect("open");
+        conn.execute_batch(
+            "CREATE TABLE migrations (id TEXT PRIMARY KEY, source_account_id TEXT NOT NULL, \
+             target_account_id TEXT, direct INTEGER NOT NULL, phase TEXT NOT NULL, \
+             error_kind TEXT, error TEXT, created_at INTEGER NOT NULL); \
+             INSERT INTO migrations VALUES ('old', 'a', NULL, 0, 'backed_up', NULL, NULL, 1); \
+             CREATE TABLE migration_messages (migration_id TEXT NOT NULL, \
+             folder_index INTEGER NOT NULL, uid INTEGER NOT NULL, internal_date INTEGER, \
+             seen INTEGER NOT NULL, size INTEGER NOT NULL, message_id TEXT, \
+             state TEXT NOT NULL, error TEXT, PRIMARY KEY (migration_id, folder_index, uid)); \
+             INSERT INTO migration_messages VALUES ('old', 0, 1, 5, 1, 9, NULL, 'saved', NULL);",
+        )
+        .expect("earlier schema");
+        let journal = Journal::with_connection(conn).expect("journal");
+        assert!(!journal.compared("old").expect("compared"));
+        assert_eq!(journal.migrations().expect("migrations")[0].source, None);
+        let saved = journal
+            .messages_in_state("old", 0, &[MessageState::Saved])
+            .expect("messages");
+        assert!(saved[0].labels.is_empty());
+    }
+
+    #[test]
+    fn messages_found_in_the_new_mailbox_are_set_apart_and_labels_kept() {
+        let journal = Journal::in_memory().expect("journal");
+        journal.create_migration(&record("m")).expect("create");
+        let inbox = journal
+            .upsert_folder("m", "INBOX", &["INBOX".into()], None)
+            .expect("inbox");
+        let empty = journal
+            .upsert_folder("m", "Empty", &["Empty".into()], None)
+            .expect("empty");
+        let mut labelled = message(2, Some("<b@x>"), 20);
+        labelled.labels = vec!["STARRED".into(), "Clients/2026".into()];
+        journal
+            .record_inventory(
+                "m",
+                inbox.index,
+                1,
+                &[message(1, Some("<a@x>"), 10), labelled],
+            )
+            .expect("inventory");
+        journal
+            .record_inventory("m", empty.index, 1, &[])
+            .expect("inventory");
+        journal.drop_empty_folders("m").expect("drop");
+        journal
+            .set_compared("m", &[(inbox.index, 1)])
+            .expect("compared");
+        assert!(journal.compared("m").expect("flag"));
+        let left = journal
+            .messages_in_state("m", inbox.index, &[MessageState::Pending])
+            .expect("pending");
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].labels, ["STARRED", "Clients/2026"]);
+        let summaries = journal.folder_summaries("m").expect("summaries");
+        assert_eq!(summaries.len(), 1, "the empty folder is forgotten");
+        assert_eq!(summaries[0].already_there, 1);
     }
 }

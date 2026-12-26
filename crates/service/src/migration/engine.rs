@@ -8,18 +8,20 @@
 //! creating what is missing), count the folder, file every backed-up message
 //! with its arrival date and read state, then count again.
 //!
+//! Import: mail in files on this computer goes straight from them to the new
+//! mailbox. Its folders are inventoried the same way, compared once with
+//! what the new mailbox holds, then filed like a backup.
+//!
 //! Every step is resumable: the journal says what is done, and a message
 //! whose upload outcome is unknown is looked up in the new mailbox before
 //! it is filed again.
 
 use std::future::Future;
 
-use conduit_imap::{
-    FetchedRaw, TransferInventory, TransferMailbox, TransferProbe, TransferRole, TransferSession,
-};
+use conduit_imap::{FetchedRaw, TransferMailbox, TransferProbe, TransferRole, TransferSession};
 use conduit_types::{AccountError, AccountErrorKind, ServerErrorKind};
 
-use super::journal::{FolderRecord, InventoriedMessage, Journal, MessageState};
+use super::journal::{FolderRecord, InventoriedMessage, Journal, MessageRecord, MessageState};
 use super::store::BackupStore;
 
 /// Room kept free on the disk beyond what the backup needs, as a share of
@@ -27,20 +29,43 @@ use super::store::BackupStore;
 /// of the machine, not just the migration.
 const DISK_MARGIN_PERCENT: u64 = 10;
 
+/// A folder's messages, under the numbering its UIDs belong to.
+pub(crate) struct SourceInventory {
+    pub(crate) uid_validity: u32,
+    pub(crate) messages: Vec<InventoriedMessage>,
+}
+
+/// What reading one message gave.
+pub(crate) enum Fetched {
+    Message(Vec<u8>),
+    /// Deleted since it was listed.
+    Gone,
+    /// The folder's UIDs no longer mean the messages listed.
+    Renumbered,
+    /// There, but damaged: the others can still be read.
+    Unreadable(String),
+}
+
+/// A message to look for in the new mailbox before anything is filed.
+pub(crate) struct Candidate {
+    pub(crate) probe: TransferProbe,
+    /// It comes from a Trash or Spam folder, so a copy in one counts.
+    pub(crate) discarded: bool,
+}
+
 pub(crate) trait SourceMailbox: Send {
-    fn mailboxes(
-        &mut self,
-    ) -> impl Future<Output = Result<Vec<TransferMailbox>, AccountError>> + Send;
+    fn mailboxes(&mut self)
+    -> impl Future<Output = Result<Vec<TransferMailbox>, StepError>> + Send;
     fn inventory(
         &mut self,
         mailbox: &str,
-    ) -> impl Future<Output = Result<TransferInventory, AccountError>> + Send;
+    ) -> impl Future<Output = Result<SourceInventory, StepError>> + Send;
     fn fetch_raw(
         &mut self,
         mailbox: &str,
         uid_validity: u32,
         uid: u32,
-    ) -> impl Future<Output = Result<FetchedRaw, AccountError>> + Send;
+    ) -> impl Future<Output = Result<Fetched, StepError>> + Send;
 }
 
 pub(crate) trait TargetMailbox: Send {
@@ -51,12 +76,13 @@ pub(crate) trait TargetMailbox: Send {
         &mut self,
         path: &[String],
     ) -> impl Future<Output = Result<String, AccountError>> + Send;
+    /// File `raw` as `message` says: when it arrived, whether it was read,
+    /// its labels.
     fn append(
         &mut self,
         mailbox: &str,
         raw: &[u8],
-        received_at: Option<i64>,
-        seen: bool,
+        message: &MessageRecord,
     ) -> impl Future<Output = Result<(), AccountError>> + Send;
     fn contains(
         &mut self,
@@ -67,69 +93,119 @@ pub(crate) trait TargetMailbox: Send {
         &mut self,
         mailbox: &str,
     ) -> impl Future<Output = Result<u32, AccountError>> + Send;
+    /// For each of `candidates`, whether the mailbox holds it in any folder.
+    fn already_there(
+        &mut self,
+        candidates: &[Candidate],
+    ) -> impl Future<Output = Result<Vec<bool>, AccountError>> + Send;
 }
 
 impl SourceMailbox for TransferSession {
-    fn mailboxes(
-        &mut self,
-    ) -> impl Future<Output = Result<Vec<TransferMailbox>, AccountError>> + Send {
-        TransferSession::mailboxes(self)
+    async fn mailboxes(&mut self) -> Result<Vec<TransferMailbox>, StepError> {
+        Ok(TransferSession::mailboxes(self).await?)
     }
 
-    fn inventory(
-        &mut self,
-        mailbox: &str,
-    ) -> impl Future<Output = Result<TransferInventory, AccountError>> + Send {
-        TransferSession::inventory(self, mailbox)
+    async fn inventory(&mut self, mailbox: &str) -> Result<SourceInventory, StepError> {
+        let inventory = TransferSession::inventory(self, mailbox).await?;
+        Ok(SourceInventory {
+            uid_validity: inventory.uid_validity,
+            messages: inventory
+                .entries
+                .into_iter()
+                .map(|entry| InventoriedMessage {
+                    uid: entry.uid,
+                    internal_date: entry.internal_date,
+                    seen: entry.seen,
+                    size: entry.size,
+                    message_id: entry.message_id,
+                    labels: Vec::new(),
+                })
+                .collect(),
+        })
     }
 
-    fn fetch_raw(
+    async fn fetch_raw(
         &mut self,
         mailbox: &str,
         uid_validity: u32,
         uid: u32,
-    ) -> impl Future<Output = Result<FetchedRaw, AccountError>> + Send {
-        TransferSession::fetch_raw(self, mailbox, uid_validity, uid)
+    ) -> Result<Fetched, StepError> {
+        let fetched = TransferSession::fetch_raw(self, mailbox, uid_validity, uid).await?;
+        Ok(match fetched {
+            FetchedRaw::Message(raw) => Fetched::Message(raw),
+            FetchedRaw::Gone => Fetched::Gone,
+            FetchedRaw::UidValidityChanged => Fetched::Renumbered,
+        })
     }
 }
 
-impl TargetMailbox for TransferSession {
-    fn mailboxes(
+/// Where the messages to file are read from.
+pub(crate) trait Octets: Send {
+    /// The state of a message that can be read here.
+    const READY: MessageState;
+    fn read(
         &mut self,
-    ) -> impl Future<Output = Result<Vec<TransferMailbox>, AccountError>> + Send {
-        TransferSession::mailboxes(self)
+        step: &Step<'_>,
+        folder: &FolderRecord,
+        uid: u32,
+    ) -> impl Future<Output = Result<Fetched, StepError>> + Send;
+    /// The message is in the new mailbox now.
+    fn filed(&mut self, step: &Step<'_>, folder: &FolderRecord, uid: u32) -> Result<(), StepError>;
+}
+
+/// The local backup the messages were saved into.
+pub(crate) struct FromBackup {
+    /// Drop each message's copy once it is filed.
+    pub(crate) drop_filed: bool,
+}
+
+impl Octets for FromBackup {
+    const READY: MessageState = MessageState::Saved;
+
+    async fn read(
+        &mut self,
+        step: &Step<'_>,
+        folder: &FolderRecord,
+        uid: u32,
+    ) -> Result<Fetched, StepError> {
+        let raw = step.store.read(step.migration_id, folder.index, uid)?;
+        Ok(Fetched::Message(raw))
     }
 
-    fn ensure_mailbox(
+    fn filed(&mut self, step: &Step<'_>, folder: &FolderRecord, uid: u32) -> Result<(), StepError> {
+        if self.drop_filed {
+            step.store.remove(step.migration_id, folder.index, uid)?;
+        }
+        Ok(())
+    }
+}
+
+/// The source itself, for files on this computer: a copy in the backup
+/// would only take their room a second time.
+pub(crate) struct FromSource<'a, S>(pub(crate) &'a mut S);
+
+impl<S: SourceMailbox> Octets for FromSource<'_, S> {
+    const READY: MessageState = MessageState::Pending;
+
+    async fn read(
         &mut self,
-        path: &[String],
-    ) -> impl Future<Output = Result<String, AccountError>> + Send {
-        TransferSession::ensure_mailbox(self, path)
+        _step: &Step<'_>,
+        folder: &FolderRecord,
+        uid: u32,
+    ) -> Result<Fetched, StepError> {
+        let uid_validity = folder.uid_validity.unwrap_or_default();
+        self.0
+            .fetch_raw(&folder.source_name, uid_validity, uid)
+            .await
     }
 
-    fn append(
+    fn filed(
         &mut self,
-        mailbox: &str,
-        raw: &[u8],
-        received_at: Option<i64>,
-        seen: bool,
-    ) -> impl Future<Output = Result<(), AccountError>> + Send {
-        TransferSession::append(self, mailbox, raw, received_at, seen)
-    }
-
-    fn contains(
-        &mut self,
-        mailbox: &str,
-        probe: &TransferProbe,
-    ) -> impl Future<Output = Result<bool, AccountError>> + Send {
-        TransferSession::contains(self, mailbox, probe)
-    }
-
-    fn message_count(
-        &mut self,
-        mailbox: &str,
-    ) -> impl Future<Output = Result<u32, AccountError>> + Send {
-        TransferSession::message_count(self, mailbox)
+        _step: &Step<'_>,
+        _folder: &FolderRecord,
+        _uid: u32,
+    ) -> Result<(), StepError> {
+        Ok(())
     }
 }
 
@@ -143,6 +219,8 @@ pub(crate) enum StepError {
     DiskFull { needed: u64, free: u64 },
     /// The journal or the backup files failed.
     Local(String),
+    /// The files the mail is imported from cannot be read, or changed.
+    Files(String),
 }
 
 impl From<AccountError> for StepError {
@@ -162,14 +240,8 @@ impl StepError {
     /// be run again after a pause.
     pub(crate) fn is_transient(&self) -> bool {
         match self {
-            Self::Account(error) => matches!(
-                error.kind(),
-                AccountErrorKind::Transport(_)
-                    | AccountErrorKind::Server(
-                        ServerErrorKind::Unavailable | ServerErrorKind::RateLimited
-                    )
-            ),
-            Self::DiskFull { .. } | Self::Local(_) => false,
+            Self::Account(error) => is_transient(error),
+            Self::DiskFull { .. } | Self::Local(_) | Self::Files(_) => false,
         }
     }
 }
@@ -182,9 +254,17 @@ impl std::fmt::Display for StepError {
                 f,
                 "not enough disk space for the backup: {needed} bytes needed, {free} free"
             ),
-            Self::Local(error) => write!(f, "{error}"),
+            Self::Local(error) | Self::Files(error) => write!(f, "{error}"),
         }
     }
+}
+
+pub(crate) fn is_transient(error: &AccountError) -> bool {
+    matches!(
+        error.kind(),
+        AccountErrorKind::Transport(_)
+            | AccountErrorKind::Server(ServerErrorKind::Unavailable | ServerErrorKind::RateLimited)
+    )
 }
 
 /// The new mailbox refused this one message (too large, malformed): record
@@ -256,22 +336,11 @@ impl Step<'_> {
         folder: &FolderRecord,
     ) -> Result<(), StepError> {
         let inventory = source.inventory(&folder.source_name).await?;
-        let messages: Vec<InventoriedMessage> = inventory
-            .entries
-            .into_iter()
-            .map(|entry| InventoriedMessage {
-                uid: entry.uid,
-                internal_date: entry.internal_date,
-                seen: entry.seen,
-                size: entry.size,
-                message_id: entry.message_id,
-            })
-            .collect();
         self.journal.record_inventory(
             self.migration_id,
             folder.index,
             inventory.uid_validity,
-            &messages,
+            &inventory.messages,
         )?;
         Ok(())
     }
@@ -332,7 +401,7 @@ impl Step<'_> {
                     .fetch_raw(&folder.source_name, uid_validity, message.uid)
                     .await?
                 {
-                    FetchedRaw::Message(raw) => {
+                    Fetched::Message(raw) => {
                         self.store
                             .write(self.migration_id, folder.index, message.uid, &raw)?;
                         let size = u64::try_from(raw.len()).unwrap_or(u64::MAX);
@@ -350,14 +419,21 @@ impl Step<'_> {
                             None,
                         )?;
                     }
-                    FetchedRaw::Gone => self.journal.set_message_state(
+                    Fetched::Gone => self.journal.set_message_state(
                         self.migration_id,
                         folder.index,
                         message.uid,
                         MessageState::Missing,
                         Some("deleted from the old mailbox before it was read"),
                     )?,
-                    FetchedRaw::UidValidityChanged => {
+                    Fetched::Unreadable(detail) => self.journal.set_message_state(
+                        self.migration_id,
+                        folder.index,
+                        message.uid,
+                        MessageState::Missing,
+                        Some(&detail),
+                    )?,
+                    Fetched::Renumbered => {
                         self.journal
                             .reset_folder_inventory(self.migration_id, folder.index)?;
                         renumbered = true;
@@ -408,91 +484,138 @@ impl Step<'_> {
         Ok(name)
     }
 
-    /// File every backed-up message of `folder_index` into the new mailbox,
-    /// then count the folder there. With `drop_backup` each message's local
-    /// copy goes once it is filed.
-    pub(crate) async fn restore_folder<T: TargetMailbox>(
+    /// Look every message to import up in the new mailbox, once, before
+    /// anything is filed there: one it already holds is left alone, so
+    /// restoring over a mailbox that lost only part of its mail, or
+    /// importing the same file again, brings no duplicate.
+    pub(crate) async fn compare<T: TargetMailbox>(&self, target: &mut T) -> Result<(), StepError> {
+        if self.journal.compared(self.migration_id)? {
+            return Ok(());
+        }
+        let mut places = Vec::new();
+        let mut candidates = Vec::new();
+        for folder in self.journal.folders(self.migration_id)? {
+            let discarded = matches!(folder.role.as_deref(), Some("trash" | "junk"));
+            let waiting = self.journal.messages_in_state(
+                self.migration_id,
+                folder.index,
+                &[MessageState::Pending],
+            )?;
+            for message in waiting {
+                if let Some(probe) = probe(&message) {
+                    places.push((folder.index, message.uid));
+                    candidates.push(Candidate { probe, discarded });
+                }
+            }
+        }
+        let found = if candidates.is_empty() {
+            Vec::new()
+        } else {
+            target.already_there(&candidates).await?
+        };
+        let known: Vec<(i64, u32)> = places
+            .into_iter()
+            .zip(found)
+            .filter_map(|(place, found)| found.then_some(place))
+            .collect();
+        self.journal.set_compared(self.migration_id, &known)?;
+        Ok(())
+    }
+
+    fn set_state(
+        &self,
+        folder: &FolderRecord,
+        message: &MessageRecord,
+        state: MessageState,
+        detail: Option<&str>,
+    ) -> Result<(), StepError> {
+        self.journal.set_message_state(
+            self.migration_id,
+            folder.index,
+            message.uid,
+            state,
+            detail,
+        )?;
+        Ok(())
+    }
+
+    /// File every message of `folder_index` that `octets` holds into the
+    /// new mailbox, then count the folder there.
+    pub(crate) async fn restore_folder<T: TargetMailbox, O: Octets>(
         &self,
         target: &mut T,
+        octets: &mut O,
         folder_index: i64,
         target_listing: &[TransferMailbox],
-        drop_backup: bool,
     ) -> Result<(), StepError> {
         let folder = self.folder(folder_index)?;
         let to_file = self.journal.messages_in_state(
             self.migration_id,
             folder.index,
-            &[MessageState::Saved, MessageState::Uploading],
+            &[O::READY, MessageState::Uploading],
         )?;
-        let already_counted = folder.target_count_after.is_some();
-        if to_file.is_empty() && already_counted {
-            return Ok(());
+        if to_file.is_empty() {
+            let counted = folder.target_count_after.is_some();
+            // Every message of it is in the new mailbox already, maybe in
+            // another folder: this one is not needed there.
+            let known = folder.target_name.is_none()
+                && !self
+                    .journal
+                    .messages_in_state(self.migration_id, folder.index, &[MessageState::Known])?
+                    .is_empty();
+            if counted || known {
+                return Ok(());
+            }
         }
         let name = self.target_folder(target, &folder, target_listing).await?;
-        for message in to_file {
+        for mut message in to_file {
             if message.state == MessageState::Uploading {
-                let probe = match (&message.message_id, message.internal_date) {
-                    (Some(id), _) => Some(TransferProbe::MessageId(id.clone())),
-                    (None, Some(internal_date)) => Some(TransferProbe::DateAndSize {
-                        internal_date,
-                        size: message.size,
-                    }),
-                    (None, None) => None,
-                };
-                let filed = match probe {
+                let filed = match probe(&message) {
                     Some(probe) => target.contains(&name, &probe).await?,
                     None => false,
                 };
                 if filed {
-                    self.journal.set_message_state(
-                        self.migration_id,
-                        folder.index,
-                        message.uid,
-                        MessageState::Present,
-                        None,
-                    )?;
-                    if drop_backup {
-                        self.store
-                            .remove(self.migration_id, folder.index, message.uid)?;
-                    }
+                    self.set_state(&folder, &message, MessageState::Present, None)?;
+                    octets.filed(self, &folder, message.uid)?;
                     continue;
                 }
             }
-            let raw = self
-                .store
-                .read(self.migration_id, folder.index, message.uid)?;
-            self.journal.set_message_state(
-                self.migration_id,
-                folder.index,
-                message.uid,
-                MessageState::Uploading,
-                None,
-            )?;
-            match target
-                .append(&name, &raw, message.internal_date, message.seen)
-                .await
-            {
+            let raw = match octets.read(self, &folder, message.uid).await? {
+                Fetched::Message(raw) => raw,
+                Fetched::Gone => {
+                    let detail = Some("deleted before it was read");
+                    self.set_state(&folder, &message, MessageState::Missing, detail)?;
+                    continue;
+                }
+                Fetched::Unreadable(detail) => {
+                    self.set_state(&folder, &message, MessageState::Missing, Some(&detail))?;
+                    continue;
+                }
+                Fetched::Renumbered => {
+                    return Err(StepError::Files("the files changed".into()));
+                }
+            };
+            // The size may have been an estimate until now, and it is what
+            // finds a message without an id again.
+            let size = u64::try_from(raw.len()).unwrap_or(u64::MAX);
+            if size != message.size {
+                self.journal.set_message_size(
+                    self.migration_id,
+                    folder.index,
+                    message.uid,
+                    size,
+                )?;
+                message.size = size;
+            }
+            self.set_state(&folder, &message, MessageState::Uploading, None)?;
+            match target.append(&name, &raw, &message).await {
                 Ok(()) => {
-                    self.journal.set_message_state(
-                        self.migration_id,
-                        folder.index,
-                        message.uid,
-                        MessageState::Uploaded,
-                        None,
-                    )?;
-                    if drop_backup {
-                        self.store
-                            .remove(self.migration_id, folder.index, message.uid)?;
-                    }
+                    self.set_state(&folder, &message, MessageState::Uploaded, None)?;
+                    octets.filed(self, &folder, message.uid)?;
                 }
                 Err(error) if refused_message(&error) => {
-                    self.journal.set_message_state(
-                        self.migration_id,
-                        folder.index,
-                        message.uid,
-                        MessageState::Failed,
-                        Some(&error.to_string()),
-                    )?;
+                    let detail = error.to_string();
+                    self.set_state(&folder, &message, MessageState::Failed, Some(&detail))?;
                 }
                 Err(error) => return Err(StepError::Account(error)),
             }
@@ -501,6 +624,19 @@ impl Step<'_> {
         self.journal
             .set_folder_count_after(self.migration_id, folder.index, u64::from(count))?;
         Ok(())
+    }
+}
+
+/// How the new mailbox would find `message`; `None` when nothing tells it
+/// apart.
+fn probe(message: &MessageRecord) -> Option<TransferProbe> {
+    match (&message.message_id, message.internal_date) {
+        (Some(id), _) => Some(TransferProbe::MessageId(id.clone())),
+        (None, Some(internal_date)) => Some(TransferProbe::DateAndSize {
+            internal_date,
+            size: message.size,
+        }),
+        (None, None) => None,
     }
 }
 
@@ -562,6 +698,8 @@ mod tests {
         refuse_larger_than: Option<usize>,
         drop_after_appends: Option<usize>,
         appends: usize,
+        comparisons: usize,
+        unreadable: Option<u32>,
     }
 
     impl FakeServer {
@@ -603,22 +741,23 @@ mod tests {
     }
 
     impl SourceMailbox for FakeServer {
-        async fn mailboxes(&mut self) -> Result<Vec<TransferMailbox>, AccountError> {
+        async fn mailboxes(&mut self) -> Result<Vec<TransferMailbox>, StepError> {
             Ok(self.listing())
         }
 
-        async fn inventory(&mut self, mailbox: &str) -> Result<TransferInventory, AccountError> {
+        async fn inventory(&mut self, mailbox: &str) -> Result<SourceInventory, StepError> {
             let (_, uid_validity, messages) = self.folders.get(mailbox).expect("folder");
-            Ok(TransferInventory {
+            Ok(SourceInventory {
                 uid_validity: *uid_validity,
-                entries: messages
+                messages: messages
                     .iter()
-                    .map(|(uid, stored)| conduit_imap::TransferEntry {
+                    .map(|(uid, stored)| InventoriedMessage {
                         uid: *uid,
                         internal_date: stored.internal_date,
                         seen: stored.seen,
                         size: stored.raw.len() as u64,
                         message_id: message_id_of(&stored.raw),
+                        labels: Vec::new(),
                     })
                     .collect(),
             })
@@ -629,7 +768,7 @@ mod tests {
             mailbox: &str,
             uid_validity: u32,
             uid: u32,
-        ) -> Result<FetchedRaw, AccountError> {
+        ) -> Result<Fetched, StepError> {
             if self.renumber_once.as_deref() == Some(mailbox) {
                 self.renumber_once = None;
                 let (_, validity, messages) = self.folders.get_mut(mailbox).expect("folder");
@@ -644,11 +783,14 @@ mod tests {
             }
             let (_, validity, messages) = self.folders.get(mailbox).expect("folder");
             if *validity != uid_validity {
-                return Ok(FetchedRaw::UidValidityChanged);
+                return Ok(Fetched::Renumbered);
             }
-            Ok(messages.get(&uid).map_or(FetchedRaw::Gone, |stored| {
-                FetchedRaw::Message(stored.raw.clone())
-            }))
+            if self.unreadable == Some(uid) {
+                return Ok(Fetched::Unreadable("damaged".into()));
+            }
+            Ok(messages
+                .get(&uid)
+                .map_or(Fetched::Gone, |stored| Fetched::Message(stored.raw.clone())))
         }
     }
 
@@ -669,8 +811,7 @@ mod tests {
             &mut self,
             mailbox: &str,
             raw: &[u8],
-            received_at: Option<i64>,
-            seen: bool,
+            message: &MessageRecord,
         ) -> Result<(), AccountError> {
             if self
                 .refuse_larger_than
@@ -684,8 +825,8 @@ mod tests {
                 uid,
                 Stored {
                     raw: raw.to_vec(),
-                    internal_date: received_at,
-                    seen,
+                    internal_date: message.internal_date,
+                    seen: message.seen,
                 },
             );
             self.appends += 1;
@@ -714,6 +855,23 @@ mod tests {
             }))
         }
 
+        async fn already_there(
+            &mut self,
+            candidates: &[Candidate],
+        ) -> Result<Vec<bool>, AccountError> {
+            self.comparisons += 1;
+            let folders: Vec<String> = self.folders.keys().cloned().collect();
+            let mut found = Vec::new();
+            for candidate in candidates {
+                let mut held = false;
+                for folder in &folders {
+                    held |= self.contains(folder, &candidate.probe).await?;
+                }
+                found.push(held);
+            }
+            Ok(found)
+        }
+
         async fn message_count(&mut self, mailbox: &str) -> Result<u32, AccountError> {
             Ok(u32::try_from(self.messages(mailbox).len()).expect("count"))
         }
@@ -738,6 +896,7 @@ mod tests {
                 error_kind: None,
                 error: None,
                 created_at: 0,
+                source: None,
             })
             .expect("migration");
         Fixture {
@@ -794,7 +953,8 @@ mod tests {
     async fn restore(step: &Step<'_>, new: &mut FakeServer) -> Result<(), StepError> {
         let listing = TargetMailbox::mailboxes(new).await?;
         for folder in step.journal.folders("m")? {
-            step.restore_folder(new, folder.index, &listing, false)
+            let mut octets = FromBackup { drop_filed: false };
+            step.restore_folder(new, &mut octets, folder.index, &listing)
                 .await?;
         }
         Ok(())
@@ -979,7 +1139,8 @@ mod tests {
             step.backup_folder(&mut old, folder.index)
                 .await
                 .expect("backup");
-            step.restore_folder(&mut new, folder.index, &listing, true)
+            let mut octets = FromBackup { drop_filed: true };
+            step.restore_folder(&mut new, &mut octets, folder.index, &listing)
                 .await
                 .expect("restore");
         }
@@ -988,6 +1149,74 @@ mod tests {
         assert!(
             fixture.store.read("m", inbox_index, 1).is_err(),
             "local copy dropped"
+        );
+    }
+
+    async fn import(
+        step: &Step<'_>,
+        files: &mut FakeServer,
+        new: &mut FakeServer,
+    ) -> Result<(), StepError> {
+        step.inventory(files).await?;
+        step.journal.drop_empty_folders("m")?;
+        step.compare(new).await?;
+        let listing = TargetMailbox::mailboxes(new).await?;
+        for folder in step.journal.folders("m")? {
+            step.restore_folder(new, &mut FromSource(files), folder.index, &listing)
+                .await?;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_import_leaves_alone_what_the_mailbox_already_holds() {
+        let fixture = fixture();
+        let step = Step {
+            journal: &fixture.journal,
+            store: &fixture.store,
+            migration_id: "m",
+        };
+        let mut files = old_mailbox();
+        files.folder("Empty", None);
+        files.unreadable = Some(2);
+        let mut new = new_mailbox();
+        // One is still in the inbox, another was moved to a folder since.
+        new.put("INBOX", 7, "Message-ID: <1@old>\n\nhello", true);
+        new.folder("Paid", None);
+        new.put("Paid", 1, "Message-ID: <f1@old>\n\ninvoice", true);
+        // The connection drops right after the first message lands.
+        new.drop_after_appends = Some(1);
+        let first = import(&step, &mut files, &mut new).await;
+        assert!(matches!(&first, Err(error) if error.is_transient()));
+        import(&step, &mut files, &mut new).await.expect("resumed");
+
+        assert_eq!(new.comparisons, 1, "a resume does not compare again");
+        assert_eq!(
+            new.messages("INBOX").len(),
+            3,
+            "only the one without an id came in"
+        );
+        assert_eq!(new.messages("Sent Items").len(), 1);
+        assert!(
+            !new.folders.contains_key("Clients/Factures"),
+            "nothing left to file there"
+        );
+        assert!(!new.folders.contains_key("Empty"));
+        let summaries = fixture.journal.folder_summaries("m").expect("summaries");
+        assert!(
+            summaries
+                .iter()
+                .all(service_api::MigrationFolderSummary::settled)
+        );
+        let total = |count: fn(&service_api::MigrationFolderSummary) -> u64| {
+            summaries.iter().map(count).sum::<u64>()
+        };
+        assert_eq!(total(|folder| folder.already_there), 2);
+        assert_eq!(total(|folder| folder.filed), 2);
+        assert_eq!(total(|folder| folder.skipped), 1, "the damaged one");
+        assert!(
+            fixture.store.read("m", 0, 1).is_err(),
+            "files on this computer are not copied into the backup"
         );
     }
 }

@@ -77,7 +77,7 @@ pub(super) fn backup_section(state: &Settings) -> Element<'_, SettingsMessage> {
 
     let eligible: Vec<&ManagedAccount> = accounts
         .iter()
-        .filter(|account| BACKUP_PROVIDERS.contains(&account.provider.as_str()))
+        .filter(|account| WHOLE_MAILBOX_PROVIDERS.contains(&account.provider.as_str()))
         .collect();
     if eligible.is_empty() {
         rows.push(note_row(

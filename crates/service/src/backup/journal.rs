@@ -1,13 +1,14 @@
 //! The backup journal: the settings, every run, and per account and folder
 //! the highest UID already archived, which is where the next incremental
-//! run starts.
+//! run starts. An account read over the Gmail API has no UIDs: the journal
+//! keeps the id of every message archived instead.
 //!
 //! A run's folder positions are written in the same transaction that marks
 //! it finished, and only after its archive is complete on disk: a run cut
 //! short leaves the positions where the last complete archive put them, so
 //! the next run reads those messages again.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -26,6 +27,11 @@ CREATE TABLE IF NOT EXISTS backup_folders (
     last_uid INTEGER NOT NULL,
     PRIMARY KEY (account_id, folder)
 );
+CREATE TABLE IF NOT EXISTS backup_messages (
+    account_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    PRIMARY KEY (account_id, message_id)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS backup_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     account_id TEXT NOT NULL,
@@ -49,6 +55,14 @@ const INTERRUPTED: &str = "interrupted: Courly was closed before the backup ende
 pub(crate) struct FolderPosition {
     pub(crate) uid_validity: u32,
     pub(crate) last_uid: u32,
+}
+
+/// What the archives hold once a run is complete: where the next one starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Reached {
+    Folders(HashMap<String, FolderPosition>),
+    /// Every message id of a Gmail account.
+    Messages(HashSet<String>),
 }
 
 /// The successful runs of one account the schedule looks at.
@@ -185,6 +199,18 @@ impl Journal {
             .map_err(|error| sql(&error))
     }
 
+    /// The ids of the Gmail messages archived already.
+    pub(crate) fn archived_ids(&self, account_id: &str) -> Result<HashSet<String>, String> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare("SELECT message_id FROM backup_messages WHERE account_id = ?1")
+            .map_err(|error| sql(&error))?;
+        let rows = stmt
+            .query_map(params![account_id], |row| row.get(0))
+            .map_err(|error| sql(&error))?;
+        rows.collect::<Result<_, _>>().map_err(|error| sql(&error))
+    }
+
     pub(crate) fn start_run(
         &self,
         account_id: &str,
@@ -200,15 +226,15 @@ impl Journal {
         Ok(conn.last_insert_rowid())
     }
 
-    /// Mark the run finished and move the account's folder positions to
-    /// `positions`, in one transaction.
+    /// Mark the run finished and record what it `reached`, in one
+    /// transaction.
     pub(crate) fn finish_run(
         &self,
         run_id: i64,
         finished_at: i64,
         written: (u64, u64),
         archive: Option<&str>,
-        positions: &HashMap<String, FolderPosition>,
+        reached: &Reached,
     ) -> Result<(), String> {
         let mut conn = self.lock()?;
         let tx = conn.transaction().map_err(|error| sql(&error))?;
@@ -231,18 +257,37 @@ impl Journal {
             ],
         )
         .map_err(|error| sql(&error))?;
-        tx.execute(
-            "DELETE FROM backup_folders WHERE account_id = ?1",
-            params![account_id],
-        )
-        .map_err(|error| sql(&error))?;
-        for (folder, position) in positions {
-            tx.execute(
-                "INSERT INTO backup_folders (account_id, folder, uid_validity, last_uid) \
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![account_id, folder, position.uid_validity, position.last_uid],
-            )
-            .map_err(|error| sql(&error))?;
+        match reached {
+            Reached::Folders(positions) => {
+                tx.execute(
+                    "DELETE FROM backup_folders WHERE account_id = ?1",
+                    params![account_id],
+                )
+                .map_err(|error| sql(&error))?;
+                for (folder, position) in positions {
+                    tx.execute(
+                        "INSERT INTO backup_folders (account_id, folder, uid_validity, last_uid) \
+                         VALUES (?1, ?2, ?3, ?4)",
+                        params![account_id, folder, position.uid_validity, position.last_uid],
+                    )
+                    .map_err(|error| sql(&error))?;
+                }
+            }
+            Reached::Messages(ids) => {
+                tx.execute(
+                    "DELETE FROM backup_messages WHERE account_id = ?1",
+                    params![account_id],
+                )
+                .map_err(|error| sql(&error))?;
+                let mut insert = tx
+                    .prepare("INSERT INTO backup_messages (account_id, message_id) VALUES (?1, ?2)")
+                    .map_err(|error| sql(&error))?;
+                for id in ids {
+                    insert
+                        .execute(params![account_id, id])
+                        .map_err(|error| sql(&error))?;
+                }
+            }
         }
         tx.commit().map_err(|error| sql(&error))
     }
@@ -405,8 +450,9 @@ mod tests {
             .start_run("a", BackupKind::Full, 100)
             .expect("start");
         let positions = HashMap::from([("INBOX".to_owned(), position(7, 40))]);
+        let reached = Reached::Folders(positions.clone());
         journal
-            .finish_run(first, 110, (40, 1000), Some("/x/1.zip"), &positions)
+            .finish_run(first, 110, (40, 1000), Some("/x/1.zip"), &reached)
             .expect("finish");
         let second = journal
             .start_run("a", BackupKind::Incremental, 200)
@@ -425,7 +471,7 @@ mod tests {
     #[test]
     fn retention_keeps_the_last_full_backups_and_what_follows_them() {
         let journal = Journal::in_memory().expect("journal");
-        let none = HashMap::new();
+        let none = Reached::Folders(HashMap::new());
         for (at, kind) in [
             (100, BackupKind::Full),
             (150, BackupKind::Incremental),
@@ -461,5 +507,21 @@ mod tests {
         let runs = journal.last_runs().expect("runs");
         assert_eq!(runs[0].error.as_deref(), Some(INTERRUPTED));
         assert_eq!(journal.history("a").expect("history").last_full, None);
+    }
+
+    #[test]
+    fn gmail_ids_are_replaced_by_each_finished_run() {
+        let journal = Journal::in_memory().expect("journal");
+        for (at, ids) in [(100, vec!["1", "2"]), (200, vec!["2", "3"])] {
+            let ids: HashSet<String> = ids.into_iter().map(str::to_owned).collect();
+            let run = journal
+                .start_run("g", BackupKind::Incremental, at)
+                .expect("start");
+            journal
+                .finish_run(run, at + 1, (1, 1), None, &Reached::Messages(ids.clone()))
+                .expect("finish");
+            assert_eq!(journal.archived_ids("g").expect("ids"), ids);
+        }
+        assert!(journal.archived_ids("other").expect("ids").is_empty());
     }
 }
