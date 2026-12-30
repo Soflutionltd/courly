@@ -49,23 +49,27 @@ pub fn remove_inbox_folder(
 // A synchronized message can also have a local editor snapshot. Retain
 // its contents for undo, but never upload it again on a startup sweep.
 // Only match exact provider ids in this account and in the moved subset.
-fn retire_draft_pushes(
+// A provider can change the message id on move. A synced snapshot would
+// then look like a new local draft while the original is already in Trash.
+fn move_draft_snapshots(
     conn: &impl WriteTarget,
     account_id: &str,
     thread_id: &str,
     message_ids: Option<&str>,
+    source: &str,
 ) -> Result<(), String> {
     conn.execute(
-        "UPDATE local_drafts SET sync_status = 'synced'
-         WHERE account_id = ?1 AND sync_status = 'pending'
+        "UPDATE local_drafts SET sync_status = CASE WHEN ?4 = 'DRAFT' THEN 'trashed' ELSE 'synced' END
+         WHERE account_id = ?1 AND ((?4 = 'DRAFT' AND sync_status IN ('pending', 'synced'))
+                                OR (?4 = 'TRASH' AND sync_status = 'trashed'))
            AND remote_draft_id IN (
               SELECT m.id FROM messages m
               JOIN message_folders mf ON mf.account_id = m.account_id AND mf.message_id = m.id
-              WHERE m.account_id = ?1 AND m.thread_id = ?2 AND mf.folder_id = 'DRAFT'
+              WHERE m.account_id = ?1 AND m.thread_id = ?2 AND mf.folder_id = ?4
                 AND (?3 IS NULL OR m.id IN (SELECT value FROM json_each(?3))))",
-        params![account_id, thread_id, message_ids],
+        params![account_id, thread_id, message_ids, source],
     )
-    .map_err(|error| format!("retire trashed draft uploads: {error}"))?;
+    .map_err(|error| format!("move draft snapshots: {error}"))?;
     Ok(())
 }
 
@@ -81,8 +85,11 @@ pub fn move_thread_messages(
     from: &str,
     to: Option<&str>,
 ) -> Result<(), String> {
-    if from == "DRAFT" && to == Some("TRASH") {
-        retire_draft_pushes(conn, account_id, thread_id, None)?;
+    if matches!(
+        (from, to),
+        ("DRAFT", Some("TRASH")) | ("TRASH", Some("DRAFT"))
+    ) {
+        move_draft_snapshots(conn, account_id, thread_id, None, from)?;
     }
     if let Some(to) = to {
         conn.execute(
@@ -121,8 +128,10 @@ pub fn move_some_thread_messages(
         .transaction()
         .map_err(|e| format!("begin message move: {e}"))?;
     let mut changed = 0;
-    if from == Some("DRAFT") && to == Some("TRASH") {
-        retire_draft_pushes(&tx, account_id, thread_id, Some(message_ids))?;
+    if let (Some(source @ "DRAFT"), Some("TRASH")) | (Some(source @ "TRASH"), Some("DRAFT")) =
+        (from, to)
+    {
+        move_draft_snapshots(&tx, account_id, thread_id, Some(message_ids), source)?;
     }
     if let Some(to) = to {
         changed += tx

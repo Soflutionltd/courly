@@ -158,8 +158,16 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             state.draft_dirty = true;
         }
         ComposeMessage::BodyChanged(action) => {
+            // Focusing a server draft must not schedule an upload of a new copy.
+            state.draft_dirty |= matches!(
+                action,
+                RteAction::Edit(_)
+                    | RteAction::Paste(_)
+                    | RteAction::Cut
+                    | RteAction::Undo
+                    | RteAction::Redo
+            );
             state.body.perform(action);
-            state.draft_dirty = true;
         }
         ComposeMessage::FromAccountChanged(account) => {
             // A saved draft and its provider id belong to the original mailbox.
@@ -1028,6 +1036,28 @@ mod tests {
     use crate::pop_out::compose::{AttachmentData, ComposeAttachment, DroppedFile};
 
     const MB: usize = 1024 * 1024;
+
+    #[test]
+    fn inspecting_a_server_draft_does_not_schedule_a_copy() {
+        use super::{ComposeMessage, RteAction, update_compose};
+        let mut state = super::ComposeState::new(&[]);
+        state.saved_draft = true;
+        for action in [
+            RteAction::Focus,
+            RteAction::SelectAll,
+            RteAction::Copy,
+            RteAction::Blur,
+        ] {
+            update_compose(&mut state, ComposeMessage::BodyChanged(action));
+            assert!(!state.draft_dirty);
+        }
+        update_compose(
+            &mut state,
+            ComposeMessage::BodyChanged(RteAction::Paste("edit".into())),
+        );
+        update_compose(&mut state, ComposeMessage::BodyChanged(RteAction::Blur));
+        assert!(state.draft_dirty);
+    }
 
     #[test]
     fn formatted_paste_preserves_emphasis_and_links_and_undoes_in_one_step() {

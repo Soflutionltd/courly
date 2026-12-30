@@ -386,7 +386,7 @@ impl ReadyApp {
             return;
         };
         if let Some(PopOutWindow::Compose(compose)) = self.pop_out_windows.get_mut(&id) {
-            compose.draft_dirty = true;
+            compose.draft_dirty |= !compose.saved_draft;
         }
         if !self.save_compose_draft_sync(id) {
             log::warn!("Inline compose draft save failed, keeping it open");

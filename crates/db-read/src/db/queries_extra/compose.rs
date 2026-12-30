@@ -183,7 +183,11 @@ pub async fn db_get_local_draft(
     id: String,
 ) -> Result<Option<DbLocalDraft>, String> {
     db.with_read(move |conn| {
-        query_one::<DbLocalDraft>(conn, "SELECT * FROM local_drafts WHERE id = ?1", &[&id])
+        query_one::<DbLocalDraft>(
+            conn,
+            "SELECT * FROM local_drafts WHERE id = ?1 AND sync_status != 'trashed'",
+            &[&id],
+        )
     })
     .await
 }
@@ -247,6 +251,7 @@ fn draft_in_thread(
     if let Some(local) = query_one::<DbLocalDraft>(
         conn,
         "SELECT * FROM local_drafts WHERE account_id = ?1 AND remote_draft_id = ?2
+             AND sync_status != 'trashed'
              ORDER BY updated_at DESC LIMIT 1",
         &[&account_id, &message.id],
     )? {

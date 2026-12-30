@@ -1,5 +1,11 @@
 # Courly release notes
 
+## 0.2.39 (2026-12-30)
+
+- Keep trashed drafts out of All Accounts when the provider removes or replaces their message ID.
+- Avoid saving a second copy just for focusing or selecting text in a draft.
+- Fall back to plain text when the keyboard clipboard supplies empty HTML.
+
 ## 0.2.38 (2026-12-30)
 
 - Keep formatting and links when pasting HTML into a message from the keyboard, toolbar or context menu.

@@ -1145,6 +1145,7 @@ pub(crate) fn get_local_draft_summaries(
         "SELECT id, account_id, subject, body_html, updated_at, from_email, to_addresses
          FROM local_drafts
          WHERE {clause}
+           AND sync_status != 'trashed'
            AND (
                sync_status != 'synced'
                OR remote_draft_id IS NULL
@@ -1425,6 +1426,7 @@ fn count_local_drafts(conn: &ReadConn<'_>, scope: &AccountScope) -> Result<i64, 
     let sql = format!(
         "SELECT COUNT(*) AS cnt FROM local_drafts \
          WHERE {clause} \
+           AND sync_status != 'trashed' \
            AND ( \
                sync_status != 'synced' \
                OR remote_draft_id IS NULL \
@@ -1480,4 +1482,31 @@ pub fn get_threads_for_namespace(
     .map_err(|e| e.to_string())?
     .collect::<Result<Vec<_>, _>>()
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod draft_visibility_tests {
+    use super::{AccountScope, count_local_drafts, get_local_draft_summaries};
+
+    #[test]
+    fn trashed_draft_does_not_return_when_graph_replaces_the_message_id() {
+        let db = rusqlite::Connection::open_in_memory().expect("db");
+        db.execute_batch("CREATE TABLE messages(account_id TEXT, id TEXT);
+            CREATE TABLE local_drafts(id TEXT, account_id TEXT, subject TEXT, body_html TEXT,
+                updated_at INTEGER, from_email TEXT, to_addresses TEXT, remote_draft_id TEXT, sync_status TEXT);
+            INSERT INTO messages VALUES ('a','new-id');
+            INSERT INTO local_drafts(id,account_id,updated_at,remote_draft_id,sync_status) VALUES
+                ('deleted','a',5,'old-id','trashed'), ('waiting','b',4,'old-id','synced'),
+                ('local','a',3,NULL,'pending');").expect("fixture");
+        let read = crate::db::ReadConn::from_raw(&db);
+        let rows = get_local_draft_summaries(&read, &AccountScope::All, None, None).expect("list");
+        assert_eq!(
+            rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["waiting", "local"]
+        );
+        assert_eq!(
+            count_local_drafts(&read, &AccountScope::All).expect("count"),
+            2
+        );
+    }
 }

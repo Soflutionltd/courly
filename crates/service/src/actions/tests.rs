@@ -1437,6 +1437,10 @@ async fn trash_only_retires_uploads_for_the_exact_draft_messages() {
     assert_eq!(message_folders(&ctx, "owner", "s1"), ["TRASH"]);
     assert_eq!(message_folders(&ctx, "owner", "s2"), ["SENT"]);
     with_test_conn(&ctx, |conn| {
+        let saved = db::db::queries_extra::db_get_local_draft_sync(conn, "linked")
+            .expect("read")
+            .expect("shadow");
+        assert_eq!(saved.sync_status, "trashed");
         let discard =
             crate::draft_sync::finish_push(conn, &uploading, "late".into(), Some("s1".into()))
                 .expect("late upload");
@@ -1462,5 +1466,20 @@ async fn trash_only_retires_uploads_for_the_exact_draft_messages() {
                 ("owner".into(), "unlinked".into())
             ]
         );
+    });
+    super::move_to_folder::move_local(
+        &ctx,
+        "owner",
+        "thread",
+        &"DRAFT".into(),
+        Some(&"TRASH".into()),
+    )
+    .await
+    .expect("undo trash");
+    with_test_conn(&ctx, |conn| {
+        let restored = db::db::queries_extra::db_get_local_draft_sync(conn, "linked")
+            .expect("read")
+            .expect("shadow");
+        assert_eq!(restored.sync_status, "synced");
     });
 }

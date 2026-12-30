@@ -673,7 +673,9 @@ impl<Message> RichTextEditor<'_, Message> {
         };
         let content = read.as_ref().ok().map(AsRef::as_ref);
         match (pending, content, self.on_paste_html.as_ref()) {
-            (PendingPaste::Html, Some(clipboard::Content::Html(html)), Some(on_paste_html)) => {
+            (PendingPaste::Html, Some(clipboard::Content::Html(html)), Some(on_paste_html))
+                if !html.trim().is_empty() =>
+            {
                 shell.publish(on_paste_html(html.clone()));
                 shell.capture_event();
             }

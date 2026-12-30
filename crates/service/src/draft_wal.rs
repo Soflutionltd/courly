@@ -138,7 +138,9 @@ pub(crate) fn drain(conn: &impl WriteTarget, data_dir: &Path) -> Result<usize, S
                 );
                 continue;
             }
-            if saved.sync_status == "synced" && matches_saved_content(&draft, &saved) {
+            if saved.sync_status == "trashed"
+                || (saved.sync_status == "synced" && matches_saved_content(&draft, &saved))
+            {
                 continue;
             }
         }
@@ -377,6 +379,31 @@ mod tests {
         assert_eq!(subject_of(&pool, "dup").as_deref(), Some("second"));
         assert_eq!(subject_of(&pool, "new").as_deref(), Some("first-new"));
         assert_eq!(subject_of(&pool, "third").as_deref(), Some("third-new"));
+    }
+
+    #[test]
+    fn late_save_and_restart_cannot_revive_a_trashed_draft() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pool = fresh_pool(dir.path());
+        let late = WalEntry {
+            epoch_ms: 12,
+            params: fresh_params("draft", "delayed edit"),
+        };
+        write_wal_lines(dir.path(), std::slice::from_ref(&late));
+        pool.with_write_sync(|conn| {
+            persist(conn, &fresh_params("draft", "saved"))?;
+            conn.execute(
+                "UPDATE local_drafts SET sync_status = 'trashed' WHERE id = 'draft'",
+                [],
+            )
+            .map_err(|error| error.to_string())?;
+            persist(conn, &late.params)?;
+            assert_eq!(drain(conn, dir.path())?, 0);
+            assert!(db::db::queries_extra::get_all_pending_draft_ids_sync(conn)?.is_empty());
+            Ok(())
+        })
+        .expect("discard late writes");
+        assert_eq!(subject_of(&pool, "draft").as_deref(), Some("saved"));
     }
 
     #[test]

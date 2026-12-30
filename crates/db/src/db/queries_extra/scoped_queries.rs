@@ -765,7 +765,7 @@ pub(crate) fn get_local_draft_summaries(
     let sql = format!(
         "SELECT id, account_id, subject, body_html, updated_at, from_email
          FROM local_drafts
-         WHERE {clause} AND sync_status != 'synced'
+         WHERE {clause} AND sync_status NOT IN ('synced', 'trashed')
          ORDER BY updated_at DESC
          LIMIT ?{next_idx} OFFSET ?{offset_idx}",
         offset_idx = next_idx + 1,
@@ -1034,7 +1034,7 @@ fn count_local_drafts(conn: &ReadConn<'_>, scope: &AccountScope) -> Result<i64, 
     let clause = scope_clause.replace("t.account_id", "account_id");
 
     let sql = format!(
-        "SELECT COUNT(*) AS cnt FROM local_drafts WHERE {clause} AND sync_status != 'synced'"
+        "SELECT COUNT(*) AS cnt FROM local_drafts WHERE {clause} AND sync_status NOT IN ('synced', 'trashed')"
     );
 
     let param_refs: Vec<&dyn rusqlite::types::ToSql> =
