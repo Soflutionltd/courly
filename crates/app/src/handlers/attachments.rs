@@ -598,10 +598,58 @@ fn mime_to_ext(mime: &str) -> Option<&'static str> {
     }
 }
 
-/// Cross-platform OS-default file opener. Mirrors the URL pattern in
-/// `crates/app/src/ui/reading_pane.rs::open_url_in_browser`. No
-/// whitelist - the path is constructed from sanitized app-data joins.
-/// Quick Look on macOS; elsewhere the default application stands in.
+/// Preview the exact attachment retained by the draft, without uploading it.
+pub(crate) async fn preview_compose_file(
+    file: crate::pop_out::compose::ComposeAttachment,
+) -> std::io::Result<()> {
+    use crate::pop_out::compose::AttachmentData;
+    #[cfg(target_os = "macos")]
+    let mut temporary = None;
+    let path = match file.data {
+        AttachmentData::File { path, size } => {
+            let metadata = tokio::fs::metadata(&path).await?;
+            if !metadata.is_file() || metadata.len() != size {
+                return Err(std::io::Error::other("attachment changed"));
+            }
+            path
+        }
+        AttachmentData::Memory(bytes) => {
+            let root = crate::APP_DATA_DIR
+                .get()
+                .ok_or_else(|| std::io::Error::other("missing app directory"))?;
+            let folder = root.join("opened_attachments");
+            tokio::fs::create_dir_all(&folder).await?;
+            let name = sanitize_attachment_filename(&file.name);
+            #[cfg(target_os = "macos")]
+            let path = temporary
+                .insert(tempfile::tempdir_in(&folder)?)
+                .path()
+                .join(name);
+            #[cfg(not(target_os = "macos"))]
+            let path = folder.join(format!("{}-{name}", uuid::Uuid::new_v4()));
+            atomic_write(&path, &bytes).await?;
+            path
+        }
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let status = tokio::process::Command::new("/usr/bin/qlmanage")
+            .arg("-p")
+            .arg(path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .await?;
+        drop(temporary);
+        if !status.success() {
+            return Err(std::io::Error::other("Quick Look failed"));
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    preview_file(&path);
+    Ok(())
+}
+
 fn preview_file(path: &Path) {
     #[cfg(target_os = "macos")]
     {

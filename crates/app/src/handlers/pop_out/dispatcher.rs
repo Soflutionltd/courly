@@ -542,6 +542,27 @@ impl ReadyApp {
                 self.hide_address(&email)
             }
             // Compose attach files - launch async file picker
+            (
+                PopOutWindow::Compose(state),
+                PopOutMessage::Compose(ComposeMessage::PreviewAttachment(index)),
+            ) => {
+                let Some(file) = state.attachments.get(*index).cloned() else {
+                    return Task::none();
+                };
+                Task::perform(
+                    crate::handlers::attachments::preview_compose_file(file),
+                    move |outcome| match outcome {
+                        Ok(()) => Message::Noop,
+                        Err(error) => {
+                            log::warn!("Attachment preview failed: {}", error.kind());
+                            Message::PopOut(
+                                window_id,
+                                PopOutMessage::Compose(ComposeMessage::AttachmentPreviewFailed),
+                            )
+                        }
+                    },
+                )
+            }
             (PopOutWindow::Compose(_), PopOutMessage::Compose(ComposeMessage::AttachFiles)) => {
                 handle_compose_attach_files(window_id)
             }

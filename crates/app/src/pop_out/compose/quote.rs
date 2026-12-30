@@ -120,13 +120,19 @@ impl HtmlBlock {
         let body_html = match (source.body_html, source.body_text, source.snippet) {
             (Some(html), _, _) if !html.trim().is_empty() => {
                 let body = embeddable_body(html);
-                match source.inline_images {
-                    Some(images) => {
-                        crate::signature_html::embed_inline_images(&body, |content_id| {
-                            images.get(content_id).map(AsRef::as_ref)
-                        })
+                if body.trim().is_empty()
+                    && source.body_text.is_some_and(|text| !text.trim().is_empty())
+                {
+                    text_to_html(source.body_text.unwrap_or_default())
+                } else {
+                    match source.inline_images {
+                        Some(images) => {
+                            crate::signature_html::embed_inline_images(&body, |content_id| {
+                                images.get(content_id).map(AsRef::as_ref)
+                            })
+                        }
+                        None => body,
                     }
-                    None => body,
                 }
             }
             (_, Some(text), _) if !text.trim().is_empty() => text_to_html(text),
@@ -352,6 +358,16 @@ mod tests {
                 .html
                 .contains("<div>a &lt; b</div><div><br></div><div>fin</div>")
         );
+    }
+
+    #[test]
+    fn empty_html_uses_the_original_text() {
+        let quote = HtmlBlock::quote(&source(
+            Some("<html><body></body></html>"),
+            Some("Visible original"),
+        ))
+        .expect("original");
+        assert!(quote.html.contains("Visible original"));
     }
 
     #[test]

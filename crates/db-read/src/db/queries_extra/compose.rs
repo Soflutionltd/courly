@@ -192,6 +192,31 @@ pub async fn db_get_local_draft(
     .await
 }
 
+/// A synced draft can have an In-Reply-To header but no conversation id.
+/// Do not guess if two local messages claim the same header.
+pub fn original_for_reply(
+    conn: &crate::db::ReadConn<'_>,
+    account: &str,
+    reply: &str,
+) -> Result<Option<(String, String)>, String> {
+    let mut statement = conn
+        .prepare(
+            "SELECT thread_id, id FROM messages WHERE account_id = ?1
+             AND message_id_header = ?2 AND thread_id IS NOT NULL
+             UNION ALL SELECT thread_id, id FROM messages WHERE account_id = ?1
+             AND id = ?2 AND message_id_header IS NOT ?2 AND thread_id IS NOT NULL LIMIT 2",
+        )
+        .map_err(|error| error.to_string())?;
+    let matches = statement
+        .query_map(params![account, reply], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    Ok((matches.len() == 1).then(|| matches[0].clone()))
+}
+
 /// A draft row in a conversation may be older than a received message.
 /// Select by account and actual message membership, never by subject, sender
 /// or simply the newest message in the thread.
@@ -284,6 +309,27 @@ pub fn template_version(
 #[cfg(test)]
 mod draft_tests {
     use super::*;
+
+    #[test]
+    fn original_requires_a_unique_match_in_the_sending_account() {
+        let db = rusqlite::Connection::open_in_memory().expect("db");
+        db.execute_batch("CREATE TABLE messages(account_id TEXT, thread_id TEXT, id TEXT, message_id_header TEXT);
+            INSERT INTO messages VALUES ('a','t','first','<source>'), ('b','u','second','<source>');").expect("fixture");
+        let read = crate::db::ReadConn::from_raw(&db);
+        assert_eq!(
+            super::original_for_reply(&read, "a", "<source>").expect("lookup"),
+            Some(("t".into(), "first".into()))
+        );
+        db.execute(
+            "INSERT INTO messages VALUES ('a','v','duplicate','<source>')",
+            [],
+        )
+        .expect("duplicate");
+        assert_eq!(
+            super::original_for_reply(&read, "a", "<source>").expect("lookup"),
+            None
+        );
+    }
 
     #[test]
     fn editor_uses_the_draft_in_this_account_not_the_latest_reply() {

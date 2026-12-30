@@ -42,6 +42,11 @@ pub enum ComposeMessage {
     SubjectChanged(String),
     BodyChanged(RteAction),
     BodyPasteHtml(String),
+    OriginalLoaded {
+        draft_id: String,
+        message_id: String,
+        quote: Box<super::quote::HtmlBlock>,
+    },
     FromAccountChanged(AccountInfo),
     ToggleFromDropdown,
     ShowCc,
@@ -148,6 +153,8 @@ pub enum ComposeMessage {
     },
     /// Remove an attachment by index.
     RemoveAttachment(usize),
+    PreviewAttachment(usize),
+    AttachmentPreviewFailed,
     /// Switch an attachment between travelling in the message and being
     /// sent as a cloud download link.
     ToggleAttachmentDelivery(usize),

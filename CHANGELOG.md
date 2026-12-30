@@ -1,5 +1,10 @@
 # Courly release notes
 
+## 0.2.40 (2026-12-30)
+
+- Show the original below the reply when a draft lacks its quote and the source message is available locally. Keep recovered context out of the outgoing message.
+- Click an attachment in the composer to preview it with Quick Look on macOS.
+
 ## 0.2.39 (2026-12-30)
 
 - Keep trashed drafts out of All Accounts when the provider removes or replaces their message ID.

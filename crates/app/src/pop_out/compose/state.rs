@@ -85,6 +85,8 @@ pub struct ComposeState {
     /// the editor so their HTML reaches the recipient untouched.
     pub signature: Option<HtmlBlock>,
     pub quote: Option<HtmlBlock>,
+    /// A recovered original is reading context, never extra outgoing content.
+    pub(crate) context_only: bool,
 
     // Compose mode
     pub mode: ComposeMode,
@@ -319,6 +321,7 @@ impl ComposeState {
             body: EditorState::new(),
             signature: None,
             quote: None,
+            context_only: false,
             mode: ComposeMode::New,
             inline: false,
             reply_thread_id: None,
@@ -500,6 +503,7 @@ impl ComposeState {
             body,
             signature,
             quote,
+            context_only: false,
             mode: ComposeMode::New,
             inline: false,
             reply_thread_id: draft.thread_id.clone(),
@@ -710,7 +714,11 @@ impl ComposeState {
     /// in the editor by an older draft loses its marker rule: the only rule
     /// the recipient sees is the one above the quoted original.
     pub fn outgoing_body(&self) -> (String, String) {
-        self.body_with_quote(self.quote.as_ref())
+        self.body_with_quote(self.outgoing_quote())
+    }
+
+    fn outgoing_quote(&self) -> Option<&HtmlBlock> {
+        self.quote.as_ref().filter(|_| !self.context_only)
     }
 
     /// The original already has its own card below the reply in the conversation.
@@ -760,7 +768,7 @@ impl ComposeState {
         let mut html = draft_html(
             &self.body.to_html(),
             self.signature.as_ref(),
-            self.quote.as_ref(),
+            self.outgoing_quote(),
         );
         DraftPreferences {
             manual_signature: self.manual_signature,
@@ -974,6 +982,26 @@ mod tests {
         assert!(editor.edits_draft_row("account", "local-id"));
         assert!(!editor.edits_draft_row("other", "draft-row"));
         assert!(!editor.edits_draft_row("account", "original-thread"));
+    }
+
+    #[test]
+    fn recovered_original_is_only_for_reading() {
+        let mut state = ComposeState::new(&[]);
+        let saved = state.draft_html();
+        let outgoing = state.outgoing_body();
+        state.quote = HtmlBlock::quote(&ReplySource {
+            body_text: Some("Original text"),
+            ..ReplySource::default()
+        });
+        state.context_only = true;
+        assert!(
+            state
+                .quote
+                .as_ref()
+                .is_some_and(|q| q.text.contains("Original text"))
+        );
+        assert_eq!(state.draft_html(), saved);
+        assert_eq!(state.outgoing_body(), outgoing);
     }
 
     #[test]

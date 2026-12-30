@@ -521,9 +521,9 @@ pub(super) fn attachment_list<'a>(
             )
         };
 
-        let mut att_row = row![
+        let file = row![
             leading_icon.size(ICON_SM).style(text::secondary),
-            text(&att.name).size(TEXT_SM),
+            text(crate::ui::widgets::display_filename(&att.name)).size(TEXT_SM),
             text(size_label)
                 .size(TEXT_XS)
                 .style(theme::TextClass::Tertiary.style()),
@@ -531,6 +531,14 @@ pub(super) fn attachment_list<'a>(
         .spacing(SPACE_XS)
         .align_y(Alignment::Center);
 
+        let preview = button(file)
+            .padding(0)
+            .style(theme::ButtonClass::Ghost.style())
+            .on_press(Message::PopOut(
+                window_id,
+                PopOutMessage::Compose(ComposeMessage::PreviewAttachment(idx)),
+            ));
+        let mut att_row = row![preview].spacing(SPACE_XS).align_y(Alignment::Center);
         if let Some(badge) = host_badge {
             let host_btn = button(
                 row![

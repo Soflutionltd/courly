@@ -320,7 +320,89 @@ impl ReadyApp {
         self.pop_out_windows
             .insert(id, PopOutWindow::Compose(Box::new(state)));
         self.inline_compose = Some(id);
-        self.resolve_compose_signature(id)
+        Task::batch([
+            self.resolve_compose_signature(id),
+            self.load_missing_original(id),
+        ])
+    }
+
+    // An older draft may only have In-Reply-To. Match that message in this
+    // mailbox, never another message with the same subject or display name.
+    fn load_missing_original(&self, id: iced::window::Id) -> Task<Message> {
+        use crate::pop_out::compose::{ComposeMessage, HtmlBlock};
+        let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get(&id) else {
+            return Task::none();
+        };
+        if state.quote.is_some() {
+            return Task::none();
+        }
+        let (Some(account), Some(reply), Some(bodies)) = (
+            state.reply_account_id.clone().or_else(|| {
+                state
+                    .from_account
+                    .as_ref()
+                    .map(|account| account.id.clone())
+            }),
+            state
+                .reply_message_id
+                .clone()
+                .filter(|value| !value.trim().is_empty()),
+            self.body_store.clone(),
+        ) else {
+            return Task::none();
+        };
+        let known = state
+            .reply_thread_id
+            .clone()
+            .zip(state.reply_source_message_id.clone());
+        let draft_id = state.draft_id.clone();
+        let db = std::sync::Arc::clone(&self.db);
+        let images = self.inline_image_store.clone();
+        Task::perform(
+            async move {
+                let (thread, source_id) = match known {
+                    Some(pair) => pair,
+                    None => {
+                        let owner = account.clone();
+                        db.with_read(move |conn| {
+                            rtsk::db::queries_extra::original_for_reply(conn, &owner, &reply)
+                        })
+                        .await
+                        .inspect_err(|_| log::warn!("Reply original lookup failed"))
+                        .ok()??
+                    }
+                };
+                let detail = crate::db::threads::load_thread_detail(
+                    &db,
+                    &bodies,
+                    images.as_ref(),
+                    account,
+                    thread,
+                )
+                .await
+                .inspect_err(|_| log::warn!("Reply conversation unavailable"))
+                .ok()?;
+                let message = detail.messages.iter().find(|msg| msg.id == source_id)?;
+                let inline = crate::ui::mail_body::inline_image_bytes(&detail.inline_images);
+                let mut source = ReplySource::from_thread_message(message, Some(&detail.thread_id))
+                    .with_inline_images(&inline);
+                let empty = rust_i18n::t!("compose.no_content");
+                if source.snippet.is_none_or(|text| text.trim().is_empty()) {
+                    source.snippet = Some(&empty);
+                }
+                let quote = HtmlBlock::quote(&source)?;
+                Some(ComposeMessage::OriginalLoaded {
+                    draft_id,
+                    message_id: message.id.clone(),
+                    quote: Box::new(quote),
+                })
+            },
+            move |loaded| {
+                loaded.map_or(Message::Noop, |msg| {
+                    Message::PopOut(id, crate::pop_out::PopOutMessage::Compose(msg))
+                })
+            },
+        )
     }
 
     /// Make room for a new inline compose: the current one is saved as a

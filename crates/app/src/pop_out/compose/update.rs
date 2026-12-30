@@ -153,6 +153,17 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         ComposeMessage::BodyChanged(RteAction::LinkClicked(url)) => {
             crate::ui::reading_pane::open_url_in_browser(&url);
         }
+        ComposeMessage::OriginalLoaded {
+            draft_id,
+            message_id,
+            quote,
+        } => {
+            if state.draft_id == draft_id && state.quote.is_none() {
+                state.reply_source_message_id = Some(message_id);
+                state.context_only = true;
+                state.quote = Some(*quote);
+            }
+        }
         ComposeMessage::BodyPasteHtml(html) => {
             state.body.insert_html(&html);
             state.draft_dirty = true;
@@ -784,7 +795,10 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         ComposeMessage::ImagePicked(Err(error)) => {
             state.status = Some(error);
         }
-        ComposeMessage::AttachFiles => {
+        ComposeMessage::AttachmentPreviewFailed => {
+            state.status = Some(t!("compose.preview_failed").into_owned());
+        }
+        ComposeMessage::PreviewAttachment(_) | ComposeMessage::AttachFiles => {
             // Handled by the pop-out handler (async file picker)
         }
         ComposeMessage::FilesSelected { files, rejected } => {
