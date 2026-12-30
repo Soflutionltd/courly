@@ -1,5 +1,10 @@
 # Courly release notes
 
+## 0.2.42 (2026-12-30)
+
+- Remove the cached Microsoft draft entry together with its local link once the server confirms the discard. Preserve other drafts in the same conversation.
+- Keep drafts in transit out of the editor. Warn before sending the same message again during the next ten minutes and collapse duplicate recipient chips on reopened drafts.
+
 ## 0.2.41 (2026-12-30)
 
 - Include the full recovered original below the reply and signature, with the Outlook separator and message header. Keep snippets and missing-content notices out of the sent mail.

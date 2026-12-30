@@ -77,6 +77,16 @@ impl ReadyApp {
                     threads.splice(0..0, self.held_send_rows());
                 }
                 threads.retain(|thread| self.sidebar.focus.allows(&thread.account_id));
+                if self
+                    .sidebar
+                    .selection
+                    .folder_id_for_thread_query()
+                    .as_deref()
+                    == Some("DRAFT")
+                    && self.thread_list.mode == crate::ui::thread_list::ThreadListMode::Scope
+                {
+                    threads.retain(|row| !self.draft_row_in_transit(&row.account_id, &row.id));
+                }
                 log::info!("Loaded {} threads", threads.len());
                 self.status = format!("{} threads", threads.len());
                 let now = std::time::Instant::now();
@@ -829,7 +839,10 @@ impl ReadyApp {
                     return Task::none();
                 };
                 Task::batch([
-                    self.handle_send_completed(id, &service_api::actions::ActionOutcome::Success),
+                    self.finish_send(
+                        crate::handlers::pop_out::SendOrigin::Window(id),
+                        &service_api::actions::ActionOutcome::Success,
+                    ),
                     self.refresh_outbox(),
                 ])
             }

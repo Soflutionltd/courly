@@ -8,6 +8,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendWarning {
     DeliveryUncertain,
+    RecentlySent,
     /// The authored text mentions an attachment, yet no file is attached.
     MissingAttachment,
     /// The subject line is empty or whitespace-only.

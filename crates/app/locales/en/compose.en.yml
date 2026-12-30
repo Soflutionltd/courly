@@ -223,6 +223,8 @@ compose.schedule.confirm: "Schedule"
 compose.schedule.invalid_format: "Expected format: YYYY-MM-DD HH:MM"
 compose.schedule.must_be_future: "Choose a time in the future."
 compose.schedule.scheduled_toast: "Scheduled to send at %{time}"
+compose.duplicate_pending: "An identical message is already being sent. Check Outbox."
+compose.recently_sent: "A message with the same text and subject was sent or scheduled for these recipients in the last 10 minutes. Check Sent before sending again."
 compose.uncertain: "Delivery unconfirmed. This message may already have been sent. Check Sent and Outbox before sending again."
 
 compose.send_archive: "Send and archive"

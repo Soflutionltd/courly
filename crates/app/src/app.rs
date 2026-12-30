@@ -349,6 +349,8 @@ pub struct ReadyApp {
     pub(crate) in_flight_sends:
         std::collections::HashMap<service_api::PlanId, crate::handlers::pop_out::SendOrigin>,
 
+    pub(crate) recent_sends: std::collections::HashMap<blake3::Hash, std::time::Instant>,
+
     /// Sent messages still inside their undo delay, oldest first.
     pub(crate) delayed_sends: Vec<crate::handlers::pop_out::DelayedSend>,
 
@@ -668,6 +670,7 @@ impl ReadyApp {
             recently_removed: Vec::new(),
             deleting_drafts: Vec::new(),
             in_flight_sends: std::collections::HashMap::new(),
+            recent_sends: Default::default(),
             delayed_sends: Vec::new(),
             action_throttle: std::collections::HashMap::new(),
             window_save_pending: false,

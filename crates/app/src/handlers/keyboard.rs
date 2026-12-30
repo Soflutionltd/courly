@@ -128,6 +128,11 @@ impl ReadyApp {
                     }
                     return if state.send_check_warnings.is_empty() {
                         self.handle_compose_send(id)
+                    } else if state
+                        .send_check_warnings
+                        .contains(&crate::send_check::SendWarning::RecentlySent)
+                    {
+                        Task::none()
                     } else {
                         self.handle_compose_send_confirmed(id)
                     };

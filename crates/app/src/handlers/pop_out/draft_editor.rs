@@ -125,7 +125,8 @@ impl ReadyApp {
                         if let Some(raw) = addresses
                             && !raw.trim().is_empty()
                         {
-                            let recipients = import::parse_recipient_list(raw);
+                            let mut recipients = import::parse_recipient_list(raw);
+                            import::dedup_recipients(&mut recipients);
                             if recipients.is_empty() {
                                 return Err("invalid recipients".into());
                             }
@@ -208,7 +209,11 @@ impl ReadyApp {
         let Some(index) = self.thread_list.selected_thread else {
             return Task::none();
         };
-        if !self.is_draft_row(index) || self.inline_compose.is_some() {
+        if !self.is_draft_row(index)
+            || self.inline_compose.is_some()
+            || self.is_sending_draft(&loaded.draft.id)
+            || self.draft_row_in_transit(&loaded.draft.account_id, &loaded.row_id)
+        {
             return Task::none();
         }
         let row = &self.thread_list.threads[index];

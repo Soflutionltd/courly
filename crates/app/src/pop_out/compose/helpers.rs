@@ -17,9 +17,10 @@ pub fn mime_from_extension(name: &str) -> String {
 pub(super) fn csv_to_token_input(csv: Option<&str>) -> TokenInputValue {
     let mut tiv = TokenInputValue::new();
     let Some(s) = csv else { return tiv };
+    let mut seen = std::collections::HashSet::new();
     for addr in s.split(',') {
         let addr = addr.trim();
-        if addr.is_empty() {
+        if addr.is_empty() || !seen.insert(addr.to_ascii_lowercase()) {
             continue;
         }
         let id = token_input::TokenId(tiv.next_id);
@@ -48,4 +49,16 @@ pub(super) fn accounts_to_info(accounts: &[db::Account]) -> Vec<AccountInfo> {
             provider: a.provider.clone(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod draft_recipient_tests {
+    #[test]
+    fn reopened_draft_shows_each_address_once_in_original_order() {
+        let field =
+            super::csv_to_token_input(Some("alice@example.com, ALICE@example.com,bob@example.com"));
+        assert_eq!(field.tokens.len(), 2);
+        assert_eq!(field.tokens[0].email, "alice@example.com");
+        assert_eq!(field.tokens[1].email, "bob@example.com");
+    }
 }

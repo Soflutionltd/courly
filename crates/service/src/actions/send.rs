@@ -609,12 +609,14 @@ async fn discard_saved_draft(
     if draft.account_id != account_id {
         return Err(ActionError::db("draft account mismatch".to_owned()));
     }
+    let mut graph = false;
     if let Some(handle) = &draft.remote_draft_id {
         let account = sync_runtime
             .ok_or_else(|| ActionError::remote("resident engine unavailable"))?
             .resident_action_account(account_id)
             .await
             .map_err(ActionError::remote)?;
+        graph = matches!(account.provider, crate::conduit::ConduitProviderKind::Graph);
         match account
             .engine
             .draft_discard(
@@ -639,10 +641,39 @@ async fn discard_saved_draft(
             if current != draft {
                 return Err("draft changed during deletion".to_owned());
             }
-            delete_draft_sync(conn, &draft.id)
+            let tx = conn.transaction().map_err(|error| error.to_string())?;
+            if graph && let Some(message) = &draft.remote_draft_id {
+                retire_graph_draft(&tx, &draft.account_id, message)?;
+            }
+            delete_draft_sync(&tx, &draft.id)?;
+            tx.commit().map_err(|error| error.to_string())
         })
         .await
         .map_err(ActionError::db)
+}
+
+// Graph draft handles are message IDs. Once discard is acknowledged, the
+// cached folder row must not outlive the local link and reopen as a copy.
+pub(super) fn retire_graph_draft(
+    tx: &db::db::WriteTxn<'_>,
+    account: &str,
+    message: &str,
+) -> Result<(), String> {
+    let removed = tx.execute(
+        "DELETE FROM message_folders WHERE account_id = ?1 AND message_id = ?2 AND folder_id = 'DRAFT'",
+        db::db::params![account, message],
+    ).map_err(|error| error.to_string())?;
+    if removed > 0 {
+        tx.execute(
+            "DELETE FROM thread_folders WHERE account_id = ?1 AND folder_id = 'DRAFT'
+                AND thread_id = (SELECT thread_id FROM messages WHERE account_id = ?1 AND id = ?2)
+                AND NOT EXISTS (SELECT 1 FROM messages m JOIN message_folders mf
+                    ON mf.account_id = m.account_id AND mf.message_id = m.id
+                    WHERE m.account_id = ?1 AND m.thread_id = thread_folders.thread_id AND mf.folder_id = 'DRAFT')",
+            db::db::params![account, message],
+        ).map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 async fn mark_scheduled_delegated(

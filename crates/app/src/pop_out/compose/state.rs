@@ -231,6 +231,7 @@ pub struct ComposeState {
     // so that failed retries update the existing draft row instead of creating
     // a new one.
     pub send_draft_id: Option<String>,
+    pub(crate) send_fingerprint: Option<blake3::Hash>,
 }
 
 impl ComposeState {
@@ -395,6 +396,7 @@ impl ComposeState {
             missing_files_dialog_open: false,
             source_draft_thread: None,
             send_draft_id: None,
+            send_fingerprint: None,
         }
     }
 
@@ -578,6 +580,7 @@ impl ComposeState {
             missing_files_dialog_open: false,
             source_draft_thread: None,
             send_draft_id: None,
+            send_fingerprint: None,
         }
     }
 

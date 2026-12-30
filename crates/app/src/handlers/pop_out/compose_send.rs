@@ -12,6 +12,63 @@ use crate::{Message, ReadyApp};
 
 use service_api::actions::{SendAttachment, SendIntent};
 
+// HTML and provider IDs can change when a server draft is reimported.
+// Keep only a digest in memory; no recipient or message history on disk.
+fn send_fingerprint(request: &service_api::actions::SendRequest) -> blake3::Hash {
+    let mut hash = blake3::Hasher::new();
+    let mut field = |value: &str| {
+        hash.update(&value.len().to_le_bytes());
+        hash.update(value.as_bytes());
+    };
+    field(&request.account_id);
+    for recipients in [&request.to, &request.cc, &request.bcc] {
+        let mut sorted: Vec<_> = recipients
+            .iter()
+            .map(|email| email.trim().to_ascii_lowercase())
+            .collect();
+        sorted.sort_unstable();
+        sorted.dedup();
+        for email in sorted {
+            field(&email);
+        }
+        field("");
+    }
+    field(request.subject.as_deref().unwrap_or_default().trim());
+    field(request.body_text.trim());
+    for file in &request.attachments {
+        if file.content_id.is_none() {
+            field(&file.filename);
+        }
+        field(&file.byte_len().to_string());
+        if let Some(path) = &file.file_path {
+            field(&path.to_string_lossy());
+        } else {
+            field(&blake3::hash(&file.data).to_hex());
+        }
+    }
+    hash.finalize()
+}
+
+fn allow_submission(
+    state: &mut ComposeState,
+    fingerprint: blake3::Hash,
+    pending: bool,
+    recent: bool,
+    approved: bool,
+) -> bool {
+    if pending {
+        state.status = Some(t!("compose.duplicate_pending").into_owned());
+        return false;
+    }
+    let matches_approval = approved && state.send_fingerprint == Some(fingerprint);
+    state.send_fingerprint = Some(fingerprint);
+    if recent && !matches_approval {
+        state.send_check_warnings = vec![crate::send_check::SendWarning::RecentlySent];
+        return false;
+    }
+    true
+}
+
 fn dispatch_error(error: &crate::service_client::ClientError) -> (String, bool) {
     use crate::service_client::ClientError;
     let uncertain = matches!(
@@ -175,6 +232,16 @@ impl ReadyApp {
         // Send ids are time-ordered: the latest send first, as in the list.
         rows.sort_by(|a, b| b.id.cmp(&a.id));
         rows
+    }
+
+    pub(crate) fn draft_row_in_transit(&self, account: &str, row: &str) -> bool {
+        self.delayed_sends
+            .iter()
+            .any(|held| held.compose.edits_draft_row(account, row))
+            || self.in_flight_sends.values().any(|origin| {
+                self.dispatch_draft(origin)
+                    .is_some_and(|draft| draft.edits_draft_row(account, row))
+            })
     }
 
     pub(crate) fn is_sending_draft(&self, draft: &str) -> bool {
@@ -348,6 +415,42 @@ impl ReadyApp {
         self.schedule_after_check(window_id, scheduled_at, false)
     }
 
+    fn check_duplicate(
+        &mut self,
+        window_id: iced::window::Id,
+        send_req: &service_api::actions::SendRequest,
+        approved_duplicate: bool,
+        schedule: Option<std::time::SystemTime>,
+    ) -> Option<&mut ComposeState> {
+        let fingerprint = send_fingerprint(send_req);
+        let now = Instant::now();
+        self.recent_sends.retain(|_, until| *until > now);
+        let pending = self
+            .delayed_sends
+            .iter()
+            .any(|held| held.compose.send_fingerprint == Some(fingerprint))
+            || self.in_flight_sends.values().any(|origin| {
+                self.dispatch_draft(origin)
+                    .is_some_and(|held| held.send_fingerprint == Some(fingerprint))
+            });
+        let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&window_id) else {
+            return None;
+        };
+        if !allow_submission(
+            state,
+            fingerprint,
+            pending,
+            self.recent_sends.contains_key(&fingerprint),
+            approved_duplicate,
+        ) {
+            if !state.send_check_warnings.is_empty() {
+                state.scheduling = schedule;
+            }
+            return None;
+        }
+        Some(state)
+    }
+
     fn schedule_after_check(
         &mut self,
         window_id: iced::window::Id,
@@ -361,6 +464,10 @@ impl ReadyApp {
         if !state.sending {
             state.archive_after_send = None;
         }
+        let approved_duplicate = confirmed
+            && state
+                .send_check_warnings
+                .contains(&crate::send_check::SendWarning::RecentlySent);
         let send_req =
             match prepare_compose_send(state, self.settings.compose_send_check, confirmed) {
                 Ok(request) => request,
@@ -381,6 +488,11 @@ impl ReadyApp {
             .find(|a| a.id == account_id)
             .is_some_and(|a| matches!(a.provider.as_str(), "graph" | "jmap"));
 
+        let Some(state) =
+            self.check_duplicate(window_id, &send_req, approved_duplicate, Some(scheduled_at))
+        else {
+            return Task::none();
+        };
         if crate::APP_DATA_DIR.get().is_none() {
             state.schedule_error = Some(t!("compose.service_not_ready").into_owned());
             return Task::none();
@@ -405,6 +517,10 @@ impl ReadyApp {
             return Task::none();
         };
 
+        let approved_duplicate = confirmed
+            && state
+                .send_check_warnings
+                .contains(&crate::send_check::SendWarning::RecentlySent);
         let send_req =
             match prepare_compose_send(state, self.settings.compose_send_check, confirmed) {
                 Ok(request) => request,
@@ -416,9 +532,13 @@ impl ReadyApp {
                 }
             };
 
+        let delay = crate::ui::settings::types::undo_send_delay(&self.settings.undo_delay);
+        let Some(state) = self.check_duplicate(window_id, &send_req, approved_duplicate, None)
+        else {
+            return Task::none();
+        };
         let account_id = send_req.account_id.clone();
 
-        let delay = crate::ui::settings::types::undo_send_delay(&self.settings.undo_delay);
         let send_id = service_api::PlanId::new_v7();
         let preview = state
             .archive_target()
@@ -760,6 +880,14 @@ impl ReadyApp {
                 | service_api::actions::ActionOutcome::LocalOnly { .. }
         ) {
             self.clear_rejected_submission(&origin);
+        }
+        if matches!(outcome, service_api::actions::ActionOutcome::Success)
+            && let Some(fingerprint) = self
+                .dispatch_draft(&origin)
+                .and_then(|draft| draft.send_fingerprint)
+        {
+            self.recent_sends
+                .insert(fingerprint, Instant::now() + Duration::from_secs(600));
         }
         // Use the source account and conversation captured at reply time.
         // Selection and the sending identity can both change during the undo delay.
@@ -1423,6 +1551,43 @@ mod tests {
         state.subject = subject.to_string();
         state.body = rte::EditorState::from_html(body_html);
         state
+    }
+
+    #[test]
+    fn a_reopened_copy_requires_specific_approval_after_a_successful_send() {
+        let mut state = sample_compose("Test", "<p>Text</p>");
+        let mut request = prepare_compose_send(&mut state, false, false).expect("first");
+        let sent = send_fingerprint(&request);
+        request.draft_id = "server-copy-2".into();
+        request.body_html = "<div>Text</div>".into();
+        request.to.push("ALICE@example.com".into());
+        assert_eq!(sent, send_fingerprint(&request));
+        assert!(!allow_submission(&mut state, sent, true, false, true));
+        assert!(allow_submission(&mut state, sent, false, false, false));
+        assert!(!allow_submission(&mut state, sent, false, true, false));
+        assert_eq!(state.send_check_warnings, vec![SendWarning::RecentlySent]);
+        assert!(allow_submission(&mut state, sent, false, true, true));
+        request.attachments.push(SendAttachment {
+            filename: "report.txt".into(),
+            mime_type: "text/plain".into(),
+            data: vec![1u8].into(),
+            file_path: None,
+            size: 1,
+            content_id: None,
+            delivery: service_api::AttachmentDelivery::Attached,
+            cloud_host: service_api::CloudAttachmentHost::Auto,
+        });
+        let attached = send_fingerprint(&request);
+        assert_ne!(sent, attached);
+        request.attachments[0].data = vec![2u8].into();
+        assert_ne!(attached, send_fingerprint(&request));
+        request.attachments.clear();
+        request.body_text.push_str("changed");
+        let changed = send_fingerprint(&request);
+        assert_ne!(sent, changed);
+        assert!(!allow_submission(&mut state, changed, false, true, true));
+        request.account_id = "other".into();
+        assert_ne!(changed, send_fingerprint(&request));
     }
 
     #[test]

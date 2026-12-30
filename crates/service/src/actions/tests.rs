@@ -1402,6 +1402,39 @@ async fn draft_delete_keeps_the_handle_on_failure_and_checks_the_account() {
     });
 }
 
+#[test]
+fn discarded_graph_drafts_do_not_reopen_as_unlinked_copies() {
+    let (ctx, _dir) = make_test_ctx();
+    insert_test_account(&ctx, "owner");
+    insert_test_thread(&ctx, "owner", "thread");
+    insert_two_sent_mails(&ctx, "owner", "thread");
+    with_test_conn(&ctx, |conn| {
+        conn.execute(
+            "INSERT INTO folders (account_id, id, name) VALUES ('owner', 'DRAFT', 'Drafts')",
+            [],
+        )
+        .expect("folder");
+        conn.execute("INSERT INTO message_folders (account_id,message_id,folder_id) VALUES ('owner','s1','DRAFT'), ('owner','s2','DRAFT')", []).expect("drafts");
+    });
+    insert_thread_folder(&ctx, "owner", "thread", "DRAFT");
+    let retire = |account, message| {
+        with_test_conn(&ctx, |conn| {
+            let tx = conn.transaction().expect("transaction");
+            super::send::retire_graph_draft(&tx, account, message).expect("retire");
+            tx.commit().expect("commit");
+        });
+    };
+    retire("other", "s1");
+    assert_eq!(message_folders(&ctx, "owner", "s1"), ["DRAFT", "SENT"]);
+    retire("owner", "s1");
+    assert_eq!(message_folders(&ctx, "owner", "s1"), ["SENT"]);
+    assert!(has_thread_folder(&ctx, "owner", "thread", "DRAFT"));
+    retire("owner", "s2");
+    retire("owner", "s2");
+    assert!(!has_thread_folder(&ctx, "owner", "thread", "DRAFT"));
+    assert!(has_thread_folder(&ctx, "owner", "thread", "SENT"));
+}
+
 #[tokio::test]
 async fn trash_only_retires_uploads_for_the_exact_draft_messages() {
     let (ctx, _dir) = make_test_ctx();
