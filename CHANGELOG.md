@@ -1,5 +1,9 @@
 # Courly release notes
 
+## 0.2.38 (2026-12-30)
+
+- Keep formatting and links when pasting HTML into a message from the keyboard, toolbar or context menu.
+
 ## 0.2.37 (2026-12-26)
 
 - Restore a Courly backup into an IMAP, Microsoft or Gmail account: choose a restore point, check that its archives are intact, then bring back every message the account no longer holds, with its folder, date and read state.

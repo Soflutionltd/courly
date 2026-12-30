@@ -38,7 +38,7 @@ pub(super) fn text_change(state: &ComposeState, msg: &ComposeMessage) -> TextCha
         ComposeMessage::BodyChanged(RteAction::Focus) if state.proofread.generation == 0 => {
             TextChange::FirstFocus
         }
-        ComposeMessage::SubjectChanged(_) => TextChange::Changed,
+        ComposeMessage::SubjectChanged(_) | ComposeMessage::BodyPasteHtml(_) => TextChange::Changed,
         ComposeMessage::BodyChanged(RteAction::Undo) => TextChange::Undone,
         ComposeMessage::BodyChanged(RteAction::Redo)
         | ComposeMessage::EmojiPickerSelected(_)
@@ -239,12 +239,22 @@ impl ReadyApp {
                     return Task::none();
                 };
                 state.proofread.menu = None;
-                iced::clipboard::read_text().map(move |result| match result {
-                    Ok(content) => compose_message(
-                        window_id,
-                        ComposeMessage::BodyChanged(RteAction::Paste(content.as_ref().clone())),
-                    ),
-                    Err(_) => compose_message(window_id, ComposeMessage::Noop),
+                iced::clipboard::read_html().then(move |html| {
+                    if let Ok(content) = html
+                        && !content.trim().is_empty()
+                    {
+                        return Task::done(compose_message(
+                            window_id,
+                            ComposeMessage::BodyPasteHtml(content.as_ref().clone()),
+                        ));
+                    }
+                    iced::clipboard::read_text().map(move |result| match result {
+                        Ok(content) => compose_message(
+                            window_id,
+                            ComposeMessage::BodyChanged(RteAction::Paste(content.as_ref().clone())),
+                        ),
+                        Err(_) => compose_message(window_id, ComposeMessage::Noop),
+                    })
                 })
             }
             _ => Task::none(),

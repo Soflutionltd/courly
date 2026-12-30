@@ -924,6 +924,7 @@ fn compose_body<'a>(
     let editor = rich_text_editor(&state.body)
         .writing_space()
         .on_action(move |action| compose(ComposeMessage::BodyChanged(action)))
+        .on_paste_html(move |html| compose(ComposeMessage::BodyPasteHtml(html)))
         .marks(&state.proofread.marks)
         .height(editor_height)
         // Drawn in the font the mail is sent in.

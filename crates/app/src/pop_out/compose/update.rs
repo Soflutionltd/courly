@@ -153,6 +153,10 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         ComposeMessage::BodyChanged(RteAction::LinkClicked(url)) => {
             crate::ui::reading_pane::open_url_in_browser(&url);
         }
+        ComposeMessage::BodyPasteHtml(html) => {
+            state.body.insert_html(&html);
+            state.draft_dirty = true;
+        }
         ComposeMessage::BodyChanged(action) => {
             state.body.perform(action);
             state.draft_dirty = true;
@@ -1024,6 +1028,26 @@ mod tests {
     use crate::pop_out::compose::{AttachmentData, ComposeAttachment, DroppedFile};
 
     const MB: usize = 1024 * 1024;
+
+    #[test]
+    fn formatted_paste_preserves_emphasis_and_links_and_undoes_in_one_step() {
+        let mut state = super::ComposeState::new(&[]);
+        let before = state.body.to_html();
+        let html = "<p><strong>Important</strong> <a href=\"https://example.com\">Site</a></p>";
+        super::update_compose(
+            &mut state,
+            super::ComposeMessage::BodyPasteHtml(html.into()),
+        );
+        let pasted = state.body.to_html();
+        assert!(state.draft_dirty);
+        assert!(pasted.contains("https://example.com"));
+        assert!(
+            pasted.contains("<strong>Important") || pasted.contains("<b>Important"),
+            "{pasted}"
+        );
+        state.body.perform(rte::Action::Undo);
+        assert_eq!(state.body.to_html(), before);
+    }
 
     fn file(name: &str, bytes: usize) -> DroppedFile {
         DroppedFile::Read(ComposeAttachment {

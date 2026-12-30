@@ -40,6 +40,7 @@ impl ReadyApp {
                         | ComposeMessage::CcTokenInput(_)
                         | ComposeMessage::BccTokenInput(_)
                         | ComposeMessage::BodyChanged(_)
+                        | ComposeMessage::BodyPasteHtml(_)
                         | ComposeMessage::SubjectChanged(_)
                 )
             {

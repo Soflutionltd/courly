@@ -41,6 +41,7 @@ pub enum ComposeMessage {
     Extras(super::extras::Event),
     SubjectChanged(String),
     BodyChanged(RteAction),
+    BodyPasteHtml(String),
     FromAccountChanged(AccountInfo),
     ToggleFromDropdown,
     ShowCc,
