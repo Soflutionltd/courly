@@ -34,6 +34,13 @@ pub struct ReplySource<'a> {
 }
 
 impl<'a> ReplySource<'a> {
+    pub(crate) fn has_body(&self) -> bool {
+        [self.body_html, self.body_text]
+            .into_iter()
+            .flatten()
+            .any(|body| !body.trim().is_empty())
+    }
+
     pub fn from_thread_message(
         message: &'a crate::db::ThreadMessage,
         thread_id: Option<&'a str>,
@@ -221,9 +228,17 @@ pub fn split_draft_html(html: &str) -> DraftParts<'_> {
     DraftParts {
         editor_html: sections.editor_html,
         signature: sections.signature.and_then(HtmlBlock::signature),
-        quote: sections
-            .quote
-            .map(|quoted| HtmlBlock::quoted(quoted.to_string(), html_to_text(quoted))),
+        quote: sections.quote.map(|quoted| {
+            let text = html_to_text(quoted);
+            let text = if quoted.trim_start().starts_with("<hr")
+                && !text.trim_start().starts_with(TEXT_RULE)
+            {
+                format!("{TEXT_RULE}\n{text}")
+            } else {
+                text
+            };
+            HtmlBlock::quoted(quoted.to_string(), text)
+        }),
     }
 }
 

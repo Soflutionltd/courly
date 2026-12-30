@@ -1247,6 +1247,9 @@ fn prepare_compose_send(
         return Err(ComposeSendBlock::AlreadySending);
     }
 
+    if state.loading_original {
+        return Err(ComposeSendBlock::ValidationFailed);
+    }
     if state.pending_signature.is_some() {
         state.status = Some(
             crate::studio::surface::tr(
@@ -1695,6 +1698,71 @@ mod tests {
             vec![SendWarning::DeliveryUncertain]
         );
         assert!(prepare_compose_send(&mut state, false, true).is_ok());
+    }
+
+    #[test]
+    fn recovered_reply_sends_one_original_after_the_signature() {
+        let mut state = sample_compose("Re: Project", "<p>New answer</p>");
+        state.signature = HtmlBlock::signature("<p>My signature</p>");
+        state.reply_message_id = Some("<original@example.com>".into());
+        state.quote = HtmlBlock::quote(&crate::pop_out::compose::ReplySource {
+            snippet: Some("Partial preview"),
+            ..Default::default()
+        });
+        state.context_only = true;
+        state.loading_original = true;
+        assert_eq!(
+            prepare_compose_send(&mut state, false, true).err(),
+            Some(ComposeSendBlock::ValidationFailed)
+        );
+        let quote = HtmlBlock::quote(&crate::pop_out::compose::ReplySource {
+            from_address: Some("alice@example.com"),
+            to_addresses: Some("me@example.com"),
+            date: Some(1_793_624_400_000),
+            subject: Some("Project"),
+            body_text: Some("Earlier message"),
+            ..Default::default()
+        })
+        .expect("original");
+        let event = ComposeMessage::OriginalLoaded {
+            complete: true,
+            draft_id: state.draft_id.clone(),
+            message_id: "source".into(),
+            quote: Box::new(quote),
+        };
+        update_compose(&mut state, event.clone());
+        update_compose(&mut state, event);
+        assert_eq!(state.draft_html().matches("Earlier message").count(), 1);
+        let draft: rtsk::db::types::DbLocalDraft = serde_json::from_value(serde_json::json!({
+            "id":"draft","account_id":"acc-1","body_html":state.draft_html(),
+            "created_at":0,"updated_at":0,"sync_status":"local","reply_to_message_id":state.reply_message_id
+        })).expect("draft");
+        let mut restored = ComposeState::from_local_draft(&[], &[], &draft)
+            .with_recipient("alice@example.com".into());
+        restored.from_account = state.from_account.clone();
+        let mail = prepare_compose_send(&mut restored, false, false).expect("send");
+        assert!(mail.body_text.contains("________________________________"));
+        assert!(!mail.body_html.contains("Partial preview"));
+        assert_eq!(mail.in_reply_to.as_deref(), Some("<original@example.com>"));
+        assert_eq!(mail.references, mail.in_reply_to);
+        for body in [&mail.body_html, &mail.body_text] {
+            assert_eq!(body.matches("Earlier message").count(), 1);
+            let (_, rest) = body.split_once("New answer").expect("answer");
+            let (_, rest) = rest.split_once("My signature").expect("signature");
+            assert!(rest.contains("Earlier message"));
+        }
+        assert!(mail.body_html.contains("<hr "));
+        assert!(mail.body_html.contains("divRplyFwdMsg"));
+        let rendered = mail_html::render(mail_html::RenderRequest {
+            html: mail.body_html,
+            width: 600.0,
+            zoom: 1.0,
+            inline_images: Default::default(),
+            remote: None,
+            appearance: Default::default(),
+            quote_only: false,
+        });
+        assert_eq!(rendered.quote_starts.len(), 1);
     }
 
     #[test]

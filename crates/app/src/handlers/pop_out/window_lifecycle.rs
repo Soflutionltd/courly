@@ -328,12 +328,12 @@ impl ReadyApp {
 
     // An older draft may only have In-Reply-To. Match that message in this
     // mailbox, never another message with the same subject or display name.
-    fn load_missing_original(&self, id: iced::window::Id) -> Task<Message> {
+    fn load_missing_original(&mut self, id: iced::window::Id) -> Task<Message> {
         use crate::pop_out::compose::{ComposeMessage, HtmlBlock};
-        let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get(&id) else {
+        let Some(PopOutWindow::Compose(state)) = self.pop_out_windows.get_mut(&id) else {
             return Task::none();
         };
-        if state.quote.is_some() {
+        if state.quote.is_some() && !state.context_only {
             return Task::none();
         }
         let (Some(account), Some(reply), Some(bodies)) = (
@@ -355,7 +355,9 @@ impl ReadyApp {
             .reply_thread_id
             .clone()
             .zip(state.reply_source_message_id.clone());
+        state.loading_original = true;
         let draft_id = state.draft_id.clone();
+        let pending_id = draft_id.clone();
         let db = std::sync::Arc::clone(&self.db);
         let images = self.inline_image_store.clone();
         Task::perform(
@@ -392,15 +394,16 @@ impl ReadyApp {
                 }
                 let quote = HtmlBlock::quote(&source)?;
                 Some(ComposeMessage::OriginalLoaded {
+                    complete: source.has_body(),
                     draft_id,
                     message_id: message.id.clone(),
                     quote: Box::new(quote),
                 })
             },
             move |loaded| {
-                loaded.map_or(Message::Noop, |msg| {
-                    Message::PopOut(id, crate::pop_out::PopOutMessage::Compose(msg))
-                })
+                let msg = loaded
+                    .unwrap_or_else(|| ComposeMessage::OriginalUnavailable(pending_id.clone()));
+                Message::PopOut(id, crate::pop_out::PopOutMessage::Compose(msg))
             },
         )
     }
@@ -546,7 +549,8 @@ impl ReadyApp {
             return Task::none();
         };
         state.inline = false;
-        self.open_compose_window_for(*state).1
+        let (window, open) = self.open_compose_window_for(*state);
+        Task::batch([open, self.load_missing_original(window)])
     }
 
     /// Remove a compose and close its window; an inline compose just leaves

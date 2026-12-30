@@ -42,7 +42,9 @@ pub enum ComposeMessage {
     SubjectChanged(String),
     BodyChanged(RteAction),
     BodyPasteHtml(String),
+    OriginalUnavailable(String),
     OriginalLoaded {
+        complete: bool,
         draft_id: String,
         message_id: String,
         quote: Box<super::quote::HtmlBlock>,

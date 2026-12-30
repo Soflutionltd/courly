@@ -153,14 +153,24 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
         ComposeMessage::BodyChanged(RteAction::LinkClicked(url)) => {
             crate::ui::reading_pane::open_url_in_browser(&url);
         }
+        ComposeMessage::OriginalUnavailable(draft_id) => {
+            if state.draft_id == draft_id {
+                state.loading_original = false;
+            }
+        }
         ComposeMessage::OriginalLoaded {
+            complete,
             draft_id,
             message_id,
             quote,
         } => {
-            if state.draft_id == draft_id && state.quote.is_none() {
+            if state.draft_id != draft_id {
+                return;
+            }
+            state.loading_original = false;
+            if state.quote.is_none() || (state.context_only && complete) {
                 state.reply_source_message_id = Some(message_id);
-                state.context_only = true;
+                state.context_only = !complete;
                 state.quote = Some(*quote);
             }
         }
@@ -191,6 +201,7 @@ pub fn update_compose(state: &mut ComposeState, msg: ComposeMessage) {
             {
                 state.draft_id = uuid::Uuid::new_v4().to_string();
                 state.source_draft_thread = None;
+                state.loading_original = false;
                 state.saved_draft = false;
             }
             state.manual_signature = false;

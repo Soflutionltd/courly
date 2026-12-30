@@ -85,8 +85,9 @@ pub struct ComposeState {
     /// the editor so their HTML reaches the recipient untouched.
     pub signature: Option<HtmlBlock>,
     pub quote: Option<HtmlBlock>,
-    /// A recovered original is reading context, never extra outgoing content.
+    /// A snippet or placeholder is for reading only.
     pub(crate) context_only: bool,
+    pub(crate) loading_original: bool,
 
     // Compose mode
     pub mode: ComposeMode,
@@ -271,6 +272,7 @@ impl ComposeState {
     // A request may open the recovery dialog. Sending still requires attachments_ready.
     pub(crate) fn can_request_send(&self) -> bool {
         !self.sending
+            && !self.loading_original
             && self.pending_drops == 0
             && !self.missing_files_dialog_open
             && !self.extras.dialog_open()
@@ -322,6 +324,7 @@ impl ComposeState {
             signature: None,
             quote: None,
             context_only: false,
+            loading_original: false,
             mode: ComposeMode::New,
             inline: false,
             reply_thread_id: None,
@@ -504,6 +507,7 @@ impl ComposeState {
             signature,
             quote,
             context_only: false,
+            loading_original: false,
             mode: ComposeMode::New,
             inline: false,
             reply_thread_id: draft.thread_id.clone(),
@@ -636,6 +640,7 @@ impl ComposeState {
         }
 
         state.quote = HtmlBlock::quote(source);
+        state.context_only = !source.has_body();
 
         // A reply has its recipients already: the caret waits in the body,
         // as in Outlook. A forward has none yet, so it is left alone.
@@ -985,7 +990,7 @@ mod tests {
     }
 
     #[test]
-    fn recovered_original_is_only_for_reading() {
+    fn incomplete_original_is_only_for_reading() {
         let mut state = ComposeState::new(&[]);
         let saved = state.draft_html();
         let outgoing = state.outgoing_body();
