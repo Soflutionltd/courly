@@ -666,7 +666,14 @@ fn formatting_toolbar<'a>(
     state: &'a ComposeState,
 ) -> Element<'a, Message> {
     let compose = move |message| Message::PopOut(window_id, PopOutMessage::Compose(message));
-    let caret = crate::ui::widgets::CaretContext::of(&state.body);
+    let mut caret = crate::ui::widgets::CaretContext::of(&state.body);
+    caret.format.font.get_or_insert(state.writing_font.family);
+    if !matches!(caret.block, Some(rte::BlockKind::Heading(_))) {
+        caret
+            .format
+            .size
+            .get_or_insert(rte::TextSize::points(state.writing_font.size));
+    }
     let bar = crate::ui::widgets::format_bar(
         &state.format_bar,
         caret,
@@ -928,7 +935,7 @@ fn compose_body<'a>(
         .marks(&state.proofread.marks)
         .height(editor_height)
         // Drawn in the font the mail is sent in.
-        .font(crate::ui::widgets::mail_font());
+        .mail_font(state.writing_font);
     let editor = mouse_area(editor).on_release(compose(ComposeMessage::Extras(
         super::extras::Event::ApplyPaint,
     )));

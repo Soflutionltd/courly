@@ -31,9 +31,29 @@ pub const FONT_SIZE_BODY: f32 = crate::points_to_pixels(crate::MailFont::FALLBAC
 static BODY_FONT_SIZE_BITS: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(FONT_SIZE_BODY.to_bits());
 
+// A compose window keeps the size it opened with. Nested layout and
+// drawing calls must restore the enclosing editor's metrics on exit.
+thread_local! {
+    static EDITOR_SIZE: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) struct SizeScope(Option<f32>);
+
+impl Drop for SizeScope {
+    fn drop(&mut self) {
+        EDITOR_SIZE.set(self.0);
+    }
+}
+
+pub(super) fn editor_size(size: Option<f32>) -> SizeScope {
+    SizeScope(EDITOR_SIZE.replace(size))
+}
+
 /// The size paragraphs, list items and quotes are drawn at (px).
 pub fn body_font_size() -> f32 {
-    f32::from_bits(BODY_FONT_SIZE_BITS.load(std::sync::atomic::Ordering::Relaxed))
+    EDITOR_SIZE.get().unwrap_or_else(|| {
+        f32::from_bits(BODY_FONT_SIZE_BITS.load(std::sync::atomic::Ordering::Relaxed))
+    })
 }
 
 /// Draw paragraphs at `size` px from the next layout on.
@@ -1587,6 +1607,20 @@ mod tests {
             assert!((size - f32::from(points) * 96.0 / 72.0).abs() < f32::EPSILON);
             assert_eq!(format.size.expect("set").to_string(), format!("{points}pt"));
         }
+    }
+
+    #[test]
+    fn editor_sizes_are_isolated_across_layouts() {
+        let initial = body_font_size();
+        {
+            let _first = editor_size(Some(18.0));
+            {
+                let _second = editor_size(Some(24.0));
+                assert_eq!(body_font_size().to_bits(), 24.0_f32.to_bits());
+            }
+            assert_eq!(body_font_size().to_bits(), 18.0_f32.to_bits());
+        }
+        assert_eq!(body_font_size().to_bits(), initial.to_bits());
     }
 
     #[test]

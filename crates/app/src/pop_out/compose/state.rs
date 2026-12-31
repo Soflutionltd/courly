@@ -79,6 +79,7 @@ pub struct ComposeState {
 
     // Body (rich text editor)
     pub body: EditorState,
+    pub(crate) writing_font: rte::MailFont,
     pub(crate) extras: super::extras::Extras,
 
     /// Signature and original message of a reply or forward, kept outside
@@ -322,6 +323,7 @@ impl ComposeState {
             subject: String::new(),
             subject_kind: crate::subject::SubjectKind::Plain,
             body: EditorState::new(),
+            writing_font: crate::ui::widgets::mail_font_defaults(),
             signature: None,
             quote: None,
             context_only: false,
@@ -506,6 +508,7 @@ impl ComposeState {
             subject: subject.to_owned(),
             subject_kind,
             body,
+            writing_font: crate::ui::widgets::mail_font_defaults(),
             signature,
             quote,
             context_only: false,
@@ -748,6 +751,7 @@ impl ComposeState {
                 rte::html_serialize::to_html(&document)
             },
             &document.flattened_text(),
+            self.writing_font,
             self.signature.as_ref(),
             quote,
         )

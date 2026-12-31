@@ -365,6 +365,7 @@ pub struct RichTextEditor<'a, Message> {
     marks: &'a [Mark],
     writing_space: bool,
     font: Font,
+    body_size: Option<f32>,
     text_color: Color,
     link_color: Color,
     cursor_color: Color,
@@ -389,6 +390,7 @@ impl<'a, Message> RichTextEditor<'a, Message> {
             marks: &[],
             writing_space: false,
             font: Font::DEFAULT,
+            body_size: None,
             text_color: Color::BLACK,
             link_color: Color::from_rgb(0.2, 0.4, 0.8),
             cursor_color: Color::BLACK,
@@ -440,6 +442,13 @@ impl<'a, Message> RichTextEditor<'a, Message> {
     /// Set the base font.
     pub fn font(mut self, font: Font) -> Self {
         self.font = font;
+        self
+    }
+
+    /// Set the default typeface and point size for this editor only.
+    pub fn mail_font(mut self, font: crate::MailFont) -> Self {
+        self.font = Font::new(font.family.name());
+        self.body_size = Some(crate::points_to_pixels(f32::from(font.size)));
         self
     }
 
@@ -1816,6 +1825,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for RichTextEditor<'_
         renderer: &iced::Renderer,
         limits: &layout::Limits,
     ) {
+        let _size = render::editor_size(self.body_size);
         let widget_state = tree.state.downcast_mut::<WidgetState>();
         refresh_images(&mut widget_state.images, &self.state.document);
         let images = &widget_state.images;
@@ -1912,6 +1922,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for RichTextEditor<'_
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
+        let _size = render::editor_size(self.body_size);
         let Some(on_action) = self.on_action.as_ref() else {
             return;
         };
@@ -1950,6 +1961,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for RichTextEditor<'_
         _cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        let _size = render::editor_size(self.body_size);
         let widget_state = tree.state.downcast_ref::<WidgetState>();
         let bounds = layout.bounds();
         // Inside a scrollable, the editor may be partly or wholly scrolled
@@ -1983,6 +1995,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for RichTextEditor<'_
         _viewport: &Rectangle,
         _renderer: &iced::Renderer,
     ) -> mouse::Interaction {
+        let _size = render::editor_size(self.body_size);
         let is_disabled = self.on_action.is_none();
         let widget_state = tree.state.downcast_ref::<WidgetState>();
 

@@ -182,13 +182,14 @@ impl HtmlBlock {
 pub fn outgoing_body(
     editor_html: &str,
     editor_text: &str,
+    font: rte::MailFont,
     signature: Option<&HtmlBlock>,
     quote: Option<&HtmlBlock>,
 ) -> (String, String) {
     let html = crate::signature_html::outgoing_html(
         editor_html,
         signature.map(|signature| signature.html.as_str()),
-        crate::ui::widgets::mail_font_defaults(),
+        font,
         quote.map(|quote| quote.html.as_str()),
     );
     let mut text = editor_text.trim_end().to_string();
@@ -401,7 +402,13 @@ mod tests {
                 .count(),
             2
         );
-        let (sent, text) = outgoing_body("<p>k</p>", "k", Some(&signature), None);
+        let (sent, text) = outgoing_body(
+            "<p>k</p>",
+            "k",
+            rte::MailFont::FALLBACK,
+            Some(&signature),
+            None,
+        );
         // Its own two blank lines, after the two always put before it.
         assert_eq!(sent.matches("<p style=\"margin:0\"><br></p>").count(), 4);
         assert!(sent.contains(&format!("{SIGNATURE_GAP}<div id=\"Signature\">")));
@@ -412,8 +419,13 @@ mod tests {
     fn signature_sits_between_text_and_quote() {
         let signature = HtmlBlock::signature("<p>Camille</p><img src=\"https://x/logo.png\">");
         let quote = HtmlBlock::quote(&source(Some("<p>Hi</p>"), None));
-        let (html, text) =
-            outgoing_body("<p>Reply</p>", "Reply", signature.as_ref(), quote.as_ref());
+        let (html, text) = outgoing_body(
+            "<p>Reply</p>",
+            "Reply",
+            rte::MailFont::FALLBACK,
+            signature.as_ref(),
+            quote.as_ref(),
+        );
         let reply = html.find("Reply").expect("reply");
         let sig = html.find("Camille").expect("signature");
         let rule = html.find("<hr").expect("rule");
@@ -426,7 +438,13 @@ mod tests {
     fn what_was_written_is_sent_in_the_mail_font_and_the_quote_keeps_its_own() {
         let signature = HtmlBlock::signature("<p>Camille</p>");
         let quote = HtmlBlock::quote(&source(Some("<p>Hi</p>"), None));
-        let (html, _) = outgoing_body("<p>Reply</p>", "Reply", signature.as_ref(), quote.as_ref());
+        let (html, _) = outgoing_body(
+            "<p>Reply</p>",
+            "Reply",
+            rte::MailFont::FALLBACK,
+            signature.as_ref(),
+            quote.as_ref(),
+        );
         let wrapper = "<div style=\"font-family:Arial, Helvetica, sans-serif;font-size:13pt\">";
         assert!(html.starts_with(wrapper), "{html}");
         let wrapper_end = html

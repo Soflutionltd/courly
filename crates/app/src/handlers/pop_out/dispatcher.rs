@@ -17,6 +17,22 @@ use super::compose_clipboard::{
 };
 use super::message_view::handle_message_view_update;
 
+// An explicit toolbar choice also applies to future messages, even when
+// text was selected. Heading sizes remain specific to the heading.
+fn remember_toolbar_choice(editor: &rte::EditorState, change: rte::FormatChange) -> bool {
+    match change {
+        rte::FormatChange::Font(Some(_)) => true,
+        rte::FormatChange::Size(Some(_)) => {
+            let document = editor.active_document();
+            !editor
+                .selection
+                .block_range()
+                .any(|index| matches!(document.block(index), Some(rte::Block::Heading { .. })))
+        }
+        _ => false,
+    }
+}
+
 impl ReadyApp {
     /// Route a `PopOutMessage` to the correct pop-out window handler.
     pub(crate) fn handle_pop_out_message(
@@ -180,25 +196,26 @@ impl ReadyApp {
                     remember,
                 )
             }
-            // A font or size picked with nothing selected is for everything
-            // written from now on: it becomes the default, kept across
-            // launches. Picked for a selection, it changes that text alone,
-            // and a size picked in a heading is that heading's: headings
-            // have their own sizes.
             PopOutMessage::Compose(ComposeMessage::FormatEdit(rte::EditAction::SetFormat(
                 change @ (rte::FormatChange::Font(Some(_)) | rte::FormatChange::Size(Some(_))),
             ))) => {
                 let is_default = matches!(
                     self.pop_out_windows.get(&window_id),
-                    Some(PopOutWindow::Compose(state))
-                        if state.body.selection.is_collapsed()
-                            && !(matches!(change, rte::FormatChange::Size(_))
-                                && matches!(
-                                    state.body.current_block_kind(),
-                                    Some(rte::BlockKind::Heading(_))
-                                ))
+                    Some(PopOutWindow::Compose(state)) if remember_toolbar_choice(&state.body, change)
                 );
                 let remember = if is_default {
+                    if let Some(PopOutWindow::Compose(state)) =
+                        self.pop_out_windows.get_mut(&window_id)
+                        && state.body.selection.is_collapsed()
+                    {
+                        match change {
+                            rte::FormatChange::Font(Some(family)) => {
+                                state.writing_font.family = family;
+                            }
+                            rte::FormatChange::Size(Some(size)) => state.writing_font.size = size,
+                            _ => {}
+                        }
+                    }
                     self.remember_mail_font(change)
                 } else {
                     Task::none()
@@ -1110,10 +1127,9 @@ fn start_compose_preview(
         return Task::none();
     };
     let html = match which {
-        ComposePreview::Signature => crate::signature_html::with_mail_font(
-            &block.html,
-            crate::ui::widgets::mail_font_defaults(),
-        ),
+        ComposePreview::Signature => {
+            crate::signature_html::with_mail_font(&block.html, state.writing_font)
+        }
         ComposePreview::Quote => block.html.clone(),
     };
     Task::perform(
@@ -1356,4 +1372,52 @@ async fn reader_pdf_drag_uses_the_host_window_and_the_files_own_message() {
     assert_eq!(reader_drag_window(id, main, true), main);
     assert_eq!(reader_drag_window(id, main, false), id);
     assert!(reader_file(&reader, "wrong").is_none());
+}
+
+#[cfg(test)]
+mod writing_font_tests {
+    use super::remember_toolbar_choice;
+    use rte::{
+        DocPosition, DocSelection, EditAction, EditorState, FontFamily, FormatChange, TextSize,
+    };
+
+    #[test]
+    fn heading_size_does_not_change_defaults_in_either_selection_direction() {
+        let mut editor = EditorState::from_html("<h1>Title</h1><p>Body</p>");
+        let start = DocPosition::new(0, 0);
+        let end = DocPosition::new(1, 4);
+        for (anchor, focus) in [(start, end), (end, start)] {
+            editor.set_selection(DocSelection::range(anchor, focus));
+            assert!(!remember_toolbar_choice(
+                &editor,
+                FormatChange::Size(Some(24))
+            ));
+        }
+    }
+
+    #[test]
+    fn selected_text_keeps_its_font_and_updates_the_next_message() {
+        let mut editor = EditorState::from_html("<p>Text</p>");
+        editor.set_selection(DocSelection::range(
+            DocPosition::new(0, 0),
+            DocPosition::new(0, 4),
+        ));
+        let family = FontFamily::new("Georgia").expect("font");
+        for choice in [
+            FormatChange::Font(Some(family)),
+            FormatChange::Size(Some(16)),
+        ] {
+            assert!(!editor.selection.is_collapsed());
+            assert!(remember_toolbar_choice(&editor, choice));
+            editor.apply_action(EditAction::SetFormat(choice));
+        }
+        let reopened = EditorState::from_html(&editor.to_html());
+        assert_eq!(reopened.current_format().font, Some(family));
+        assert_eq!(reopened.current_format().size, Some(TextSize::points(16)));
+        let heading = EditorState::from_html("<h1>Title</h1>");
+        assert!(!remember_toolbar_choice(
+            &heading,
+            FormatChange::Size(Some(24))
+        ));
+    }
 }

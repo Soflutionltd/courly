@@ -1,5 +1,9 @@
 # Courly release notes
 
+## 0.2.43 (2026-12-31)
+
+- Remember the last writing font and point size chosen on selected text for future messages and replies. Heading sizes remain local.
+
 ## 0.2.42 (2026-12-30)
 
 - Remove the cached Microsoft draft entry together with its local link once the server confirms the discard. Preserve other drafts in the same conversation.
